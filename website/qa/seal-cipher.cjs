@@ -749,11 +749,48 @@ async function verify(page, origin) {
     }
     assert.equal(await page.locator('#sdFig_g [data-needle]').getAttribute('transform'),'rotate(0)');
   }
+  // A gifted print can launch without any live walk. The satellite and home notes deliberately differ.
+  for (const [role, instrument] of names.entries()) {
+    const skyprint = {ver:1, chart:'ember', col:0, role:instrument.toLowerCase(), note:'moon'};
+    await page.evaluate(card => localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify({skyprint:card,sound:true})),skyprint);
+    await page.reload();
+    await tap(pairsTab);
+    const clock = async (side, pitch) => {
+      const before = (await heard()).length;
+      await tap(page.locator('#soClock_'+side));
+      assertAudio((await heard()).slice(before),{notes:Array(3).fill(pitch)},pitch?[role]:[],true);
+    };
+    await clock('p');
+    for (let i=0;i<6;i++) await tap(page.locator('#soTurn_p'));
+    await clock('p');
+    await clock('p');
+    let side='p';
+    for (let turn=1;turn<=8;turn++) {
+      if (turn===2) { await tap(guideTab); side='g'; }
+      await tap(page.locator('#soTurn_'+side));
+      const satellite=turn===role+1;
+      await clock(side,satellite?'moon':turn===8?'ember':null);
+      if (satellite) await clock(side);
+      for (const v of ['g','p']) {
+        const fig=page.locator('#soFig_'+v);
+        assert.equal(await fig.locator('[data-home]').getAttribute('data-home'),'6');
+        assert.equal(await fig.locator('[data-satellite]').getAttribute('data-satellite'),String((7+role)%8));
+        assert.equal(await fig.locator('[data-pointer]').getAttribute('data-pointer'),String((6+turn)%8));
+        assert.equal(await fig.locator('[data-orbit-arc]').getAttribute('data-orbit-arc'),String(turn===8?8:turn>=role+1?role+1:0));
+      }
+    }
+    await clock(side);
+    assert.match(await page.locator('#soStatus_'+side).textContent(),/Launched/);
+    await page.reload();
+    assert.match(await page.locator('#soFig_g').getAttribute('aria-label'),/ready/);
+  }
+  await tap(pairsTab);
   for (const bad of [{col:1}, {role:'flute'}, {chart:'missing'}, {note:'bad'}, {ver:2}]) {
     const skyprint = {ver:1, chart:'ember', col:0, role:'harp', note:'moon', ...bad};
     await page.evaluate(data => localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify(data)), {skyprint, prism:oldPrism});
     await page.reload();
     assert(await page.locator('#spPlay_p').isDisabled(), 'Invalid Skyprint stays unplayable');
+    assert(await page.locator('#soClock_p').isDisabled() && await page.locator('#soTurn_g').isDisabled());
     assert(await page.locator('#sdRead_p').isDisabled() && await page.locator('#sdTurn_g').isDisabled());
     assert(await page.locator('#prL_p').isEnabled(), 'Other saved items still play');
   }
@@ -785,6 +822,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Star Orbit exercised all three instruments, both pitches, silent retries, eight clockwise turns and the completed arc across both panels.');
     console.log('PASS: Sky Dial reads all eight notches for all three columns, projects the correct needle and fork on both panels, wraps silently and plays only the printed solo.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode=1; });

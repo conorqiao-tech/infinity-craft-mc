@@ -402,6 +402,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 .slfig svg{display:block;width:100%;height:auto}
 .slens .btn{white-space:normal}
 .slens .btn[aria-pressed=true]{background:#e8fbff;border-color:#e8fbff;color:#0e1030}
+.orbit-map{width:min(100%,360px);margin:0 auto}.orbit-map svg{display:block;width:100%;height:auto}
 </style>
 </head>
 <body>
@@ -561,6 +562,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="sdRead_g" disabled>Read with compass</button>
 </div>
 <p class="status" id="sdStatus_g" role="status" aria-live="polite">Keep a Skyprint to use the dial.</p>
+</div>
+<div class="beacon" aria-labelledby="soTitle_g">
+<h4 id="soTitle_g">Star Orbit</h4>
+<p>Launch from the square with the clock. Turn clockwise to the diamond for the recorded note, then return to the square for the chart’s answer.</p>
+<div class="orbit-map" id="soFig_g" role="img" aria-label="Star Orbit locked" hidden></div>
+<div class="row" role="group" aria-label="Star Orbit controls">
+<button type="button" class="btn" id="soTurn_g" disabled>Turn one notch</button>
+<button type="button" class="btn" id="soClock_g" disabled>Read with clock</button>
+</div>
+<p class="status" id="soStatus_g" role="status" aria-live="polite">Keep a Skyprint to fly an orbit.</p>
 </div>
 </div>
 </div>
@@ -749,6 +760,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Star Trace: after projecting the observer chart, use the walk lantern for a column with the most bright stars. The three visits map to the three columns from left to right.</li>
 <li>Skyprint: press plain paper against the matching stained glass after a Star Trace. Give it to a friend or use it in the air to play the recorded solo. Sneak-use in the air to see the constellation silently.</li>
 <li>Sky Dial: mount a Skyprint in a wall item frame. Turn with an empty hand and read with a plain compass. Columns one, two and three aim left, up and right on the frame.</li>
+<li>Star Orbit: use a plain clock at the home notch of a wall Skyprint. Turn clockwise one notch for chime, two for harp or three for bell. Read the satellite for the recorded note, then home for the chart note on the same instrument.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1101,6 +1113,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="sdRead_p" disabled>Read with compass</button>
 </div>
 <p class="status" id="sdStatus_p" role="status" aria-live="polite">Keep a Skyprint to use the dial.</p>
+</div>
+<div class="beacon" aria-labelledby="soTitle_p">
+<h4 id="soTitle_p">Star Orbit</h4>
+<p>Launch from the square with the clock. Turn clockwise to the diamond for the recorded note, then return to the square for the chart’s answer.</p>
+<div class="orbit-map" id="soFig_p" role="img" aria-label="Star Orbit locked" hidden></div>
+<div class="row" role="group" aria-label="Star Orbit controls">
+<button type="button" class="btn" id="soTurn_p" disabled>Turn one notch</button>
+<button type="button" class="btn" id="soClock_p" disabled>Read with clock</button>
+</div>
+<p class="status" id="soStatus_p" role="status" aria-live="polite">Keep a Skyprint to fly an orbit.</p>
 </div>
 </div>
 </div>
@@ -2715,7 +2737,99 @@ let dialNotch = 0;
 let dialMessage = '';
 let dialAligned = false;
 
+let orbitPhase = 'ready';
+let orbitMessage = '';
+
+function orbitStops(card) {
+  const home = [6, 0, 2][card.col];
+  const span = {chime:1, harp:2, bell:3}[card.role];
+  return {home, span, satellite:(home + span) % 8};
+}
+
+function orbitPoint(notch, radius) {
+  const radians = notch * Math.PI / 4;
+  return [85 + radius * Math.sin(radians), 82 - radius * Math.cos(radians)];
+}
+
+function orbitMap(card, home, satellite, span) {
+  const [hx, hy] = orbitPoint(home, 49);
+  const [sx, sy] = orbitPoint(satellite, 49);
+  const [nx, ny] = orbitPoint(dialNotch, 35);
+  const call = chVoice(card.role, card.note);
+  const answer = chVoice(card.role, card.chart);
+  const numbered = Array.from({length:8}, (_, i) => {
+    const [x,y] = orbitPoint(i, 65);
+    return '<text x="'+x+'" y="'+(y+3.5)+'">'+i+'</text>';
+  }).join('');
+  let trail = '';
+  if (orbitPhase === 'return')
+    trail = '<path d="M'+hx+' '+hy+' A49 49 0 0 1 '+sx+' '+sy+'"/>';
+  if (orbitPhase === 'closed') trail = '<circle cx="85" cy="82" r="49"/>';
+  const phaseName = {ready:'At the dock',outbound:'Outbound',return:'Homeward',closed:'Orbit closed'}[orbitPhase];
+  return '<svg viewBox="0 0 320 164" aria-hidden="true" font-family="sans-serif">'+
+    '<rect x="1.5" y="1.5" width="317" height="161" rx="12" fill="#121d36" stroke="#9aace1" stroke-width="2"/>'+
+    '<circle cx="85" cy="82" r="74" fill="#10172c" stroke="#465472"/>'+
+    '<g fill="#abbce4"><circle cx="52" cy="62" r="1.5"/><circle cx="106" cy="61" r="1"/><circle cx="71" cy="101" r="1"/><circle cx="109" cy="99" r="1.4"/></g>'+
+    '<circle cx="85" cy="82" r="49" fill="none" stroke="#7891ab" stroke-width="2" stroke-dasharray="3 4"/>'+
+    '<g data-orbit-arc="'+(orbitPhase==='closed'?8:orbitPhase==='return'?span:0)+'" fill="none" stroke="#ffce73" stroke-width="4">'+trail+'</g>'+
+    '<g text-anchor="middle" fill="#d4ddf6" font-size="10">'+numbered+'</g>'+
+    '<rect data-home="'+home+'" x="'+(hx-5)+'" y="'+(hy-5)+'" width="10" height="10" fill="#ffce73" stroke="#151c2d" stroke-width="2"/>'+
+    '<path data-satellite="'+satellite+'" transform="translate('+sx+' '+sy+')" d="M0 -8 7 0 0 8 -7 0Z" fill="#9de9ed" stroke="#142038" stroke-width="2"/>'+
+    '<path data-pointer="'+dialNotch+'" d="M85 82 L'+nx+' '+ny+'" stroke="#fff6d8" stroke-width="3" stroke-linecap="round"/>'+
+    '<path d="M85 75l2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#fff2af"/>'+
+    '<g transform="translate(168 0)" fill="#f5f2e8">'+
+    '<text y="30" font-family="Georgia,serif" font-size="20">'+phaseName+'</text>'+
+    '<path d="M0 40h133" stroke="#62708c"/>'+
+    '<text y="61" fill="#9de9ed" font-size="11">◆ Satellite · notch '+satellite+'</text>'+
+    '<text y="81" font-size="13">'+vName(call)+' · '+call.p+'</text>'+
+    '<text y="109" fill="#ffce73" font-size="11">■ Home · notch '+home+'</text>'+
+    '<text y="129" font-size="13">'+vName(answer)+' · '+answer.p+'</text></g></svg>';
+}
+
+function renderOrbit(panel, card) {
+  const figure = $('soFig_'+panel);
+  figure.hidden = !card;
+  $('soTurn_'+panel).disabled = $('soClock_'+panel).disabled = !card;
+  if (!card) {
+    figure.innerHTML = '';
+    figure.setAttribute('aria-label', 'Star Orbit locked');
+    $('soStatus_'+panel).textContent = 'Keep a Skyprint to fly an orbit.';
+    return;
+  }
+  const {home, satellite, span} = orbitStops(card);
+  figure.innerHTML = orbitMap(card, home, satellite, span);
+  figure.setAttribute('aria-label', 'Star Orbit '+orbitPhase+'. Needle '+dialNotch+', square home '+home+', diamond satellite '+satellite+'.');
+  const goal = orbitPhase === 'outbound' ? satellite : home;
+  const turns = (goal - dialNotch + 8) % 8;
+  const cue = turns ? 'Turn clockwise '+turns+' '+(turns === 1 ? 'notch.' : 'notches.') :
+    orbitPhase === 'return' ? 'Read the clock to close the orbit.' :
+    orbitPhase === 'outbound' ? 'Read the clock at the satellite.' : 'Read the clock to launch.';
+  $('soStatus_'+panel).textContent = [orbitMessage, cue].filter(Boolean).join(' ');
+}
+
+function clockOrbit() {
+  const card = keptDialCard();
+  if (!card) return;
+  const {home, satellite} = orbitStops(card);
+  const outbound = orbitPhase === 'outbound';
+  if (dialNotch !== (outbound ? satellite : home)) {
+    orbitMessage = outbound ? 'Aim for the diamond satellite.' : 'Aim for square home.';
+    if (orbitPhase === 'closed') orbitPhase = 'ready';
+  } else if (orbitPhase === 'ready' || orbitPhase === 'closed') {
+    orbitPhase = 'outbound';
+    orbitMessage = 'Launched.';
+  } else {
+    const voice = chVoice(card.role, outbound ? card.note : card.chart);
+    orbitPhase = outbound ? 'return' : 'closed';
+    orbitMessage = sounded(() => playVoice(voice))+(outbound ? 'Satellite. ' : 'Orbit closed. ')+vName(voice)+' '+voice.p+'.';
+  }
+  FFK.forEach(renderDial);
+}
+
+
 function resetDial() {
+  orbitPhase = 'ready';
+  orbitMessage = '';
   dialNotch = 0;
   dialAligned = false;
   dialMessage = '';
@@ -2754,6 +2868,7 @@ function dialSVG(card, target) {
 
 function renderDial(panel) {
   const card = keptDialCard();
+  renderOrbit(panel, card);
   const target = card ? [6,0,2][card.col] : 0;
   const figure = $('sdFig_'+panel);
   figure.hidden = !card;
@@ -2765,6 +2880,7 @@ function renderDial(panel) {
 
 function turnDial() {
   if (!keptDialCard()) return;
+  orbitMessage = '';
   dialNotch = (dialNotch+1)%8;
   dialAligned = false;
   dialMessage = 'Needle at notch '+dialNotch+' of 0–7.';
@@ -2787,6 +2903,8 @@ function readDial() {
 }
 
 for (const panel of FFK) {
+  $('soTurn_'+panel).addEventListener('click',turnDial);
+  $('soClock_'+panel).addEventListener('click',clockOrbit);
   $('sdTurn_'+panel).addEventListener('click',turnDial);
   $('sdRead_'+panel).addEventListener('click',readDial);
 }
