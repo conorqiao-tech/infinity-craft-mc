@@ -573,6 +573,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 </div>
 <p class="status" id="soStatus_g" role="status" aria-live="polite">Keep a Skyprint to fly an orbit.</p>
 </div>
+<div class="beacon" aria-labelledby="oeTitle_g">
+<h4 id="oeTitle_g">Orbit Echo</h4>
+<p>From the satellite note to the home note, does the pitch rise, stay level, or fall? Turn to up (0) for rise, right (2) for level, or down (4) for fall. Read your answer with the shard.</p>
+<div class="orbit-map" id="oeFig_g" role="img" aria-label="Orbit Echo locked" hidden></div>
+<div class="row" role="group" aria-label="Orbit Echo controls">
+<button type="button" class="btn" id="oeTurn_g" disabled>Turn the echo needle</button>
+<button type="button" class="btn" id="oeShard_g" disabled>Read with echo shard</button>
+</div>
+<p class="status" id="oeStatus_g" role="status" aria-live="polite">Close a Star Orbit to read its echo.</p>
+</div>
 </div>
 </div>
 </div>
@@ -761,6 +771,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Skyprint: press plain paper against the matching stained glass after a Star Trace. Give it to a friend or use it in the air to play the recorded solo. Sneak-use in the air to see the constellation silently.</li>
 <li>Sky Dial: mount a Skyprint in a wall item frame. Turn with an empty hand and read with a plain compass. Columns one, two and three aim left, up and right on the frame.</li>
 <li>Star Orbit: use a plain clock at the home notch of a wall Skyprint. Turn clockwise one notch for chime, two for harp or three for bell. Read the satellite for the recorded note, then home for the chart note on the same instrument.</li>
+<li>Orbit Echo: after closing an orbit, use the frame and a plain echo shard to answer its pitch shape. Up for rise, right for level, down for fall. The joined figure redraws silently on repeat.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1123,6 +1134,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="soClock_p" disabled>Read with clock</button>
 </div>
 <p class="status" id="soStatus_p" role="status" aria-live="polite">Keep a Skyprint to fly an orbit.</p>
+</div>
+<div class="beacon" aria-labelledby="oeTitle_p">
+<h4 id="oeTitle_p">Orbit Echo</h4>
+<p>From the satellite note to the home note, does the pitch rise, stay level, or fall? Turn to up (0) for rise, right (2) for level, or down (4) for fall. Read your answer with the shard.</p>
+<div class="orbit-map" id="oeFig_p" role="img" aria-label="Orbit Echo locked" hidden></div>
+<div class="row" role="group" aria-label="Orbit Echo controls">
+<button type="button" class="btn" id="oeTurn_p" disabled>Turn the echo needle</button>
+<button type="button" class="btn" id="oeShard_p" disabled>Read with echo shard</button>
+</div>
+<p class="status" id="oeStatus_p" role="status" aria-live="polite">Close a Star Orbit to read its echo.</p>
 </div>
 </div>
 </div>
@@ -2740,6 +2761,74 @@ let dialAligned = false;
 let orbitPhase = 'ready';
 let orbitMessage = '';
 
+let echoPhase = 'locked';
+let echoMessage = '';
+
+function echoChoice(notch) {
+  return {0:'rise', 2:'level', 4:'fall'}[notch];
+}
+
+function echoContour(card) {
+  const change = byId(card.chart).n - byId(card.note).n;
+  return change > 0 ? 'rise' : change < 0 ? 'fall' : 'level';
+}
+
+function echoScore(card) {
+  const call = chVoice(card.role, card.note);
+  const answer = chVoice(card.role, card.chart);
+  const callY = 118 - (byId(call.id).n - 6) * 6;
+  const answerY = 118 - (byId(answer.id).n - 6) * 6;
+  const solved = echoPhase === 'solved';
+  const joined = solved ? '<path data-echo-line="" d="M76 '+callY+' L244 '+answerY+'" fill="none" stroke="#f7cc78" stroke-width="4"/>' : '';
+  const guides = [76,90,104,118].map(y => '<path d="M33 '+y+'H287"/>').join('');
+  const title = card.role[0].toUpperCase()+card.role.slice(1)+' echo';
+  const choice = echoChoice(dialNotch) || 'unmarked';
+  return '<svg aria-hidden="true" viewBox="0 0 320 192" font-family="sans-serif">'+
+    '<rect x="2" y="2" width="316" height="188" rx="14" fill="#122e32" stroke="#7caaa1" stroke-width="2"/>'+
+    '<text x="17" y="30" font-family="Georgia,serif" font-size="20" fill="#fff1cf">'+title+'</text>'+
+    '<text x="302" y="28" text-anchor="end" font-size="11" fill="#a3d9ca">'+(solved?'Joined · '+echoContour(card):'Notch '+dialNotch+' · '+choice)+'</text>'+
+    '<path d="M17 39H303" stroke="#51716b"/>'+
+    '<g font-size="11" letter-spacing="1.4" text-anchor="middle" fill="#d4e6d9"><text x="76" y="59">SATELLITE</text><text x="244" y="59">HOME</text></g>'+
+    '<g fill="none" stroke="#46645f" stroke-dasharray="2 4">'+guides+'</g>'+joined+
+    '<path data-call-y="'+callY+'" transform="translate(76 '+callY+')" d="M0 -9 8 0 0 9 -8 0Z" fill="#95ede2" stroke="#10282b" stroke-width="2"/>'+
+    '<rect data-home-y="'+answerY+'" x="237" y="'+(answerY-7)+'" width="14" height="14" fill="#ffd18c" stroke="#10282b" stroke-width="2"/>'+
+    '<g text-anchor="middle" fill="#fff1cf"><text x="76" y="151" font-size="16">'+nm(call.id)+'</text><text x="244" y="151" font-size="16">'+nm(answer.id)+'</text>'+
+    '<text x="76" y="174" font-size="13">'+call.p+'</text><text x="244" y="174" font-size="13">'+answer.p+'</text></g></svg>';
+}
+
+function renderEcho(panel, card) {
+  const active = !!card && echoPhase !== 'locked';
+  const figure = $('oeFig_'+panel);
+  const figureLabel = active ? 'Orbit Echo '+echoPhase+'. Satellite '+vName(chVoice(card.role,card.note))+
+    ', home '+vName(chVoice(card.role,card.chart))+'.' : 'Orbit Echo locked';
+  figure.hidden = !active;
+  figure.innerHTML = active ? echoScore(card) : '';
+  figure.setAttribute('aria-label', figureLabel);
+  $('oeTurn_'+panel).disabled = $('oeShard_'+panel).disabled = !active;
+  $('oeStatus_'+panel).textContent = active ? [echoMessage, 'Needle '+dialNotch+' · '+(echoChoice(dialNotch)||'unmarked')+'.'].filter(Boolean).join(' ')
+    : 'Close a Star Orbit to read its echo.';
+}
+
+function answerEcho() {
+  const card = keptDialCard();
+  if (!card || echoPhase === 'locked') return;
+  if (echoPhase === 'solved') {
+    echoMessage = 'Silent redraw. The two stars are joined.';
+  } else if (echoChoice(dialNotch) !== echoContour(card)) {
+    echoMessage = echoChoice(dialNotch) ? 'Try the shape from satellite to home again.' : 'Choose a marked notch.';
+  } else {
+    echoPhase = 'solved';
+    const sound = sounded(() => {
+      const time = ensureCtx();
+      playVoice(chVoice(card.role,card.note), time);
+      if (card.note !== card.chart) playVoice(chVoice(card.role,card.chart), time);
+    });
+    echoMessage = sound+'Joined · '+echoContour(card)+'.';
+  }
+  FFK.forEach(renderDial);
+}
+
+
 function orbitStops(card) {
   const home = [6, 0, 2][card.col];
   const span = {chime:1, harp:2, bell:3}[card.role];
@@ -2817,10 +2906,13 @@ function clockOrbit() {
     if (orbitPhase === 'closed') orbitPhase = 'ready';
   } else if (orbitPhase === 'ready' || orbitPhase === 'closed') {
     orbitPhase = 'outbound';
+    echoPhase = 'locked';
+    echoMessage = '';
     orbitMessage = 'Launched.';
   } else {
     const voice = chVoice(card.role, outbound ? card.note : card.chart);
     orbitPhase = outbound ? 'return' : 'closed';
+    if (!outbound) { echoPhase = 'ready'; echoMessage = 'Read the two notes.'; }
     orbitMessage = sounded(() => playVoice(voice))+(outbound ? 'Satellite. ' : 'Orbit closed. ')+vName(voice)+' '+voice.p+'.';
   }
   FFK.forEach(renderDial);
@@ -2828,6 +2920,8 @@ function clockOrbit() {
 
 
 function resetDial() {
+  echoPhase = 'locked';
+  echoMessage = '';
   orbitPhase = 'ready';
   orbitMessage = '';
   dialNotch = 0;
@@ -2869,6 +2963,7 @@ function dialSVG(card, target) {
 function renderDial(panel) {
   const card = keptDialCard();
   renderOrbit(panel, card);
+  renderEcho(panel, card);
   const target = card ? [6,0,2][card.col] : 0;
   const figure = $('sdFig_'+panel);
   figure.hidden = !card;
@@ -2903,6 +2998,8 @@ function readDial() {
 }
 
 for (const panel of FFK) {
+  $('oeTurn_'+panel).addEventListener('click',turnDial);
+  $('oeShard_'+panel).addEventListener('click',answerEcho);
   $('soTurn_'+panel).addEventListener('click',turnDial);
   $('soClock_'+panel).addEventListener('click',clockOrbit);
   $('sdTurn_'+panel).addEventListener('click',turnDial);

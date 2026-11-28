@@ -784,6 +784,62 @@ async function verify(page, origin) {
     await page.reload();
     assert.match(await page.locator('#soFig_g').getAttribute('aria-label'),/ready/);
   }
+  for (const [role, instrument] of names.entries()) {
+    // Cover a rise, a repeated pitch, and a fall on every instrument.
+    for (const [chart, note, goal] of [['ember','moon',0], ['moon','moon',2], ['moon','ember',4]]) {
+      const card = {ver:1, chart, col:chart==='ember'?0:1, role:instrument.toLowerCase(), note};
+      const home=card.col===0?6:0;
+      await page.evaluate(skyprint=>localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify({skyprint,sound:true})),card);
+      await page.reload();
+      await tap(pairsTab);
+      assert(await page.locator('#oeShard_p').isDisabled());
+      const turn=async n=>{for(let i=0;i<n;i++) await tap(page.locator('#soTurn_p'));};
+      await turn(home);
+      await tap(page.locator('#soClock_p'));
+      await turn(role+1);
+      await tap(page.locator('#soClock_p'));
+      assert(await page.locator('#oeShard_p').isDisabled(),'The satellite alone cannot unlock an echo');
+      await turn(7-role);
+      await tap(page.locator('#soClock_p'));
+      let angle=home;
+      async function aim(at) {
+        await turn((at-angle+8)%8);
+        angle=at;
+      }
+      async function shard(side) {
+        const before=(await heard()).length;
+        await tap(page.locator('#oeShard_'+side));
+        return (await heard()).slice(before);
+      }
+      await aim(7);
+      assert.deepEqual(await shard('p'),[],'Unmarked notch is silent');
+      await tap(page.locator('#soClock_p'));
+      await aim((goal+2)%6);
+      assert.deepEqual(await shard('p'),[],'Incorrect contour stays silent');
+      await aim(goal);
+      await tap(guideTab);
+      const tones=await shard('g');
+      const expected=note===chart?[note]:[note,chart];
+      assert.equal(new Set(tones.map(t=>t.time)).size,1,'All components start together');
+      const width=harmonics[role].length;
+      assert.equal(tones.length,expected.length*width);
+      expected.forEach((pitch,i)=>assertAudio(tones.slice(i*width,(i+1)*width),{notes:Array(3).fill(pitch)},[role],true));
+      for (const side of ['g','p']) {
+        const score=page.locator('#oeFig_'+side);
+        assert.equal(await score.locator('[data-echo-line]').count(),1);
+        const from=Number(await score.locator('[data-call-y]').getAttribute('data-call-y'));
+        const to=Number(await score.locator('[data-home-y]').getAttribute('data-home-y'));
+        assert.equal(Math.sign(from-to),1-goal/2,'Joined figure follows actual pitch direction');
+      }
+      await tap(pairsTab);
+      assert.deepEqual(await shard('p'),[],'Redraw is silent');
+      await aim(home);
+      await tap(page.locator('#soClock_p'));
+      assert(await page.locator('#oeShard_p').isDisabled(),'New launch consumes the old echo');
+      await page.reload();
+      assert(await page.locator('#oeShard_p').isDisabled(),'Reload starts a fresh orbit');
+    }
+  }
   await tap(pairsTab);
   for (const bad of [{col:1}, {role:'flute'}, {chart:'missing'}, {note:'bad'}, {ver:2}]) {
     const skyprint = {ver:1, chart:'ember', col:0, role:'harp', note:'moon', ...bad};
@@ -822,6 +878,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Orbit Echo checked all nine contour/instrument combinations, same-onset pitches, single unison, shared panels, silent retries and replay, plus relaunch and reload gates.');
     console.log('PASS: Star Orbit exercised all three instruments, both pitches, silent retries, eight clockwise turns and the completed arc across both panels.');
     console.log('PASS: Sky Dial reads all eight notches for all three columns, projects the correct needle and fork on both panels, wraps silently and plays only the printed solo.');
   } finally { await browser.close(); }
