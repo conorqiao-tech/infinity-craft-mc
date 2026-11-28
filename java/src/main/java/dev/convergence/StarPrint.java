@@ -77,10 +77,12 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             if ((held.is(Items.GLOW_INK_SAC) || held.is(Items.PAPER)) && held.getComponentsPatch().isEmpty() && EncoreDuet.useCodaItem(p, frame))
                 return InteractionResult.SUCCESS_SERVER;
             boolean compass = held.is(Items.COMPASS) && held.getComponentsPatch().isEmpty();
-            if (compass && frame.getDirection().getAxis() != Direction.Axis.Y) {
+            boolean clock = held.is(Items.CLOCK) && held.getComponentsPatch().isEmpty();
+            if ((clock || compass) && frame.getDirection().getAxis() != Direction.Axis.Y) {
                 var skyprint = Skyprint.read(frame.getItem());
                 if (skyprint != null) {
-                    SkyDial.read(p, frame, skyprint);
+                    if (clock) StarOrbit.read(p, frame, skyprint);
+                    else SkyDial.read(p, frame, skyprint);
                     return InteractionResult.SUCCESS_SERVER;
                 }
             }

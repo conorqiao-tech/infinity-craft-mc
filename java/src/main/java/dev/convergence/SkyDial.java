@@ -9,9 +9,13 @@ import net.minecraft.world.phys.Vec3;
 final class SkyDial {
     private SkyDial() {}
 
+    static int home(Skyprint print) {
+        return Math.floorMod((print.column() - 1) * 2, 8);
+    }
+
     static void read(ServerPlayer player, ItemFrame frame, Skyprint print) {
         if (!CodaPostcard.canListen(player)) return;
-        int target = Math.floorMod((print.column() - 1) * 2, 8);
+        int target = home(print);
         int angle = Math.floorMod(frame.getRotation(), 8);
         int turns = Math.floorMod(target - angle, 8);
         var center = GalleryTrail.framePoint(frame);
@@ -47,7 +51,7 @@ final class SkyDial {
         ConcertStage.overlay(player, "Sky Dial • Aligned " + direction + " • " + print.caption());
     }
 
-    private static Vec3 ray(Vec3 right, int notch) {
+    static Vec3 ray(Vec3 right, double notch) {
         double angle = notch * Math.PI / 4;
         return right.scale(Math.sin(angle)).add(0, Math.cos(angle), 0);
     }

@@ -53,6 +53,89 @@ public class GalleryTrailGameTests {
             .filter(pkt -> pkt.particle().getType() == type).map(pkt -> new Vec3(pkt.x(), pkt.y(), pkt.z())).toList();
     }
 
+    @GameTest public void clockTracesPrivateOrbitAndAnswersWithTheChartOnTheSameInstrument(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Orbit")) {
+            var frame = g.frames.getFirst();
+            var reader = g.players.get(1);
+            var guest = g.players.get(2);
+            var clock = new ItemStack(Items.CLOCK);
+            var call = new ChordSeal(List.of(HALF_MOON, HALF_MOON, HALF_MOON), 0, 1);
+            var answer = new ChordSeal(List.of(EMBER_PEAKS, EMBER_PEAKS, EMBER_PEAKS), 0, 1);
+            for (int role = 0; role < 3; role++) {
+                var paper = new Skyprint(EMBER_PEAKS, 0, role, HALF_MOON).paper();
+                frame.setItem(paper.copy());
+                frame.setRotation(6);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                guest.setItemInHand(InteractionHand.MAIN_HAND, clock.copy());
+                visit(reader, frame, false);
+                var launch = g.drain(1);
+                SealCipherGameTests.expectSounds(c, launch, call, List.of());
+                c.assertTrue(overlays(launch).stream().anyMatch(t -> t.contains("Launched")), "Start at home");
+                for (int turn = 1; turn <= 8; turn++) {
+                    reader.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                    visit(reader, frame, false);
+                    if (turn == 8) {
+                        visit(guest, frame, false);
+                        SealCipherGameTests.expectSounds(c, g.drain(2), call, List.of());
+                        reader.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COMPASS));
+                        visit(reader, frame, false);
+                        SealCipherGameTests.expectSounds(c, g.drain(1), call, List.of(role));
+                    }
+                    reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                    visit(reader, frame, false);
+                    var packets = g.drain(1);
+                    boolean satellite = turn == role + 1;
+                    int arc = turn == 8 ? 8 : turn >= role + 1 ? role + 1 : 0;
+                    SealCipherGameTests.expectSounds(c, packets, turn == 8 ? answer : call,
+                        satellite || turn == 8 ? List.of(role) : List.of());
+                    c.assertValueEqual(frame.getRotation(), (6 + turn) % 8, "Clock never turns the frame");
+                    c.assertValueEqual(particles(packets, ParticleTypes.ELECTRIC_SPARK).size(), arc * 4, "Arc shows sounded sections");
+                    if (satellite) {
+                        var watchers = g.drain(2);
+                        SealCipherGameTests.expectSounds(c, watchers, call, List.of());
+                        c.assertTrue(particles(watchers, ParticleTypes.END_ROD).isEmpty(), "Orbit is private");
+                        visit(guest, frame, false);
+                        SealCipherGameTests.expectSounds(c, g.drain(2), call, List.of());
+                        reader.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COMPASS));
+                        visit(reader, frame, false);
+                        SealCipherGameTests.expectSounds(c, g.drain(1), call, List.of());
+                        reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                        visit(reader, frame, false);
+                        SealCipherGameTests.expectSounds(c, g.drain(1), call, List.of());
+                    }
+                }
+                visit(reader, frame, false);
+                SealCipherGameTests.expectSounds(c, g.drain(1), answer, List.of());
+                frame.setRotation((7 + role) % 8);
+                visit(guest, frame, false);
+                SealCipherGameTests.expectSounds(c, g.drain(2), call, List.of(role));
+                c.assertTrue(ItemStack.matches(frame.getItem(), paper), "Orbit leaves the original print intact");
+            }
+            // Another frame with the same score cannot finish this reader's journey.
+            var second = g.frames.get(1);
+            second.setItem(frame.getItem().copy());
+            second.setRotation(6);
+            frame.setRotation(6);
+            visit(reader, frame, false);
+            g.drain(1);
+            frame.setRotation(1);
+            visit(reader, frame, false);
+            g.drain(1);
+            visit(reader, second, false);
+            var replacement = g.drain(1);
+            c.assertTrue(overlays(replacement).stream().anyMatch(t -> t.contains("Launched")), "New frame launches its own orbit");
+            SealCipherGameTests.expectSounds(c, replacement, answer, List.of());
+            second.setItem(new Skyprint(EMBER_PEAKS, 0, 2, KITE).paper());
+            second.setRotation(1);
+            visit(reader, second, false);
+            SealCipherGameTests.expectSounds(c, g.drain(1), answer, List.of());
+            second.setItem(frame.getItem().copy());
+            visit(reader, second, false);
+            SealCipherGameTests.expectSounds(c, g.drain(1), call, List.of());
+        }
+        c.succeed();
+    }
+
     @GameTest public void compassReadsAllEightSkyDialNotchesWithoutTurningTheFrame(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Dial")) {
             var reader = g.players.get(1);

@@ -84,6 +84,8 @@
 
 **Sky Dial.** Mount a Skyprint in an upright wall item frame. Each empty-hand turn advances the dial one eighth of a revolution. Use a plain compass on the frame to reveal the needle and its forked target. From the front, column one aims left, column two straight up and column three right. A miss tells you how many clockwise turns remain. Each aligned reading flashes a four-point star and plays the printed lantern solo just for the reader.
 
+**Star Orbit.** At the Sky Dial’s home notch, use a plain clock to launch. Turn the frame clockwise by hand: one notch for chime, two for harp, three for bell. Read the diamond satellite with the clock to hear the recorded solo, then continue clockwise to the square home marker. Read it to light the full ring and hear the observer chart on the same instrument. Each reader tracks one frame and print at a time. A missed clock reading gives the remaining turns. The compass can still read the original dial between clock readings.
+
 
 
 **Infinity Glassworks.** At a crafting table, place eight matching glass panes in eight different slots. The empty slot can be anywhere. Take three full blocks of the same glass. Clear panes and all sixteen stained colors work. Picking up any of these panes unlocks the Glassworks recipes in the Java recipe book. To cut panes again, the ordinary recipe turns six blocks into sixteen panes. The Builder Exchange guide in Infinity Journey also lists the recipe.
