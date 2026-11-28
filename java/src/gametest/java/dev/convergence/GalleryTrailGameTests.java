@@ -54,6 +54,73 @@ public class GalleryTrailGameTests {
             .filter(pkt -> pkt.particle().getType() == type).map(pkt -> new Vec3(pkt.x(), pkt.y(), pkt.z())).toList();
     }
 
+    @GameTest public void boneMealOpensThreePrivateEchoPetalsInEitherOrder(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Bloom")) {
+            var frame = g.frames.getFirst();
+            var reader = g.players.get(1);
+            var guest = g.players.get(2);
+            var meal = new ItemStack(Items.BONE_MEAL, 3);
+            for (var print : List.of(new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON),
+                    new Skyprint(HALF_MOON, 1, 2, HALF_MOON), new Skyprint(HALF_MOON, 1, 0, EMBER_PEAKS))) {
+                for (int side : List.of(3, 5)) {
+                    int home = SkyDial.home(print);
+                    int root = print.chart() == EMBER_PEAKS ? 0 : print.pitch() == EMBER_PEAKS ? 4 : 2;
+                    frame.setItem(print.paper());
+                    reader.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                    for (int stop : List.of(home, (home + print.voice() + 1) % 8, home)) {
+                        frame.setRotation(stop);
+                        visit(reader, frame, false);
+                    }
+                    g.drain(1);
+                    reader.setItemInHand(InteractionHand.MAIN_HAND, meal);
+                    visit(reader, frame, false);
+                    c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Solve Orbit Echo")), "Clock closure alone is insufficient");
+                    frame.setRotation(root);
+                    reader.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.ECHO_SHARD));
+                    visit(reader, frame, false);
+                    g.drain(1);
+                    reader.setItemInHand(InteractionHand.MAIN_HAND, meal);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, meal.copy());
+                    visit(guest, frame, false);
+                    c.assertTrue(overlays(g.drain(2)).stream().anyMatch(x -> x.contains("Solve Orbit Echo")), "Another reader cannot open the bloom");
+                    var twin = g.frames.get(1);
+                    twin.setItem(print.paper());
+                    twin.setRotation(root);
+                    visit(reader, twin, false);
+                    c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Solve Orbit Echo")), "Another frame cannot reuse this print");
+                    int step = 0;
+                    for (int offset : List.of(side, 0, 0, 1, side, side, 8-side, 8-side)) {
+                        frame.setRotation((root + offset) % 8);
+                        visit(reader, frame, false);
+                        var packets = g.drain(1);
+                        var heard = SealCipherGameTests.notes(packets);
+                        var expected = switch (step) {
+                            case 1 -> List.of(print.pitch());
+                            case 4 -> List.of(side == 3 ? print.chart() : print.pitch());
+                            case 6 -> print.chart() == print.pitch() ? List.of(print.pitch()) : List.of(print.pitch(), print.chart());
+                            default -> List.<StarLoom.Chart>of();
+                        };
+                        c.assertValueEqual(heard.size(), expected.size(), "Sound count at bloom step " + step);
+                        var instrument = List.of(SoundEvents.NOTE_BLOCK_CHIME, SoundEvents.NOTE_BLOCK_HARP, SoundEvents.NOTE_BLOCK_BELL).get(print.voice());
+                        for (int n = 0; n < expected.size(); n++) {
+                            c.assertTrue(heard.get(n).getSound().equals(instrument) && heard.get(n).getPitch() == NoteBlock.getPitchFromNote(expected.get(n).note), "Selected wing and instrument");
+                        }
+                        int opened = step < 1 ? 0 : step < 4 ? 1 : step < 6 ? 2 : 3;
+                        c.assertValueEqual(particles(packets, ParticleTypes.DUST).size(), opened * 14, "Opened petal outlines");
+                        c.assertValueEqual(particles(packets, ParticleTypes.END_ROD).size(), 3 - opened, "Unopened tips");
+                        c.assertValueEqual(particles(packets, ParticleTypes.FIREWORK).size(), step == 6 ? 1 : 0, "Burst only at first completion");
+                        c.assertValueEqual(frame.getRotation(), (root + offset) % 8, "Bone meal preserves rotation");
+                        step++;
+                    }
+                    c.assertValueEqual(meal.getCount(), 3, "Completed flower consumes no bone meal");
+                    var bystander = g.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(bystander).isEmpty() && particles(bystander, ParticleTypes.DUST).isEmpty(), "Petals and music are private");
+                }
+            }
+        }
+        c.succeed();
+    }
+
     @GameTest public void shardAnswersOnlyItsReadersClosedOrbitWithTheRecordedContour(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Echo")) {
             var frame = g.frames.getFirst();

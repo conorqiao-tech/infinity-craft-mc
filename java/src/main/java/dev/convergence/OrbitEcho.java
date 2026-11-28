@@ -13,7 +13,7 @@ final class OrbitEcho {
     }
 
     static String selection(ItemFrame frame) {
-        return switch (frame.getRotation()) { case 0 -> "rise"; case 2 -> "level"; case 4 -> "fall"; default -> ""; };
+        return switch (Math.floorMod(frame.getRotation(), 8)) { case 0 -> "rise"; case 2 -> "level"; case 4 -> "fall"; default -> ""; };
     }
 
     static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, boolean joined) {

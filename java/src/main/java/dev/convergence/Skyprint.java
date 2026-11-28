@@ -22,7 +22,8 @@ record Skyprint(StarLoom.Chart chart, int column, int voice, StarLoom.Chart pitc
             "Use in the air to play. Sneak-use for a silent view.",
             "For Sky Dial, mount in a wall frame, turn by hand and read with a compass.",
             "Use a clock at the aligned notch to launch a Star Orbit.",
-            "After the orbit, answer with an echo shard: up for rise, right for level, down for fall.");
+            "After the orbit, answer with an echo shard: up for rise, right for level, down for fall.",
+            "Use bone meal at the solved notch to plant an Echo Bloom.");
         var score = new CompoundTag();
         score.putIntArray("pitches", new int[]{chart.note, pitch.note});
         score.putInt("column", column);

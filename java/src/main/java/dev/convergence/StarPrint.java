@@ -79,10 +79,12 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean compass = held.is(Items.COMPASS) && held.getComponentsPatch().isEmpty();
             boolean clock = held.is(Items.CLOCK) && held.getComponentsPatch().isEmpty();
             boolean echoShard = held.is(Items.ECHO_SHARD) && held.getComponentsPatch().isEmpty();
-            if ((clock || compass || echoShard) && frame.getDirection().getAxis() != Direction.Axis.Y) {
+            boolean boneMeal = held.is(Items.BONE_MEAL) && held.getComponentsPatch().isEmpty();
+            if ((clock || compass || echoShard || boneMeal) && frame.getDirection().getAxis() != Direction.Axis.Y) {
                 var skyprint = Skyprint.read(frame.getItem());
                 if (skyprint != null) {
-                    if (echoShard) StarOrbit.echo(p, frame, skyprint);
+                    if (boneMeal) StarOrbit.bloom(p, frame, skyprint);
+                    else if (echoShard) StarOrbit.echo(p, frame, skyprint);
                     else if (clock) StarOrbit.read(p, frame, skyprint);
                     else SkyDial.read(p, frame, skyprint);
                     return InteractionResult.SUCCESS_SERVER;

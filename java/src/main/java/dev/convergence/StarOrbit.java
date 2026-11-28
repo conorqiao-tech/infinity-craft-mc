@@ -11,7 +11,7 @@ import net.minecraft.world.phys.Vec3;
 
 final class StarOrbit {
     private enum Phase { READY, OUTBOUND, RETURN, CLOSED, ECHOED }
-    private record Flight(UUID frame, Skyprint print, Phase phase) {}
+    private record Flight(UUID frame, Skyprint print, Phase phase, int petals) {}
     // The session follows the reader. A flight never holds a reference to its player or world.
     private static final Map<ServerPlayer, Flight> flights = new WeakHashMap<>();
 
@@ -32,12 +32,12 @@ final class StarOrbit {
                 + (turns == 1 ? " clockwise turn" : " clockwise turns");
         } else if (phase == Phase.READY) {
             phase = Phase.OUTBOUND;
-            flights.put(player, new Flight(frame.getUUID(), print, phase));
+            flights.put(player, new Flight(frame.getUUID(), print, phase, 0));
             message = "Launched • Satellite at notch " + satellite + " • Turn clockwise " + (print.voice() + 1);
         } else {
             boolean atSatellite = phase == Phase.OUTBOUND;
             phase = atSatellite ? Phase.RETURN : Phase.CLOSED;
-            flights.put(player, new Flight(frame.getUUID(), print, phase));
+            flights.put(player, new Flight(frame.getUUID(), print, phase, 0));
             var pitch = atSatellite ? print.pitch() : print.chart();
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
@@ -77,7 +77,7 @@ final class StarOrbit {
             return;
         }
         if (!replay) {
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, 0));
             GalleryTrail.spark(player, ParticleTypes.FIREWORK, GalleryTrail.framePoint(frame));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
@@ -85,7 +85,35 @@ final class StarOrbit {
             if (print.pitch() != print.chart()) CircuitConductor.soundVoice(player, print.voice(), print.chart());
         }
         ConcertStage.overlay(player, "Orbit Echo • " + shape + " • " + print.pitch().label + " → "
-            + print.chart().label + " " + CircuitConductor.VOICES.get(print.voice()) + (replay ? " • Silent redraw" : ""));
+            + print.chart().label + " " + CircuitConductor.VOICES.get(print.voice()) + (replay ? " • Silent redraw" : " • Try bone meal"));
+    }
+
+    static void bloom(ServerPlayer player, ItemFrame frame, Skyprint print) {
+        if (!CodaPostcard.canListen(player)) return;
+        if (phaseAt(player, frame, print) != Phase.ECHOED) {
+            ConcertStage.overlay(player, "Echo Bloom • Solve Orbit Echo on this print first");
+            return;
+        }
+        int root = EchoBloom.root(print);
+        int petals = flights.get(player).petals();
+        int next = EchoBloom.petal(root, frame.getRotation());
+        boolean opens = next != 0 && (petals & next) == 0 && (petals != 0 || next == EchoBloom.SEED);
+        if (opens) {
+            petals |= next;
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals));
+            InfinityChimes.stopPlayback(player);
+            EncoreDuet.leave(player);
+            var pitch = next == EchoBloom.CLOCKWISE ? print.chart() : print.pitch();
+            if (petals == EchoBloom.FULL) {
+                CircuitConductor.soundVoice(player, print.voice(), print.pitch());
+                if (print.pitch() != print.chart()) CircuitConductor.soundVoice(player, print.voice(), print.chart());
+                GalleryTrail.spark(player, ParticleTypes.FIREWORK, GalleryTrail.framePoint(frame));
+            } else {
+                CircuitConductor.soundVoice(player, print.voice(), pitch);
+            }
+        }
+        EchoBloom.draw(player, frame, print, petals);
+        ConcertStage.overlay(player, "Echo Bloom • " + EchoBloom.hint(root, petals));
     }
 
     private static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, Phase phase, int angle, int home, int satellite) {
