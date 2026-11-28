@@ -24,3 +24,5 @@ The Field Guide keeps the last pennant the player chooses after a correct cadenc
 Orbit Echo opens when a Star Orbit closes. Match the pitch from satellite to home by turning the shared needle to rise, level or fall and reading with the shard. The two points join on success and both pitches sound together on the saved instrument, with one note for unison. Each completed orbit earns one sounding answer.
 
 Echo Bloom grows from a solved echo. Plant at the contour notch, then open the rose and mint petals in either order. Both panels share the flower. A new orbit or newly pressed print clears it.
+
+Nectar Flight remembers which wing opened first. After a full bloom, use honeycomb to retrace the petals in reverse and deliver pollen to the seed. Both panels share the same bee, route and notes.

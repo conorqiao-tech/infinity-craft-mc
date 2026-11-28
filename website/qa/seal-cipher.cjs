@@ -854,14 +854,46 @@ async function verify(page, origin) {
       await aim((goal+wing)%8);
       await tap(guideTab);
       await plant('g',[wing===3 ? chart : note],2);
+      assert(await page.locator('#nfFly_g').isDisabled(),'Incomplete bloom stays locked');
       await tap(page.locator('#oeShard_g'));
       await tap(pairsTab);
       await aim((goal+8-wing)%8);
       await plant('p',expected,3);
       await plant('p',[],3);
+      async function fly(side, pitches, stops) {
+        const before = (await heard()).length;
+        await tap(page.locator('#nfFly_'+side));
+        const played = (await heard()).slice(before);
+        assert.equal(played.length,pitches.length*width,'Nectar landing waveform count');
+        if (played.length) assert.equal(new Set(played.map(t=>t.time)).size,1);
+        pitches.forEach((pitch,i)=>assertAudio(played.slice(i*width,(i+1)*width),{notes:Array(3).fill(pitch)},[role],true));
+        for (const view of ['g','p']) {
+          const fig = page.locator('#ebFig_'+view);
+          assert.equal(await fig.locator('[data-nectar-stops]').getAttribute('data-nectar-stops'),String(stops));
+          assert.equal(await fig.locator('[data-pollen-legs]').count(),stops>1?1:0);
+          if (stops>1) assert.equal(await fig.locator('[data-pollen-legs]').getAttribute('data-pollen-legs'),String(stops-1));
+        }
+      }
+      await aim((goal+wing)%8);
+      await fly('p',[],0);
+      await aim((goal+8-wing)%8);
+      await fly('p',[wing===3 ? note : chart],1);
+      await fly('p',[],1);
+      await aim(goal);
+      await fly('p',[],1);
+      await aim((goal+wing)%8);
+      await tap(guideTab);
+      await fly('g',[wing===3 ? chart : note],2);
+      await tap(page.locator('#ebPlant_g'));
+      await tap(pairsTab);
+      await aim(goal);
+      await fly('p',expected,3);
+      await fly('p',[],3);
+
 
       await aim(home);
       await tap(page.locator('#soClock_p'));
+      assert(await page.locator('#nfFly_p').isDisabled(),'Relaunch resets Nectar Flight');
       assert(await page.locator('#ebPlant_p').isDisabled(),'Relaunch clears flower');
       assert(await page.locator('#oeShard_p').isDisabled(),'New launch consumes the old echo');
       await page.reload();
@@ -906,6 +938,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Nectar Flight retraced both actual wing orders on all nine contour/instrument combinations, exact wing notes and final chord, one unison, route geometry, duplicate silence, two panels and relaunch.');
     console.log('PASS: Echo Bloom checked both wing orders, all nine instrument and contour pairs, petal counts, simultaneous final notes, silent misses and redraw, panel sharing and fresh launch.');
     console.log('PASS: Orbit Echo checked all nine contour/instrument combinations, same-onset pitches, single unison, shared panels, silent retries and replay, plus relaunch and reload gates.');
     console.log('PASS: Star Orbit exercised all three instruments, both pitches, silent retries, eight clockwise turns and the completed arc across both panels.');
