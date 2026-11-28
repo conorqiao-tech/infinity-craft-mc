@@ -11,7 +11,11 @@ import net.minecraft.world.phys.Vec3;
 
 final class StarOrbit {
     private enum Phase { READY, OUTBOUND, RETURN, CLOSED, ECHOED }
-    private record Flight(UUID frame, Skyprint print, Phase phase, int petals) {}
+    private record Flight(UUID frame, Skyprint print, Phase phase, int petals, int firstWing, int visited) {
+        Flight(UUID frame, Skyprint print, Phase phase) {
+            this(frame, print, phase, 0, 0, 0);
+        }
+    }
     // The session follows the reader. A flight never holds a reference to its player or world.
     private static final Map<ServerPlayer, Flight> flights = new WeakHashMap<>();
 
@@ -32,12 +36,12 @@ final class StarOrbit {
                 + (turns == 1 ? " clockwise turn" : " clockwise turns");
         } else if (phase == Phase.READY) {
             phase = Phase.OUTBOUND;
-            flights.put(player, new Flight(frame.getUUID(), print, phase, 0));
+            flights.put(player, new Flight(frame.getUUID(), print, phase));
             message = "Launched • Satellite at notch " + satellite + " • Turn clockwise " + (print.voice() + 1);
         } else {
             boolean atSatellite = phase == Phase.OUTBOUND;
             phase = atSatellite ? Phase.RETURN : Phase.CLOSED;
-            flights.put(player, new Flight(frame.getUUID(), print, phase, 0));
+            flights.put(player, new Flight(frame.getUUID(), print, phase));
             var pitch = atSatellite ? print.pitch() : print.chart();
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
@@ -77,7 +81,7 @@ final class StarOrbit {
             return;
         }
         if (!replay) {
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, 0));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED));
             GalleryTrail.spark(player, ParticleTypes.FIREWORK, GalleryTrail.framePoint(frame));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
@@ -95,12 +99,14 @@ final class StarOrbit {
             return;
         }
         int root = EchoBloom.root(print);
-        int petals = flights.get(player).petals();
+        var flight = flights.get(player);
+        int petals = flight.petals();
         int next = EchoBloom.petal(root, frame.getRotation());
         boolean opens = next != 0 && (petals & next) == 0 && (petals != 0 || next == EchoBloom.SEED);
         if (opens) {
+            int firstWing = petals == EchoBloom.SEED ? next : flight.firstWing();
             petals |= next;
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals, firstWing, 0));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
             var pitch = next == EchoBloom.CLOCKWISE ? print.chart() : print.pitch();
@@ -113,7 +119,43 @@ final class StarOrbit {
             }
         }
         EchoBloom.draw(player, frame, print, petals);
-        ConcertStage.overlay(player, "Echo Bloom • " + EchoBloom.hint(root, petals));
+        ConcertStage.overlay(player, "Echo Bloom • " + EchoBloom.hint(root, petals)
+            + (petals == EchoBloom.FULL ? " • Try honeycomb" : ""));
+    }
+
+    static void nectar(ServerPlayer player, ItemFrame frame, Skyprint print) {
+        if (!CodaPostcard.canListen(player)) return;
+        if (phaseAt(player, frame, print) != Phase.ECHOED || flights.get(player).petals() != EchoBloom.FULL) {
+            ConcertStage.overlay(player, "Nectar Flight • Open all three petals on this bloom first");
+            return;
+        }
+        var flight = flights.get(player);
+        int root = EchoBloom.root(print);
+        int visited = flight.visited();
+        boolean landed = visited < NectarFlight.STOPS
+            && frame.getRotation() == NectarFlight.notch(root, flight.firstWing(), visited);
+        if (landed) {
+            visited++;
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, EchoBloom.FULL, flight.firstWing(), visited));
+            InfinityChimes.stopPlayback(player);
+            EncoreDuet.leave(player);
+            if (visited == NectarFlight.STOPS) {
+                CircuitConductor.soundVoice(player, print.voice(), print.pitch());
+                if (print.pitch() != print.chart()) CircuitConductor.soundVoice(player, print.voice(), print.chart());
+                GalleryTrail.spark(player, ParticleTypes.FIREWORK, GalleryTrail.framePoint(frame));
+            } else {
+                boolean rose = EchoBloom.petal(root, frame.getRotation()) == EchoBloom.CLOCKWISE;
+                CircuitConductor.soundVoice(player, print.voice(), rose ? print.chart() : print.pitch());
+            }
+        }
+        NectarFlight.draw(player, frame, root, flight.firstWing(), visited);
+        String hint = switch (visited) {
+            case 0 -> "Find the wing you opened last";
+            case 1 -> "Visit the wing you opened first";
+            case 2 -> "Return to the gold seed";
+            default -> landed ? "Pollen delivered" : "Pollen delivered • Silent redraw";
+        };
+        ConcertStage.overlay(player, "Nectar Flight • " + visited + "/3 • " + hint);
     }
 
     private static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, Phase phase, int angle, int home, int satellite) {

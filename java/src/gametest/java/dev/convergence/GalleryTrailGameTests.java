@@ -54,6 +54,85 @@ public class GalleryTrailGameTests {
             .filter(pkt -> pkt.particle().getType() == type).map(pkt -> new Vec3(pkt.x(), pkt.y(), pkt.z())).toList();
     }
 
+    private static void touchAt(ServerPlayer reader, ItemFrame frame, int notch, ItemStack held) {
+        reader.setItemInHand(InteractionHand.MAIN_HAND, held);
+        frame.setRotation(notch);
+        visit(reader, frame, false);
+    }
+
+    @GameTest public void honeycombRetracesEachReadersOwnBloom(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Nectar")) {
+            var frame = g.frames.getFirst();
+            var twin = g.frames.get(1);
+            var clock = new ItemStack(Items.CLOCK);
+            var shard = new ItemStack(Items.ECHO_SHARD);
+            var meal = new ItemStack(Items.BONE_MEAL);
+            for (var print : List.of(new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON),
+                    new Skyprint(HALF_MOON, 1, 2, HALF_MOON), new Skyprint(HALF_MOON, 1, 0, EMBER_PEAKS))) {
+                frame.setItem(print.paper());
+                twin.setItem(print.paper());
+                int root = print.chart() == EMBER_PEAKS ? 0 : print.pitch() == EMBER_PEAKS ? 4 : 2;
+                int home = SkyDial.home(print);
+                var instrument = List.of(SoundEvents.NOTE_BLOCK_CHIME, SoundEvents.NOTE_BLOCK_HARP, SoundEvents.NOTE_BLOCK_BELL).get(print.voice());
+                for (int id : List.of(1, 2)) {
+                    var reader = g.players.get(id);
+                    int first = id == 1 ? 3 : 5;
+                    for (int n : List.of(home,(home + print.voice()+1)%8,home)) touchAt(reader, frame, n, clock);
+                    touchAt(reader, frame, root, shard);
+                    touchAt(reader, frame, root, meal);
+                    touchAt(reader, frame, (root+first)%8, meal);
+                    g.drain(id);
+                    touchAt(reader, frame, (root+first)%8, new ItemStack(Items.HONEYCOMB));
+                    c.assertTrue(overlays(g.drain(id)).stream().anyMatch(x -> x.contains("Open all three")), "Partial bloom cannot fly");
+                    touchAt(reader, frame, (root+8-first)%8, meal);
+                    g.drain(id);
+                }
+                var comb = new ItemStack(Items.HONEYCOMB, 3);
+                for (int step = 0; step < 7; step++) {
+                    for (int id : List.of(1, 2)) {
+                        var reader = g.players.get(id);
+                        int first = id == 1 ? 3 : 5, last = 8 - first;
+                        if (step == 0) {
+                            touchAt(reader, twin, (root+last)%8, comb);
+                            c.assertTrue(overlays(g.drain(id)).stream().anyMatch(x -> x.contains("Open all three")), "Identical print in a second frame is locked");
+                            var named = CommonsEvents.named(Items.HONEYCOMB, 1, "Wax seal", "Vanilla rotation");
+                            touchAt(reader, frame, 0, named);
+                            c.assertValueEqual(frame.getRotation(), 1, "Named honeycomb rotates normally");
+                            g.drain(id);
+                        }
+                        int offset = List.of(first, last, last, 0, first, 0, 0).get(step);
+                        int angle = (root + offset) % 8;
+                        touchAt(reader, frame, angle, comb);
+                        var packets = g.drain(id);
+                        var notes = SealCipherGameTests.notes(packets);
+                        var expected = switch (step) {
+                            case 1, 4 -> List.of(offset == 3 ? print.chart() : print.pitch());
+                            case 5 -> print.pitch() == print.chart() ? List.of(print.pitch()) : List.of(print.pitch(), print.chart());
+                            default -> List.<StarLoom.Chart>of();
+                        };
+                        c.assertValueEqual(notes.size(), expected.size(), "Flight notes on step " + step);
+                        for (int n = 0; n < expected.size(); n++)
+                            c.assertTrue(notes.get(n).getSound().equals(instrument) && notes.get(n).getPitch() == NoteBlock.getPitchFromNote(expected.get(n).note), "The landed petal determines the pitch");
+                        int dots = step <= 3 ? 0 : step == 4 ? 8 : 16;
+                        c.assertValueEqual(particles(packets, ParticleTypes.FALLING_NECTAR).size(), dots, "Pollen follows accepted legs");
+                        c.assertValueEqual(particles(packets, ParticleTypes.FIREWORK).size(), step == 5 ? 1 : 0, "One delivery burst");
+                        c.assertValueEqual(frame.getRotation(), angle, "Honeycomb reads without rotating");
+                        var observer = g.drain(3-id);
+                        c.assertTrue(SealCipherGameTests.notes(observer).isEmpty() && particles(observer, ParticleTypes.FALLING_NECTAR).isEmpty(), "Private pollen and notes");
+                    }
+                }
+                c.assertValueEqual(comb.getCount(), 3, "Honeycomb is reusable");
+                for (int id : List.of(1, 2)) {
+                    var reader = g.players.get(id);
+                    touchAt(reader, frame, home, clock);
+                    touchAt(reader, frame, root, comb);
+                    c.assertTrue(overlays(g.drain(id)).stream().anyMatch(x -> x.contains("Open all three")), "A new launch erases delivery");
+                }
+            }
+        }
+        c.succeed();
+    }
+
     @GameTest public void boneMealOpensThreePrivateEchoPetalsInEitherOrder(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Bloom")) {
             var frame = g.frames.getFirst();

@@ -90,6 +90,8 @@
 
 **Echo Bloom.** On your solved wall-framed Skyprint, use plain bone meal at the echo answer to plant a gold petal. Turn three notches clockwise for the pink home note or three counterclockwise for the mint satellite note. Open the remaining petal to hear both notes together. The flower is private. Duplicate taps silently redraw it, and the bone meal is reusable.
 
+**Nectar Flight.** Once all three petals are open, hold plain honeycomb and read the wing you opened last, the wing you opened first, then the gold seed. The rose wing sounds the home note and the mint wing sounds the satellite. The bee leaves a private pollen trail between landings. The seed sounds both notes together, or once for a unison. Misses and repeat visits after delivery are silent. You keep the honeycomb.
+
 
 
 **Infinity Glassworks.** At a crafting table, place eight matching glass panes in eight different slots. The empty slot can be anywhere. Take three full blocks of the same glass. Clear panes and all sixteen stained colors work. Picking up any of these panes unlocks the Glassworks recipes in the Java recipe book. To cut panes again, the ordinary recipe turns six blocks into sixteen panes. The Builder Exchange guide in Infinity Journey also lists the recipe.
