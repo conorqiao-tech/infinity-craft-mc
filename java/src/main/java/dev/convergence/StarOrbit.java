@@ -10,7 +10,7 @@ import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.phys.Vec3;
 
 final class StarOrbit {
-    private enum Phase { READY, OUTBOUND, RETURN, CLOSED }
+    private enum Phase { READY, OUTBOUND, RETURN, CLOSED, ECHOED }
     private record Flight(UUID frame, Skyprint print, Phase phase) {}
     // The session follows the reader. A flight never holds a reference to its player or world.
     private static final Map<ServerPlayer, Flight> flights = new WeakHashMap<>();
@@ -22,12 +22,8 @@ final class StarOrbit {
         int home = SkyDial.home(print);
         int satellite = (home + print.voice() + 1) % 8;
         int angle = Math.floorMod(frame.getRotation(), 8);
-        var flight = flights.get(player);
-        var phase = Phase.READY;
-        if (flight != null && flight.frame().equals(frame.getUUID())) {
-            if (flight.print().equals(print)) phase = flight.phase();
-            else flights.remove(player);
-        }
+        var phase = phaseAt(player, frame, print);
+        if (phase == Phase.CLOSED || phase == Phase.ECHOED) phase = Phase.READY;
         int goal = phase == Phase.OUTBOUND ? satellite : home;
         String message;
         if (angle != goal) {
@@ -41,17 +37,55 @@ final class StarOrbit {
         } else {
             boolean atSatellite = phase == Phase.OUTBOUND;
             phase = atSatellite ? Phase.RETURN : Phase.CLOSED;
-            if (atSatellite) flights.put(player, new Flight(frame.getUUID(), print, phase));
-            else flights.remove(player);
+            flights.put(player, new Flight(frame.getUUID(), print, phase));
             var pitch = atSatellite ? print.pitch() : print.chart();
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
             CircuitConductor.soundVoice(player, print.voice(), pitch);
             message = (atSatellite ? "Satellite • " : "Orbit closed • ") + pitch.label + " "
-                + CircuitConductor.VOICES.get(print.voice()) + (atSatellite ? " • Return to notch " + home : "");
+                + CircuitConductor.VOICES.get(print.voice()) + (atSatellite ? " • Return to notch " + home : " • Try an echo shard");
         }
         draw(player, frame, print, phase, angle, home, satellite);
         ConcertStage.overlay(player, "Star Orbit • " + message);
+    }
+
+    private static Phase phaseAt(ServerPlayer player, ItemFrame frame, Skyprint print) {
+        var flight = flights.get(player);
+        var phase = Phase.READY;
+        if (flight != null && flight.frame().equals(frame.getUUID())) {
+            if (flight.print().equals(print)) phase = flight.phase();
+            else flights.remove(player);
+        }
+        return phase;
+    }
+
+    static void echo(ServerPlayer player, ItemFrame frame, Skyprint print) {
+        if (!CodaPostcard.canListen(player)) return;
+        var phase = phaseAt(player, frame, print);
+        if (phase != Phase.CLOSED && phase != Phase.ECHOED) {
+            ConcertStage.overlay(player, "Orbit Echo • Close your orbit on this print first");
+            return;
+        }
+        String shape = OrbitEcho.pitchShape(print);
+        String guess = OrbitEcho.selection(frame);
+        boolean replay = phase == Phase.ECHOED;
+        boolean joined = replay || shape.equals(guess);
+        OrbitEcho.draw(player, frame, print, joined);
+        if (!joined) {
+            String hint = guess.isEmpty() ? "Choose a marked notch" : "Try again";
+            ConcertStage.overlay(player, "Orbit Echo • " + hint + " • Up: rise / Right: level / Down: fall");
+            return;
+        }
+        if (!replay) {
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED));
+            GalleryTrail.spark(player, ParticleTypes.FIREWORK, GalleryTrail.framePoint(frame));
+            InfinityChimes.stopPlayback(player);
+            EncoreDuet.leave(player);
+            CircuitConductor.soundVoice(player, print.voice(), print.pitch());
+            if (print.pitch() != print.chart()) CircuitConductor.soundVoice(player, print.voice(), print.chart());
+        }
+        ConcertStage.overlay(player, "Orbit Echo • " + shape + " • " + print.pitch().label + " → "
+            + print.chart().label + " " + CircuitConductor.VOICES.get(print.voice()) + (replay ? " • Silent redraw" : ""));
     }
 
     private static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, Phase phase, int angle, int home, int satellite) {

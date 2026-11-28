@@ -52,7 +52,7 @@ public class SealCipherGameTests {
         @Override public void close() { player.level().setBlock(pos, previous, 2); }
     }
 
-    private static List<ClientboundSoundPacket> notes(List<Packet<?>> packets) {
+    static List<ClientboundSoundPacket> notes(List<Packet<?>> packets) {
         return packets.stream().filter(ClientboundSoundPacket.class::isInstance).map(ClientboundSoundPacket.class::cast)
             .filter(pkt -> pkt.getSource() == SoundSource.RECORDS).toList();
     }

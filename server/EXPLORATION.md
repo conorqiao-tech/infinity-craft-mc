@@ -86,6 +86,8 @@
 
 **Star Orbit.** At the Sky Dial’s home notch, use a plain clock to launch. Turn the frame clockwise by hand: one notch for chime, two for harp, three for bell. Read the diamond satellite with the clock to hear the recorded solo, then continue clockwise to the square home marker. Read it to light the full ring and hear the observer chart on the same instrument. Each reader tracks one frame and print at a time. A missed clock reading gives the remaining turns. The compass can still read the original dial between clock readings.
 
+**Orbit Echo.** After you close an orbit, compare the satellite note to the home note. Turn the frame to up for a rise (notch 0), right for level (2), or down for a fall (4). Use a plain echo shard to answer. The diamond marks the satellite and the square marks home. A correct answer joins the two points and plays the pitches together on the original instrument. Equal pitches sound once. Further shard readings redraw the figure silently. A new launch starts a fresh challenge.
+
 
 
 **Infinity Glassworks.** At a crafting table, place eight matching glass panes in eight different slots. The empty slot can be anywhere. Take three full blocks of the same glass. Clear panes and all sixteen stained colors work. Picking up any of these panes unlocks the Glassworks recipes in the Java recipe book. To cut panes again, the ordinary recipe turns six blocks into sixteen panes. The Builder Exchange guide in Infinity Journey also lists the recipe.

@@ -14,6 +14,7 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.decoration.GlowItemFrame;
 import net.minecraft.world.entity.decoration.ItemFrame;
@@ -51,6 +52,105 @@ public class GalleryTrailGameTests {
     static List<Vec3> particles(List<Packet<?>> packets, ParticleType<?> type) {
         return packets.stream().filter(ClientboundLevelParticlesPacket.class::isInstance).map(ClientboundLevelParticlesPacket.class::cast)
             .filter(pkt -> pkt.particle().getType() == type).map(pkt -> new Vec3(pkt.x(), pkt.y(), pkt.z())).toList();
+    }
+
+    @GameTest public void shardAnswersOnlyItsReadersClosedOrbitWithTheRecordedContour(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Echo")) {
+            var frame = g.frames.getFirst();
+            var reader = g.players.get(1);
+            var guest = g.players.get(2);
+            var shard = new ItemStack(Items.ECHO_SHARD);
+            var clock = new ItemStack(Items.CLOCK);
+            var prints = List.of(new Skyprint(EMBER_PEAKS, 0, 1, KITE), new Skyprint(HALF_MOON, 1, 2, HALF_MOON),
+                new Skyprint(HALF_MOON, 1, 0, EMBER_PEAKS));
+            for (int i = 0; i < prints.size(); i++) {
+                var print = prints.get(i);
+                frame.setItem(print.paper());
+                int home = i == 0 ? 6 : 0;
+                int goal = i * 2;
+                var instrument = List.of(SoundEvents.NOTE_BLOCK_HARP, SoundEvents.NOTE_BLOCK_BELL, SoundEvents.NOTE_BLOCK_CHIME).get(i);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                for (int stop : List.of(home, (home + print.voice() + 1) % 8, home)) {
+                    frame.setRotation(stop);
+                    visit(reader, frame, false);
+                }
+                g.drain(1);
+                var otherFrame = g.frames.get(1);
+                otherFrame.setItem(print.paper());
+                otherFrame.setRotation(goal);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, shard);
+                visit(reader, otherFrame, false);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Close your orbit")), "Identical print in another frame is locked");
+                reader.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.ECHO_SHARD, 1, "Named shard", "Ordinary frame use"));
+                frame.setRotation(0);
+                visit(reader, frame, false);
+                c.assertValueEqual(frame.getRotation(), 1, "Named shard retains vanilla frame rotation");
+                g.drain(1);
+                guest.setItemInHand(InteractionHand.MAIN_HAND, shard.copy());
+                frame.setRotation(goal);
+                visit(guest, frame, false);
+                var locked = g.drain(2);
+                c.assertTrue(overlays(locked).stream().anyMatch(x -> x.contains("Close your orbit")), "No shared unlock");
+                c.assertTrue(SealCipherGameTests.notes(locked).isEmpty(), "Guest cannot play the echo");
+                // An off-home clock miss and a compass read must preserve the earned echo.
+                frame.setRotation(7);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                visit(reader, frame, false);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COMPASS));
+                visit(reader, frame, false);
+                g.drain(1);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, shard);
+                for (int miss : List.of(7, (goal + 2) % 6)) {
+                    frame.setRotation(miss);
+                    visit(reader, frame, false);
+                    var missPackets = g.drain(1);
+                    c.assertTrue(SealCipherGameTests.notes(missPackets).isEmpty(), "Miss is silent");
+                    c.assertTrue(particles(missPackets, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "Miss leaves stars unjoined");
+                    c.assertValueEqual(frame.getRotation(), miss, "Shard reads preserve rotation");
+                }
+                frame.setRotation(goal);
+                visit(reader, frame, false);
+                var success = g.drain(1);
+                c.assertValueEqual(particles(success, ParticleTypes.FIREWORK).size(), 1, "First solve flashes");
+                var heard = SealCipherGameTests.notes(success);
+                var expected = print.pitch() == print.chart() ? List.of(print.pitch()) : List.of(print.pitch(), print.chart());
+                c.assertValueEqual(heard.size(), expected.size(), "Unison sounds once, intervals sound both pitches");
+                for (int note = 0; note < heard.size(); note++)
+                    c.assertTrue(heard.get(note).getSound().equals(instrument)
+                        && heard.get(note).getPitch() == NoteBlock.getPitchFromNote(expected.get(note).note), "Same instrument at both pitches");
+                var line = particles(success, ParticleTypes.ELECTRIC_SPARK);
+                c.assertValueEqual(line.size(), 11, "Two notes connected after the solve");
+                c.assertValueEqual(Double.compare(line.getLast().y(), line.getFirst().y()), 1 - i, "Line rises, stays level or falls");
+                c.assertTrue(particles(g.drain(2), ParticleTypes.ELECTRIC_SPARK).isEmpty(), "Only the solver sees the line");
+                visit(reader, frame, false);
+                var replay = g.drain(1);
+                c.assertTrue(SealCipherGameTests.notes(replay).isEmpty(), "Solved echo redraw is silent");
+                c.assertTrue(particles(replay, ParticleTypes.FIREWORK).isEmpty(), "No first-solve flash on redraw");
+                c.assertValueEqual(particles(replay, ParticleTypes.ELECTRIC_SPARK).size(), 11, "Silent redraw keeps the line");
+                reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                frame.setRotation(home);
+                visit(reader, frame, false);
+                g.drain(1);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, shard);
+                visit(reader, frame, false);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Close your orbit")), "Relaunch resets echo");
+                reader.setItemInHand(InteractionHand.MAIN_HAND, clock);
+                frame.setRotation((home + print.voice() + 1) % 8);
+                visit(reader, frame, false);
+                frame.setRotation(home);
+                visit(reader, frame, false);
+                g.drain(1);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, shard);
+                frame.setItem(prints.get((i + 1) % prints.size()).paper());
+                visit(reader, frame, false);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Close your orbit")), "Changed score is locked");
+                frame.setItem(print.paper());
+                frame.setRotation(goal);
+                visit(reader, frame, false);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Close your orbit")), "Restoring the old score does not revive the echo");
+            }
+        }
+        c.succeed();
     }
 
     @GameTest public void clockTracesPrivateOrbitAndAnswersWithTheChartOnTheSameInstrument(GameTestHelper c) {
