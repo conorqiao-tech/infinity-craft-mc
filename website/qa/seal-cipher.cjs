@@ -817,6 +817,8 @@ async function verify(page, origin) {
       await aim((goal+2)%6);
       assert.deepEqual(await shard('p'),[],'Incorrect contour stays silent');
       await aim(goal);
+      assert.doesNotMatch(await page.locator('#oeStatus_p').innerText(),/Try the shape|Choose a marked/);
+      assert(await page.locator('#ebPlant_p').isDisabled());
       await tap(guideTab);
       const tones=await shard('g');
       const expected=note===chart?[note]:[note,chart];
@@ -833,8 +835,34 @@ async function verify(page, origin) {
       }
       await tap(pairsTab);
       assert.deepEqual(await shard('p'),[],'Redraw is silent');
+      const wing = (role + goal/2) % 2 ? 5 : 3;
+      async function plant(side, pitches, opened) {
+        const before = (await heard()).length;
+        await tap(page.locator('#ebPlant_'+side));
+        const played = (await heard()).slice(before);
+        assert.equal(played.length, pitches.length * width, 'One waveform per expected note');
+        if (pitches.length) assert.equal(new Set(played.map(t=>t.time)).size,1);
+        pitches.forEach((pitch,i)=>assertAudio(played.slice(i*width,(i+1)*width),{notes:Array(3).fill(pitch)},[role],true));
+        for (const panel of ['g','p'])
+          assert.equal(await page.locator('#ebFig_'+panel+' [data-open="true"]').count(),opened);
+      }
+      await aim((goal+wing)%8);
+      await plant('p',[],0);
+      await aim(goal);
+      await plant('p',[note],1);
+      await plant('p',[],1);
+      await aim((goal+wing)%8);
+      await tap(guideTab);
+      await plant('g',[wing===3 ? chart : note],2);
+      await tap(page.locator('#oeShard_g'));
+      await tap(pairsTab);
+      await aim((goal+8-wing)%8);
+      await plant('p',expected,3);
+      await plant('p',[],3);
+
       await aim(home);
       await tap(page.locator('#soClock_p'));
+      assert(await page.locator('#ebPlant_p').isDisabled(),'Relaunch clears flower');
       assert(await page.locator('#oeShard_p').isDisabled(),'New launch consumes the old echo');
       await page.reload();
       assert(await page.locator('#oeShard_p').isDisabled(),'Reload starts a fresh orbit');
@@ -878,6 +906,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Echo Bloom checked both wing orders, all nine instrument and contour pairs, petal counts, simultaneous final notes, silent misses and redraw, panel sharing and fresh launch.');
     console.log('PASS: Orbit Echo checked all nine contour/instrument combinations, same-onset pitches, single unison, shared panels, silent retries and replay, plus relaunch and reload gates.');
     console.log('PASS: Star Orbit exercised all three instruments, both pitches, silent retries, eight clockwise turns and the completed arc across both panels.');
     console.log('PASS: Sky Dial reads all eight notches for all three columns, projects the correct needle and fork on both panels, wraps silently and plays only the printed solo.');
