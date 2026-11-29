@@ -158,3 +158,7 @@ After delivery, keep holding the Drift Postmark and pick one more stone. Measure
 ### Rosette Weave
 
 Once your Sun or Tide opens, use a plain stick on the top of its stone to pick up the weaving shuttle. Carry the stick around three stone tops. Sun visits the launch, then recall, then the flower. Tide visits recall first, then launch, then its flower. The two outer stops play their printed notes. Returning to the flower sounds the chord and stretches three threads across the triangle. Only the weaver sees the threads and hears the music. Each bloom grants one weave. Charting another walk at a cartography table releases the old loom.
+
+### Woven Swatch
+
+After the final stitch, press one plain sheet of paper on top of the same flower stone. The swatch remembers the route and its two notes. Give it to a friend or hang it in a wall item frame. Turn the frame with an empty hand and tap with a plain feather. Notch 0 points up and the numbers run clockwise. Launch plays the travelling note, recall plays the home note, and the flower plays the chord. The other five notches show the threads in silence.

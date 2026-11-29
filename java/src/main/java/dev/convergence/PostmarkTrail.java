@@ -33,6 +33,8 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
             var held = reader.getMainHandItem();
             if (held.is(Items.STICK) && held.getComponentsPatch().isEmpty() && block.is(Blocks.STONE))
                 return RosetteWeave.tap(reader, pos);
+            if (held.is(Items.PAPER) && held.getComponentsPatch().isEmpty() && block.is(Blocks.STONE))
+                return RosetteWeave.press(reader, pos);
             boolean chart = block.is(Blocks.CARTOGRAPHY_TABLE);
             var route = routes.get(reader);
             if (!chart && (route == null || !block.is(Blocks.STONE)

@@ -19,14 +19,18 @@ record DriftPostmark(Skyprint score, int bearing) {
         return (bearing + 4) % 8;
     }
 
+    CompoundTag payload() {
+        var payload = score.scoreTag();
+        payload.putInt("bearing", bearing);
+        return payload;
+    }
+
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Drift Postmark • " + bearing + " → " + recall(),
             score.caption(), "Tap the top of a cartography table to chart a Postmark Trail.",
             "Use in the air to play the flight chord. Sneak-use for a silent view.");
-        var payload = score.scoreTag();
-        payload.putInt("bearing", bearing);
         var tag = new CompoundTag();
-        tag.put(KEY, payload);
+        tag.put(KEY, payload());
         sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         return sheet;
     }
@@ -35,7 +39,10 @@ record DriftPostmark(Skyprint score, int bearing) {
         if (!item.is(Items.PAPER)) return null;
         var data = item.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var payload = data.copyTag().getCompound(KEY).orElse(null);
+        return fromPayload(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static DriftPostmark fromPayload(CompoundTag payload) {
         if (payload == null || !(payload.get("bearing") instanceof IntTag)) return null;
         int bearing = payload.getIntOr("bearing", -1);
         var score = Skyprint.fromScore(payload);

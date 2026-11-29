@@ -92,6 +92,13 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean ink = held.is(Items.INK_SAC) && held.getComponentsPatch().isEmpty();
             boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
             if ((clock || compass || echoShard || boneMeal || honeycomb || ink || feather) && frame.getDirection().getAxis() != Direction.Axis.Y) {
+                if (feather) {
+                    var swatch = WovenSwatch.read(frame.getItem());
+                    if (swatch != null) {
+                        swatch.pluck(p, frame);
+                        return InteractionResult.SUCCESS_SERVER;
+                    }
+                }
                 var skyprint = Skyprint.read(frame.getItem());
                 if (skyprint != null) {
                     if (feather) StarOrbit.drift(p, frame, skyprint);

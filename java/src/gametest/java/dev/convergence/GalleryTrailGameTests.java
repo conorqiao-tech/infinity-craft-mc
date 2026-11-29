@@ -78,6 +78,95 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void wovenSwatchCanBePressedOnceAndPluckedByAnotherPlayer(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Swatch")) {
+            var table = c.absolutePos(new BlockPos(4,3,4));
+            var author = g.players.get(1);
+            var guest = g.players.get(2);
+            var frame = g.frames.getFirst();
+            var level = c.getLevel();
+            for (boolean sun : List.of(false,true)) {
+                var mark = new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,sun ? EMBER_PEAKS : HALF_MOON),1);
+                var launch = table.north(3).east(3);
+                var recall = table.south(3).west(3);
+                var flower = sun ? table.south(3).east(3) : table.north(3).west(3);
+                level.setBlockAndUpdate(table,Blocks.CARTOGRAPHY_TABLE.defaultBlockState());
+                for (var stone : List.of(launch,recall,flower)) level.setBlockAndUpdate(stone,Blocks.STONE.defaultBlockState());
+                author.setItemInHand(InteractionHand.MAIN_HAND,mark.paper());
+                for (var pos : List.of(table,launch,recall,flower)) tapTrailBlock(author,pos,Direction.UP);
+                var sheets = new ItemStack(Items.PAPER,3);
+                var stick = new ItemStack(Items.STICK);
+                author.setItemInHand(InteractionHand.MAIN_HAND,stick);
+                for (var pos : List.of(flower,sun ? launch : recall,sun ? recall : launch)) tapTrailBlock(author,pos,Direction.UP);
+                author.setItemInHand(InteractionHand.MAIN_HAND,sheets);
+                tapTrailBlock(author,flower,Direction.UP);
+                c.assertTrue(author.getMainHandItem()==sheets,"Paper before the final knot stays blank");
+                author.setItemInHand(InteractionHand.MAIN_HAND,stick);
+                tapTrailBlock(author,flower,Direction.UP);
+                author.setItemInHand(InteractionHand.MAIN_HAND,sheets);
+                tapTrailBlock(author,launch,Direction.UP);
+                tapTrailBlock(author,flower,Direction.NORTH);
+                guest.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.PAPER));
+                tapTrailBlock(guest,flower,Direction.UP);
+                c.assertTrue(author.getMainHandItem()==sheets && WovenSwatch.read(guest.getMainHandItem())==null,"Only the weaver can press the flower top");
+                author.setItemInHand(InteractionHand.MAIN_HAND,CommonsEvents.named(Items.PAPER,1,"Letter"));
+                tapTrailBlock(author,flower,Direction.UP);
+                c.assertTrue(WovenSwatch.read(author.getMainHandItem())==null,"Named paper stays intact");
+                author.setItemInHand(InteractionHand.MAIN_HAND,sheets);
+                var inv = author.getInventory();
+                while (inv.getFreeSlot()>=0) inv.setItem(inv.getFreeSlot(),new ItemStack(Items.DIRT));
+                tapTrailBlock(author,flower,Direction.UP);
+                c.assertTrue(author.getMainHandItem()==sheets && sheets.getCount()==3,"A full inventory preserves every blank");
+                int free = (inv.getSelectedSlot()+1)%9;
+                inv.setItem(free,ItemStack.EMPTY);
+                g.drain(1);
+                tapTrailBlock(author,flower,Direction.UP);
+                var gift = author.getMainHandItem().copy();
+                c.assertValueEqual(WovenSwatch.read(gift),new WovenSwatch(mark,sun),"Retry keeps the correct flower and both pitches");
+                c.assertTrue(inv.getItem(free).getCount()==2 && DriftPostmark.read(gift)==null && Skyprint.read(gift)==null
+                    && SealCipherGameTests.notes(g.drain(1)).isEmpty(),"Exactly one sheet becomes a distinct silent swatch");
+                author.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.PAPER));
+                tapTrailBlock(author,flower,Direction.UP);
+                c.assertTrue(WovenSwatch.read(author.getMainHandItem())==null,"One press per knot");
+                level.setBlockAndUpdate(table,Blocks.AIR.defaultBlockState());
+                frame.setItem(gift);
+                frame.setRotation(7);
+                guest.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+                visit(guest,frame,false);
+                c.assertValueEqual(frame.getRotation(),0,"Vanilla empty-hand turning wraps around the frame");
+                g.drain(2);
+                for (int n=0; n<8; n++) {
+                    touchAt(guest,frame,n,new ItemStack(Items.FEATHER));
+                    var packets = g.drain(2);
+                    var notes = SealCipherGameTests.notes(packets);
+                    boolean chord = n==(sun ? 3 : 7);
+                    c.assertValueEqual(notes.size(),chord && !sun ? 2 : n==1 || n==5 || chord ? 1 : 0,"Only the three printed pins sound");
+                    if (!notes.isEmpty()) c.assertTrue(notes.getFirst().getPitch()==NoteBlock.getPitchFromNote((n==5 ? mark.score().chart() : mark.score().pitch()).note),"The pin carries its printed pitch");
+                    if (notes.size()==2) c.assertTrue(notes.get(1).getPitch()==NoteBlock.getPitchFromNote(EMBER_PEAKS.note),"Flower resolves to home");
+                    c.assertTrue(frame.getRotation()==n && particles(packets,ParticleTypes.DUST).size()==42,"Feather reveals six threads without turning the frame");
+                    var bystander = g.drain(1);
+                    c.assertTrue(particles(bystander,ParticleTypes.DUST).isEmpty() && SealCipherGameTests.notes(bystander).isEmpty(),"Only the reader sees and hears the swatch");
+                }
+                var horizontal = new ItemFrame(level,frame.blockPosition().above(sun ? 8 : 10),Direction.UP);
+                c.assertTrue(level.addFreshEntity(horizontal),"Place a floor frame");
+                g.frames.add(horizontal);
+                horizontal.setItem(gift);
+                touchAt(guest,horizontal,1,new ItemStack(Items.FEATHER));
+                var ordinary = g.drain(2);
+                c.assertTrue(horizontal.getRotation()==2 && particles(ordinary,ParticleTypes.DUST).isEmpty()
+                    && SealCipherGameTests.notes(ordinary).isEmpty(),"Floor frames keep ordinary feather handling");
+                var tag = gift.get(DataComponents.CUSTOM_DATA).copyTag();
+                var payload = tag.getCompound("infinity_woven_swatch_v1").orElseThrow();
+                if (sun) payload.remove("flower");
+                else payload.putInt("bearing",8);
+                gift.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(tag));
+                c.assertTrue(WovenSwatch.read(gift)==null,"A missing flower or out-of-range pin cannot be read");
+            }
+        }
+        c.succeed();
+    }
+
+
     @GameTest public void rosetteWeaveThreadsOppositeOrdersForTwoReaders(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Weave")) {
             var table = c.absolutePos(new BlockPos(4,3,4));

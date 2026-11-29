@@ -34,13 +34,30 @@ record RosetteWeave(PostmarkTrail trail, boolean sun, int stitch) {
 
     static InteractionResult tap(ServerPlayer reader, BlockPos pos) {
         var weave = looms.get(reader);
-        if (weave == null || !weave.trail.dimension().equals(reader.level().dimension())
+        if (weave == null || weave.stitch > 3 || !weave.trail.dimension().equals(reader.level().dimension())
             || !pos.equals(weave.trail.stoneAt(weave.bearing(weave.stitch)))) return InteractionResult.PASS;
         if (!reader.level().getBlockState(weave.trail.table()).is(Blocks.CARTOGRAPHY_TABLE)) {
             clear(reader);
             return InteractionResult.PASS;
         }
         if (CodaPostcard.canListen(reader)) weave.advance(reader);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    static InteractionResult press(ServerPlayer reader, BlockPos pos) {
+        var weave = looms.get(reader);
+        if (weave == null || weave.stitch != 4 || !weave.trail.dimension().equals(reader.level().dimension())
+            || !pos.equals(weave.trail.stoneAt(weave.bearing(0)))) return InteractionResult.PASS;
+        if (!reader.level().getBlockState(weave.trail.table()).is(Blocks.CARTOGRAPHY_TABLE)) {
+            clear(reader);
+            return InteractionResult.PASS;
+        }
+        if (CodaPostcard.canListen(reader)) {
+            if (StarPrint.inkSheet(reader, new WovenSwatch(weave.trail.mark(), weave.sun).paper())) {
+                clear(reader);
+                ConcertStage.overlay(reader, "Swatch pressed • Hang it in a wall frame");
+            } else ConcertStage.overlay(reader, "Make room for the remaining sheets and press again");
+        }
         return InteractionResult.SUCCESS_SERVER;
     }
 
@@ -61,13 +78,13 @@ record RosetteWeave(PostmarkTrail trail, boolean sun, int stitch) {
             ConcertStage.overlay(reader, "Rosette Weave • Stitch " + next.stitch + "/3 • " + PostmarkTrail.directionName(next.bearing(next.stitch)));
             return;
         }
-        clear(reader);
+        looms.put(reader, new RosetteWeave(trail, sun, 4));
         var flower = point(0);
         for (int row = 1; row <= 3; row++) {
             double fraction = row / 4.0;
             thread(reader, flower.lerp(point(1), fraction), flower.lerp(point(2), fraction));
         }
-        ConcertStage.overlay(reader, (sun ? "Sun" : "Tide") + " weave complete • Three threads tied");
+        ConcertStage.overlay(reader, (sun ? "Sun" : "Tide") + " weave complete • Press paper here for a swatch");
     }
 
     private void thread(ServerPlayer reader, Vec3 from, Vec3 to) {
