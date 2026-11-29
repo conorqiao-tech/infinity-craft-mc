@@ -40,3 +40,5 @@ Crosswind Rosette opens after a Postmark Trail delivery. Choose one perpendicula
 Rosette Weave gives each bloom a shuttle. Follow the three stone tops in the flower’s order. The last stitch plays the printed chord and fills the triangle. The Postmark Trail Chrome check covers the audible and muted weaves in both panels.
 
 Woven Swatch lets a player keep a finished cloth triangle and pluck its three pins in a frame. Both Field Guide panels share the saved swatch and frame angle.
+
+Swatch Reel lets the reader record any three musical pins on a kept swatch and step through the phrase. The guide panels share the current reel for the session. Replacing the swatch or reloading clears the reel.

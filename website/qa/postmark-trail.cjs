@@ -118,6 +118,7 @@ async function walk(browser, url, touch) {
         assert.deepEqual(await stored(),old);
         assert.match(await page.locator('#swStatus_g').innerText(),/Could not save/);
         assert.match(await page.locator('#swFig_g').getAttribute('aria-label'),/Sun swatch.*Notch 1/);
+        assert.match(await page.locator('#srFig_g').getAttribute('aria-label'),/Recall, Recall, Sun chord/);
         await page.evaluate(()=>{Storage.prototype.setItem=window.realSet;});
       }
       await tap(page.locator('#swKeep_g'));
@@ -134,6 +135,46 @@ async function walk(browser, url, touch) {
         await checkNote();
       }
       assert.match(await page.locator('#swFig_g').getAttribute('aria-label'),/Notch 0\./);
+      if (bearing < 3) {
+        let angle = 0;
+        const turnTo = async target => {
+          while (angle !== target) {
+            await tap(page.locator('#swTurn_p'));
+            angle = (angle+1)%8;
+          }
+        };
+        assert(await page.locator('#srClear_p').isDisabled());
+        await turnTo((bearing+1)%8);
+        await tap(page.locator('#srTap_p'));
+        await checkNote();
+        assert.match(await page.locator('#srStatus_p').innerText(),/Quiet thread/);
+        await turnTo(recall);
+        await tap(page.locator('#srTap_p'));
+        await checkNote(1318.51);
+        await tap(page.locator('#swPluck_p'));
+        await checkNote(1318.51);
+        await tap(page.locator('#srTap_p'));
+        await checkNote(1318.51);
+        await turnTo(choice);
+        await tap(page.locator('#srTap_p'));
+        await checkNote(...knot);
+        await turnTo((bearing+1)%8);
+        await tab('Guide');
+        assert.match(await page.locator('#srFig_g').getAttribute('aria-label'),/Recall, Recall,/);
+        for (let beat=0; beat<4; beat++) {
+          await tap(page.locator('#srTap_g'));
+          await checkNote(...(beat===2 ? knot : [1318.51]));
+          assert.match(await page.locator('#srStatus_g').innerText(),new RegExp('Beat '+(1+beat%3)+'/3'));
+        }
+        if (flower==='Tide') {
+          await tap(page.locator('#srClear_g'));
+          await checkNote();
+          assert(await page.locator('#srClear_g').isDisabled());
+        }
+        await tab('Postcard Pairs');
+        await turnTo(0);
+      }
+
       await tap(page.locator('#swTurn_p'));
       await tab('Guide');
     }
@@ -143,6 +184,7 @@ async function walk(browser, url, touch) {
     assert.equal(await page.locator('[data-rosette]').count(),0);
     await tab('Postcard Pairs');
     assert(await stone('p',bearing).isDisabled());
+    assert(await page.locator('#srClear_p').isDisabled());
     assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,key),mark);
   }
   await page.evaluate(k=>{
@@ -173,6 +215,6 @@ async function walk(browser, url, touch) {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     for (const touch of [false,true]) await walk(browser,url,touch);
-    console.log('PASS Rosette Weave and Woven Swatch: eight launch bearings, Sun and Tide, all eight frame plucks, all voices, chord onset and unison, silent threads and muted touch, single press, failed-save retry, panel handoff and standalone reload.');
+    console.log('PASS Swatch Reel: repeating pins, audition, quiet misses, four-step playback and wrap, unison and chord onset, private session reset, both panels, replacement rollback. Rosette Weave and Woven Swatch: eight launch bearings, Sun and Tide, all eight frame plucks, all voices, chord onset and unison, silent threads and muted touch, single press, failed-save retry, panel handoff and standalone reload.');
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });

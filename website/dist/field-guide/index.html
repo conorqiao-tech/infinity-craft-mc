@@ -636,6 +636,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button class="btn" id="swTurn_g" type="button" disabled>Turn frame</button>
 <button class="btn" id="swPluck_g" type="button" disabled>Pluck with feather</button></div>
 <p class="status" role="status" aria-live="polite" id="swStatus_g"></p>
+<section id="srBoard_g" hidden>
+<h4>Swatch Reel</h4>
+<div class="orbit-map" id="srFig_g" role="img" aria-label="Empty reel"></div>
+<div class="row"><button type="button" class="btn" id="srTap_g">Thread this pin</button>
+<button type="button" class="btn" id="srClear_g" disabled>Clear reel</button></div>
+<p class="status" role="status" aria-live="polite" id="srStatus_g"></p>
+</section>
 </section>
 </div>
 </div>
@@ -836,6 +843,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Crosswind Rosette: after delivery, choose one of the two stones a quarter-turn from the printed launch direction. Clockwise opens a four-petal amber Sun with the home note. Counterclockwise opens a three-petal teal Tide with the satellite note. Chart a fresh walk to choose again.</li>
 <li>Rosette Weave: tap the open flower stone with a plain stick to pick up the shuttle. Sun visits launch, recall, flower. Tide visits recall, launch, flower. Each stone plays its note; the final knot plays the chord and stretches three threads across your triangle.</li>
 <li>Woven Swatch: press plain paper on the finished flower stone. Hang the swatch in a wall frame and turn it empty-handed. A plain feather plucks the launch note, recall note or flower chord at its printed notch. You can give the paper to another player.</li>
+<li>Swatch Reel: tap a framed swatch with plain string to record three musical pins. Repeats count. Once wound, each string tap plays the next beat, at your pace. Sneak-tap with string to clear your reel.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1261,6 +1269,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button class="btn" id="swTurn_p" type="button" disabled>Turn frame</button>
 <button class="btn" id="swPluck_p" type="button" disabled>Pluck with feather</button></div>
 <p class="status" role="status" aria-live="polite" id="swStatus_p"></p>
+<section id="srBoard_p" hidden>
+<h4>Swatch Reel</h4>
+<div class="orbit-map" id="srFig_p" role="img" aria-label="Empty reel"></div>
+<div class="row"><button type="button" class="btn" id="srTap_p">Thread this pin</button>
+<button type="button" class="btn" id="srClear_p" disabled>Clear reel</button></div>
+<p class="status" role="status" aria-live="polite" id="srStatus_p"></p>
+</section>
 </section>
 </div>
 </div>
@@ -3025,6 +3040,7 @@ function pressSwatch() {
   state.swatch = {ver:1, flower:trailFlower, mark:{ver:1,bearing:mark.bearing,score:{...mark.score}}};
   if (save()) {
     swatchPressed = true;
+    resetReel();
     swatchAngle = 0;
     swatchMessage = trailFlower+' swatch kept. Turn the frame and pluck a pin.';
   } else {
@@ -3051,15 +3067,86 @@ function turnSwatch() {
   FFK.forEach(renderSwatch);
 }
 
+let reelPins = [];
+let reelNext = 0;
+let reelLit = -1;
+let reelMessage = '';
+
+function resetReel() {
+  reelPins = [];
+  reelNext = 0;
+  reelLit = -1;
+  reelMessage = '';
+}
+
+function threadReel() {
+  const swatch = state.swatch;
+  if (!validSwatch(swatch)) return;
+  const replay = reelPins.length === 3;
+  const notch = replay ? reelPins[reelNext] : swatchAngle;
+  const pin = swatchPins(swatch).find(p=>p.notch===notch);
+  if (!pin) {
+    reelMessage = 'Quiet thread. Turn to launch, recall or flower.';
+  } else {
+    const sound = soundSwatchPin(swatch,pin);
+    if (replay) {
+      reelLit = reelNext;
+      reelNext = (reelNext+1)%3;
+      reelMessage = sound+'Beat '+(reelLit+1)+'/3 · '+pin.label+'.';
+    } else {
+      reelPins.push(notch);
+      reelLit = reelPins.length-1;
+      reelMessage = sound+(reelPins.length===3 ? 'Reel wound. Play the first beat.' : 'Threaded '+reelPins.length+'/3 · '+pin.label+'.');
+    }
+  }
+  FFK.forEach(renderSwatch);
+}
+
+function reelArt(s,pins) {
+  const ink = rosetteInk(s.flower);
+  const beats = [0,1,2].map(i=>{
+    const pin = pins.find(p=>p.notch===reelPins[i]);
+    const x = 65+i*95, lit = i===reelLit;
+    const dial = '<circle r="24" fill="'+(pin?'#f6eccc':'#e6dac1')+'" stroke="'+(lit?ink:'#9e987c')+'" stroke-width="'+(lit?3:1)+'"/>';
+    const needle = pin ? '<g transform="rotate('+pin.notch*45+')"><path d="M0 6V-17m-4 5 4-5 4 5" fill="none" stroke="'+ink+'" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g><circle r="3" fill="#364642"/>' : '<circle r="3" fill="#a0987c"/>';
+    return '<g data-beat="'+(i+1)+'" transform="translate('+x+' 87)">'+dial+needle+
+      '<text y="43" text-anchor="middle" fill="#2c4843" font-size="12">'+(pin?pin.label:'Open')+'</text>'+
+      '<text y="-33" text-anchor="middle" fill="#495b50" font-size="10">BEAT '+(i+1)+'</text></g>';
+  }).join('');
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif"><rect width="320" height="176" rx="5" fill="#293e3c"/>'+
+    '<rect x="5" y="5" width="310" height="166" rx="3" fill="#f5e9c9"/><rect x="13" y="13" width="294" height="150" rx="2" fill="none" stroke="#bba67f" stroke-dasharray="4 3"/>'+
+    '<text x="160" y="36" text-anchor="middle" font-family="Georgia,serif" font-size="20" fill="#294342">'+s.flower+' reel</text>'+
+    '<g fill="none" stroke="'+ink+'" stroke-width="2"><path d="M20 80Q46 70 65 87T112 87T160 87T207 87T255 87T300 82"/><path d="M20 93Q46 100 65 87T112 87T160 87T207 87T255 87T300 93"/></g>'+beats+
+    '<text x="160" y="150" text-anchor="middle" fill="#485c52" font-size="10">'+(reelPins.length===3?'NEXT · BEAT '+(reelNext+1):reelPins.length+' OF 3 THREADED')+'</text></svg>';
+}
+
+function renderReel(panel,swatch) {
+  $('srBoard_'+panel).hidden = !swatch;
+  if (!swatch) return;
+  const pins = swatchPins(swatch);
+  const fig = $('srFig_'+panel);
+  fig.innerHTML = reelArt(swatch,pins);
+  const labels = reelPins.map(n=>pins.find(p=>p.notch===n).label);
+  fig.setAttribute('aria-label',swatch.flower+' reel. '+(labels.join(', ')||'Empty')+'.'+(labels.length===3?' Next beat '+(reelNext+1)+'.':''));
+  $('srTap_'+panel).textContent = reelPins.length===3 ? 'Play next beat' : 'Thread this pin';
+  $('srClear_'+panel).disabled = !reelPins.length;
+  $('srStatus_'+panel).textContent = reelMessage || 'Turn the frame above and thread three musical pins in any order.';
+}
+
+
+function soundSwatchPin(swatch,pin) {
+  return sounded(() => {
+    const time = ensureCtx();
+    for (const tone of pin.tones) playVoice(chVoice(swatch.mark.score.role,tone),time);
+  });
+}
+
 function pluckSwatch() {
   const swatch = state.swatch;
   if (!validSwatch(swatch)) return;
   const pin = swatchPins(swatch).find(p=>p.notch===swatchAngle);
   if (pin) {
-    const sound = sounded(() => {
-      const time = ensureCtx();
-      for (const tone of pin.tones) playVoice(chVoice(swatch.mark.score.role,tone),time);
-    });
+    const sound = soundSwatchPin(swatch,pin);
     swatchMessage = sound+pin.label+' · '+pin.tones.map(n=>chVoice(swatch.mark.score.role,n).p).join(' + ')+'.';
   } else swatchMessage = 'Quiet thread.';
   FFK.forEach(renderSwatch);
@@ -3088,6 +3175,7 @@ function swatchArt(s,pins) {
 
 function renderSwatch(panel) {
   const s = validSwatch(state.swatch) ? state.swatch : null;
+  renderReel(panel,s);
   const eligible = weaveStep===3 && !!trailFlower && !swatchPressed;
   $('swBoard_'+panel).hidden = !eligible && !s;
   $('swKeep_'+panel).disabled = !eligible;
@@ -3765,6 +3853,12 @@ for (const panel of FFK) {
   $('swKeep_'+panel).addEventListener('click',pressSwatch);
   $('swTurn_'+panel).addEventListener('click',turnSwatch);
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
+  $('srTap_'+panel).addEventListener('click',threadReel);
+  $('srClear_'+panel).addEventListener('click',()=>{
+    resetReel();
+    reelMessage = 'Reel cleared. Thread a new first beat.';
+    FFK.forEach(renderSwatch);
+  });
   $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button =>
     button.addEventListener('click',() => visitTrail(Number(button.dataset.stone))));
   $('bdTurn_'+panel).addEventListener('click',turnDial);
