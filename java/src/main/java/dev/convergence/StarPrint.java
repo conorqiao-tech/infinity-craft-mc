@@ -91,14 +91,17 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean honeycomb = held.is(Items.HONEYCOMB) && held.getComponentsPatch().isEmpty();
             boolean ink = held.is(Items.INK_SAC) && held.getComponentsPatch().isEmpty();
             boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
-            if ((clock || compass || echoShard || boneMeal || honeycomb || ink || feather) && frame.getDirection().getAxis() != Direction.Axis.Y) {
-                if (feather) {
-                    var swatch = WovenSwatch.read(frame.getItem());
-                    if (swatch != null) {
-                        swatch.pluck(p, frame);
-                        return InteractionResult.SUCCESS_SERVER;
-                    }
+            boolean string = held.is(Items.STRING) && held.getComponentsPatch().isEmpty();
+            boolean wall = frame.getDirection().getAxis() != Direction.Axis.Y;
+            if (wall && (feather || string)) {
+                var swatch = WovenSwatch.read(frame.getItem());
+                if (swatch != null) {
+                    if (string) SwatchReel.tap(p, frame, swatch);
+                    else swatch.pluck(p, frame);
+                    return InteractionResult.SUCCESS_SERVER;
                 }
+            }
+            if (wall && (clock || compass || echoShard || boneMeal || honeycomb || ink || feather)) {
                 var skyprint = Skyprint.read(frame.getItem());
                 if (skyprint != null) {
                     if (feather) StarOrbit.drift(p, frame, skyprint);

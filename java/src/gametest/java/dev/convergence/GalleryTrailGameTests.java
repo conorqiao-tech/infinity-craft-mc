@@ -78,6 +78,75 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void swatchReelsRecordAndLoopAtTheReadersOwnTempo(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Reel")) {
+            var frame = g.frames.getFirst();
+            var twin = g.frames.get(1);
+            var player = g.players.get(1);
+            var other = g.players.get(2);
+            var string = new ItemStack(Items.STRING, 3);
+            for (boolean sun : List.of(false, true)) {
+                var mark = new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,sun ? EMBER_PEAKS : HALF_MOON),1);
+                var sheet = new WovenSwatch(mark,sun).paper();
+                frame.setItem(sheet);
+                twin.setItem(sheet.copy());
+                int flower = sun ? 3 : 7;
+                touchAt(player,frame,0,string);
+                var miss = g.drain(1);
+                c.assertTrue(SealCipherGameTests.notes(miss).isEmpty() && particles(miss,ParticleTypes.WAX_ON).isEmpty(),"Quiet pins leave the reel empty");
+                touchAt(player,frame,1,string);
+                var first = g.drain(1);
+                c.assertTrue(overlays(first).stream().anyMatch(x->x.contains("1/3")) && particles(first,ParticleTypes.WAX_ON).size()==3,"The first note opens three slots");
+                touchAt(player,frame,5,new ItemStack(Items.FEATHER));
+                c.assertTrue(particles(g.drain(1),ParticleTypes.WAX_ON).isEmpty(),"A feather auditions without recording");
+                touchAt(player,frame,0,string);
+                c.assertTrue(SealCipherGameTests.notes(g.drain(1)).isEmpty(),"A rest does not spend a slot");
+                touchAt(other,frame,5,string.copy());
+                c.assertTrue(overlays(g.drain(2)).stream().anyMatch(x->x.contains("Threaded 1/3")),"Second listener has an independent reel");
+                touchAt(player,frame,1,string);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("2/3")),"The player can record a pin twice");
+                touchAt(player,frame,flower,string);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("Reel wound")),"The third pin winds the reel");
+                for (int beat=0; beat<4; beat++) {
+                    touchAt(player,frame,0,string);
+                    var packets = g.drain(1);
+                    var notes = SealCipherGameTests.notes(packets);
+                    c.assertValueEqual(notes.size(),beat==2 && !sun ? 2 : 1,"Replay uses the recorded pin at a quiet frame rotation");
+                    c.assertTrue(notes.getFirst().getPitch()==NoteBlock.getPitchFromNote(mark.score().pitch().note),"The traveling pitch is retained");
+                    if (notes.size()==2) c.assertTrue(notes.get(1).getPitch()==NoteBlock.getPitchFromNote(EMBER_PEAKS.note),"Flower includes the home pitch");
+                    String label = "Beat " + (beat % 3 + 1) + "/3";
+                    c.assertTrue(overlays(packets).stream().anyMatch(x->x.contains(label)),"The beat counter wraps after three taps");
+                    c.assertTrue(particles(packets,ParticleTypes.ELECTRIC_SPARK).size()==1 && frame.getRotation()==0 && string.getCount()==3,"Active thread lights without consuming string or turning the frame");
+                    var nearby = g.drain(2);
+                    c.assertTrue(particles(nearby,ParticleTypes.WAX_ON).isEmpty() && SealCipherGameTests.notes(nearby).isEmpty(),"The phrase stays private");
+                }
+                player.setShiftKeyDown(true);
+                visit(player,frame,true);
+                player.setShiftKeyDown(false);
+                c.assertTrue(SealCipherGameTests.notes(g.drain(1)).isEmpty(),"Unwinding is silent");
+                touchAt(player,frame,5,string);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("Threaded 1/3")),"Reset starts fresh");
+                touchAt(player,twin,5,string);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("Threaded 1/3")),"An identical second frame starts its own take");
+                twin.setItem(new WovenSwatch(mark,!sun).paper());
+                touchAt(player,twin,1,string);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("Threaded 1/3")),"Changing the flower on the same frame starts a new score");
+                touchAt(player,frame,1,CommonsEvents.named(Items.STRING,1,"Trim"));
+                c.assertTrue(frame.getRotation()==2 && SealCipherGameTests.notes(g.drain(1)).isEmpty(),"Decorated string retains ordinary frame rotation");
+                var floor = new ItemFrame(player.level(),frame.blockPosition().above(sun ? 8 : 10),Direction.UP);
+                c.assertTrue(player.level().addFreshEntity(floor),"Place a horizontal frame");
+                g.frames.add(floor);
+                floor.setItem(sheet);
+                touchAt(player,floor,1,string);
+                var ordinary = g.drain(1);
+                c.assertTrue(floor.getRotation()==2 && SealCipherGameTests.notes(ordinary).isEmpty() &&
+                    particles(ordinary,ParticleTypes.ELECTRIC_SPARK).isEmpty(),"The reel works on wall frames only");
+            }
+        }
+        c.succeed();
+    }
+
+
     @GameTest public void wovenSwatchCanBePressedOnceAndPluckedByAnotherPlayer(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Swatch")) {
             var table = c.absolutePos(new BlockPos(4,3,4));

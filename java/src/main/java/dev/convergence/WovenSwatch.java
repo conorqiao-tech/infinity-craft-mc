@@ -20,6 +20,7 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, flower() + " Woven Swatch", mark.score().caption(),
             "Hang in a wall frame. Turn empty-handed. Pluck with a plain feather.",
+            "Thread three pins with string. Tap to replay. Sneak-tap to clear.",
             "0 is up. Launch " + mark.bearing() + " • Recall " + mark.recall() + " • Chord " + flowerNotch());
         var payload = mark.payload();
         payload.putString("flower", flower());
@@ -43,8 +44,21 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
         };
     }
 
+    String pinName(int notch) {
+        if (notch == mark.bearing()) return "Launch";
+        if (notch == mark.recall()) return "Recall";
+        return notch == flowerNotch() ? flower() + " chord" : null;
+    }
+
     void pluck(ServerPlayer reader, ItemFrame frame) {
         if (!CodaPostcard.canListen(reader)) return;
+        int notch = Math.floorMod(frame.getRotation(), 8);
+        playPin(reader, frame, notch);
+        var pin = pinName(notch);
+        ConcertStage.overlay(reader, "Woven Swatch • " + notch + " • " + (pin == null ? "Quiet thread" : pin));
+    }
+
+    void playPin(ServerPlayer reader, ItemFrame frame, int notch) {
         var center = GalleryTrail.framePoint(frame);
         var right = StarPrint.frameRight(reader, frame);
         var first = center.add(SkyDial.ray(right, mark.bearing()).scale(.39));
@@ -58,7 +72,6 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
             double t = row / 4.0;
             thread(reader, ink, knot.lerp(first, t), knot.lerp(second, t));
         }
-        int notch = Math.floorMod(frame.getRotation(), 8);
         GalleryTrail.spark(reader, ParticleTypes.END_ROD, center.add(SkyDial.ray(right, notch).scale(.46)));
         boolean launch = notch == mark.bearing(), recall = notch == mark.recall(), chord = notch == flowerNotch();
         var score = mark.score();
@@ -68,8 +81,6 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
             if (launch || chord) CircuitConductor.soundVoice(reader, score.voice(), score.pitch());
             if (recall || (chord && score.pitch() != score.chart())) CircuitConductor.soundVoice(reader, score.voice(), score.chart());
         }
-        String pin = launch ? "Launch" : recall ? "Recall" : chord ? flower() + " chord" : "Quiet thread";
-        ConcertStage.overlay(reader, "Woven Swatch • " + notch + " • " + pin);
     }
 
     private static void thread(ServerPlayer reader, DustParticleOptions ink, Vec3 a, Vec3 b) {

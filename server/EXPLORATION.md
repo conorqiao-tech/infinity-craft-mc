@@ -162,3 +162,9 @@ Once your Sun or Tide opens, use a plain stick on the top of its stone to pick u
 ### Woven Swatch
 
 After the final stitch, press one plain sheet of paper on top of the same flower stone. The swatch remembers the route and its two notes. Give it to a friend or hang it in a wall item frame. Turn the frame with an empty hand and tap with a plain feather. Notch 0 points up and the numbers run clockwise. Launch plays the travelling note, recall plays the home note, and the flower plays the chord. The other five notches show the threads in silence.
+
+### Swatch Reel
+
+Hold plain string and tap a framed Woven Swatch on a musical pin to record beat one. Turn the frame empty-handed and record two more beats. Repeated pins count. Try notes with a feather between beats. The three little needles below the frame show your phrase.
+
+Once all three beats are threaded, each string tap plays the next beat at your pace and lights its needle. After beat three the reel loops. Sneak-tap with string to clear your reel on that frame. Each reader has one session reel; starting one on a different swatch replaces it.
