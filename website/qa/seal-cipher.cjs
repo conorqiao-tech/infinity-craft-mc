@@ -1002,6 +1002,12 @@ async function verify(page, origin) {
       await page.evaluate(key=>{const data=JSON.parse(localStorage.getItem(key)); data.postmark.bearing=8; localStorage.setItem(key,JSON.stringify(data));},storedKey);
       await page.reload();
       assert(await page.locator('#dpPlay_p').isDisabled(),'Malformed marks cannot play');
+      const unrecognized = await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey);
+      await tap(pairsTab);
+      await page.locator('#sound2').click();
+      assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey),unrecognized,
+        'An unrelated settings save preserves the unrecognized record');
+
 
     }
   }

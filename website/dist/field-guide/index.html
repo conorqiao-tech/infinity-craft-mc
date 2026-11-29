@@ -2909,7 +2909,7 @@ function validPostmark(mark) {
   return mark && mark.ver === 1 && Number.isInteger(mark.bearing) && mark.bearing >= 0 && mark.bearing < 8
     && validSkyprint(mark.score);
 }
-if (validPostmark(store.postmark)) state.postmark = store.postmark;
+if (Object.prototype.hasOwnProperty.call(store, 'postmark')) state.postmark = store.postmark;
 let postmarkMade = false;
 let postmarkMessage = '';
 
@@ -2949,13 +2949,14 @@ function postmarkArt(mark) {
 function keepPostmark() {
   const card = keptDialCard();
   if (!card || !driftHome || postmarkMade) return;
+  const hadPrevious = Object.prototype.hasOwnProperty.call(state, 'postmark');
   const previous = state.postmark;
   state.postmark = {ver:1, bearing:driftBearing, score:{...card}};
   if (save()) {
     postmarkMade = true;
     postmarkMessage = 'Postmark kept.';
   } else {
-    if (previous) state.postmark = previous;
+    if (hadPrevious) state.postmark = previous;
     else delete state.postmark;
     postmarkMessage = 'Could not save. Try stamping again.';
   }
@@ -2964,7 +2965,7 @@ function keepPostmark() {
 
 function playPostmark() {
   const mark = state.postmark;
-  if (!mark) return;
+  if (!validPostmark(mark)) return;
   const {role,note,chart} = mark.score;
   const sound = sounded(() => {
     const time = ensureCtx();
@@ -2976,7 +2977,7 @@ function playPostmark() {
 }
 
 function renderPostmark(panel) {
-  const mark = state.postmark;
+  const mark = validPostmark(state.postmark) ? state.postmark : null;
   $('dpBoard_'+panel).hidden = !driftHome && !mark;
   $('dpKeep_'+panel).disabled = !driftHome || postmarkMade;
   $('dpKeep_'+panel).textContent = mark && driftHome && !postmarkMade ? 'Replace kept postmark' : 'Stamp postmark';
