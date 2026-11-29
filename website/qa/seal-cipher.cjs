@@ -959,6 +959,7 @@ async function verify(page, origin) {
       if (previous) {
         await tap(page.locator('#ptChart_p'));
         await tap(page.locator('#ptCompass_p [data-stone="'+previous.bearing+'"]'));
+        if (role !== 0) await tap(page.locator('#ptCompass_p [data-stone="'+((previous.bearing+4)%8)+'"]'));
       }
       await page.evaluate(()=>{window.blockPennantWrite=true;});
       await tap(page.locator('#dpKeep_p'));
@@ -966,7 +967,12 @@ async function verify(page, origin) {
       assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey),previous);
       if (previous) {
         await readMark('p',previous.bearing);
-        assert.match(await page.locator('#ptStatus_p').innerText(),/Recall/,'Failed replacement preserves the walk');
+        if (role === 0) {
+          assert.match(await page.locator('#ptStatus_p').innerText(),/Recall/,'Failed replacement preserves the walk');
+        } else {
+          await tap(page.locator('#ptCompass_p [data-stone="'+((previous.bearing+6)%8)+'"]'));
+          assert.equal(await page.locator('#ptFig_p [data-rosette="Tide"]').count(),1,'Failed replacement keeps the earned crosswind playable');
+        }
       }
       await page.evaluate(()=>{window.blockPennantWrite=false;});
       const beforeStamp = (await heard()).length;
@@ -974,6 +980,7 @@ async function verify(page, origin) {
       await tap(page.locator('#dpKeep_g'));
       assert.equal((await heard()).length,beforeStamp,'Stamping is silent');
       assert(await page.locator('#ptCompass_g [data-stone="0"]').isDisabled(), 'New paper starts with an uncharted table');
+      assert.equal(await page.locator('[data-rosette]').count(),0,'A successful new stamp clears the previous bloom');
       for (const view of ['p','g']) {
         await readMark(view,bearing);
         assert(await page.locator('#dpKeep_'+view).isDisabled());

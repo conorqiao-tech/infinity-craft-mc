@@ -57,10 +57,35 @@ async function walk(browser, url, touch) {
     assert((await page.locator('#ptStatus_g').textContent()).includes('Postmark delivered'));
     assert.equal(await page.locator('#ptFig_g [data-delivered]').count(),1);
     assert(await stone('g',recall).isDisabled());
+    const sun = (bearing+2)%8, tide = (bearing+6)%8;
+    for (const [choice,flower] of [[sun,'Sun'],[tide,'Tide']]) {
+      if (choice === tide) {
+        await tap(page.locator('#ptChart_g'));
+        assert.equal(await page.locator('[data-rosette]').count(),0);
+        await tap(stone('g',tide));
+        assert.deepEqual(await tones(),[], 'A new chart closes both crosswinds');
+        await tap(stone('g',bearing));
+        await checkNote(bearing===0 ? 1318.51 : 1046.50);
+        await tap(stone('g',recall));
+        await checkNote(1318.51);
+      }
+      await tab('Postcard Pairs');
+      const hint = await page.locator('#ptStatus_p').textContent();
+      assert(hint.includes(names[sun]+' for Sun') && hint.includes(names[tide]+' for Tide'));
+      assert.equal(await page.locator('#ptCompass_p [data-stone]:enabled').count(),2);
+      await tap(stone('p',choice));
+      await checkNote(flower==='Sun' || bearing===0 ? 1318.51 : 1046.50);
+      for (const panel of ['p','g']) {
+        const rosette = page.locator('#ptFig_'+panel+' [data-rosette="'+flower+'"]');
+        assert.equal(await rosette.locator('g[transform^="rotate"]').count(),flower==='Sun' ? 4 : 3);
+        assert.equal(await page.locator('#ptCompass_'+panel+' [data-stone]:enabled').count(),0);
+        assert((await page.locator('#ptStatus_'+panel).textContent()).includes(flower+' rosette'));
+      }
+      await tab('Guide');
+    }
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await tap(page.locator('#ptChart_g'));
-    assert((await page.locator('#ptStatus_g').textContent()).includes('Launch'));
     await page.reload();
+    assert.equal(await page.locator('[data-rosette]').count(),0);
     await tab('Postcard Pairs');
     assert(await stone('p',bearing).isDisabled());
     assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,key),mark);
@@ -80,6 +105,6 @@ async function walk(browser, url, touch) {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     for (const touch of [false,true]) await walk(browser,url,touch);
-    console.log('PASS Postmark Trail: eight bearings on desktop and muted touch, saved mark alone, ordered notes across panels, unison, restart, reload and unknown format.');
+    console.log('PASS Crosswind Rosette: both endings on all eight bearings, three voices and unison, petal counts, panel handoff, restart, reload, muted touch and unknown format.');
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });

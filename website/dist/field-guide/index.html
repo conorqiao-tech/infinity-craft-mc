@@ -824,6 +824,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Butterfly Drift: after making both ink impressions, aim at any notch and use a plain feather. The butterfly leaves on the satellite note. Turn four notches and recall it on the home note.</li>
 <li>Drift Postmark: after recall, press plain paper on the same wall Skyprint. Take the postmark with you or hand it to another player. Use it in the air to see the route and play the flight chord; sneak-use to read it silently.</li>
 <li>Postmark Trail: hold a Drift Postmark and tap the top of a cartography table. Set plain stone at the same height, three blocks from the table in the launch and opposite recall directions. For diagonals count three on each axis. Tap the two stone tops in order to play the notes and receive a gold delivery ring.</li>
+<li>Crosswind Rosette: after delivery, choose one of the two stones a quarter-turn from the printed launch direction. Clockwise opens a four-petal amber Sun with the home note. Counterclockwise opens a three-petal teal Tide with the satellite note. Chart a fresh walk to choose again.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -2983,18 +2984,50 @@ function postmarkArt(mark) {
 const trailDirections = ['north','northeast','east','southeast','south','southwest','west','northwest'];
 const trailOffsets = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 let trailStep = null;
+let trailFlower = null;
 let trailMessage = '';
 
 function chartTrail() {
   if (!validPostmark(state.postmark)) return;
   trailStep = 0;
+  trailFlower = null;
   trailMessage = '';
   FFK.forEach(renderPostmark);
 }
 
+function crosswind(mark, bearing) {
+  const turn = (bearing - mark.bearing + 8) % 8;
+  if (turn === 2) return 'Sun';
+  if (turn === 6) return 'Tide';
+  return null;
+}
+
+function rosetteInk(flower) {
+  return flower === 'Sun' ? '#99581d' : '#186760';
+}
+
+function rosetteStamp(flower, x, y, scale) {
+  const sun = flower === 'Sun', petals = sun ? 4 : 3;
+  const ink = rosetteInk(flower);
+  const shapes = Array.from({length:petals},(_,i) =>
+    '<g transform="rotate('+i*360/petals+')"><path d="M0 1C-15 -7 -14 -24 0 -32C14 -24 15 -7 0 1Z" fill="'+
+    (sun?'#efb95b':'#72c4ae')+'" stroke="'+ink+'" stroke-width="1.6"/><path d="M0 -4Q-3 -16 0 -26" fill="none" stroke="'+ink+'"/></g>').join('');
+  return '<g transform="translate('+x+' '+y+') scale('+scale+')">'+shapes+
+    '<circle r="4" stroke="'+ink+'" fill="#fff0c9"/></g>';
+}
+
 function visitTrail(bearing) {
   const mark = state.postmark;
-  if (!validPostmark(mark) || trailStep === null || trailStep === 2) return;
+  if (!validPostmark(mark) || trailStep === null || trailFlower) return;
+  if (trailStep === 2) {
+    const flower = crosswind(mark,bearing);
+    if (!flower) return;
+    trailFlower = flower;
+    const score = mark.score;
+    trailMessage = sounded(() => playVoice(chVoice(score.role,flower === 'Sun' ? score.chart : score.note),ensureCtx()));
+    FFK.forEach(renderPostmark);
+    return;
+  }
   const destination = (mark.bearing + 4 * trailStep) % 8;
   if (bearing !== destination) {
     trailMessage = 'That stone is quiet. ';
@@ -3009,6 +3042,13 @@ function visitTrail(bearing) {
 function trailArt(mark) {
   const point = n => [80 + 48*trailOffsets[n][0], 88 + 48*trailOffsets[n][1]];
   const opposite = (mark.bearing+4)%8;
+  const ends = [[(mark.bearing+2)%8,'Sun'],[(mark.bearing+6)%8,'Tide']];
+  const winds = trailStep === 2 ? ends.map(([bearing,flower]) => {
+    if (trailFlower && trailFlower !== flower) return '';
+    const [x,y] = point(bearing);
+    return '<path d="M80 88L'+x+' '+y+'" fill="none" stroke="'+rosetteInk(flower)+'" stroke-dasharray="2 4"/>'+
+      rosetteStamp(flower,x,y,trailFlower ? .48 : .25);
+  }).join('') : '';
   const [lx,ly] = point(mark.bearing), [rx,ry] = point(opposite);
   const pins = trailDirections.map((_,n) => {
     const [x,y] = point(n);
@@ -3021,24 +3061,32 @@ function trailArt(mark) {
       '<text x="169" y="'+(y+18)+'" font-size="16" font-family="Georgia,serif">'+chVoice(role,note).p+'</text>';
   }).join('');
   const grid = Array.from({length:7},(_,i) => '<path d="M'+(32+i*16)+' 40v96M32 '+(40+i*16)+'h96"/>').join('');
+  const pitch = trailFlower === 'Sun' ? mark.score.chart : mark.score.note;
+  const legend = trailFlower ? '<g data-rosette="'+trailFlower+'"><text x="168" y="37" font-family="Georgia,serif" font-size="19">'+trailFlower+' rosette</text>'+
+    rosetteStamp(trailFlower,231,88,1.12)+'<text x="231" y="147" text-anchor="middle" font-size="12">'+
+    (trailFlower==='Sun'?'Four petals':'Three petals')+' · '+chVoice(role,pitch).p+'</text></g>' :
+    '<text x="168" y="37" font-family="Georgia,serif" font-size="19">Postmark Trail</text>'+stops+
+    '<text x="169" y="151" font-size="10">'+(trailStep===2?'Delivered':role[0].toUpperCase()+role.slice(1))+'</text>';
   return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
     '<rect width="320" height="176" rx="4" fill="#223e41"/><rect x="6" y="6" width="308" height="164" rx="3" fill="#f5e9c9"/>'+
-    '<g stroke="#b8b99b" stroke-width=".8">'+grid+'</g>'+pins+
+    '<g stroke="#b8b99b" stroke-width=".8">'+grid+'</g>'+pins+winds+
     '<text x="80" y="28" fill="#354e4a" text-anchor="middle" font-size="10">N</text>'+
     '<path d="M'+lx+' '+ly+'L80 88" stroke="#ac4668" stroke-width="3" '+(trailStep>=1?'':'stroke-dasharray="3 3"')+'/>'+
     '<path d="M80 88L'+rx+' '+ry+'" stroke="#287b73" stroke-width="3" '+(trailStep===2?'':'stroke-dasharray="3 3"')+'/>'+
     '<circle cx="'+lx+'" cy="'+ly+'" r="5" fill="#ac4668"/><path transform="translate('+rx+' '+ry+')" d="M0 -6L6 0 0 6 -6 0Z" fill="#287b73"/>'+
     (trailStep===2?'<circle data-delivered="" cx="'+rx+'" cy="'+ry+'" r="10" fill="none" stroke="#a77722" stroke-width="2"/>':'')+
     '<rect x="76" y="84" width="8" height="8" fill="#354e4a"/><path d="M149 20v136" stroke="#ab9c77" stroke-dasharray="2 4"/>'+
-    '<g fill="#283e40"><text x="168" y="37" font-family="Georgia,serif" font-size="19">Postmark Trail</text>'+stops+
-    '<text x="169" y="151" font-size="10">'+(trailStep===2?'Delivered':role[0].toUpperCase()+role.slice(1))+'</text></g></svg>';
+    '<g fill="#283e40">'+legend+'</g></svg>';
 }
 
 function renderTrail(panel, mark) {
   $('ptBoard_'+panel).hidden = !mark;
   if (!mark) return;
   const next = (mark.bearing + (trailStep === 1 ? 4 : 0)) % 8;
-  const hint = trailStep === null ? 'Chart the table to start.' : trailStep === 2 ? 'Postmark delivered.' :
+  const sun = trailDirections[(mark.bearing+2)%8], tide = trailDirections[(mark.bearing+6)%8];
+  const hint = trailStep === null ? 'Chart the table to start.' : trailFlower ? trailFlower+' rosette · '+
+    (trailFlower === 'Sun' ? 'Four petals.' : 'Three petals.')+' Chart again to try the other ending.' :
+    trailStep === 2 ? 'Postmark delivered. Choose '+sun+' for Sun or '+tide+' for Tide.' :
     (trailStep === 0 ? 'Launch' : 'Recall')+' · Visit the '+trailDirections[next]+' stone.';
   const map = $('ptFig_'+panel);
   map.innerHTML = trailArt(mark);
@@ -3046,7 +3094,7 @@ function renderTrail(panel, mark) {
   $('ptChart_'+panel).textContent = trailStep === null ? 'Chart trail' : 'Chart again';
   $('ptStatus_'+panel).textContent = trailMessage + hint;
   $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button => {
-    button.disabled = trailStep === null || trailStep === 2;
+    button.disabled = trailStep === null || !!trailFlower || (trailStep === 2 && !crosswind(mark,Number(button.dataset.stone)));
   });
 }
 
@@ -3059,6 +3107,7 @@ function keepPostmark() {
   if (save()) {
     postmarkMade = true;
     trailStep = null;
+    trailFlower = null;
     trailMessage = '';
     postmarkMessage = 'Postmark kept.';
   } else {

@@ -34,3 +34,5 @@ Butterfly Drift unlocks once both Pollen Print wings are inked. Release at any n
 Drift Postmark lets a recalled flight replace the one stored postmark. It keeps the original launch notch and score. Both panels can play the chord even after reloading or replacing the current Skyprint.
 
 Postmark Trail uses a kept Drift Postmark on its own. Chart the center table in either Field Guide panel, then tap the launch and recall stones to play the two notes. The walk resets on reload. Run the desktop and touch check with `node website/qa/postmark-trail.cjs <field-guide-url>`.
+
+Crosswind Rosette opens after a Postmark Trail delivery. Choose one perpendicular stone for a four-petal Sun or three-petal Tide. Both Field Guide panels share the choice until the next chart or reload.
