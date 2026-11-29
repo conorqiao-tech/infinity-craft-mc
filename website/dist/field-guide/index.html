@@ -403,6 +403,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 .slens .btn{white-space:normal}
 .slens .btn[aria-pressed=true]{background:#e8fbff;border-color:#e8fbff;color:#0e1030}
 .orbit-map{width:min(100%,360px);margin:0 auto}.orbit-map svg{display:block;width:100%;height:auto}
+.trail-compass{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;max-width:24rem;margin:.6rem auto}.trail-compass .btn{min-height:44px;padding:.35em .12em}
 </style>
 </head>
 <body>
@@ -610,6 +611,22 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="dpKeep_g" disabled>Stamp postmark</button>
 <button type="button" class="btn" id="dpPlay_g" disabled>Play postmark chord</button></div>
 <p class="status" id="dpStatus_g" role="status" aria-live="polite"></p>
+<section id="ptBoard_g" hidden>
+<h4>Postmark Trail</h4>
+<div class="orbit-map" id="ptFig_g" role="img" aria-label="Trail map"></div>
+<div class="trail-compass" role="group" aria-label="Trail stones and chart table" id="ptCompass_g">
+<button type="button" class="btn" data-stone="7" aria-label="Visit northwest stone" disabled>NW</button>
+<button type="button" class="btn" data-stone="0" aria-label="Visit north stone" disabled>N</button>
+<button type="button" class="btn" data-stone="1" aria-label="Visit northeast stone" disabled>NE</button>
+<button type="button" class="btn" data-stone="6" aria-label="Visit west stone" disabled>W</button>
+<button type="button" class="btn" id="ptChart_g">Chart trail</button>
+<button type="button" class="btn" data-stone="2" aria-label="Visit east stone" disabled>E</button>
+<button type="button" class="btn" data-stone="5" aria-label="Visit southwest stone" disabled>SW</button>
+<button type="button" class="btn" data-stone="4" aria-label="Visit south stone" disabled>S</button>
+<button type="button" class="btn" data-stone="3" aria-label="Visit southeast stone" disabled>SE</button>
+</div>
+<p class="status" role="status" aria-live="polite" id="ptStatus_g"></p>
+</section>
 </div>
 </div>
 </div>
@@ -806,6 +823,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Pollen Print: after the bee delivers its pollen, use a plain ink sac at each wing notch. Rose plays the home note, mint plays the satellite, and the two impressions form a butterfly.</li>
 <li>Butterfly Drift: after making both ink impressions, aim at any notch and use a plain feather. The butterfly leaves on the satellite note. Turn four notches and recall it on the home note.</li>
 <li>Drift Postmark: after recall, press plain paper on the same wall Skyprint. Take the postmark with you or hand it to another player. Use it in the air to see the route and play the flight chord; sneak-use to read it silently.</li>
+<li>Postmark Trail: hold a Drift Postmark and tap the top of a cartography table. Set plain stone at the same height, three blocks from the table in the launch and opposite recall directions. For diagonals count three on each axis. Tap the two stone tops in order to play the notes and receive a gold delivery ring.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1206,6 +1224,22 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="dpKeep_p" disabled>Stamp postmark</button>
 <button type="button" class="btn" id="dpPlay_p" disabled>Play postmark chord</button></div>
 <p class="status" id="dpStatus_p" role="status" aria-live="polite"></p>
+<section id="ptBoard_p" hidden>
+<h4>Postmark Trail</h4>
+<div class="orbit-map" id="ptFig_p" role="img" aria-label="Trail map"></div>
+<div class="trail-compass" role="group" aria-label="Trail stones and chart table" id="ptCompass_p">
+<button type="button" class="btn" data-stone="7" aria-label="Visit northwest stone" disabled>NW</button>
+<button type="button" class="btn" data-stone="0" aria-label="Visit north stone" disabled>N</button>
+<button type="button" class="btn" data-stone="1" aria-label="Visit northeast stone" disabled>NE</button>
+<button type="button" class="btn" data-stone="6" aria-label="Visit west stone" disabled>W</button>
+<button type="button" class="btn" id="ptChart_p">Chart trail</button>
+<button type="button" class="btn" data-stone="2" aria-label="Visit east stone" disabled>E</button>
+<button type="button" class="btn" data-stone="5" aria-label="Visit southwest stone" disabled>SW</button>
+<button type="button" class="btn" data-stone="4" aria-label="Visit south stone" disabled>S</button>
+<button type="button" class="btn" data-stone="3" aria-label="Visit southeast stone" disabled>SE</button>
+</div>
+<p class="status" role="status" aria-live="polite" id="ptStatus_p"></p>
+</section>
 </div>
 </div>
 </div>
@@ -2946,6 +2980,76 @@ function postmarkArt(mark) {
     '<text x="154" y="138" font-size="11">'+routeCaption(mark)+'</text></g></svg>';
 }
 
+const trailDirections = ['north','northeast','east','southeast','south','southwest','west','northwest'];
+const trailOffsets = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
+let trailStep = null;
+let trailMessage = '';
+
+function chartTrail() {
+  if (!validPostmark(state.postmark)) return;
+  trailStep = 0;
+  trailMessage = '';
+  FFK.forEach(renderPostmark);
+}
+
+function visitTrail(bearing) {
+  const mark = state.postmark;
+  if (!validPostmark(mark) || trailStep === null || trailStep === 2) return;
+  const destination = (mark.bearing + 4 * trailStep) % 8;
+  if (bearing !== destination) {
+    trailMessage = 'That stone is quiet. ';
+  } else {
+    const {role,note,chart} = mark.score;
+    trailMessage = sounded(() => playVoice(chVoice(role,trailStep === 0 ? note : chart),ensureCtx()));
+    trailStep++;
+  }
+  FFK.forEach(renderPostmark);
+}
+
+function trailArt(mark) {
+  const point = n => [80 + 48*trailOffsets[n][0], 88 + 48*trailOffsets[n][1]];
+  const opposite = (mark.bearing+4)%8;
+  const [lx,ly] = point(mark.bearing), [rx,ry] = point(opposite);
+  const pins = trailDirections.map((_,n) => {
+    const [x,y] = point(n);
+    return '<rect x="'+(x-3)+'" y="'+(y-3)+'" width="6" height="6" fill="#889988"/>';
+  }).join('');
+  const role = mark.score.role;
+  const stops = [[mark.bearing,'Launch',mark.score.note],[opposite,'Recall',mark.score.chart]].map(([dir,label,note],i) => {
+    const y = 66+i*42;
+    return '<text x="169" y="'+y+'" font-size="10" letter-spacing="1">'+label.toUpperCase()+' · '+trailDirections[dir].toUpperCase()+'</text>'+
+      '<text x="169" y="'+(y+18)+'" font-size="16" font-family="Georgia,serif">'+chVoice(role,note).p+'</text>';
+  }).join('');
+  const grid = Array.from({length:7},(_,i) => '<path d="M'+(32+i*16)+' 40v96M32 '+(40+i*16)+'h96"/>').join('');
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
+    '<rect width="320" height="176" rx="4" fill="#223e41"/><rect x="6" y="6" width="308" height="164" rx="3" fill="#f5e9c9"/>'+
+    '<g stroke="#b8b99b" stroke-width=".8">'+grid+'</g>'+pins+
+    '<text x="80" y="28" fill="#354e4a" text-anchor="middle" font-size="10">N</text>'+
+    '<path d="M'+lx+' '+ly+'L80 88" stroke="#ac4668" stroke-width="3" '+(trailStep>=1?'':'stroke-dasharray="3 3"')+'/>'+
+    '<path d="M80 88L'+rx+' '+ry+'" stroke="#287b73" stroke-width="3" '+(trailStep===2?'':'stroke-dasharray="3 3"')+'/>'+
+    '<circle cx="'+lx+'" cy="'+ly+'" r="5" fill="#ac4668"/><path transform="translate('+rx+' '+ry+')" d="M0 -6L6 0 0 6 -6 0Z" fill="#287b73"/>'+
+    (trailStep===2?'<circle data-delivered="" cx="'+rx+'" cy="'+ry+'" r="10" fill="none" stroke="#a77722" stroke-width="2"/>':'')+
+    '<rect x="76" y="84" width="8" height="8" fill="#354e4a"/><path d="M149 20v136" stroke="#ab9c77" stroke-dasharray="2 4"/>'+
+    '<g fill="#283e40"><text x="168" y="37" font-family="Georgia,serif" font-size="19">Postmark Trail</text>'+stops+
+    '<text x="169" y="151" font-size="10">'+(trailStep===2?'Delivered':role[0].toUpperCase()+role.slice(1))+'</text></g></svg>';
+}
+
+function renderTrail(panel, mark) {
+  $('ptBoard_'+panel).hidden = !mark;
+  if (!mark) return;
+  const next = (mark.bearing + (trailStep === 1 ? 4 : 0)) % 8;
+  const hint = trailStep === null ? 'Chart the table to start.' : trailStep === 2 ? 'Postmark delivered.' :
+    (trailStep === 0 ? 'Launch' : 'Recall')+' · Visit the '+trailDirections[next]+' stone.';
+  const map = $('ptFig_'+panel);
+  map.innerHTML = trailArt(mark);
+  map.setAttribute('aria-label','Table in the center. Launch '+trailDirections[mark.bearing]+', recall '+trailDirections[(mark.bearing+4)%8]+'. '+hint);
+  $('ptChart_'+panel).textContent = trailStep === null ? 'Chart trail' : 'Chart again';
+  $('ptStatus_'+panel).textContent = trailMessage + hint;
+  $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button => {
+    button.disabled = trailStep === null || trailStep === 2;
+  });
+}
+
 function keepPostmark() {
   const card = keptDialCard();
   if (!card || !driftHome || postmarkMade) return;
@@ -2954,6 +3058,8 @@ function keepPostmark() {
   state.postmark = {ver:1, bearing:driftBearing, score:{...card}};
   if (save()) {
     postmarkMade = true;
+    trailStep = null;
+    trailMessage = '';
     postmarkMessage = 'Postmark kept.';
   } else {
     if (hadPrevious) state.postmark = previous;
@@ -2978,6 +3084,7 @@ function playPostmark() {
 
 function renderPostmark(panel) {
   const mark = validPostmark(state.postmark) ? state.postmark : null;
+  renderTrail(panel, mark);
   $('dpBoard_'+panel).hidden = !driftHome && !mark;
   $('dpKeep_'+panel).disabled = !driftHome || postmarkMade;
   $('dpKeep_'+panel).textContent = mark && driftHome && !postmarkMade ? 'Replace kept postmark' : 'Stamp postmark';
@@ -3422,6 +3529,9 @@ function readDial() {
 for (const panel of FFK) {
   $('dpKeep_'+panel).addEventListener('click',keepPostmark);
   $('dpPlay_'+panel).addEventListener('click',playPostmark);
+  $('ptChart_'+panel).addEventListener('click',chartTrail);
+  $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button =>
+    button.addEventListener('click',() => visitTrail(Number(button.dataset.stone))));
   $('bdTurn_'+panel).addEventListener('click',turnDial);
   $('bdFeather_'+panel).addEventListener('click',() => useDriftFeather(panel));
   $('ppInk_'+panel).addEventListener('click',pressPollen);

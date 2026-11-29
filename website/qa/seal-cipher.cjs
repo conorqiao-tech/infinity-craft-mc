@@ -956,16 +956,24 @@ async function verify(page, origin) {
       }
       const storedKey = 'infinitycraft.field-guide.v1';
       const previous = await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey);
+      if (previous) {
+        await tap(page.locator('#ptChart_p'));
+        await tap(page.locator('#ptCompass_p [data-stone="'+previous.bearing+'"]'));
+      }
       await page.evaluate(()=>{window.blockPennantWrite=true;});
       await tap(page.locator('#dpKeep_p'));
       assert.match(await page.locator('#dpStatus_p').innerText(),/Could not save/);
       assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey),previous);
-      if (previous) await readMark('p',previous.bearing);
+      if (previous) {
+        await readMark('p',previous.bearing);
+        assert.match(await page.locator('#ptStatus_p').innerText(),/Recall/,'Failed replacement preserves the walk');
+      }
       await page.evaluate(()=>{window.blockPennantWrite=false;});
       const beforeStamp = (await heard()).length;
       await tap(guideTab);
       await tap(page.locator('#dpKeep_g'));
       assert.equal((await heard()).length,beforeStamp,'Stamping is silent');
+      assert(await page.locator('#ptCompass_g [data-stone="0"]').isDisabled(), 'New paper starts with an uncharted table');
       for (const view of ['p','g']) {
         await readMark(view,bearing);
         assert(await page.locator('#dpKeep_'+view).isDisabled());
