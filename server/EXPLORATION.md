@@ -146,3 +146,7 @@ See [MODES.md](MODES.md), [LOBBIES.md](LOBBIES.md), and [EXPANSION.md](EXPANSION
 The owner dashboard now presents the modes and maps, live local status, and separate Java and Bedrock join details. Remote addresses appear only when a locally owned Pinggy helper allocates them. They are temporary and need an outside-network test; an allocated address alone does not establish that a friend can join. The public guide site lists content and downloads, but does not run or expose the private dashboard.
 
 Explore.26 adds the OP4 Creative **Admin Blocks** inventory toolbox, native short commands, nearby Odyssey circuit scans and squad-wide profile buttons. See [EXPERIENCE_POLISH.md](EXPERIENCE_POLISH.md). These changes require installation; the owner’s live server remains explore.25.
+
+### Postmark Trail
+
+Take your own Drift Postmark or borrow one. Place two plain stone blocks level with a cartography table, three blocks from its center along each printed bearing. North is toward decreasing Z. For a diagonal, count three blocks along each axis. Hold the postmark in your main hand and use the top of the table. Follow the rose dots and tap the top of the launch stone to play the satellite note. Follow the mint dots to the opposite stone and tap its top for the chart note and a gold delivery ring. Each reader charts their own walk. Tap the table to start again.

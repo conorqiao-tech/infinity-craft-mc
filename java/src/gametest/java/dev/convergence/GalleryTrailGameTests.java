@@ -22,7 +22,9 @@ import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NoteBlock;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import static dev.convergence.BannerConcertGameTests.choose;
@@ -68,6 +70,80 @@ public class GalleryTrailGameTests {
         for (int notch : List.of(0,3,5)) touchAt(reader, frame, notch, new ItemStack(Items.BONE_MEAL));
         for (int notch : List.of(5,3,0)) touchAt(reader, frame, notch, new ItemStack(Items.HONEYCOMB));
         for (int notch : List.of(3,5)) touchAt(reader, frame, notch, new ItemStack(Items.INK_SAC));
+    }
+
+    private static void tapTrailBlock(ServerPlayer player, BlockPos pos, Direction face) {
+        player.setPos(Vec3.atCenterOf(pos).add(0, 1.4, 0));
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(new Vec3(face.getStepX(), face.getStepY(), face.getStepZ()).scale(.5)), face, pos, false);
+        player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+    }
+
+    @GameTest public void postmarkTrailUsesWorldBearingsAndPrivateOrderedNotes(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Trail")) {
+            var reader = gallery.players.get(2);
+            var other = gallery.players.get(1);
+            var table = c.absolutePos(new BlockPos(4, 3, 4));
+            var level = reader.level();
+            level.setBlockAndUpdate(table, Blocks.CARTOGRAPHY_TABLE.defaultBlockState());
+            int[][] offsets = {{0,-3},{3,-3},{3,0},{3,3},{0,3},{-3,3},{-3,0},{-3,-3}};
+            for (var offset : offsets) level.setBlockAndUpdate(table.offset(offset[0],0,offset[1]), Blocks.STONE.defaultBlockState());
+            other.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            tapTrailBlock(other, table, Direction.UP);
+            c.assertTrue(other.containerMenu instanceof net.minecraft.world.inventory.CartographyTableMenu,
+                "Plain paper still opens the vanilla table");
+            other.closeContainer();
+            for (int bearing = 0; bearing < 8; bearing++) {
+                var satellite = bearing == 0 ? EMBER_PEAKS : HALF_MOON;
+                var score = new Skyprint(EMBER_PEAKS,0,1,satellite);
+                var paper = new DriftPostmark(score,bearing).paper();
+                var gift = paper.copy();
+                reader.setItemInHand(InteractionHand.MAIN_HAND, gift);
+                other.setItemInHand(InteractionHand.MAIN_HAND, paper);
+                reader.setYRot(93);
+                var launch = table.offset(offsets[bearing][0],0,offsets[bearing][1]);
+                var back = offsets[(bearing+4)%8];
+                var recall = table.offset(back[0],0,back[1]);
+                tapTrailBlock(reader, table, Direction.UP);
+                var opening = gallery.drain(2);
+                c.assertTrue(SealCipherGameTests.notes(opening).isEmpty()
+                    && particles(opening, ParticleTypes.END_ROD).getFirst().distanceTo(Vec3.atBottomCenterOf(launch).add(0,1.12,0)) < .001,
+                    "The map points to the launch stone in world coordinates");
+                c.assertTrue(reader.containerMenu == reader.inventoryMenu, "Charting leaves the route playable");
+                if (bearing == 1) {
+                    for (var wrong : List.of(table.offset(-3,0,-3), table.offset(3,0,3), table.offset(2,0,-2), launch.above())) {
+                        level.setBlockAndUpdate(wrong, Blocks.STONE.defaultBlockState());
+                        tapTrailBlock(reader, wrong, Direction.UP);
+                    }
+                }
+                tapTrailBlock(reader, recall, Direction.UP);
+                tapTrailBlock(reader, launch, Direction.NORTH);
+                tapTrailBlock(other, launch, Direction.UP);
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(1)).isEmpty()
+                    && SealCipherGameTests.notes(gallery.drain(2)).isEmpty(), "Other readers, early recall and side taps cannot play a note");
+                tapTrailBlock(reader, launch, Direction.UP);
+                var first = SealCipherGameTests.notes(gallery.drain(2));
+                c.assertTrue(first.size()==1 && first.getFirst().getPitch()==NoteBlock.getPitchFromNote(satellite.note)
+                    && first.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_HARP), "Launch plays just the satellite on the printed voice");
+                tapTrailBlock(reader, launch, Direction.UP);
+                reader.setItemInHand(InteractionHand.MAIN_HAND, new DriftPostmark(score,(bearing+1)%8).paper());
+                tapTrailBlock(reader, recall, Direction.UP);
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty(), "Repeated launch and substituted route stay silent");
+                reader.setItemInHand(InteractionHand.MAIN_HAND, gift);
+                tapTrailBlock(reader, recall, Direction.UP);
+                var finish = gallery.drain(2);
+                var second = SealCipherGameTests.notes(finish);
+                c.assertTrue(second.size()==1 && second.getFirst().getPitch()==NoteBlock.getPitchFromNote(EMBER_PEAKS.note)
+                    && particles(finish,ParticleTypes.WAX_ON).size()==16 && overlays(finish).stream().anyMatch(x->x.startsWith("Postmark delivered")),
+                    "Recall plays the chart and draws a delivery ring, including on unison");
+                var bystander = gallery.drain(1);
+                c.assertTrue(SealCipherGameTests.notes(bystander).isEmpty() && particles(bystander,ParticleTypes.WAX_ON).isEmpty(),
+                    "The other reader receives no delivery");
+                tapTrailBlock(reader, recall, Direction.UP);
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty() && reader.getMainHandItem()==gift && gift.getCount()==1,
+                    "A delivery finishes once and the paper stays in hand");
+            }
+        }
+        c.succeed();
     }
 
     @GameTest public void twoDriftPostmarksKeepTheirOwnLaunchOnOneFrame(GameTestHelper c) {

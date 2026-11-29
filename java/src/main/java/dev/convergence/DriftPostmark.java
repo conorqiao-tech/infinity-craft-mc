@@ -21,7 +21,8 @@ record DriftPostmark(Skyprint score, int bearing) {
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Drift Postmark • " + bearing + " → " + recall(),
-            score.caption(), "Use in the air to play the flight chord. Sneak-use for a silent view.");
+            score.caption(), "Tap the top of a cartography table to chart a Postmark Trail.",
+            "Use in the air to play the flight chord. Sneak-use for a silent view.");
         var payload = score.scoreTag();
         payload.putInt("bearing", bearing);
         var tag = new CompoundTag();

@@ -50,6 +50,7 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
 
     static void register() {
         GalleryTrail.register();
+        PostmarkTrail.register();
         PostcardPairs.register();
         SealCipher.register();
         PrismCrossing.register();
