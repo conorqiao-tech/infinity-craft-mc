@@ -78,6 +78,98 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void reelStripsPreserveScoreAndTravelBetweenListeners(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Strip")) {
+            var frame = g.frames.getFirst();
+            var twin = g.frames.get(1);
+            var writer = g.players.get(1);
+            var guest = g.players.get(2);
+            var string = new ItemStack(Items.STRING);
+            for (boolean sun : List.of(false, true)) {
+                var mark = new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,sun ? EMBER_PEAKS : HALF_MOON),1);
+                var swatch = new WovenSwatch(mark,sun);
+                int flower = sun ? 3 : 7;
+                var pins = List.of(flower,5,flower);
+                frame.setItem(swatch.paper());
+                twin.setItem(swatch.paper());
+                touchAt(writer,frame,flower,string);
+                touchAt(writer,frame,5,string);
+                var blanks = new ItemStack(Items.PAPER,3);
+                touchAt(writer,frame,0,blanks);
+                c.assertTrue(writer.getMainHandItem()==blanks,"Two beats cannot make a strip");
+                touchAt(writer,frame,flower,string);
+                touchAt(writer,frame,0,string);
+                touchAt(guest,frame,0,new ItemStack(Items.PAPER));
+                touchAt(writer,twin,0,blanks);
+                c.assertTrue(ReelStrip.read(guest.getMainHandItem())==null && writer.getMainHandItem()==blanks,"Printing belongs to the reader and the original frame");
+                touchAt(writer,frame,2,CommonsEvents.named(Items.PAPER,1,"Score notes"));
+                c.assertTrue(ReelStrip.read(writer.getMainHandItem())==null,"Named paper cannot press a strip");
+                writer.setItemInHand(InteractionHand.MAIN_HAND,blanks);
+                var inv = writer.getInventory();
+                while (inv.getFreeSlot()>=0) inv.setItem(inv.getFreeSlot(),new ItemStack(Items.DIRT));
+                touchAt(writer,frame,2,blanks);
+                c.assertTrue(writer.getMainHandItem()==blanks && blanks.getCount()==3,"A failed print preserves the blanks");
+                int free = (inv.getSelectedSlot()+1)%9;
+                inv.setItem(free,ItemStack.EMPTY);
+                g.drain(1);
+                touchAt(writer,frame,2,blanks);
+                var gift = writer.getMainHandItem().copy();
+                c.assertValueEqual(ReelStrip.read(gift),new ReelStrip(swatch,pins),"Press preserves original order, repeated chords and flower");
+                c.assertTrue(inv.getItem(free).getCount()==2 && WovenSwatch.read(gift)==null && DriftPostmark.read(gift)==null
+                    && frame.getRotation()==2 && SealCipherGameTests.notes(g.drain(1)).isEmpty(),"Exactly one blank is pressed silently");
+                touchAt(writer,frame,0,string);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("Beat 2/3")),"Printing preserves the reel cursor");
+                touchAt(writer,frame,0,new ItemStack(Items.PAPER));
+                c.assertTrue(ReelStrip.read(writer.getMainHandItem())==null,"Cranking cannot restore the press");
+                frame.setItem(ItemStack.EMPTY);
+                writer.setItemInHand(InteractionHand.MAIN_HAND,gift);
+                writer.setXRot(-80);
+                writer.setShiftKeyDown(false);
+                writer.gameMode.useItem(writer,writer.level(),gift,InteractionHand.MAIN_HAND);
+                c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x->x.contains("→ 1/3")),"Writer starts on the first column");
+                guest.setItemInHand(InteractionHand.MAIN_HAND,gift.copy());
+                guest.setXRot(-80);
+                g.drain(2);
+                int[] beats = {2,1,2,0};
+                boolean[] backwards = {true,true,false,false};
+                for (int i=0; i<beats.length; i++) {
+                    guest.setShiftKeyDown(backwards[i]);
+                    guest.gameMode.useItem(guest,guest.level(),guest.getMainHandItem(),InteractionHand.MAIN_HAND);
+                    int beat = beats[i];
+                    var packets = g.drain(2);
+                    String label = (backwards[i] ? "← " : "→ ")+(beat+1)+"/3";
+                    c.assertTrue(overlays(packets).stream().anyMatch(x->x.contains(label)),"Fresh reverse, direction changes and wrap use the last heard column");
+                    var sounds = SealCipherGameTests.notes(packets);
+                    boolean chord = beat!=1;
+                    c.assertTrue(sounds.size()==(chord && !sun ? 2 : 1)
+                        && sounds.getFirst().getPitch()==NoteBlock.getPitchFromNote((chord ? mark.score().pitch() : EMBER_PEAKS).note),"Recorded chord or recall plays with unison deduplicated");
+                    c.assertTrue(particles(packets,ParticleTypes.DUST).size()==5 && particles(packets,ParticleTypes.END_ROD).size()==5
+                        && particles(packets,ParticleTypes.WAX_ON).size()==6,"All five punched holes, six feed holes and the moving read bar are visible");
+                    var others = g.drain(1);
+                    c.assertTrue(SealCipherGameTests.notes(others).isEmpty() && particles(others,ParticleTypes.DUST).isEmpty(),"Strip reading is private");
+                }
+                guest.setShiftKeyDown(false);
+                frame.setItem(swatch.paper());
+                touchAt(writer,frame,1,string);
+                writer.setShiftKeyDown(true);
+                visit(writer,frame,true);
+                writer.setShiftKeyDown(false);
+                for (int pin : pins) touchAt(writer,frame,pin,string);
+                frame.setItem(new WovenSwatch(mark,!sun).paper());
+                touchAt(writer,frame,0,new ItemStack(Items.PAPER));
+                frame.setItem(swatch.paper());
+                touchAt(writer,frame,0,new ItemStack(Items.PAPER));
+                c.assertTrue(ReelStrip.read(writer.getMainHandItem())==null,"Pressing a changed score invalidates the stale take even when the old paper returns");
+                var tag = gift.get(DataComponents.CUSTOM_DATA).copyTag();
+                tag.getCompound("infinity_reel_strip_v1").orElseThrow().putIntArray("pins",sun ? new int[]{1,5,2} : new int[]{1,5});
+                gift.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(tag));
+                c.assertTrue(ReelStrip.read(gift)==null,"Wrong-length strips and silent pin columns are invalid");
+            }
+        }
+        c.succeed();
+    }
+
+
     @GameTest public void swatchReelsRecordAndLoopAtTheReadersOwnTempo(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Reel")) {
             var frame = g.frames.getFirst();

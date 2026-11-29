@@ -168,3 +168,9 @@ After the final stitch, press one plain sheet of paper on top of the same flower
 Hold plain string and tap a framed Woven Swatch on a musical pin to record beat one. Turn the frame empty-handed and record two more beats. Repeated pins count. Try notes with a feather between beats. The three little needles below the frame show your phrase.
 
 Once all three beats are threaded, each string tap plays the next beat at your pace and lights its needle. After beat three the reel loops. Sneak-tap with string to clear your reel on that frame. Each reader has one session reel; starting one on a different swatch replaces it.
+
+### Reel Strip
+
+Tap the wall swatch with one plain sheet of paper after you have threaded three beats. Each finished reel gives one strip, in the original recording order. You can keep playing the frame or clear it and wind another reel.
+
+Give the strip to a friend. Use it in the air to play forward, starting at the first beat. Sneak-use to play backward, starting at the last beat. Changing direction moves one column from the beat you just heard. The upper row carries launch, the lower row carries recall, and a flower punches both rows. A bright bar marks the beat you hear.

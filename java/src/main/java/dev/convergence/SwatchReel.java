@@ -11,17 +11,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.decoration.ItemFrame;
 
 /** A private three-beat phrase. The reader controls the tempo with each tap. */
-record SwatchReel(UUID frameId, WovenSwatch swatch, List<Integer> pins, int nextBeat) {
+record SwatchReel(UUID frameId, WovenSwatch swatch, List<Integer> pins, int nextBeat, boolean pressed) {
     private static final int LENGTH = 3;
     private static final Map<ServerPlayer, SwatchReel> reels = new WeakHashMap<>();
 
     static void tap(ServerPlayer player, ItemFrame frame, WovenSwatch swatch) {
         if (!CodaPostcard.canListen(player)) return;
-        var reel = reels.get(player);
-        if (reel != null && reel.frameId.equals(frame.getUUID()) && !reel.swatch.equals(swatch)) {
-            reels.remove(player);
-            reel = null;
-        }
+        var reel = current(player, frame, swatch);
         boolean same = reel != null && reel.frameId.equals(frame.getUUID());
         if (player.isShiftKeyDown()) {
             if (same) reels.remove(player);
@@ -34,7 +30,7 @@ record SwatchReel(UUID frameId, WovenSwatch swatch, List<Integer> pins, int next
             swatch.playPin(player, frame, pin);
             reel.draw(player, frame, beat);
             ConcertStage.overlay(player, "Swatch Reel • Beat " + (beat + 1) + "/3 • " + swatch.pinName(pin));
-            reels.put(player, new SwatchReel(frame.getUUID(), swatch, reel.pins, (beat + 1) % LENGTH));
+            reels.put(player, new SwatchReel(frame.getUUID(), swatch, reel.pins, (beat + 1) % LENGTH, reel.pressed));
             return;
         }
         int pin = Math.floorMod(frame.getRotation(), 8);
@@ -45,12 +41,36 @@ record SwatchReel(UUID frameId, WovenSwatch swatch, List<Integer> pins, int next
         var pins = new ArrayList<Integer>();
         if (same) pins.addAll(reel.pins);
         pins.add(pin);
-        var updated = new SwatchReel(frame.getUUID(), swatch, List.copyOf(pins), 0);
+        var updated = new SwatchReel(frame.getUUID(), swatch, List.copyOf(pins), 0, false);
         reels.put(player, updated);
         swatch.playPin(player, frame, pin);
         updated.draw(player, frame, pins.size() - 1);
-        ConcertStage.overlay(player, pins.size() == LENGTH ? "Reel wound • Tap string to play beat 1"
+        ConcertStage.overlay(player, pins.size() == LENGTH ? "Reel wound • Play with string or press paper"
             : "Swatch Reel • Threaded " + pins.size() + "/3 • " + swatch.pinName(pin));
+    }
+
+    private static SwatchReel current(ServerPlayer player, ItemFrame frame, WovenSwatch swatch) {
+        var reel = reels.get(player);
+        if (reel != null && reel.frameId.equals(frame.getUUID()) && !reel.swatch.equals(swatch)) {
+            reels.remove(player);
+            return null;
+        }
+        return reel;
+    }
+
+    static void press(ServerPlayer player, ItemFrame frame, WovenSwatch swatch) {
+        if (!CodaPostcard.canListen(player)) return;
+        var reel = current(player, frame, swatch);
+        if (reel == null || !reel.frameId.equals(frame.getUUID()) || reel.pins.size() != LENGTH) {
+            ConcertStage.overlay(player, "Thread three pins on this frame to press a strip");
+        } else if (reel.pressed) {
+            ConcertStage.overlay(player, "Strip already pressed • Clear and wind a new reel for another");
+        } else if (StarPrint.inkSheet(player, new ReelStrip(swatch, reel.pins).paper())) {
+            reels.put(player, new SwatchReel(reel.frameId, swatch, reel.pins, reel.nextBeat, true));
+            ConcertStage.overlay(player, "Reel Strip pressed • Use in the air or give it to a friend");
+        } else {
+            ConcertStage.overlay(player, "Make room for the remaining sheets and press again");
+        }
     }
 
     private void draw(ServerPlayer player, ItemFrame frame, int active) {

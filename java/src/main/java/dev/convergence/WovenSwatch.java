@@ -22,19 +22,26 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
             "Hang in a wall frame. Turn empty-handed. Pluck with a plain feather.",
             "Thread three pins with string. Tap to replay. Sneak-tap to clear.",
             "0 is up. Launch " + mark.bearing() + " • Recall " + mark.recall() + " • Chord " + flowerNotch());
-        var payload = mark.payload();
-        payload.putString("flower", flower());
         var tag = new CompoundTag();
-        tag.put(KEY, payload);
+        tag.put(KEY, payload());
         sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         return sheet;
+    }
+
+    CompoundTag payload() {
+        var tag = mark.payload();
+        tag.putString("flower", flower());
+        return tag;
     }
 
     static WovenSwatch read(ItemStack sheet) {
         if (!sheet.is(Items.PAPER)) return null;
         var data = sheet.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var payload = data.copyTag().getCompound(KEY).orElse(null);
+        return fromPayload(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static WovenSwatch fromPayload(CompoundTag payload) {
         var mark = DriftPostmark.fromPayload(payload);
         if (mark == null) return null;
         return switch (payload.getStringOr("flower", "")) {
@@ -73,6 +80,10 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
             thread(reader, ink, knot.lerp(first, t), knot.lerp(second, t));
         }
         GalleryTrail.spark(reader, ParticleTypes.END_ROD, center.add(SkyDial.ray(right, notch).scale(.46)));
+        sound(reader, notch);
+    }
+
+    void sound(ServerPlayer reader, int notch) {
         boolean launch = notch == mark.bearing(), recall = notch == mark.recall(), chord = notch == flowerNotch();
         var score = mark.score();
         if (launch || recall || chord) {

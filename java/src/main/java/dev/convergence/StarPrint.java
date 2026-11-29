@@ -76,6 +76,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 }
             }
             if (held.is(Items.PAPER) && held.getComponentsPatch().isEmpty() && frame.getDirection().getAxis() != Direction.Axis.Y) {
+                var swatch = WovenSwatch.read(frame.getItem());
+                if (swatch != null) {
+                    SwatchReel.press(p, frame, swatch);
+                    return InteractionResult.SUCCESS_SERVER;
+                }
                 var skyprint = Skyprint.read(frame.getItem());
                 if (skyprint != null) {
                     StarOrbit.postmark(p, frame, skyprint);
@@ -143,6 +148,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             var seal = ChordSeal.read(p.getMainHandItem());
             if (seal != null) {
                 seal.play(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            var strip = ReelStrip.read(p.getMainHandItem());
+            if (strip != null) {
+                strip.play(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
             var mark = DriftPostmark.read(p.getMainHandItem());
