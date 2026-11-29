@@ -60,6 +60,80 @@ public class GalleryTrailGameTests {
         visit(reader, frame, false);
     }
 
+    @GameTest public void inkPrintsTwoPrivateButterflyWingsAfterDelivery(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Pollen")) {
+            var frame = g.frames.getFirst();
+            var twin = g.frames.get(1);
+            var print = new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON);
+            frame.setItem(print.paper());
+            twin.setItem(print.paper());
+            int home = SkyDial.home(print);
+            int root = EchoBloom.root(print);
+            var ink = new ItemStack(Items.INK_SAC, 4);
+            var clock = new ItemStack(Items.CLOCK);
+            for (int id : List.of(1, 2)) {
+                var reader = g.players.get(id);
+                for (int n : List.of(home, (home + 2) % 8, home)) touchAt(reader, frame, n, clock);
+                touchAt(reader, frame, root, new ItemStack(Items.ECHO_SHARD));
+                for (int offset : List.of(0, 3, 5)) touchAt(reader, frame, (root+offset)%8, new ItemStack(Items.BONE_MEAL));
+                for (int offset : List.of(5, 3)) touchAt(reader, frame, (root+offset)%8, new ItemStack(Items.HONEYCOMB));
+                g.drain(id);
+                touchAt(reader, frame, (root+3)%8, ink);
+                var locked = g.drain(id);
+                c.assertTrue(overlays(locked).stream().anyMatch(x -> x.contains("Deliver the nectar"))
+                    && SealCipherGameTests.notes(locked).isEmpty(), "Two landings cannot unlock ink");
+                touchAt(reader, frame, root, new ItemStack(Items.HONEYCOMB));
+                g.drain(id);
+                touchAt(reader, twin, (root+3)%8, ink);
+                c.assertTrue(overlays(g.drain(id)).stream().anyMatch(x -> x.contains("Deliver the nectar")), "An identical exhibit is independent");
+            }
+            for (int step = 0; step < 5; step++) {
+                for (int id : List.of(1, 2)) {
+                    var reader = g.players.get(id);
+                    int first = id == 1 ? 3 : 5;
+                    int offset = List.of(0, first, first, 8-first, first).get(step);
+                    int notch = (root + offset) % 8;
+                    if (step == 2) {
+                        touchAt(reader, frame, notch, new ItemStack(Items.COMPASS));
+                        touchAt(reader, frame, root, new ItemStack(Items.HONEYCOMB));
+                        touchAt(reader, frame, (home+1)%8, clock);
+                        g.drain(id);
+                    }
+                    touchAt(reader, frame, notch, ink);
+                    var packets = g.drain(id);
+                    var notes = SealCipherGameTests.notes(packets);
+                    c.assertValueEqual(notes.size(), step == 1 || step == 3 ? 1 : 0, "Only a new impression sounds");
+                    if (!notes.isEmpty()) {
+                        var pitch = offset == 3 ? print.chart() : print.pitch();
+                        c.assertTrue(notes.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_HARP)
+                            && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote(pitch.note), "Wing selects its own pitch");
+                    }
+                    c.assertValueEqual(particles(packets, ParticleTypes.DUST).size(), step == 0 ? 0 : step < 3 ? 22 : 44, "Each impression adds one wing");
+                    c.assertValueEqual(particles(packets, ParticleTypes.WAX_ON).size(), step < 3 ? 0 : 5, "Body needs two distinct wings");
+                    c.assertValueEqual(frame.getRotation(), notch, "Ink preserves frame angle");
+                    var observer = g.drain(3-id);
+                    c.assertTrue(SealCipherGameTests.notes(observer).isEmpty() && particles(observer, ParticleTypes.DUST).isEmpty()
+                        && particles(observer, ParticleTypes.WAX_ON).isEmpty(), "Other readers receive neither the drawing nor its notes");
+                }
+            }
+            c.assertValueEqual(ink.getCount(), 4, "Ink remains reusable");
+            var reader = g.players.get(1);
+            touchAt(reader, frame, 0, CommonsEvents.named(Items.INK_SAC, 1, "Personal ink", "Normal frame interaction"));
+            c.assertValueEqual(frame.getRotation(), 1, "Named ink retains vanilla rotation");
+            touchAt(reader, frame, home, clock);
+            touchAt(reader, frame, root, ink);
+            c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Deliver the nectar")), "Relaunch clears the impression");
+            touchAt(g.players.get(2), frame, root, ink);
+            c.assertTrue(overlays(g.drain(2)).stream().anyMatch(x -> x.contains("Butterfly complete")), "The second reader keeps their butterfly");
+            frame.setItem(new Skyprint(HALF_MOON, 1, 2, HALF_MOON).paper());
+            touchAt(g.players.get(2), frame, root, ink);
+            frame.setItem(print.paper());
+            touchAt(g.players.get(2), frame, root, ink);
+            c.assertValueEqual(overlays(g.drain(2)).stream().filter(x -> x.contains("Deliver the nectar")).count(), 2L, "Observed score replacement clears the previous impression");
+        }
+        c.succeed();
+    }
+
     @GameTest public void honeycombRetracesEachReadersOwnBloom(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Nectar")) {
             var frame = g.frames.getFirst();

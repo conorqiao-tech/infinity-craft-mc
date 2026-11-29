@@ -92,6 +92,8 @@
 
 **Nectar Flight.** Once all three petals are open, hold plain honeycomb and read the wing you opened last, the wing you opened first, then the gold seed. The rose wing sounds the home note and the mint wing sounds the satellite. The bee leaves a private pollen trail between landings. The seed sounds both notes together, or once for a unison. Misses and repeat visits after delivery are silent. You keep the honeycomb.
 
+**Pollen Print.** After delivering nectar to the seed, hold a plain ink sac and tap the rose and mint wing notches in either order. Each wing appears in its own ink and plays its note once. The second impression reveals a gold butterfly body. The ink sac is reusable, and each reader keeps a separate impression until their next launch.
+
 
 
 **Infinity Glassworks.** At a crafting table, place eight matching glass panes in eight different slots. The empty slot can be anywhere. Take three full blocks of the same glass. Clear panes and all sixteen stained colors work. Picking up any of these panes unlocks the Glassworks recipes in the Java recipe book. To cut panes again, the ordinary recipe turns six blocks into sixteen panes. The Builder Exchange guide in Infinity Journey also lists the recipe.

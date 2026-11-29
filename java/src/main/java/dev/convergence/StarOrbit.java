@@ -11,9 +11,9 @@ import net.minecraft.world.phys.Vec3;
 
 final class StarOrbit {
     private enum Phase { READY, OUTBOUND, RETURN, CLOSED, ECHOED }
-    private record Flight(UUID frame, Skyprint print, Phase phase, int petals, int firstWing, int visited) {
+    private record Flight(UUID frame, Skyprint print, Phase phase, int petals, int firstWing, int visited, int wings) {
         Flight(UUID frame, Skyprint print, Phase phase) {
-            this(frame, print, phase, 0, 0, 0);
+            this(frame, print, phase, 0, 0, 0, 0);
         }
     }
     // The session follows the reader. A flight never holds a reference to its player or world.
@@ -106,7 +106,7 @@ final class StarOrbit {
         if (opens) {
             int firstWing = petals == EchoBloom.SEED ? next : flight.firstWing();
             petals |= next;
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals, firstWing, 0));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals, firstWing, 0, 0));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
             var pitch = next == EchoBloom.CLOCKWISE ? print.chart() : print.pitch();
@@ -136,7 +136,7 @@ final class StarOrbit {
             && frame.getRotation() == NectarFlight.notch(root, flight.firstWing(), visited);
         if (landed) {
             visited++;
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, EchoBloom.FULL, flight.firstWing(), visited));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, EchoBloom.FULL, flight.firstWing(), visited, 0));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
             if (visited == NectarFlight.STOPS) {
@@ -153,9 +153,31 @@ final class StarOrbit {
             case 0 -> "Find the wing you opened last";
             case 1 -> "Visit the wing you opened first";
             case 2 -> "Return to the gold seed";
-            default -> landed ? "Pollen delivered" : "Pollen delivered • Silent redraw";
+            default -> landed ? "Pollen delivered • Try an ink sac" : "Pollen delivered • Silent redraw • Try an ink sac";
         };
         ConcertStage.overlay(player, "Nectar Flight • " + visited + "/3 • " + hint);
+    }
+
+    static void pressPollen(ServerPlayer reader, ItemFrame frame, Skyprint print) {
+        if (!CodaPostcard.canListen(reader)) return;
+        if (phaseAt(reader, frame, print) != Phase.ECHOED || flights.get(reader).visited() != NectarFlight.STOPS) {
+            ConcertStage.overlay(reader, "Pollen Print • Deliver the nectar on this print first");
+            return;
+        }
+        var flight = flights.get(reader);
+        int root = EchoBloom.root(print);
+        int wing = EchoBloom.petal(root, frame.getRotation());
+        int wings = flight.wings();
+        if ((wing == EchoBloom.CLOCKWISE || wing == EchoBloom.COUNTERCLOCKWISE) && (wings & wing) == 0) {
+            wings |= wing;
+            flights.put(reader, new Flight(flight.frame(), print, flight.phase(), flight.petals(),
+                flight.firstWing(), flight.visited(), wings));
+            InfinityChimes.stopPlayback(reader);
+            EncoreDuet.leave(reader);
+            CircuitConductor.soundVoice(reader, print.voice(), wing == EchoBloom.CLOCKWISE ? print.chart() : print.pitch());
+        }
+        PollenPrint.draw(reader, frame, wings);
+        ConcertStage.overlay(reader, "Pollen Print • " + PollenPrint.hint(root, wings));
     }
 
     private static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, Phase phase, int angle, int home, int satellite) {
