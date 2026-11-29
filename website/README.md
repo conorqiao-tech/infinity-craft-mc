@@ -36,3 +36,5 @@ Drift Postmark lets a recalled flight replace the one stored postmark. It keeps 
 Postmark Trail uses a kept Drift Postmark on its own. Chart the center table in either Field Guide panel, then tap the launch and recall stones to play the two notes. The walk resets on reload. Run the desktop and touch check with `node website/qa/postmark-trail.cjs <field-guide-url>`.
 
 Crosswind Rosette opens after a Postmark Trail delivery. Choose one perpendicular stone for a four-petal Sun or three-petal Tide. Both Field Guide panels share the choice until the next chart or reload.
+
+Rosette Weave gives each bloom a shuttle. Follow the three stone tops in the flower’s order. The last stitch plays the printed chord and fills the triangle. The Postmark Trail Chrome check covers the audible and muted weaves in both panels.

@@ -960,6 +960,11 @@ async function verify(page, origin) {
         await tap(page.locator('#ptChart_p'));
         await tap(page.locator('#ptCompass_p [data-stone="'+previous.bearing+'"]'));
         if (role !== 0) await tap(page.locator('#ptCompass_p [data-stone="'+((previous.bearing+4)%8)+'"]'));
+        if (role === 2) {
+          await tap(page.locator('#ptCompass_p [data-stone="'+((previous.bearing+6)%8)+'"]'));
+          await tap(page.locator('#pwStart_p'));
+          await tap(page.locator('#ptCompass_p [data-stone="'+((previous.bearing+4)%8)+'"]'));
+        }
       }
       await page.evaluate(()=>{window.blockPennantWrite=true;});
       await tap(page.locator('#dpKeep_p'));
@@ -969,6 +974,9 @@ async function verify(page, origin) {
         await readMark('p',previous.bearing);
         if (role === 0) {
           assert.match(await page.locator('#ptStatus_p').innerText(),/Recall/,'Failed replacement preserves the walk');
+        } else if (role === 2) {
+          await tap(page.locator('#ptCompass_p [data-stone="'+previous.bearing+'"]'));
+          assert.equal(await page.locator('#ptFig_g [data-stitches="2"]').count(),1,'Failed replacement preserves an active Tide weave');
         } else {
           await tap(page.locator('#ptCompass_p [data-stone="'+((previous.bearing+6)%8)+'"]'));
           assert.equal(await page.locator('#ptFig_p [data-rosette="Tide"]').count(),1,'Failed replacement keeps the earned crosswind playable');

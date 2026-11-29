@@ -19,7 +19,7 @@ async function walk(browser, url, touch) {
     window.tones = [];
     const start = OscillatorNode.prototype.start;
     OscillatorNode.prototype.start = function(...args) {
-      window.tones.push(this.frequency.value);
+      window.tones.push({frequency:this.frequency.value, time:args[0]});
       return start.apply(this,args);
     };
   });
@@ -41,10 +41,14 @@ async function walk(browser, url, touch) {
     await tap(stone('p',recall));
     assert.match(await page.locator('#ptStatus_p').textContent(),/stone is quiet/);
     assert.deepEqual(await tones(),[]);
-    const checkNote = async frequency => {
-      const heard = (await tones()).sort((a,b)=>a-b);
-      assert.equal(heard.length,touch ? 0 : harmonics.length);
-      heard.forEach((value,i) => assert(Math.abs(value - frequency * harmonics[i] / (role==='harp'?4:1)) < 2));
+    const checkNote = async (...frequencies) => {
+      const played = await tones();
+      const expected = touch ? [] : frequencies.flatMap(f => harmonics.map(h => f*h/(role==='harp'?4:1)));
+      const heard = played.map(n=>n.frequency).sort((a,b)=>a-b);
+      expected.sort((a,b)=>a-b);
+      assert.equal(heard.length,expected.length);
+      heard.forEach((value,i)=>assert(Math.abs(value-expected[i])<2));
+      if (played.length) assert.equal(new Set(played.map(n=>n.time)).size,1,'Chord tones start together');
     };
     await tap(stone('p',bearing));
     await checkNote(bearing===0 ? 1318.51 : 1046.50);
@@ -81,10 +85,36 @@ async function walk(browser, url, touch) {
         assert.equal(await page.locator('#ptCompass_'+panel+' [data-stone]:enabled').count(),0);
         assert((await page.locator('#ptStatus_'+panel).textContent()).includes(flower+' rosette'));
       }
+      await tap(page.locator('#pwStart_p'));
+      assert.deepEqual(await tones(),[], 'Picking up the shuttle is silent');
+      await tab('Guide');
+      const first = flower==='Sun' ? bearing : recall, second = flower==='Sun' ? recall : bearing;
+      const printed = bearing===0 ? 1318.51 : 1046.50;
+      const knot = printed===1318.51 ? [printed] : [printed,1318.51];
+      await tap(stone('g',second));
+      assert.deepEqual(await tones(),[], 'Crossing the wrong end cannot spend a stitch');
+      for (const [i,dir] of [first,second,choice].entries()) {
+        const panel = i===1 ? 'p' : 'g';
+        await tab(panel==='p' ? 'Postcard Pairs' : 'Guide');
+        await tap(stone(panel,dir));
+        await checkNote(...(i===2 ? knot : [dir===bearing ? printed : 1318.51]));
+        for (const side of ['p','g']) {
+          const woven = page.locator('#ptFig_'+side+' [data-stitches="'+(i+1)+'"]');
+          assert.equal(await woven.locator('path').count(),i===2 ? 6 : i+1,'Walked edges plus the three final cross threads');
+        }
+        if (i===0) {
+          await tap(stone(panel,dir));
+          assert.deepEqual(await tones(),[], 'Repeating a stitch is silent');
+        }
+      }
+      assert(await page.locator('#pwStart_g').isHidden());
+      assert.equal(await page.locator('#ptCompass_g [data-stone]:enabled').count(),0);
+      assert.match(await page.locator('#ptStatus_g').innerText(),new RegExp(flower+' weave complete'));
       await tab('Guide');
     }
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.reload();
+    assert.equal(await page.locator('[data-stitches]').count(),0);
     assert.equal(await page.locator('[data-rosette]').count(),0);
     await tab('Postcard Pairs');
     assert(await stone('p',bearing).isDisabled());
@@ -105,6 +135,6 @@ async function walk(browser, url, touch) {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     for (const touch of [false,true]) await walk(browser,url,touch);
-    console.log('PASS Crosswind Rosette: both endings on all eight bearings, three voices and unison, petal counts, panel handoff, restart, reload, muted touch and unknown format.');
+    console.log('PASS Rosette Weave: Sun and Tide routes on all eight bearings, distinct pitches and unison, same-onset final chord, shape and cross threads, wrong and repeated stitches, panel handoff, reload and muted touch.');
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });

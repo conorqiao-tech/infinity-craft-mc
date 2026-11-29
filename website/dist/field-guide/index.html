@@ -625,6 +625,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" data-stone="4" aria-label="Visit south stone" disabled>S</button>
 <button type="button" class="btn" data-stone="3" aria-label="Visit southeast stone" disabled>SE</button>
 </div>
+<button type="button" class="btn" id="pwStart_g" hidden>Pick up weaving shuttle</button>
 <p class="status" role="status" aria-live="polite" id="ptStatus_g"></p>
 </section>
 </div>
@@ -825,6 +826,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Drift Postmark: after recall, press plain paper on the same wall Skyprint. Take the postmark with you or hand it to another player. Use it in the air to see the route and play the flight chord; sneak-use to read it silently.</li>
 <li>Postmark Trail: hold a Drift Postmark and tap the top of a cartography table. Set plain stone at the same height, three blocks from the table in the launch and opposite recall directions. For diagonals count three on each axis. Tap the two stone tops in order to play the notes and receive a gold delivery ring.</li>
 <li>Crosswind Rosette: after delivery, choose one of the two stones a quarter-turn from the printed launch direction. Clockwise opens a four-petal amber Sun with the home note. Counterclockwise opens a three-petal teal Tide with the satellite note. Chart a fresh walk to choose again.</li>
+<li>Rosette Weave: tap the open flower stone with a plain stick to pick up the shuttle. Sun visits launch, recall, flower. Tide visits recall, launch, flower. Each stone plays its note; the final knot plays the chord and stretches three threads across your triangle.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1239,6 +1241,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" data-stone="4" aria-label="Visit south stone" disabled>S</button>
 <button type="button" class="btn" data-stone="3" aria-label="Visit southeast stone" disabled>SE</button>
 </div>
+<button type="button" class="btn" id="pwStart_p" hidden>Pick up weaving shuttle</button>
 <p class="status" role="status" aria-live="polite" id="ptStatus_p"></p>
 </section>
 </div>
@@ -2985,12 +2988,14 @@ const trailDirections = ['north','northeast','east','southeast','south','southwe
 const trailOffsets = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 let trailStep = null;
 let trailFlower = null;
+let weaveStep = null;
 let trailMessage = '';
 
 function chartTrail() {
   if (!validPostmark(state.postmark)) return;
   trailStep = 0;
   trailFlower = null;
+  weaveStep = null;
   trailMessage = '';
   FFK.forEach(renderPostmark);
 }
@@ -3016,9 +3021,64 @@ function rosetteStamp(flower, x, y, scale) {
     '<circle r="4" stroke="'+ink+'" fill="#fff0c9"/></g>';
 }
 
+function weaveRoute(mark) {
+  const launch = mark.bearing, recall = (launch+4)%8;
+  return trailFlower === 'Sun' ? [launch,recall,(launch+2)%8] : [recall,launch,(launch+6)%8];
+}
+
+function startWeave() {
+  if (!trailFlower || weaveStep !== null || !validPostmark(state.postmark)) return;
+  weaveStep = 0;
+  trailMessage = '';
+  FFK.forEach(renderPostmark);
+}
+
+function stitchWeave(mark,bearing) {
+  if (weaveStep === null || weaveStep === 3) return;
+  if (bearing !== weaveRoute(mark)[weaveStep]) {
+    trailMessage = 'That stone is quiet. ';
+  } else {
+    const {role,note,chart} = mark.score;
+    trailMessage = sounded(() => {
+      const time = ensureCtx();
+      playVoice(chVoice(role,weaveStep === 2 || bearing === mark.bearing ? note : chart),time);
+      if (weaveStep === 2 && chart !== note) playVoice(chVoice(role,chart),time);
+    });
+    weaveStep++;
+  }
+  FFK.forEach(renderPostmark);
+}
+
+function weaveArt(mark,point) {
+  if (weaveStep === null) return '';
+  const [first,second,flower] = weaveRoute(mark).map(point);
+  const corners = [flower,first,second,flower];
+  const line = (a,b) => '<path d="M'+a.join(' ')+'L'+b.join(' ')+'"/>';
+  let fabric = '';
+  if (weaveStep === 3) {
+    fabric = '<polygon points="'+corners.slice(0,3).map(p=>p.join(',')).join(' ')+'" stroke="none" fill="'+
+      (trailFlower === 'Sun' ? '#f1c378' : '#92cdba')+'"/>';
+    const between = (a,b,t) => [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+    for (const t of [.25,.5,.75]) fabric += line(between(flower,first,t),between(flower,second,t));
+  }
+  for (let stitch=0; stitch<weaveStep; stitch++) fabric += line(corners[stitch],corners[stitch+1]);
+  if (weaveStep < 3) {
+    const [x,y] = corners[weaveStep+1];
+    fabric += '<circle cx="'+x+'" cy="'+y+'" r="9" stroke-dasharray="2 2"/>';
+  }
+  return '<g data-stitches="'+weaveStep+'" fill="none" stroke="'+rosetteInk(trailFlower)+'" stroke-width="2.3" stroke-linecap="round">'+fabric+'</g>';
+}
+
+function weaveHint(mark) {
+  if (weaveStep === null) return trailFlower+' rosette · '+(trailFlower==='Sun'?'Four petals.':'Three petals.')+' Pick up the shuttle to weave.';
+  if (weaveStep === 3) return trailFlower+' weave complete. Three threads tied. Chart again to start a new walk.';
+  return 'Rosette Weave · Stitch '+(weaveStep+1)+'/3 · Visit the '+trailDirections[weaveRoute(mark)[weaveStep]]+' stone.';
+}
+
 function visitTrail(bearing) {
   const mark = state.postmark;
-  if (!validPostmark(mark) || trailStep === null || trailFlower) return;
+  if (!validPostmark(mark) || trailStep === null) return;
+  if (trailFlower) return stitchWeave(mark,bearing);
   if (trailStep === 2) {
     const flower = crosswind(mark,bearing);
     if (!flower) return;
@@ -3062,14 +3122,17 @@ function trailArt(mark) {
   }).join('');
   const grid = Array.from({length:7},(_,i) => '<path d="M'+(32+i*16)+' 40v96M32 '+(40+i*16)+'h96"/>').join('');
   const pitch = trailFlower === 'Sun' ? mark.score.chart : mark.score.note;
-  const legend = trailFlower ? '<g data-rosette="'+trailFlower+'"><text x="168" y="37" font-family="Georgia,serif" font-size="19">'+trailFlower+' rosette</text>'+
+  const caption = weaveStep === 3 ? chVoice(role,mark.score.note).p+
+    (mark.score.note === mark.score.chart ? ' · unison' : ' + '+chVoice(role,mark.score.chart).p) :
+    (trailFlower==='Sun'?'Four petals':'Three petals')+' · '+chVoice(role,pitch).p;
+  const legend = trailFlower ? '<g data-rosette="'+trailFlower+'"><text x="168" y="37" font-family="Georgia,serif" font-size="19">'+trailFlower+(weaveStep===3?' weave':' rosette')+'</text>'+
     rosetteStamp(trailFlower,231,88,1.12)+'<text x="231" y="147" text-anchor="middle" font-size="12">'+
-    (trailFlower==='Sun'?'Four petals':'Three petals')+' · '+chVoice(role,pitch).p+'</text></g>' :
+    caption+'</text></g>' :
     '<text x="168" y="37" font-family="Georgia,serif" font-size="19">Postmark Trail</text>'+stops+
     '<text x="169" y="151" font-size="10">'+(trailStep===2?'Delivered':role[0].toUpperCase()+role.slice(1))+'</text>';
   return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
     '<rect width="320" height="176" rx="4" fill="#223e41"/><rect x="6" y="6" width="308" height="164" rx="3" fill="#f5e9c9"/>'+
-    '<g stroke="#b8b99b" stroke-width=".8">'+grid+'</g>'+pins+winds+
+    '<g stroke="#b8b99b" stroke-width=".8">'+grid+'</g>'+weaveArt(mark,point)+pins+winds+
     '<text x="80" y="28" fill="#354e4a" text-anchor="middle" font-size="10">N</text>'+
     '<path d="M'+lx+' '+ly+'L80 88" stroke="#ac4668" stroke-width="3" '+(trailStep>=1?'':'stroke-dasharray="3 3"')+'/>'+
     '<path d="M80 88L'+rx+' '+ry+'" stroke="#287b73" stroke-width="3" '+(trailStep===2?'':'stroke-dasharray="3 3"')+'/>'+
@@ -3084,17 +3147,18 @@ function renderTrail(panel, mark) {
   if (!mark) return;
   const next = (mark.bearing + (trailStep === 1 ? 4 : 0)) % 8;
   const sun = trailDirections[(mark.bearing+2)%8], tide = trailDirections[(mark.bearing+6)%8];
-  const hint = trailStep === null ? 'Chart the table to start.' : trailFlower ? trailFlower+' rosette · '+
-    (trailFlower === 'Sun' ? 'Four petals.' : 'Three petals.')+' Chart again to try the other ending.' :
+  const hint = trailStep === null ? 'Chart the table to start.' : trailFlower ? weaveHint(mark) :
     trailStep === 2 ? 'Postmark delivered. Choose '+sun+' for Sun or '+tide+' for Tide.' :
     (trailStep === 0 ? 'Launch' : 'Recall')+' · Visit the '+trailDirections[next]+' stone.';
   const map = $('ptFig_'+panel);
   map.innerHTML = trailArt(mark);
   map.setAttribute('aria-label','Table in the center. Launch '+trailDirections[mark.bearing]+', recall '+trailDirections[(mark.bearing+4)%8]+'. '+hint);
   $('ptChart_'+panel).textContent = trailStep === null ? 'Chart trail' : 'Chart again';
+  $('pwStart_'+panel).hidden = !trailFlower || weaveStep !== null;
   $('ptStatus_'+panel).textContent = trailMessage + hint;
   $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button => {
-    button.disabled = trailStep === null || !!trailFlower || (trailStep === 2 && !crosswind(mark,Number(button.dataset.stone)));
+    button.disabled = trailFlower ? weaveStep === null || weaveStep === 3 :
+      trailStep === null || (trailStep === 2 && !crosswind(mark,Number(button.dataset.stone)));
   });
 }
 
@@ -3108,6 +3172,7 @@ function keepPostmark() {
     postmarkMade = true;
     trailStep = null;
     trailFlower = null;
+    weaveStep = null;
     trailMessage = '';
     postmarkMessage = 'Postmark kept.';
   } else {
@@ -3579,6 +3644,7 @@ for (const panel of FFK) {
   $('dpKeep_'+panel).addEventListener('click',keepPostmark);
   $('dpPlay_'+panel).addEventListener('click',playPostmark);
   $('ptChart_'+panel).addEventListener('click',chartTrail);
+  $('pwStart_'+panel).addEventListener('click',startWeave);
   $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button =>
     button.addEventListener('click',() => visitTrail(Number(button.dataset.stone))));
   $('bdTurn_'+panel).addEventListener('click',turnDial);
