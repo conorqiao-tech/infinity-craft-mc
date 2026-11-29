@@ -38,3 +38,5 @@ Postmark Trail uses a kept Drift Postmark on its own. Chart the center table in 
 Crosswind Rosette opens after a Postmark Trail delivery. Choose one perpendicular stone for a four-petal Sun or three-petal Tide. Both Field Guide panels share the choice until the next chart or reload.
 
 Rosette Weave gives each bloom a shuttle. Follow the three stone tops in the flower’s order. The last stitch plays the printed chord and fills the triangle. The Postmark Trail Chrome check covers the audible and muted weaves in both panels.
+
+Woven Swatch lets a player keep a finished cloth triangle and pluck its three pins in a frame. Both Field Guide panels share the saved swatch and frame angle.

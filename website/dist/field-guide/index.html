@@ -629,6 +629,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p class="status" role="status" aria-live="polite" id="ptStatus_g"></p>
 </section>
 </div>
+<section id="swBoard_g" hidden>
+<h4>Woven Swatch</h4>
+<div class="orbit-map" id="swFig_g" role="img" aria-label="Woven swatch" hidden></div>
+<div class="row"><button class="btn" id="swKeep_g" type="button" disabled>Press woven swatch</button>
+<button class="btn" id="swTurn_g" type="button" disabled>Turn frame</button>
+<button class="btn" id="swPluck_g" type="button" disabled>Pluck with feather</button></div>
+<p class="status" role="status" aria-live="polite" id="swStatus_g"></p>
+</section>
 </div>
 </div>
 </div>
@@ -827,6 +835,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Postmark Trail: hold a Drift Postmark and tap the top of a cartography table. Set plain stone at the same height, three blocks from the table in the launch and opposite recall directions. For diagonals count three on each axis. Tap the two stone tops in order to play the notes and receive a gold delivery ring.</li>
 <li>Crosswind Rosette: after delivery, choose one of the two stones a quarter-turn from the printed launch direction. Clockwise opens a four-petal amber Sun with the home note. Counterclockwise opens a three-petal teal Tide with the satellite note. Chart a fresh walk to choose again.</li>
 <li>Rosette Weave: tap the open flower stone with a plain stick to pick up the shuttle. Sun visits launch, recall, flower. Tide visits recall, launch, flower. Each stone plays its note; the final knot plays the chord and stretches three threads across your triangle.</li>
+<li>Woven Swatch: press plain paper on the finished flower stone. Hang the swatch in a wall frame and turn it empty-handed. A plain feather plucks the launch note, recall note or flower chord at its printed notch. You can give the paper to another player.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1245,6 +1254,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p class="status" role="status" aria-live="polite" id="ptStatus_p"></p>
 </section>
 </div>
+<section id="swBoard_p" hidden>
+<h4>Woven Swatch</h4>
+<div class="orbit-map" id="swFig_p" role="img" aria-label="Woven swatch" hidden></div>
+<div class="row"><button class="btn" id="swKeep_p" type="button" disabled>Press woven swatch</button>
+<button class="btn" id="swTurn_p" type="button" disabled>Turn frame</button>
+<button class="btn" id="swPluck_p" type="button" disabled>Pluck with feather</button></div>
+<p class="status" role="status" aria-live="polite" id="swStatus_p"></p>
+</section>
 </div>
 </div>
 </div>
@@ -2991,11 +3008,108 @@ let trailFlower = null;
 let weaveStep = null;
 let trailMessage = '';
 
+if (Object.prototype.hasOwnProperty.call(store, 'swatch')) state.swatch = store.swatch;
+let swatchPressed = false;
+let swatchAngle = 0;
+let swatchMessage = '';
+
+function validSwatch(s) {
+  return s && s.ver === 1 && (s.flower === 'Sun' || s.flower === 'Tide') && validPostmark(s.mark);
+}
+
+function pressSwatch() {
+  if (swatchPressed || weaveStep !== 3 || !trailFlower || !validPostmark(state.postmark)) return;
+  const hadSwatch = Object.prototype.hasOwnProperty.call(state, 'swatch');
+  const previous = state.swatch;
+  const mark = state.postmark;
+  state.swatch = {ver:1, flower:trailFlower, mark:{ver:1,bearing:mark.bearing,score:{...mark.score}}};
+  if (save()) {
+    swatchPressed = true;
+    swatchAngle = 0;
+    swatchMessage = trailFlower+' swatch kept. Turn the frame and pluck a pin.';
+  } else {
+    if (hadSwatch) state.swatch = previous;
+    else delete state.swatch;
+    swatchMessage = 'Could not save. Press again to retry.';
+  }
+  FFK.forEach(renderSwatch);
+}
+
+function swatchPins(s) {
+  const {bearing,score} = s.mark;
+  return [
+    {notch:bearing,label:'Launch',tones:[score.note]},
+    {notch:(bearing+4)%8,label:'Recall',tones:[score.chart]},
+    {notch:(bearing+(s.flower==='Sun'?2:6))%8,label:s.flower+' chord',tones:[...new Set([score.note,score.chart])]}
+  ];
+}
+
+function turnSwatch() {
+  if (!validSwatch(state.swatch)) return;
+  swatchAngle = (swatchAngle+1)%8;
+  swatchMessage = '';
+  FFK.forEach(renderSwatch);
+}
+
+function pluckSwatch() {
+  const swatch = state.swatch;
+  if (!validSwatch(swatch)) return;
+  const pin = swatchPins(swatch).find(p=>p.notch===swatchAngle);
+  if (pin) {
+    const sound = sounded(() => {
+      const time = ensureCtx();
+      for (const tone of pin.tones) playVoice(chVoice(swatch.mark.score.role,tone),time);
+    });
+    swatchMessage = sound+pin.label+' · '+pin.tones.map(n=>chVoice(swatch.mark.score.role,n).p).join(' + ')+'.';
+  } else swatchMessage = 'Quiet thread.';
+  FFK.forEach(renderSwatch);
+}
+
+function swatchArt(s,pins) {
+  const point = (n,r) => [80+r*Math.sin(n*Math.PI/4),88-r*Math.cos(n*Math.PI/4)];
+  const [a,b,k] = pins.map(p=>point(p.notch,45));
+  const mix = (p,q,t) => p.map((v,i)=>v+(q[i]-v)*t);
+  const path = (u,v) => '<path d="M'+u.join(' ')+'L'+v.join(' ')+'"/>';
+  const threads = [1,2,3].map(i=>path(mix(k,a,i/4),mix(k,b,i/4))).join('');
+  const ink = rosetteInk(s.flower);
+  const marks = trailDirections.map((_,n)=>{
+    const [x,y]=point(n,59), active=n===swatchAngle, pinned=pins.some(p=>p.notch===n);
+    return '<circle cx="'+x+'" cy="'+y+'" r="'+(active?8:5)+'" fill="'+(pinned?ink:'#c6b78e')+'" stroke="'+(active?'#273c3c':'#f5e9c9')+'" stroke-width="3"/>';
+  }).join('');
+  const text = pins.map((p,i)=>'<text x="166" y="'+(68+i*32)+'" font-size="12">'+p.notch+' · '+p.label+'</text><text x="299" y="'+(68+i*32)+'" text-anchor="end" font-size="12">'+p.tones.map(n=>chVoice(s.mark.score.role,n).p).join(' + ')+'</text>').join('');
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
+    '<rect width="320" height="176" rx="5" fill="#293e3c"/><rect x="5" y="5" width="310" height="166" rx="3" fill="#f5e9c9"/>'+
+    '<rect x="13" y="13" width="294" height="150" rx="2" fill="none" stroke="#bba67f" stroke-dasharray="4 3"/>'+
+    '<circle cx="80" cy="88" r="59" fill="none" stroke="#aea284"/><path d="M'+[a,b,k].map(p=>p.join(' ')).join('L')+'Z" stroke="'+ink+'" stroke-width="3" fill="'+(s.flower==='Sun'?'#eeca88':'#a9d1bc')+'"/>'+
+    '<g data-cross-threads="" stroke="'+ink+'" stroke-width="2.6" stroke-linecap="round">'+threads+'</g>'+marks+
+    '<path d="M150 23v130" stroke="#a69b7b" stroke-dasharray="2 4"/><g fill="#294342"><text x="165" y="41" font-family="Georgia,serif" font-size="21">'+s.flower+' swatch</text>'+text+
+    '<text x="80" y="158" text-anchor="middle" font-size="10">NOTCH '+swatchAngle+' / 7</text></g></svg>';
+}
+
+function renderSwatch(panel) {
+  const s = validSwatch(state.swatch) ? state.swatch : null;
+  const eligible = weaveStep===3 && !!trailFlower && !swatchPressed;
+  $('swBoard_'+panel).hidden = !eligible && !s;
+  $('swKeep_'+panel).disabled = !eligible;
+  $('swKeep_'+panel).textContent = s && eligible ? 'Replace kept swatch' : 'Press woven swatch';
+  $('swTurn_'+panel).disabled = $('swPluck_'+panel).disabled = !s;
+  const fig = $('swFig_'+panel);
+  fig.hidden = !s;
+  if (s) {
+    const pins = swatchPins(s);
+    fig.innerHTML = swatchArt(s,pins);
+    fig.setAttribute('aria-label',s.flower+' swatch. '+pins.map(p=>p.label+' at '+p.notch).join(', ')+'. Notch '+swatchAngle+'.');
+  } else fig.replaceChildren();
+  $('swStatus_'+panel).textContent = (s?'Notch '+swatchAngle+'. ':'')+(swatchMessage || (s?'Turn the frame, then pluck a pin.':'Press a blank sheet at the finished flower.'));
+}
+
 function chartTrail() {
   if (!validPostmark(state.postmark)) return;
   trailStep = 0;
   trailFlower = null;
   weaveStep = null;
+  swatchPressed = false;
+  swatchMessage = '';
   trailMessage = '';
   FFK.forEach(renderPostmark);
 }
@@ -3071,7 +3185,7 @@ function weaveArt(mark,point) {
 
 function weaveHint(mark) {
   if (weaveStep === null) return trailFlower+' rosette · '+(trailFlower==='Sun'?'Four petals.':'Three petals.')+' Pick up the shuttle to weave.';
-  if (weaveStep === 3) return trailFlower+' weave complete. Three threads tied. Chart again to start a new walk.';
+  if (weaveStep === 3) return trailFlower+' weave complete. Three threads tied. Press paper to keep a swatch, or chart again.';
   return 'Rosette Weave · Stitch '+(weaveStep+1)+'/3 · Visit the '+trailDirections[weaveRoute(mark)[weaveStep]]+' stone.';
 }
 
@@ -3173,6 +3287,8 @@ function keepPostmark() {
     trailStep = null;
     trailFlower = null;
     weaveStep = null;
+    swatchPressed = false;
+    swatchMessage = '';
     trailMessage = '';
     postmarkMessage = 'Postmark kept.';
   } else {
@@ -3199,6 +3315,7 @@ function playPostmark() {
 function renderPostmark(panel) {
   const mark = validPostmark(state.postmark) ? state.postmark : null;
   renderTrail(panel, mark);
+  renderSwatch(panel);
   $('dpBoard_'+panel).hidden = !driftHome && !mark;
   $('dpKeep_'+panel).disabled = !driftHome || postmarkMade;
   $('dpKeep_'+panel).textContent = mark && driftHome && !postmarkMade ? 'Replace kept postmark' : 'Stamp postmark';
@@ -3645,6 +3762,9 @@ for (const panel of FFK) {
   $('dpPlay_'+panel).addEventListener('click',playPostmark);
   $('ptChart_'+panel).addEventListener('click',chartTrail);
   $('pwStart_'+panel).addEventListener('click',startWeave);
+  $('swKeep_'+panel).addEventListener('click',pressSwatch);
+  $('swTurn_'+panel).addEventListener('click',turnSwatch);
+  $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('ptCompass_'+panel).querySelectorAll('[data-stone]').forEach(button =>
     button.addEventListener('click',() => visitTrail(Number(button.dataset.stone))));
   $('bdTurn_'+panel).addEventListener('click',turnDial);

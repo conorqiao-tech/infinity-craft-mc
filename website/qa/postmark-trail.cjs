@@ -110,6 +110,31 @@ async function walk(browser, url, touch) {
       assert(await page.locator('#pwStart_g').isHidden());
       assert.equal(await page.locator('#ptCompass_g [data-stone]:enabled').count(),0);
       assert.match(await page.locator('#ptStatus_g').innerText(),new RegExp(flower+' weave complete'));
+      const stored = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)).swatch,key);
+      if (flower==='Tide' && bearing===1) {
+        const old = await stored();
+        await page.evaluate(()=>{window.realSet=Storage.prototype.setItem; Storage.prototype.setItem=()=>{throw new Error('full')};});
+        await tap(page.locator('#swKeep_g'));
+        assert.deepEqual(await stored(),old);
+        assert.match(await page.locator('#swStatus_g').innerText(),/Could not save/);
+        assert.match(await page.locator('#swFig_g').getAttribute('aria-label'),/Sun swatch.*Notch 1/);
+        await page.evaluate(()=>{Storage.prototype.setItem=window.realSet;});
+      }
+      await tap(page.locator('#swKeep_g'));
+      assert.deepEqual(await stored(),{ver:1,flower,mark});
+      assert(await page.locator('#swKeep_g').isDisabled());
+      assert.equal(await page.locator('#swFig_g [data-cross-threads] path').count(),3);
+      await checkNote();
+      await tab('Postcard Pairs');
+      for (let n=0; n<8; n++) {
+        assert.match(await page.locator('#swFig_p').getAttribute('aria-label'),new RegExp('Notch '+n+'\\.'));
+        await tap(page.locator('#swPluck_p'));
+        await checkNote(...(n===choice ? knot : n===bearing ? [printed] : n===recall ? [1318.51] : []));
+        await tap(page.locator('#swTurn_p'));
+        await checkNote();
+      }
+      assert.match(await page.locator('#swFig_g').getAttribute('aria-label'),/Notch 0\./);
+      await tap(page.locator('#swTurn_p'));
       await tab('Guide');
     }
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -120,10 +145,23 @@ async function walk(browser, url, touch) {
     assert(await stone('p',bearing).isDisabled());
     assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,key),mark);
   }
-  await page.evaluate(key=>localStorage.setItem(key,JSON.stringify({postmark:{ver:2,bearing:0}})),key);
+  await page.evaluate(k=>{
+    const data=JSON.parse(localStorage.getItem(k)); delete data.postmark; delete data.skyprint;
+    localStorage.setItem(k,JSON.stringify(data));
+  },key);
   await page.reload();
   await tab('Postcard Pairs');
   assert(await page.locator('#ptBoard_p').isHidden());
+  assert(await page.locator('#swKeep_p').isDisabled());
+  await tap(page.locator('#swTurn_p'));
+  await tap(page.locator('#swPluck_p'));
+  assert.match(await page.locator('#swStatus_p').innerText(),/Tide chord|Quiet thread|Launch|Recall/);
+  const future={ver:2,flower:'Unknown',mark:null};
+  await page.evaluate(([k,swatch])=>localStorage.setItem(k,JSON.stringify({postmark:{ver:2,bearing:0},swatch})),[key,future]);
+  await page.reload();
+  await tab('Guide');
+  assert(await page.locator('#ptBoard_g').isHidden() && await page.locator('#swBoard_g').isHidden());
+  assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).swatch,key),future);
   assert.deepEqual(errors,[]);
   await page.close();
 }
@@ -135,6 +173,6 @@ async function walk(browser, url, touch) {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     for (const touch of [false,true]) await walk(browser,url,touch);
-    console.log('PASS Rosette Weave: Sun and Tide routes on all eight bearings, distinct pitches and unison, same-onset final chord, shape and cross threads, wrong and repeated stitches, panel handoff, reload and muted touch.');
+    console.log('PASS Rosette Weave and Woven Swatch: eight launch bearings, Sun and Tide, all eight frame plucks, all voices, chord onset and unison, silent threads and muted touch, single press, failed-save retry, panel handoff and standalone reload.');
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });
