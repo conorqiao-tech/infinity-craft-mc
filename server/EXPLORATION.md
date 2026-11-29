@@ -150,3 +150,7 @@ Explore.26 adds the OP4 Creative **Admin Blocks** inventory toolbox, native shor
 ### Postmark Trail
 
 Take your own Drift Postmark or borrow one. Place two plain stone blocks level with a cartography table, three blocks from its center along each printed bearing. North is toward decreasing Z. For a diagonal, count three blocks along each axis. Hold the postmark in your main hand and use the top of the table. Follow the rose dots and tap the top of the launch stone to play the satellite note. Follow the mint dots to the opposite stone and tap its top for the chart note and a gold delivery ring. Each reader charts their own walk. Tap the table to start again.
+
+### Crosswind Rosette
+
+After delivery, keep holding the Drift Postmark and pick one more stone. Measure from the same cartography table, at the same height and three blocks per compass axis. A quarter-turn clockwise from the printed launch bearing opens a four-petal amber Sun and plays the home note. A quarter-turn counterclockwise opens a three-petal teal Tide and plays the satellite note. The delivery message names both stones. Tap one top to choose your ending. Chart and walk the trail again to try the other.

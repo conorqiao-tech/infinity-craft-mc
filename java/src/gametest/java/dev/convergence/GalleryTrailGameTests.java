@@ -78,6 +78,66 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void crosswindRosettesOfferOnePrivateChoicePerDelivery(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Rosette")) {
+            var table = c.absolutePos(new BlockPos(4, 3, 4));
+            var level = c.getLevel();
+            level.setBlockAndUpdate(table, Blocks.CARTOGRAPHY_TABLE.defaultBlockState());
+            var stones = List.of(table.north(3), table.north(3).east(3), table.east(3), table.south(3).east(3),
+                table.south(3), table.south(3).west(3), table.west(3), table.north(3).west(3));
+            for (var stone : stones) level.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
+            for (int launch = 0; launch < stones.size(); launch++) {
+                var satellite = launch == 0 ? EMBER_PEAKS : HALF_MOON;
+                var paper = new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,satellite),launch).paper();
+                var sun = stones.get((launch+2)%8);
+                var tide = stones.get((launch+6)%8);
+                for (int readerId : List.of(1,2)) {
+                    var reader = gallery.players.get(readerId);
+                    reader.setItemInHand(InteractionHand.MAIN_HAND,paper.copy());
+                    tapTrailBlock(reader,table,Direction.UP);
+                    tapTrailBlock(reader,sun,Direction.UP);
+                    c.assertTrue(SealCipherGameTests.notes(gallery.drain(readerId)).isEmpty(),"Charting cannot skip to a crosswind");
+                    tapTrailBlock(reader,stones.get(launch),Direction.UP);
+                    tapTrailBlock(reader,stones.get((launch+4)%8),Direction.UP);
+                    var delivery = gallery.drain(readerId);
+                    c.assertTrue(overlays(delivery).stream().anyMatch(m->m.contains("Sun:") && m.contains("Tide:")),
+                        "Delivery names the two optional destinations");
+                }
+                for (int readerId : List.of(1,2)) {
+                    var reader = gallery.players.get(readerId);
+                    var other = readerId == 1 ? 2 : 1;
+                    boolean pickSun = readerId == 1;
+                    var stone = pickSun ? sun : tide;
+                    tapTrailBlock(reader,stones.get((launch+1)%8),Direction.UP);
+                    tapTrailBlock(reader,stone,Direction.NORTH);
+                    var gift = reader.getMainHandItem();
+                    reader.setItemInHand(InteractionHand.MAIN_HAND,new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,satellite),(launch+1)%8).paper());
+                    tapTrailBlock(reader,stone,Direction.UP);
+                    reader.setItemInHand(InteractionHand.MAIN_HAND,gift);
+                    c.assertTrue(SealCipherGameTests.notes(gallery.drain(readerId)).isEmpty(),"Wrong paper, face and bearing cannot claim a flower");
+                    tapTrailBlock(reader,stone,Direction.UP);
+                    var finish = gallery.drain(readerId);
+                    var notes = SealCipherGameTests.notes(finish);
+                    c.assertTrue(notes.size()==1 && notes.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_HARP)
+                        && notes.getFirst().getPitch()==NoteBlock.getPitchFromNote((pickSun ? EMBER_PEAKS : satellite).note),
+                        "The chosen quarter-turn plays its printed note once");
+                    var dots = particles(finish,ParticleTypes.DUST);
+                    var center = Vec3.atBottomCenterOf(stone).add(0,1.21,0);
+                    int petals = pickSun ? 4 : 3;
+                    c.assertTrue(dots.size()==petals*10 && dots.stream().filter(v->v.distanceTo(center)>.48).count()==petals,
+                        "Only the selected stone blooms, with one outer tip per petal");
+                    var bystander = gallery.drain(other);
+                    c.assertTrue(particles(bystander,ParticleTypes.DUST).isEmpty() && SealCipherGameTests.notes(bystander).isEmpty(),
+                        "Each reader hears and sees only their own choice");
+                    for (var again : List.of(sun,tide)) tapTrailBlock(reader,again,Direction.UP);
+                    c.assertTrue(SealCipherGameTests.notes(gallery.drain(readerId)).isEmpty() && reader.getMainHandItem()==gift,
+                        "The other ending needs a new delivery and the postmark remains in hand");
+                }
+            }
+        }
+        c.succeed();
+    }
+
     @GameTest public void postmarkTrailUsesWorldBearingsAndPrivateOrderedNotes(GameTestHelper c) {
         try (var gallery = new EncoreDuetGameTests.Gallery(c, "Trail")) {
             var reader = gallery.players.get(2);
