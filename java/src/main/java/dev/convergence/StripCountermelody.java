@@ -32,6 +32,7 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
             if (sheet != null) {
                 if (CodaPostcard.canListen(p)) {
                     var round = new StripCountermelody(level.dimension(), hit.getBlockPos().immutable(), sheet, 0);
+                    CanonLanterns.clear(p);
                     p.setAttached(ACTIVE, round);
                     round.draw(p);
                     round.prompt(p, "");
@@ -39,7 +40,8 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
                 return InteractionResult.SUCCESS_SERVER;
             }
             var round = p.getAttached(ACTIVE);
-            if (round == null || !round.dimension.equals(level.dimension()) || !round.desk.equals(hit.getBlockPos()))
+            if (round == null) return CanonLanterns.tap(p, hit.getBlockPos());
+            if (!round.dimension.equals(level.dimension()) || !round.desk.equals(hit.getBlockPos()))
                 return InteractionResult.PASS;
             int choice = round.chosenPin(held);
             if (choice < 0) return InteractionResult.PASS;
@@ -56,7 +58,7 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
         return stack.is(Items.GLOW_INK_SAC) ? swatch.flowerNotch() : -1;
     }
 
-    private int opposite(int pin) {
+    int opposite(int pin) {
         var mark = strip.swatch().mark();
         if (pin == mark.bearing()) return mark.recall();
         if (pin == mark.recall()) return mark.bearing();
@@ -80,8 +82,9 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
         next.draw(p);
         if (next.solved == strip.pins().size()) {
             p.removeAttached(ACTIVE);
+            CanonLanterns.unlock(p, next);
             ConcertStage.overlay(p, "Countermelody complete • " + String.join(" · ", strip.pins().stream()
-                .map(pin -> strip.swatch().pinName(opposite(pin))).toList()));
+                .map(pin -> strip.swatch().pinName(opposite(pin))).toList()) + " • Tap with a clock for Canon Lanterns");
         } else {
             p.setAttached(ACTIVE, next);
             next.prompt(p, "");

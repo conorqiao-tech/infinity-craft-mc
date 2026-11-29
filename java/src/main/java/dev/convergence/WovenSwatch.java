@@ -1,5 +1,6 @@
 package dev.convergence;
 
+import java.util.List;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -83,15 +84,20 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
         sound(reader, notch);
     }
 
-    void sound(ServerPlayer reader, int notch) {
-        boolean launch = notch == mark.bearing(), recall = notch == mark.recall(), chord = notch == flowerNotch();
+    List<StarLoom.Chart> tones(int notch) {
         var score = mark.score();
-        if (launch || recall || chord) {
-            InfinityChimes.stopPlayback(reader);
-            EncoreDuet.leave(reader);
-            if (launch || chord) CircuitConductor.soundVoice(reader, score.voice(), score.pitch());
-            if (recall || (chord && score.pitch() != score.chart())) CircuitConductor.soundVoice(reader, score.voice(), score.chart());
-        }
+        if (notch == mark.bearing()) return List.of(score.pitch());
+        if (notch == mark.recall()) return List.of(score.chart());
+        if (notch != flowerNotch()) return List.of();
+        return score.pitch() == score.chart() ? List.of(score.pitch()) : List.of(score.pitch(), score.chart());
+    }
+
+    void sound(ServerPlayer reader, int notch) {
+        var pitches = tones(notch);
+        if (pitches.isEmpty()) return;
+        InfinityChimes.stopPlayback(reader);
+        EncoreDuet.leave(reader);
+        for (var pitch : pitches) CircuitConductor.soundVoice(reader, mark.score().voice(), pitch);
     }
 
     private static void thread(ServerPlayer reader, DustParticleOptions ink, Vec3 a, Vec3 b) {

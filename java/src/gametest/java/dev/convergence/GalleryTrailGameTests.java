@@ -78,6 +78,84 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void canonLanternsCombineThePrintedPhraseAndItsDelayedAnswer(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Canon")) {
+            var player = gallery.players.get(1);
+            var other = gallery.players.get(2);
+            var level = player.level();
+            var desk = player.blockPosition().above(2);
+            var second = desk.south(2);
+            for (boolean unison : List.of(false, true)) {
+                for (var pos : List.of(desk, second)) level.setBlockAndUpdate(pos, Blocks.NOTE_BLOCK.defaultBlockState());
+                var score = new Skyprint(EMBER_PEAKS, 0, 1, unison ? EMBER_PEAKS : HALF_MOON);
+                var swatch = new WovenSwatch(new DriftPostmark(score, 1), false);
+                var sheet = new ReelStrip(swatch, List.of(1,5,7)).paper();
+                player.setItemInHand(InteractionHand.MAIN_HAND, sheet);
+                tapTrailBlock(player, desk, Direction.UP);
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                tapTrailBlock(player, desk, Direction.UP);
+                for (var answer : List.of(Items.INK_SAC, Items.FEATHER, Items.GLOW_INK_SAC)) {
+                    player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(answer));
+                    tapTrailBlock(player, desk, Direction.UP);
+                }
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                other.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                tapTrailBlock(other, desk, Direction.UP);
+                tapTrailBlock(player, second, Direction.UP);
+                tapTrailBlock(player, desk, Direction.NORTH);
+                player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.CLOCK, 1, "Town clock"));
+                tapTrailBlock(player, desk, Direction.UP);
+                c.assertTrue(level.getBlockState(desk).getValue(NoteBlock.NOTE) == 4
+                    && level.getBlockState(second).getValue(NoteBlock.NOTE) == 1, "Only a completed personal score accepts a plain clock on its desk top");
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                gallery.drain(1);
+                tapTrailBlock(player, desk, Direction.UP);
+                var opened = gallery.drain(1);
+                c.assertTrue(SealCipherGameTests.notes(opened).isEmpty() && particles(opened, ParticleTypes.WAX_ON).size() == 4
+                    && overlays(opened).stream().anyMatch(x -> x.contains("Echo: rest")), "Clock opens silently with four hangers and a resting echo");
+                gallery.drain(2);
+                for (int beat = 0; beat < 4; beat++) {
+                    boolean pair = !unison && beat >= 2;
+                    var wrong = pair ? Items.LANTERN : Items.SOUL_LANTERN;
+                    player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(wrong));
+                    tapTrailBlock(player, desk, Direction.UP);
+                    var miss = gallery.drain(1);
+                    String retry = "Try again • Pulse " + (beat + 1) + "/4";
+                    c.assertTrue(SealCipherGameTests.notes(miss).isEmpty() && overlays(miss).stream().anyMatch(x -> x.contains(retry)),
+                        "Misses preserve the pulse without playing it");
+                    var right = new ItemStack(pair ? Items.SOUL_LANTERN : Items.LANTERN, 2);
+                    player.setItemInHand(InteractionHand.MAIN_HAND, right);
+                    tapTrailBlock(player, desk, Direction.UP);
+                    var packets = gallery.drain(1);
+                    var notes = SealCipherGameTests.notes(packets);
+                    var expected = beat == 1 ? score.chart() : score.pitch();
+                    c.assertTrue(notes.size() == (pair ? 2 : 1) && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote(expected.note)
+                        && (!pair || notes.get(1).getPitch() == NoteBlock.getPitchFromNote(score.chart().note)),
+                        "Print plays before its delayed answer, and shared notes sound once");
+                    int doubleLamps = unison ? 0 : Math.max(0, beat - 1);
+                    c.assertTrue(particles(packets, ParticleTypes.SOUL_FIRE_FLAME).size() == doubleLamps
+                        && particles(packets, ParticleTypes.FLAME).size() == beat + 1 - doubleLamps
+                        && right.getCount() == 2 && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 4,
+                        "Lamps record each answer without changing the desk or stack");
+                    var bystander = gallery.drain(2);
+                    c.assertTrue(particles(bystander, ParticleTypes.FLAME).isEmpty() && particles(bystander, ParticleTypes.SOUL_FIRE_FLAME).isEmpty()
+                        && SealCipherGameTests.notes(bystander).isEmpty(), "Other players do not see or hear the lantern performance");
+                }
+                tapTrailBlock(player, desk, Direction.UP);
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                tapTrailBlock(player, desk, Direction.UP);
+                c.assertTrue(overlays(gallery.drain(1)).stream().anyMatch(x -> x.contains("Pulse 1/4")), "Clock replays from the opening");
+                player.setItemInHand(InteractionHand.MAIN_HAND, sheet);
+                tapTrailBlock(player, second, Direction.UP);
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                tapTrailBlock(player, desk, Direction.UP);
+                c.assertTrue(level.getBlockState(desk).getValue(NoteBlock.NOTE) == 6, "Finishing frees the lanterns; starting a new strip frees the old clock");
+            }
+        }
+        c.succeed();
+    }
+
+
     @GameTest public void stripCountermelodySwapsSinglesAndKeepsTheFlower(GameTestHelper c) {
         try (var gallery = new EncoreDuetGameTests.Gallery(c, "Counter")) {
             var player = gallery.players.get(1);

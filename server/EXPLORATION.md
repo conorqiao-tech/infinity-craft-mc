@@ -180,3 +180,7 @@ Give the strip to a friend. Use it in the air to play forward, starting at the f
 Tap the top of a note block with a Reel Strip. Its three columns appear above the block, with a spark at the current beat. Swap each single punch: answer a printed Launch with Recall, and a printed Recall with Launch. Answer a two-hole flower chord with both voices, even if they share a pitch.
 
 Tap the same top face with a plain feather for Launch, an ink sac for Recall, or a glow ink sac for both. Correct answers sound in your strip’s instrument and fill the violet second score. A miss lets you retry the same beat. Finish all three to see the full answer, or tap with a strip to start again. The exercise belongs to the player who started it and uses no items.
+
+### Canon Lanterns
+
+Finish Strip Countermelody, then tap the top of the same note block with a plain clock. The printed phrase starts on the first pulse. Your answer enters one pulse later and plays alone on the fourth. Read the pitch names for both lines, counting a repeated pitch only once. A plain lantern plays one distinct pitch; a plain soul lantern plays two. A correct choice lights one of four floating lamps and sounds the combined notes. A miss leaves the lamp unlit for another try. Tap with the clock to restart, or use a new Reel Strip to change the score.
