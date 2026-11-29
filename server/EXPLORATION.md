@@ -154,3 +154,7 @@ Take your own Drift Postmark or borrow one. Place two plain stone blocks level w
 ### Crosswind Rosette
 
 After delivery, keep holding the Drift Postmark and pick one more stone. Measure from the same cartography table, at the same height and three blocks per compass axis. A quarter-turn clockwise from the printed launch bearing opens a four-petal amber Sun and plays the home note. A quarter-turn counterclockwise opens a three-petal teal Tide and plays the satellite note. The delivery message names both stones. Tap one top to choose your ending. Chart and walk the trail again to try the other.
+
+### Rosette Weave
+
+Once your Sun or Tide opens, use a plain stick on the top of its stone to pick up the weaving shuttle. Carry the stick around three stone tops. Sun visits the launch, then recall, then the flower. Tide visits recall first, then launch, then its flower. The two outer stops play their printed notes. Returning to the flower sounds the chord and stretches three threads across the triangle. Only the weaver sees the threads and hears the music. Each bloom grants one weave. Charting another walk at a cartography table releases the old loom.

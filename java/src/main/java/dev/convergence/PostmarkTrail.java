@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
@@ -29,11 +30,14 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
                 || hit.getDirection() != Direction.UP) return InteractionResult.PASS;
             var pos = hit.getBlockPos();
             var block = level.getBlockState(pos);
+            var held = reader.getMainHandItem();
+            if (held.is(Items.STICK) && held.getComponentsPatch().isEmpty() && block.is(Blocks.STONE))
+                return RosetteWeave.tap(reader, pos);
             boolean chart = block.is(Blocks.CARTOGRAPHY_TABLE);
             var route = routes.get(reader);
             if (!chart && (route == null || !block.is(Blocks.STONE)
                 || !route.dimension.equals(level.dimension()) || !route.accepts(pos))) return InteractionResult.PASS;
-            var paper = DriftPostmark.read(reader.getMainHandItem());
+            var paper = DriftPostmark.read(held);
             if (paper == null || (!chart && !paper.equals(route.mark))) return InteractionResult.PASS;
             if (!chart && !level.getBlockState(route.table).is(Blocks.CARTOGRAPHY_TABLE)) {
                 routes.remove(reader);
@@ -49,7 +53,9 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
 
     private int trailBearing() { return phase == Phase.RECALL ? mark.recall() : mark.bearing(); }
 
-    private int windBearing(boolean sun) { return (mark.bearing() + (sun ? 2 : 6)) % 8; }
+    static String directionName(int bearing) { return NAMES[bearing]; }
+
+    int windBearing(boolean sun) { return (mark.bearing() + (sun ? 2 : 6)) % 8; }
 
     private boolean accepts(BlockPos pos) {
         if (phase == Phase.CROSSWIND)
@@ -57,7 +63,7 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
         return pos.equals(stoneAt(trailBearing()));
     }
 
-    private BlockPos stoneAt(int bearing) {
+    BlockPos stoneAt(int bearing) {
         return table.offset(3 * EAST[bearing], 0, 3 * SOUTH[bearing]);
     }
 
@@ -71,6 +77,7 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
     }
 
     private void chart(ServerPlayer reader) {
+        RosetteWeave.clear(reader);
         routes.put(reader, this);
         guide(reader);
     }
@@ -108,6 +115,7 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
     private void bloom(ServerPlayer reader, BlockPos pos) {
         boolean sun = pos.equals(stoneAt(windBearing(true)));
         routes.remove(reader);
+        RosetteWeave.open(reader, this, sun);
         var score = mark.score();
         CircuitConductor.soundVoice(reader, score.voice(), sun ? score.chart() : score.pitch());
         var center = Vec3.atBottomCenterOf(pos).add(0, 1.21, 0);
@@ -120,6 +128,6 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
             GalleryTrail.spark(reader, ink, center.add(radius * Math.sin(angle), 0, -radius * Math.cos(angle)));
         }
         GalleryTrail.spark(reader, ParticleTypes.END_ROD, center);
-        ConcertStage.overlay(reader, (sun ? "Sun rosette • Four petals" : "Tide rosette • Three petals") + " • Chart again for another ending");
+        ConcertStage.overlay(reader, (sun ? "Sun rosette • Four petals" : "Tide rosette • Three petals") + " • Tap here with a plain stick to weave");
     }
 }

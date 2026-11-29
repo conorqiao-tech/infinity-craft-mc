@@ -78,6 +78,87 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void rosetteWeaveThreadsOppositeOrdersForTwoReaders(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Weave")) {
+            var table = c.absolutePos(new BlockPos(4,3,4));
+            var level = c.getLevel();
+            level.setBlockAndUpdate(table,Blocks.CARTOGRAPHY_TABLE.defaultBlockState());
+            var launch = table.north(3).east(3);
+            var recall = table.south(3).west(3);
+            var sun = table.south(3).east(3);
+            var tide = table.north(3).west(3);
+            for (var stone : List.of(launch,recall,sun,tide)) level.setBlockAndUpdate(stone,Blocks.STONE.defaultBlockState());
+            for (boolean unison : List.of(false,true)) {
+                var satellite = unison ? EMBER_PEAKS : HALF_MOON;
+                var paper = new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,satellite),1).paper();
+                for (int id : List.of(1,2)) {
+                    var p = g.players.get(id);
+                    var flower = id == 1 ? sun : tide;
+                    p.setItemInHand(InteractionHand.MAIN_HAND,paper.copy());
+                    for (var pos : List.of(table,launch,recall,flower)) tapTrailBlock(p,pos,Direction.UP);
+                    g.drain(id);
+                    p.setItemInHand(InteractionHand.MAIN_HAND,CommonsEvents.named(Items.STICK,1,"Decorated shuttle"));
+                    tapTrailBlock(p,flower,Direction.UP);
+                    c.assertTrue(overlays(g.drain(id)).isEmpty(),"A named stick leaves the flower alone");
+                    p.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STICK));
+                    tapTrailBlock(p,id==1 ? tide : sun,Direction.UP);
+                    tapTrailBlock(p,flower,Direction.NORTH);
+                    c.assertTrue(overlays(g.drain(id)).isEmpty(),"Wrong flower and side taps cannot start weaving");
+                    tapTrailBlock(p,flower,Direction.UP);
+                    var pickup = g.drain(id);
+                    c.assertTrue(SealCipherGameTests.notes(pickup).isEmpty() && overlays(pickup).stream().anyMatch(v->v.contains("Stitch 1/3")),
+                        "The player's bloom starts its own silent shuttle");
+                }
+                for (int stitch=1; stitch<=3; stitch++) {
+                    for (int id : List.of(1,2)) {
+                        var p = g.players.get(id);
+                        var flower = id==1 ? sun : tide;
+                        boolean atLaunch = (stitch==1 && id==1) || (stitch==2 && id==2);
+                        var target = stitch==3 ? flower : atLaunch ? launch : recall;
+                        tapTrailBlock(p,stitch==3 ? launch : flower,Direction.UP);
+                        c.assertTrue(SealCipherGameTests.notes(g.drain(id)).isEmpty(),"Missed and repeated stitches are silent");
+                        tapTrailBlock(p,target,Direction.UP);
+                        var packets = g.drain(id);
+                        var notes = SealCipherGameTests.notes(packets);
+                        c.assertValueEqual(notes.size(),stitch==3 && !unison ? 2 : 1,"One landing note, two distinct chord tones at the knot");
+                        c.assertTrue(notes.stream().allMatch(n->n.getSound().equals(SoundEvents.NOTE_BLOCK_HARP)) &&
+                            notes.getFirst().getPitch()==NoteBlock.getPitchFromNote((atLaunch || stitch==3 ? satellite : EMBER_PEAKS).note),
+                            "Each color walks its own pitch order");
+                        if (notes.size()==2) c.assertTrue(notes.get(1).getPitch()==NoteBlock.getPitchFromNote(EMBER_PEAKS.note),"Chord includes the home pitch");
+                        var ink = particles(packets,ParticleTypes.DUST);
+                        c.assertValueEqual(ink.size(),stitch==3 ? 54 : 9*stitch,"Each stitch draws its walked edges; the final triangle has three cross threads");
+                        if (stitch==3) {
+                            var middle = Vec3.atBottomCenterOf(flower).add(0,1.24,0)
+                                .lerp(Vec3.atBottomCenterOf(table).add(0,1.24,0),.5);
+                            c.assertTrue(ink.stream().anyMatch(v->v.distanceTo(middle)<.001),"The middle cross thread passes inside the triangle");
+                        }
+                        var other = g.drain(3-id);
+                        c.assertTrue(particles(other,ParticleTypes.DUST).isEmpty() && SealCipherGameTests.notes(other).isEmpty(),"Stitches stay private");
+                    }
+                }
+                for (int id : List.of(1,2)) {
+                    var p = g.players.get(id);
+                    for (var pos : List.of(id==1 ? sun : tide,launch,recall)) tapTrailBlock(p,pos,Direction.UP);
+                    c.assertTrue(overlays(g.drain(id)).isEmpty() && p.getMainHandItem().getCount()==1,"One weave per bloom leaves the stick in hand");
+                }
+            }
+            var p = g.players.get(1);
+            var paper = new DriftPostmark(new Skyprint(EMBER_PEAKS,0,1,HALF_MOON),1).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND,paper);
+            for (var pos : List.of(table,launch,recall,sun)) tapTrailBlock(p,pos,Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STICK));
+            tapTrailBlock(p,sun,Direction.UP);
+            tapTrailBlock(p,launch,Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND,paper);
+            tapTrailBlock(p,table,Direction.UP);
+            g.drain(1);
+            p.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STICK));
+            tapTrailBlock(p,recall,Direction.UP);
+            c.assertTrue(SealCipherGameTests.notes(g.drain(1)).isEmpty(),"Re-charting cancels an unfinished weave");
+        }
+        c.succeed();
+    }
+
     @GameTest public void crosswindRosettesOfferOnePrivateChoicePerDelivery(GameTestHelper c) {
         try (var gallery = new EncoreDuetGameTests.Gallery(c, "Rosette")) {
             var table = c.absolutePos(new BlockPos(4, 3, 4));
