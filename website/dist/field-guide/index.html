@@ -604,6 +604,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="bdFeather_g">Release with feather</button></div>
 <p class="status" id="bdStatus_g" role="status" aria-live="polite"></p>
 </div>
+<div id="dpBoard_g" hidden>
+<h4>Drift Postmark</h4>
+<div class="orbit-map" id="dpFig_g" role="img" aria-label="No kept postmark" hidden></div>
+<div class="row"><button type="button" class="btn" id="dpKeep_g" disabled>Stamp postmark</button>
+<button type="button" class="btn" id="dpPlay_g" disabled>Play postmark chord</button></div>
+<p class="status" id="dpStatus_g" role="status" aria-live="polite"></p>
+</div>
 </div>
 </div>
 </div>
@@ -798,6 +805,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Nectar Flight: on a finished bloom, turn the frame and tap with plain honeycomb. Visit the last wing, then the first wing, then the gold seed. Each landing extends the bee’s pollen trail.</li>
 <li>Pollen Print: after the bee delivers its pollen, use a plain ink sac at each wing notch. Rose plays the home note, mint plays the satellite, and the two impressions form a butterfly.</li>
 <li>Butterfly Drift: after making both ink impressions, aim at any notch and use a plain feather. The butterfly leaves on the satellite note. Turn four notches and recall it on the home note.</li>
+<li>Drift Postmark: after recall, press plain paper on the same wall Skyprint. Take the postmark with you or hand it to another player. Use it in the air to see the route and play the flight chord; sneak-use to read it silently.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1191,6 +1199,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="bdTurn_p">Turn one notch</button>
 <button type="button" class="btn" id="bdFeather_p">Release with feather</button></div>
 <p class="status" id="bdStatus_p" role="status" aria-live="polite"></p>
+</div>
+<div id="dpBoard_p" hidden>
+<h4>Drift Postmark</h4>
+<div class="orbit-map" id="dpFig_p" role="img" aria-label="No kept postmark" hidden></div>
+<div class="row"><button type="button" class="btn" id="dpKeep_p" disabled>Stamp postmark</button>
+<button type="button" class="btn" id="dpPlay_p" disabled>Play postmark chord</button></div>
+<p class="status" id="dpStatus_p" role="status" aria-live="polite"></p>
 </div>
 </div>
 </div>
@@ -2890,6 +2905,89 @@ let pollenFeedback = '';
 let driftBearing = null;
 let driftHome = false;
 
+function validPostmark(mark) {
+  return mark && mark.ver === 1 && Number.isInteger(mark.bearing) && mark.bearing >= 0 && mark.bearing < 8
+    && validSkyprint(mark.score);
+}
+if (validPostmark(store.postmark)) state.postmark = store.postmark;
+let postmarkMade = false;
+let postmarkMessage = '';
+
+function routeCaption(mark) {
+  return 'Launch '+mark.bearing+' · Recall '+((mark.bearing+4)%8);
+}
+
+function postmarkArt(mark) {
+  const {score, bearing} = mark, recall = (bearing+4)%8;
+  const point = (notch,r) => {
+    const a = notch*Math.PI/4;
+    return [81+r*Math.sin(a),95-r*Math.cos(a)];
+  };
+  const perforations = Array.from({length:23},(_,i) =>
+    '<circle cx="'+(10+i*14)+'" cy="8" r="3"/><circle cx="'+(10+i*14)+'" cy="171" r="3"/>').join('');
+  const ticks = Array.from({length:8},(_,i) => {
+    const [x,y] = point(i,42);
+    return '<text x="'+x+'" y="'+(y+3)+'" text-anchor="middle" font-size="8">'+i+'</text>';
+  }).join('');
+  const [lx,ly] = point(bearing,31), [rx,ry] = point(recall,31);
+  const voice = chVoice(score.role,score.note), home = chVoice(score.role,score.chart);
+  return '<svg aria-hidden="true" viewBox="0 0 328 180" font-family="sans-serif">'+
+    '<rect width="328" height="180" fill="#203e43"/><rect x="7" y="8" width="314" height="163" rx="3" fill="#f6e7c7"/>'+
+    '<g fill="#203e43">'+perforations+'</g><rect x="15" y="17" width="298" height="145" fill="none" stroke="#7e8c75"/>'+
+    '<g fill="#283e40"><text x="26" y="39" font-family="Georgia,serif" font-size="18">Drift Postmark</text>'+
+    '<circle cx="81" cy="95" r="33" fill="none" stroke="#a8a48d" stroke-dasharray="2 3"/>'+ticks+
+    '<path d="M'+lx+' '+ly+'L81 95" stroke="#a44666" stroke-width="3"/><path d="M81 95L'+rx+' '+ry+'" stroke="#237269" stroke-width="3"/>'+
+    '<circle data-launch="'+bearing+'" cx="'+lx+'" cy="'+ly+'" r="4" fill="#a44666"/>'+
+    '<path data-recall="'+recall+'" transform="translate('+rx+' '+ry+')" d="M0 -5L5 0 0 5 -5 0Z" fill="#237269"/>'+
+    '<circle cx="81" cy="95" r="3" fill="#c38b33"/><path d="M140 48v95" stroke="#afa083" stroke-dasharray="2 4"/>'+
+    '<text x="154" y="68" font-size="10" letter-spacing="1.2">FLIGHT CHORD</text>'+
+    '<text x="153" y="91" font-family="Georgia,serif" font-size="21">'+score.role[0].toUpperCase()+score.role.slice(1)+'</text>'+
+    '<text x="154" y="110" font-size="13">'+voice.p+(score.note===score.chart?' · unison':' + '+home.p)+'</text>'+
+    '<text x="154" y="138" font-size="11">'+routeCaption(mark)+'</text></g></svg>';
+}
+
+function keepPostmark() {
+  const card = keptDialCard();
+  if (!card || !driftHome || postmarkMade) return;
+  const previous = state.postmark;
+  state.postmark = {ver:1, bearing:driftBearing, score:{...card}};
+  if (save()) {
+    postmarkMade = true;
+    postmarkMessage = 'Postmark kept.';
+  } else {
+    if (previous) state.postmark = previous;
+    else delete state.postmark;
+    postmarkMessage = 'Could not save. Try stamping again.';
+  }
+  FFK.forEach(renderPostmark);
+}
+
+function playPostmark() {
+  const mark = state.postmark;
+  if (!mark) return;
+  const {role,note,chart} = mark.score;
+  const sound = sounded(() => {
+    const time = ensureCtx();
+    playVoice(chVoice(role,note),time);
+    if (chart !== note) playVoice(chVoice(role,chart),time);
+  });
+  postmarkMessage = sound + routeCaption(mark)+'.';
+  FFK.forEach(renderPostmark);
+}
+
+function renderPostmark(panel) {
+  const mark = state.postmark;
+  $('dpBoard_'+panel).hidden = !driftHome && !mark;
+  $('dpKeep_'+panel).disabled = !driftHome || postmarkMade;
+  $('dpKeep_'+panel).textContent = mark && driftHome && !postmarkMade ? 'Replace kept postmark' : 'Stamp postmark';
+  $('dpPlay_'+panel).disabled = !mark;
+  const fig = $('dpFig_'+panel);
+  fig.hidden = !mark;
+  fig.innerHTML = mark ? postmarkArt(mark) : '';
+  fig.setAttribute('aria-label', mark ? 'Drift Postmark. '+routeCaption(mark)+'. '+printCaption(mark.score) : 'No kept postmark');
+  $('dpStatus_'+panel).textContent = postmarkMessage || (driftHome && !postmarkMade ? 'Press one sheet to keep this flight.' : mark ? routeCaption(mark)+'.' : '');
+}
+
 function driftHint() {
   if (driftBearing === null) return 'Aim the needle at any notch and release with the feather.';
   if (driftHome) return 'Home from notch '+driftBearing+'. Launch a new orbit to fly again.';
@@ -3203,6 +3301,8 @@ function clockOrbit() {
     if (orbitPhase === 'closed') orbitPhase = 'ready';
   } else if (orbitPhase === 'ready' || orbitPhase === 'closed') {
     orbitPhase = 'outbound';
+    postmarkMade = false;
+    postmarkMessage = '';
     driftBearing = null;
     driftHome = false;
     pollenWings = 0;
@@ -3225,6 +3325,8 @@ function clockOrbit() {
 
 
 function resetDial() {
+  postmarkMade = false;
+  postmarkMessage = '';
   driftBearing = null;
   driftHome = false;
   pollenWings = 0;
@@ -3278,6 +3380,7 @@ function renderDial(panel) {
   renderOrbit(panel, card);
   renderEcho(panel, card);
   renderBloom(panel, card);
+  renderPostmark(panel);
   const target = card ? [6,0,2][card.col] : 0;
   const figure = $('sdFig_'+panel);
   figure.hidden = !card;
@@ -3316,6 +3419,8 @@ function readDial() {
 }
 
 for (const panel of FFK) {
+  $('dpKeep_'+panel).addEventListener('click',keepPostmark);
+  $('dpPlay_'+panel).addEventListener('click',playPostmark);
   $('bdTurn_'+panel).addEventListener('click',turnDial);
   $('bdFeather_'+panel).addEventListener('click',() => useDriftFeather(panel));
   $('ppInk_'+panel).addEventListener('click',pressPollen);

@@ -727,7 +727,7 @@ async function verify(page, origin) {
   // A kept score is portable across reloads even when this session has no walk.
   for (const [col, target] of [[0,6],[1,0],[2,2]]) {
     const card = {ver:1, chart:col===1?'moon':'ember', col, role:'harp', note:'kite'};
-    await page.evaluate(skyprint => localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify({skyprint,sound:true})),card);
+    await page.evaluate(skyprint => localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify({skyprint,sound:true,postmark:{ver:1,bearing:6,score:{ver:1,chart:'moon',note:'kite',col:1,role:'bell'}}})),card);
     await page.reload();
     const view = 'p';
     await tap(pairsTab);
@@ -789,7 +789,7 @@ async function verify(page, origin) {
     for (const [chart, note, goal] of [['ember','moon',0], ['moon','moon',2], ['moon','ember',4]]) {
       const card = {ver:1, chart, col:chart==='ember'?0:1, role:instrument.toLowerCase(), note};
       const home=card.col===0?6:0;
-      await page.evaluate(skyprint=>localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify({skyprint,sound:true})),card);
+      await page.evaluate(skyprint=>localStorage.setItem('infinitycraft.field-guide.v1',JSON.stringify({skyprint,sound:true,postmark:{ver:1,bearing:6,score:{ver:1,chart:'moon',note:'kite',col:1,role:'bell'}}})),card);
       await page.reload();
       await tap(pairsTab);
       assert(await page.locator('#oeShard_p').isDisabled());
@@ -936,6 +936,7 @@ async function verify(page, origin) {
       await aim(bearing);
       const awayHint = 'Away at notch '+bearing+'. Recall at notch '+recall;
       await feather('p',note,true,awayHint);
+      assert(await page.locator('#dpKeep_p').isDisabled(),'An outbound flight cannot be stamped');
       await feather('p',null,true,awayHint);
       await tap(page.locator('#bdTurn_p'));
       angle=(angle+1)%8;
@@ -946,6 +947,38 @@ async function verify(page, origin) {
       await tap(guideTab);
       await feather('g',chart,false,'Home from notch '+bearing);
       await feather('g',null,false,'Home from notch '+bearing);
+      await tap(pairsTab);
+      await aim((recall+1)%8);
+      async function readMark(side, oldBearing) {
+        const figure = page.locator('#dpFig_'+side);
+        assert.equal(await figure.locator('[data-launch]').getAttribute('data-launch'),String(oldBearing));
+        assert.equal(await figure.locator('[data-recall]').getAttribute('data-recall'),String((oldBearing+4)%8));
+      }
+      const storedKey = 'infinitycraft.field-guide.v1';
+      const previous = await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey);
+      await page.evaluate(()=>{window.blockPennantWrite=true;});
+      await tap(page.locator('#dpKeep_p'));
+      assert.match(await page.locator('#dpStatus_p').innerText(),/Could not save/);
+      assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).postmark,storedKey),previous);
+      if (previous) await readMark('p',previous.bearing);
+      await page.evaluate(()=>{window.blockPennantWrite=false;});
+      const beforeStamp = (await heard()).length;
+      await tap(guideTab);
+      await tap(page.locator('#dpKeep_g'));
+      assert.equal((await heard()).length,beforeStamp,'Stamping is silent');
+      for (const view of ['p','g']) {
+        await readMark(view,bearing);
+        assert(await page.locator('#dpKeep_'+view).isDisabled());
+      }
+      async function playMark(side) {
+        const before = (await heard()).length;
+        await tap(page.locator('#dpPlay_'+side));
+        const tones=(await heard()).slice(before);
+        assert.equal(tones.length,expected.length*width);
+        assert.equal(new Set(tones.map(t=>t.time)).size,1,'Flight notes share one onset');
+        expected.forEach((pitch,i)=>assertAudio(tones.slice(i*width,(i+1)*width),{notes:Array(3).fill(pitch)},[role],true));
+      }
+      await playMark('g');
       await tap(pairsTab);
 
 
@@ -958,6 +991,18 @@ async function verify(page, origin) {
       assert(await page.locator('#oeShard_p').isDisabled(),'New launch consumes the old echo');
       await page.reload();
       assert(await page.locator('#oeShard_p').isDisabled(),'Reload starts a fresh orbit');
+      await readMark('p',bearing);
+      await playMark('p');
+      await page.evaluate(key=>{const data=JSON.parse(localStorage.getItem(key)); delete data.skyprint; localStorage.setItem(key,JSON.stringify(data));}, storedKey);
+      await page.reload();
+      await tap(pairsTab);
+      await readMark('p',bearing);
+      await playMark('p');
+      assert(await page.locator('#dpKeep_p').isDisabled(),'Without a new flight only the saved score can play');
+      await page.evaluate(key=>{const data=JSON.parse(localStorage.getItem(key)); data.postmark.bearing=8; localStorage.setItem(key,JSON.stringify(data));},storedKey);
+      await page.reload();
+      assert(await page.locator('#dpPlay_p').isDisabled(),'Malformed marks cannot play');
+
     }
   }
   await tap(pairsTab);
@@ -998,6 +1043,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Drift Postmark checked launch snapshots, failed replacement and retry, silent single stamping, two panels, chord and unison, relaunch and replay without a Skyprint.');
     console.log('PASS: Butterfly Drift covered all eight bearings, opposite-notch recall, exact launch and home pitches, silent misses and redraws, two panels and relaunch.');
     console.log('PASS: Pollen Print checked both stamp orders, exact pitched wing sounds, silent duplicate impressions, gold body after two wings, shared panels and relaunch across nine scores.');
     console.log('PASS: Nectar Flight retraced both actual wing orders on all nine contour/instrument combinations, exact wing notes and final chord, one unison, route geometry, duplicate silence, two panels and relaunch.');

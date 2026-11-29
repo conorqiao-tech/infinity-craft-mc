@@ -30,3 +30,5 @@ Nectar Flight remembers which wing opened first. After a full bloom, use honeyco
 Pollen Print follows Nectar Flight in both Field Guide panels. Deliver the pollen, aim the needle at the rose and mint wings, and press the ink sac once at each notch. The impressions share the dial session and clear on relaunch.
 
 Butterfly Drift unlocks once both Pollen Print wings are inked. Release at any notch with the feather and recall at the opposite notch. Both panels show the same flight and notes. Reduced-motion mode shows the landing position immediately.
+
+Drift Postmark lets a recalled flight replace the one stored postmark. It keeps the original launch notch and score. Both panels can play the chord even after reloading or replacing the current Skyprint.
