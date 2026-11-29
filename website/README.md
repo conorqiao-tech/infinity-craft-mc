@@ -44,3 +44,5 @@ Woven Swatch lets a player keep a finished cloth triangle and pluck its three pi
 Swatch Reel lets the reader record any three musical pins on a kept swatch and step through the phrase. The guide panels share the current reel for the session. Replacing the swatch or reloading clears the reel.
 
 Reel Strip keeps a completed three-beat phrase on this device. Read it in either direction after closing the reel or replacing the original swatch. The first backward tap starts at the last column.
+
+Strip Countermelody opens at `/field-guide/?play=countermelody#pairs`. Start with the sample or a kept strip. The Guide and Postcard Pairs share the current exercise until reload.

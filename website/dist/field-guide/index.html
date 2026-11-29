@@ -404,6 +404,9 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 .slens .btn[aria-pressed=true]{background:#e8fbff;border-color:#e8fbff;color:#0e1030}
 .orbit-map{width:min(100%,360px);margin:0 auto}.orbit-map svg{display:block;width:100%;height:auto}
 .trail-compass{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;max-width:24rem;margin:.6rem auto}.trail-compass .btn{min-height:44px;padding:.35em .12em}
+.scm-board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px;align-items:center;padding:20px;margin:16px 0;border:1px solid #577079;border-radius:12px}
+.scm-board h2{margin-top:0}.scm-board .orbit-map{max-width:420px}.scm-board .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+@media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
 </style>
 </head>
 <body>
@@ -424,6 +427,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 
 <section id="guide" role="tabpanel" aria-labelledby="tab-guide">
 <p class="preview"><span class="pill">Development preview</span> The Minecraft gallery features below are still in development and may change before release.</p>
+<section class="scm-board" id="scmBoard_g" aria-labelledby="scmTitle_g">
+<div><h2 id="scmTitle_g">Strip Countermelody</h2>
+<p>Swap Launch and Recall. Keep a double punch together. Read left to right and play all three answers.</p>
+<div class="row"><button class="btn" type="button" id="scmSample_g">Start sample strip</button>
+<button class="btn" type="button" id="scmKept_g" hidden>Start my kept strip</button></div></div>
+<div><div class="orbit-map" id="scmFig_g" role="img"></div>
+<div class="row"><button type="button" class="btn" id="scmPick0_g">Launch</button>
+<button type="button" class="btn" id="scmPick1_g">Recall</button>
+<button type="button" class="btn" id="scmPick2_g">Both</button></div>
+<p class="status" role="status" id="scmStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -853,6 +866,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Woven Swatch: press plain paper on the finished flower stone. Hang the swatch in a wall frame and turn it empty-handed. A plain feather plucks the launch note, recall note or flower chord at its printed notch. You can give the paper to another player.</li>
 <li>Swatch Reel: tap a framed swatch with plain string to record three musical pins. Repeats count. Once wound, each string tap plays the next beat, at your pace. Sneak-tap with string to clear your reel.</li>
 <li>Reel Strip: press plain paper onto your finished reel, then carry the three beats away or give them to a friend. Use the paper in the air to read forward. Sneak-use to read backward. A flower punches both note rows.</li>
+<li>Strip Countermelody: tap the top of a note block with your Reel Strip. Swap each single hole and keep double holes together. On that same block, a plain feather answers Launch, an ink sac answers Recall and a glow ink sac answers Both.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -915,6 +929,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <label class="snd" for="sound2"><input type="checkbox" id="sound2" checked> Sound</label>
 </div>
 </div>
+<section class="scm-board" id="scmBoard_p" aria-labelledby="scmTitle_p">
+<div><h2 id="scmTitle_p">Strip Countermelody</h2>
+<p>Swap Launch and Recall. Keep a double punch together. Read left to right and play all three answers.</p>
+<div class="row"><button class="btn" type="button" id="scmSample_p">Start sample strip</button>
+<button class="btn" type="button" id="scmKept_p" hidden>Start my kept strip</button></div></div>
+<div><div class="orbit-map" id="scmFig_p" role="img"></div>
+<div class="row"><button type="button" class="btn" id="scmPick0_p">Launch</button>
+<button type="button" class="btn" id="scmPick1_p">Recall</button>
+<button type="button" class="btn" id="scmPick2_p">Both</button></div>
+<p class="status" role="status" id="scmStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3094,6 +3118,78 @@ let stripPressed = false;
 let stripBeat = -1;
 let stripMessage = '';
 
+const practiceStrip = {
+  ver:1, swatch:{ver:1,flower:'Tide',mark:{ver:1,bearing:1,score:{ver:1,chart:'ember',col:0,role:'harp',note:'moon'}}},
+  pins:[1,5,7]
+};
+let counterRound = null;
+let counterMessage = '';
+
+function startCounter(strip) {
+  if (!validStrip(strip)) return;
+  const pins = swatchPins(strip.swatch);
+  counterRound = {pins, strip, columns:strip.pins.map(n=>pins.findIndex(pin=>pin.notch===n)), solved:0};
+  counterMessage = '';
+  FFK.forEach(renderCounter);
+}
+
+function counterAnswer(print) {
+  return [1,0,2][print];
+}
+
+function answerCounter(choice) {
+  if (!counterRound || counterRound.solved === 3) return;
+  const round = counterRound;
+  if (choice !== counterAnswer(round.columns[round.solved])) {
+    counterMessage = 'Try that column again. ';
+  } else {
+    counterMessage = soundSwatchPin(round.strip.swatch,round.pins[choice]);
+    round.solved++;
+  }
+  FFK.forEach(renderCounter);
+}
+
+function counterArt(round) {
+  const ink = rosetteInk(round.strip.swatch.flower);
+  const hole = (x,y,shape,fill) => shape === 0
+    ? '<circle cx="'+x+'" cy="'+y+'" r="5.3" fill="'+fill+'"/>'
+    : '<path d="M'+x+' '+(y-6)+'l6 6-6 6-6-6z" fill="'+fill+'"/>';
+  const hits = (x,y,pin,fill) => (pin!==1 ? hole(x,y,0,fill) : '') + (pin!==0 ? hole(x,y+16,1,fill) : '');
+  let columns = '';
+  for (let i=0;i<3;i++) {
+    const x = 140+i*68, print = round.columns[i];
+    if (i === round.solved) columns += '<rect x="'+(x-19)+'" y="25" width="38" height="135" rx="15" fill="none" stroke="#b17d36" stroke-width="2"/>';
+    columns += '<text x="'+x+'" y="41" text-anchor="middle" fill="#394b50" font-size="11">0'+(i+1)+'</text>';
+    columns += hits(x,61,print,ink);
+    if (i<round.solved) columns += '<g data-answer="'+i+'">'+hits(x,118,counterAnswer(print),'#dcb8ff')+'</g>';
+    else columns += '<circle cx="'+x+'" cy="127" r="5" fill="none" stroke="#9cb3c2" stroke-dasharray="2 2"/>';
+  }
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
+    '<rect width="320" height="176" rx="9" fill="#193f47"/><path fill="#f5e7c4" d="M7 8h298l8 9v73H7Z"/>'+
+    '<path fill="#313044" d="M7 94h306v66l-8 8H7Z"/><path stroke="#91a0a3" stroke-dasharray="3 5" d="M11 92h298"/>'+
+    '<g fill="#28464a"><text x="17" y="40" font-family="Georgia,serif" font-size="19">Printed</text>'+
+    '<text x="18" y="65" font-size="11">● Launch</text><text x="18" y="81" font-size="11">◆ Recall</text></g>'+
+    '<g fill="#f4e6ff"><text x="17" y="117" font-family="Georgia,serif" font-size="19">Answer</text>'+
+    '<text x="18" y="143" font-size="11">'+round.solved+' of 3 played</text></g>'+columns+'</svg>';
+}
+
+function renderCounter(panel) {
+  const round = counterRound;
+  const fig = $('scmFig_'+panel);
+  const status = $('scmStatus_'+panel);
+  const shown = round || {strip:practiceStrip,columns:[0,1,2],solved:0};
+  fig.innerHTML = counterArt(shown);
+  const labels = ['Launch','Recall','Both'];
+  const answer = shown.columns.slice(0,shown.solved).map(n=>labels[counterAnswer(n)]);
+  fig.setAttribute('aria-label','Printed: '+shown.columns.map(n=>labels[n]).join(', ')+'. Answer: '+(answer.join(', ')||'empty')+'.');
+  $('scmKept_'+panel).hidden = !validStrip(state.strip);
+  for (let i=0;i<3;i++) $('scmPick'+i+'_'+panel).disabled = !round || round.solved===3;
+  if (!round) status.textContent = 'Choose a strip to begin.';
+  else if (round.solved===3) status.textContent = counterMessage+'Countermelody complete · '+answer.join(' · ')+'.';
+  else status.textContent = counterMessage+'Beat '+(round.solved+1)+'/3 · Printed '+labels[round.columns[round.solved]]+'.';
+}
+
+
 function validStrip(strip) {
   if (!strip || strip.ver!==1 || !validSwatch(strip.swatch) || !Array.isArray(strip.pins) || strip.pins.length!==3) return false;
   const available = swatchPins(strip.swatch);
@@ -3109,6 +3205,8 @@ function pressStrip() {
   if (save()) {
     stripPressed = true;
     stripBeat = -1;
+    counterRound = null;
+    FFK.forEach(renderCounter);
     stripMessage = 'Strip pressed. Play from either end.';
   } else {
     if (hadStrip) state.strip = previous;
@@ -3956,6 +4054,10 @@ for (const panel of FFK) {
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
+  $('scmSample_'+panel).addEventListener('click',()=>startCounter(practiceStrip));
+  $('scmKept_'+panel).addEventListener('click',()=>startCounter(state.strip));
+  for (let i=0;i<3;i++) $('scmPick'+i+'_'+panel).addEventListener('click',()=>answerCounter(i));
+  renderCounter(panel);
   $('rsBack_'+panel).addEventListener('click',()=>playStrip(-1));
   $('srTap_'+panel).addEventListener('click',threadReel);
   $('srClear_'+panel).addEventListener('click',()=>{
@@ -4152,6 +4254,8 @@ renderPairs();
 
 const h=location.hash.slice(1);
 show(VIEWS.includes(h)?h:(VIEWS.includes(state.tab)?state.tab:"guide"));
+if (h==='pairs' && new URLSearchParams(location.search).get('play')==='countermelody')
+  requestAnimationFrame(()=>$('scmBoard_p').scrollIntoView({block:'start'}));
 render();
 }
 </script>
