@@ -78,6 +78,71 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void stripCountermelodySwapsSinglesAndKeepsTheFlower(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Counter")) {
+            var player = gallery.players.get(1);
+            var guest = gallery.players.get(2);
+            var level = player.level();
+            var desk = player.blockPosition().above(2);
+            var other = desk.south(2);
+            var note = Blocks.NOTE_BLOCK.defaultBlockState();
+            for (boolean unison : List.of(false, true)) {
+                level.setBlockAndUpdate(desk, note);
+                level.setBlockAndUpdate(other, note);
+                var mark = new DriftPostmark(new Skyprint(EMBER_PEAKS, 0, 1, unison ? EMBER_PEAKS : HALF_MOON), 1);
+                var swatch = new WovenSwatch(mark, unison);
+                var sheet = new ReelStrip(swatch, List.of(mark.bearing(), mark.recall(), swatch.flowerNotch())).paper();
+                player.setItemInHand(InteractionHand.MAIN_HAND, sheet);
+                tapTrailBlock(player, desk, Direction.UP);
+                var start = gallery.drain(1);
+                c.assertTrue(particles(start, ParticleTypes.DUST).size() == 4 && SealCipherGameTests.notes(start).isEmpty()
+                    && overlays(start).stream().anyMatch(x -> x.contains("Beat 1/3")), "Silent opening shows four source holes");
+                guest.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.INK_SAC));
+                tapTrailBlock(guest, desk, Direction.UP);
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.INK_SAC));
+                tapTrailBlock(player, other, Direction.UP);
+                tapTrailBlock(player, desk, Direction.NORTH);
+                player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.INK_SAC, 1, "Signed ink"));
+                tapTrailBlock(player, desk, Direction.UP);
+                c.assertTrue(level.getBlockState(desk).getValue(NoteBlock.NOTE) == 3
+                    && level.getBlockState(other).getValue(NoteBlock.NOTE) == 1,
+                    "Other players, blocks, faces and modified items still tune the note block");
+                gallery.drain(1);
+                gallery.drain(2);
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.FEATHER));
+                tapTrailBlock(player, desk, Direction.UP);
+                var miss = gallery.drain(1);
+                c.assertTrue(SealCipherGameTests.notes(miss).isEmpty() && overlays(miss).stream().anyMatch(x -> x.contains("Try again • Beat 1/3")),
+                    "A wrong answer is silent and preserves the beat");
+                var answers = List.of(Items.INK_SAC, Items.FEATHER, Items.GLOW_INK_SAC);
+                for (int i = 0; i < 3; i++) {
+                    var held = new ItemStack(answers.get(i), 2);
+                    player.setItemInHand(InteractionHand.MAIN_HAND, held);
+                    tapTrailBlock(player, desk, Direction.UP);
+                    var packets = gallery.drain(1);
+                    var notes = SealCipherGameTests.notes(packets);
+                    var first = i == 0 ? mark.score().chart() : mark.score().pitch();
+                    c.assertTrue(notes.size() == (i == 2 && !unison ? 2 : 1)
+                        && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote(first.note)
+                        && (notes.size() == 1 || notes.get(1).getPitch() == NoteBlock.getPitchFromNote(EMBER_PEAKS.note)),
+                        "Singles swap and the double hole plays both voices, once on unison");
+                    c.assertTrue(particles(packets, ParticleTypes.DUST).size() == List.of(5, 6, 8).get(i)
+                        && held.getCount() == 2 && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 3,
+                        "Each answer lights the second score and preserves the item and tuning");
+                    if (i == 2) c.assertTrue(overlays(packets).stream().anyMatch(x -> x.contains("Countermelody complete")),
+                        "Completing the third beat closes the exercise");
+                    var others = gallery.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(others).isEmpty() && particles(others, ParticleTypes.DUST).isEmpty(),
+                        "Bystanders receive neither the answer nor the score");
+                }
+                tapTrailBlock(player, desk, Direction.UP);
+                c.assertTrue(level.getBlockState(desk).getValue(NoteBlock.NOTE) == 4, "Finishing restores ordinary tuning");
+            }
+        }
+        c.succeed();
+    }
+
+
     @GameTest public void reelStripsPreserveScoreAndTravelBetweenListeners(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Strip")) {
             var frame = g.frames.getFirst();

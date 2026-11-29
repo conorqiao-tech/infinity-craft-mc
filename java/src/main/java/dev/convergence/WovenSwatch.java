@@ -15,7 +15,7 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
     private static final String KEY = "infinity_woven_swatch_v1";
 
     private String flower() { return sun ? "Sun" : "Tide"; }
-    private int flowerNotch() { return (mark.bearing() + (sun ? 2 : 6)) % 8; }
+    int flowerNotch() { return (mark.bearing() + (sun ? 2 : 6)) % 8; }
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, flower() + " Woven Swatch", mark.score().caption(),

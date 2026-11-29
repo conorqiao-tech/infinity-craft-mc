@@ -27,7 +27,8 @@ record ReelStrip(WovenSwatch swatch, List<Integer> pins) {
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, (swatch.sun() ? "Sun" : "Tide") + " Reel Strip",
             String.join(" • ", pins.stream().map(swatch::pinName).toList()),
-            "Use in the air to step forward. Sneak-use to step backward.");
+            "Use in the air to step forward. Sneak-use to step backward.",
+            "Tap the top of a note block to play Strip Countermelody.");
         var score = swatch.payload();
         score.putIntArray("pins", pins.stream().mapToInt(Integer::intValue).toArray());
         var tag = new CompoundTag();

@@ -174,3 +174,9 @@ Once all three beats are threaded, each string tap plays the next beat at your p
 Tap the wall swatch with one plain sheet of paper after you have threaded three beats. Each finished reel gives one strip, in the original recording order. You can keep playing the frame or clear it and wind another reel.
 
 Give the strip to a friend. Use it in the air to play forward, starting at the first beat. Sneak-use to play backward, starting at the last beat. Changing direction moves one column from the beat you just heard. The upper row carries launch, the lower row carries recall, and a flower punches both rows. A bright bar marks the beat you hear.
+
+### Strip Countermelody
+
+Tap the top of a note block with a Reel Strip. Its three columns appear above the block, with a spark at the current beat. Swap each single punch: answer a printed Launch with Recall, and a printed Recall with Launch. Answer a two-hole flower chord with both voices, even if they share a pitch.
+
+Tap the same top face with a plain feather for Launch, an ink sac for Recall, or a glow ink sac for both. Correct answers sound in your strip’s instrument and fill the violet second score. A miss lets you retry the same beat. Finish all three to see the full answer, or tap with a strip to start again. The exercise belongs to the player who started it and uses no items.
