@@ -906,6 +906,7 @@ async function verify(page, origin) {
       await stamp('p',[],0);
       await aim((goal+wing)%8);
       await stamp('p',[wing===3 ? chart : note],1);
+      assert(await page.locator('#bdFeather_p').isDisabled(), 'One wing cannot unlock a drift');
       await tap(page.locator('#nfFly_p'));
       await stamp('p',[],1);
       await aim((goal+8-wing)%8);
@@ -914,11 +915,44 @@ async function verify(page, origin) {
       await stamp('g',[],2);
       assert.match(await page.locator('#ppStatus_g').innerText(), /Butterfly complete/);
       await tap(pairsTab);
+      const bearing = (role*3+goal/2)%8;
+      const recall = (bearing+4)%8;
+      async function feather(side, pitch, away, status) {
+        const before = (await heard()).length;
+        await tap(page.locator('#bdFeather_'+side));
+        const tones = (await heard()).slice(before);
+        assert.equal(tones.length, pitch ? width : 0, 'Only takeoff and recall sound');
+        if (pitch) assertAudio(tones,{notes:Array(3).fill(pitch)},[role],true);
+        for (const panel of ['p','g']) {
+          const fig = page.locator('#bdFig_'+panel);
+          const moth = fig.locator('[data-drift-moth]');
+          const radians = bearing*Math.PI/4;
+          assert(Math.abs(Number(await moth.getAttribute('data-x'))-(153+(away?47*Math.sin(radians):0)))<.001);
+          assert(Math.abs(Number(await moth.getAttribute('data-y'))-(105-(away?47*Math.cos(radians):0)))<.001);
+          assert((await fig.getAttribute('aria-label')).includes(status));
+          assert((await page.locator('#bdStatus_'+panel).textContent()).includes(status));
+        }
+      }
+      await aim(bearing);
+      const awayHint = 'Away at notch '+bearing+'. Recall at notch '+recall;
+      await feather('p',note,true,awayHint);
+      await feather('p',null,true,awayHint);
+      await tap(page.locator('#bdTurn_p'));
+      angle=(angle+1)%8;
+      await tap(guideTab);
+      await feather('g',null,true,awayHint);
+      await tap(pairsTab);
+      await aim(recall);
+      await tap(guideTab);
+      await feather('g',chart,false,'Home from notch '+bearing);
+      await feather('g',null,false,'Home from notch '+bearing);
+      await tap(pairsTab);
 
 
       await aim(home);
       await tap(page.locator('#soClock_p'));
       assert(await page.locator('#ppInk_p').isDisabled(), 'Relaunch clears the butterfly');
+      assert(await page.locator('#bdBoard_p').isHidden(), 'A new orbit clears the drift');
       assert(await page.locator('#nfFly_p').isDisabled(),'Relaunch resets Nectar Flight');
       assert(await page.locator('#ebPlant_p').isDisabled(),'Relaunch clears flower');
       assert(await page.locator('#oeShard_p').isDisabled(),'New launch consumes the old echo');
@@ -964,6 +998,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Butterfly Drift covered all eight bearings, opposite-notch recall, exact launch and home pitches, silent misses and redraws, two panels and relaunch.');
     console.log('PASS: Pollen Print checked both stamp orders, exact pitched wing sounds, silent duplicate impressions, gold body after two wings, shared panels and relaunch across nine scores.');
     console.log('PASS: Nectar Flight retraced both actual wing orders on all nine contour/instrument combinations, exact wing notes and final chord, one unison, route geometry, duplicate silence, two panels and relaunch.');
     console.log('PASS: Echo Bloom checked both wing orders, all nine instrument and contour pairs, petal counts, simultaneous final notes, silent misses and redraw, panel sharing and fresh launch.');

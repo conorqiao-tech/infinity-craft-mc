@@ -597,6 +597,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p id="nfHint_g">Nectar Flight unlocks when all three petals are open. Fly back through the two wings in reverse order, then land on the gold seed.</p>
 <p class="status" id="nfStatus_g" role="status" aria-live="polite"></p>
 <p class="status" id="ppStatus_g" role="status" aria-live="polite"></p>
+<div id="bdBoard_g" hidden>
+<h4>Butterfly Drift</h4>
+<div class="orbit-map" id="bdFig_g" role="img" aria-label="Butterfly at rest"></div>
+<div class="row"><button type="button" class="btn" id="bdTurn_g">Turn one notch</button>
+<button type="button" class="btn" id="bdFeather_g">Release with feather</button></div>
+<p class="status" id="bdStatus_g" role="status" aria-live="polite"></p>
+</div>
 </div>
 </div>
 </div>
@@ -790,6 +797,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Echo Bloom: use plain bone meal at the solved echo notch, then open the two side petals in either order. Wrong notches and redrawing an open flower are silent.</li>
 <li>Nectar Flight: on a finished bloom, turn the frame and tap with plain honeycomb. Visit the last wing, then the first wing, then the gold seed. Each landing extends the bee’s pollen trail.</li>
 <li>Pollen Print: after the bee delivers its pollen, use a plain ink sac at each wing notch. Rose plays the home note, mint plays the satellite, and the two impressions form a butterfly.</li>
+<li>Butterfly Drift: after making both ink impressions, aim at any notch and use a plain feather. The butterfly leaves on the satellite note. Turn four notches and recall it on the home note.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1177,6 +1185,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p id="nfHint_p">Nectar Flight unlocks when all three petals are open. Fly back through the two wings in reverse order, then land on the gold seed.</p>
 <p class="status" id="nfStatus_p" role="status" aria-live="polite"></p>
 <p class="status" id="ppStatus_p" role="status" aria-live="polite"></p>
+<div id="bdBoard_p" hidden>
+<h4>Butterfly Drift</h4>
+<div class="orbit-map" id="bdFig_p" role="img" aria-label="Butterfly at rest"></div>
+<div class="row"><button type="button" class="btn" id="bdTurn_p">Turn one notch</button>
+<button type="button" class="btn" id="bdFeather_p">Release with feather</button></div>
+<p class="status" id="bdStatus_p" role="status" aria-live="polite"></p>
+</div>
 </div>
 </div>
 </div>
@@ -2872,6 +2887,67 @@ let nectarFeedback = '';
 let pollenWings = 0;
 let pollenFeedback = '';
 
+let driftBearing = null;
+let driftHome = false;
+
+function driftHint() {
+  if (driftBearing === null) return 'Aim the needle at any notch and release with the feather.';
+  if (driftHome) return 'Home from notch '+driftBearing+'. Launch a new orbit to fly again.';
+  return 'Away at notch '+driftBearing+'. Recall at notch '+((driftBearing+4)%8)+'.';
+}
+
+function driftPoint(notch, radius) {
+  const angle = notch * Math.PI / 4;
+  return [153 + radius * Math.sin(angle), 105 - radius * Math.cos(angle)];
+}
+
+function driftMap() {
+  const away = driftBearing !== null;
+  const bearing = away ? driftBearing : dialNotch;
+  const [tx,ty] = driftPoint(bearing,47);
+  const [x,y] = away && !driftHome ? [tx,ty] : [153,105];
+  const ticks = Array.from({length:8},(_,i) => {
+    const [nx,ny] = driftPoint(i,72);
+    return '<text x="'+nx+'" y="'+(ny+4)+'" text-anchor="middle" fill="'+(i===dialNotch?'#fff6be':'#d6e0dc')+'" font-size="12">'+i+'</text>';
+  }).join('');
+  const [nx,ny] = driftPoint(dialNotch,62);
+  const [rx,ry] = driftPoint((bearing+4)%8,47);
+  const tracks = [1,-1].map(side => {
+    const dx=(105-ty)*.095*side, dy=(tx-153)*.095*side;
+    return '<line x1="'+(153+dx)+'" y1="'+(105+dy)+'" x2="'+(tx+dx)+'" y2="'+(ty+dy)+'" stroke="'+(side===1?'#f4a9c7':'#82d9cc')+'" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>';
+  }).join('');
+  return '<svg aria-hidden="true" viewBox="0 0 320 198" font-family="sans-serif">'+
+    '<rect x="2" y="2" width="316" height="194" rx="14" fill="#142b31" stroke="#779d91" stroke-width="2"/>'+
+    '<text x="15" y="26" font-family="Georgia,serif" font-size="21" fill="#fcf1d5">Butterfly Drift</text>'+
+    '<g fill="none" stroke="#436c65" stroke-width="1.6"><path d="M14 157Q28 125 28 101m-9 42-6-16m12 4 10-18m-3 43q12-23 20-29m216 29q16-25 18-53m-9 37-9-12m14-3 11-13m4 42 10-23"/></g>'+
+    '<g fill="#d6c593"><circle cx="28" cy="100" r="2.5"/><circle cx="51" cy="126" r="2"/><circle cx="286" cy="103" r="2.5"/><circle cx="294" cy="112" r="1.6"/></g>'+
+    '<circle cx="153" cy="105" r="58" fill="#192f38" stroke="#84aaa1" stroke-dasharray="1 6"/>'+
+    ticks+tracks+'<circle cx="'+nx+'" cy="'+ny+'" r="3" fill="#ffcf70"/>'+
+    '<circle cx="153" cy="105" r="5" fill="none" stroke="#ffcf70"/>'+
+    (away ? '<path transform="translate('+rx+' '+ry+')" d="M0 -5L5 0 0 5 -5 0Z" fill="none" stroke="#fff0ac"/>' : '')+
+    '<g data-drift-moth="" data-x="'+x+'" data-y="'+y+'"><g transform="translate('+x+' '+y+') scale(.43)">'+pollenImpression(0,0)+'</g></g>'+
+    '<text x="15" y="183" fill="#f8e6bb" font-size="12">'+(away?'Launch '+bearing+' · Recall '+((bearing+4)%8):'Choose a launch notch')+'</text>'+
+    '<text x="304" y="183" text-anchor="end" fill="#c2e5d6" font-size="12">'+(driftHome?'Returned':away?'In flight':'At rest')+'</text></svg>';
+}
+
+function useDriftFeather(panel) {
+  const card = keptDialCard();
+  if (!card || pollenWings !== 3) return;
+  const launching = driftBearing === null;
+  const recalling = !launching && !driftHome && dialNotch === (driftBearing+4)%8;
+  if (launching) driftBearing = dialNotch;
+  if (recalling) driftHome = true;
+  if (launching || recalling)
+    sounded(() => playVoice(chVoice(card.role,launching ? card.note : card.chart),ensureCtx()));
+  FFK.forEach(renderDial);
+  if ((!launching && !recalling) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const [tx,ty] = driftPoint(driftBearing,47);
+  const sign = launching ? -1 : 1;
+  const moth = $('bdFig_'+panel).querySelector('[data-drift-moth]');
+  moth.animate([{transform:'translate('+((tx-153)*sign)+'px,'+((ty-105)*sign)+'px)'},{transform:'translate(0,0)'}],
+    {duration:800,easing:'ease-in-out'});
+}
+
 function pollenHint(root) {
   const rose = (root + 3) % 8, mint = (root + 5) % 8;
   switch (pollenWings) {
@@ -2882,7 +2958,7 @@ function pollenHint(root) {
   }
 }
 
-function pollenImpression() {
+function pollenImpression(x = 265, y = 105) {
   const wings = [1, 2].map(bit => {
     const filled = Boolean(pollenWings & bit);
     const color = bit === 1 ? '#f4a9c7' : '#82d9cc';
@@ -2891,7 +2967,7 @@ function pollenImpression() {
       (filled?'<path d="M1 0L24 -18M3 4L15 15" fill="none" stroke="#533951"/><circle cx="22" cy="-13" r="2" fill="#fff7d8"/>':'')+'</g>';
   }).join('');
   const body = pollenWings === 3 ? '<g data-pollen-body="" fill="#ffcf70"><ellipse rx="2.8" ry="11"/><circle cy="-11" r="3"/><path d="M0 -12Q-1 -18 -5 -19M0 -12Q1 -18 5 -19" fill="none" stroke="#ffcf70"/></g>' : '';
-  return '<g transform="translate(265 105)">'+wings+body+'</g>';
+  return '<g transform="translate('+x+' '+y+')">'+wings+body+'</g>';
 }
 
 function pressPollen() {
@@ -3006,6 +3082,14 @@ function renderBloom(panel, card) {
   const figure = $('ebFig_'+panel), status = $('ebStatus_'+panel);
   const flying = active && bloomPetals === 7;
   const pressing = flying && nectarStops === 3;
+  const canDrift = pressing && pollenWings === 3;
+  $('bdBoard_'+panel).hidden = !canDrift;
+  $('bdFeather_'+panel).disabled = $('bdTurn_'+panel).disabled = !canDrift;
+  $('bdFeather_'+panel).textContent = driftBearing === null ? 'Release with feather' : driftHome ? 'Show return' : 'Recall with feather';
+  $('bdFig_'+panel).innerHTML = canDrift ? driftMap() : '';
+  const driftText = canDrift ? driftHint()+' Needle at '+dialNotch+'.' : '';
+  $('bdFig_'+panel).setAttribute('aria-label', 'Butterfly Drift. '+driftText);
+  $('bdStatus_'+panel).textContent = driftText;
   $('ppInk_'+panel).disabled = !pressing;
   $('ppStatus_'+panel).textContent = pressing ? [pollenFeedback, pollenHint(bloomRoot(card))].filter(Boolean).join(' ') : '';
   $('nfFly_'+panel).disabled = !flying;
@@ -3119,6 +3203,8 @@ function clockOrbit() {
     if (orbitPhase === 'closed') orbitPhase = 'ready';
   } else if (orbitPhase === 'ready' || orbitPhase === 'closed') {
     orbitPhase = 'outbound';
+    driftBearing = null;
+    driftHome = false;
     pollenWings = 0;
     pollenFeedback = '';
     firstBloomWing = nectarStops = 0;
@@ -3139,6 +3225,8 @@ function clockOrbit() {
 
 
 function resetDial() {
+  driftBearing = null;
+  driftHome = false;
   pollenWings = 0;
   pollenFeedback = '';
   firstBloomWing = nectarStops = 0;
@@ -3228,6 +3316,8 @@ function readDial() {
 }
 
 for (const panel of FFK) {
+  $('bdTurn_'+panel).addEventListener('click',turnDial);
+  $('bdFeather_'+panel).addEventListener('click',() => useDriftFeather(panel));
   $('ppInk_'+panel).addEventListener('click',pressPollen);
   $('nfFly_'+panel).addEventListener('click',flyNectar);
   $('ebPlant_'+panel).addEventListener('click',growBloom);
