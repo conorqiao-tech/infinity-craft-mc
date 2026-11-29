@@ -61,6 +61,116 @@ public class GalleryTrailGameTests {
         visit(reader, frame, false);
     }
 
+    // Ember Peaks in the first column with a Half Moon harp solo.
+    private static void preparePostmarkFlight(ServerPlayer reader, ItemFrame frame) {
+        for (int notch : List.of(6,0,6)) touchAt(reader, frame, notch, new ItemStack(Items.CLOCK));
+        touchAt(reader, frame, 0, new ItemStack(Items.ECHO_SHARD));
+        for (int notch : List.of(0,3,5)) touchAt(reader, frame, notch, new ItemStack(Items.BONE_MEAL));
+        for (int notch : List.of(5,3,0)) touchAt(reader, frame, notch, new ItemStack(Items.HONEYCOMB));
+        for (int notch : List.of(3,5)) touchAt(reader, frame, notch, new ItemStack(Items.INK_SAC));
+    }
+
+    @GameTest public void twoDriftPostmarksKeepTheirOwnLaunchOnOneFrame(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "TwoMarks")) {
+            var frame = g.frames.getFirst();
+            var print = new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON);
+            frame.setItem(print.paper());
+            for (int id : List.of(1,2)) {
+                var reader = g.players.get(id);
+                preparePostmarkFlight(reader, frame);
+                int bearing = id == 1 ? 0 : 6;
+                var feather = new ItemStack(Items.FEATHER);
+                touchAt(reader,frame,bearing,feather);
+                touchAt(reader,frame,(bearing+4)%8,feather);
+            }
+            for (int id : List.of(2,1)) {
+                var reader = g.players.get(id);
+                touchAt(reader,frame,5,new ItemStack(Items.PAPER));
+                c.assertValueEqual(DriftPostmark.read(reader.getMainHandItem()), new DriftPostmark(print,id == 1 ? 0 : 6),
+                    "Each reader stamps their own launch despite the same packing notch");
+            }
+            var reader = g.players.get(1);
+            preparePostmarkFlight(reader,frame);
+            touchAt(reader,frame,0,new ItemStack(Items.FEATHER));
+            touchAt(reader,frame,4,new ItemStack(Items.FEATHER));
+            frame.setItem(new Skyprint(HALF_MOON,1,2,HALF_MOON).paper());
+            touchAt(reader,frame,0,new ItemStack(Items.PAPER));
+            frame.setItem(print.paper());
+            touchAt(reader,frame,4,new ItemStack(Items.PAPER));
+            c.assertTrue(DriftPostmark.read(reader.getMainHandItem())==null,"Restoring an observed replacement cannot mint an old unclaimed stamp");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void driftPostmarkSurvivesAHandOffAndAChangedExhibit(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Postmark")) {
+            var frame = g.frames.getFirst();
+            var twin = g.frames.get(1);
+            var author = g.players.get(1);
+            var recipient = g.players.get(2);
+            var print = new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON);
+            frame.setItem(print.paper());
+            twin.setItem(print.paper());
+            var paper = new ItemStack(Items.PAPER, 3);
+            var feather = new ItemStack(Items.FEATHER);
+            preparePostmarkFlight(author, frame);
+            touchAt(author, frame, 7, feather);
+            touchAt(author, frame, 3, paper);
+            c.assertTrue(DriftPostmark.read(author.getMainHandItem()) == null && paper.getCount()==3, "Release alone cannot stamp");
+            touchAt(author, frame, 3, feather);
+            touchAt(author, twin, 2, paper);
+            touchAt(recipient, frame, 2, new ItemStack(Items.PAPER));
+            c.assertTrue(DriftPostmark.read(author.getMainHandItem()) == null && DriftPostmark.read(recipient.getMainHandItem()) == null,
+                "A twin frame and a second reader cannot spend this flight");
+            var inventory = author.getInventory();
+            while (inventory.getFreeSlot() >= 0) inventory.setItem(inventory.getFreeSlot(), new ItemStack(Items.DIRT));
+            touchAt(author, frame, 2, paper);
+            c.assertTrue(author.getMainHandItem() == paper && paper.getCount()==3, "A full inventory preserves the blanks");
+            int free = (inventory.getSelectedSlot()+1)%9;
+            inventory.setItem(free, ItemStack.EMPTY);
+            g.drain(1);
+            touchAt(author, frame, 2, paper);
+            var gift = author.getMainHandItem().copy();
+            c.assertValueEqual(DriftPostmark.read(gift), new DriftPostmark(print,7), "Stamp remembers launch 7, not recall 3 or current angle 2");
+            c.assertValueEqual(frame.getRotation(), 2, "Stamp does not rotate the frame");
+            c.assertValueEqual(inventory.getItem(free).getCount(), 2, "One sheet is used");
+            c.assertTrue(SealCipherGameTests.notes(g.drain(1)).isEmpty() && Skyprint.read(gift)==null, "Making a postmark is silent and distinct from a Skyprint");
+            touchAt(author, frame, 4, new ItemStack(Items.PAPER));
+            c.assertTrue(DriftPostmark.read(author.getMainHandItem()) == null &&
+                overlays(g.drain(1)).stream().anyMatch(x->x.contains("Already stamped")), "Another sheet cannot duplicate the flight");
+            frame.setItem(new Skyprint(HALF_MOON, 1, 0, EMBER_PEAKS).paper());
+            recipient.setItemInHand(InteractionHand.MAIN_HAND, gift);
+            recipient.setXRot(-80);
+            g.drain(2);
+            for (boolean silent : List.of(false,true)) {
+                recipient.setShiftKeyDown(silent);
+                recipient.gameMode.useItem(recipient, recipient.level(), gift, InteractionHand.MAIN_HAND);
+                var packets = g.drain(2);
+                var notes = SealCipherGameTests.notes(packets);
+                c.assertValueEqual(notes.size(), silent ? 0 : 2, "Recipient can replay or quietly inspect the gift");
+                if (!silent) {
+                    c.assertTrue(notes.get(0).getSound().equals(SoundEvents.NOTE_BLOCK_HARP) && notes.get(1).getSound().equals(SoundEvents.NOTE_BLOCK_HARP)
+                        && notes.get(0).getPitch()==NoteBlock.getPitchFromNote(HALF_MOON.note)
+                        && notes.get(1).getPitch()==NoteBlock.getPitchFromNote(EMBER_PEAKS.note), "Original flight chord survives the handoff");
+                }
+                c.assertValueEqual(particles(packets, ParticleTypes.WAX_ON).size(),22,"The recipient sees both perforated edges");
+                c.assertTrue(overlays(packets).stream().anyMatch(x->x.contains("Launch 7 • Recall 3")), "Printed route is portable");
+                var other = g.drain(1);
+                c.assertTrue(SealCipherGameTests.notes(other).isEmpty() && particles(other,ParticleTypes.WAX_ON).isEmpty(), "The holder alone receives the chord and stamp");
+            }
+            recipient.setShiftKeyDown(false);
+            var unison = new DriftPostmark(new Skyprint(HALF_MOON,1,2,HALF_MOON),0).paper();
+            recipient.setItemInHand(InteractionHand.MAIN_HAND, unison);
+            recipient.gameMode.useItem(recipient, recipient.level(), unison, InteractionHand.MAIN_HAND);
+            c.assertValueEqual(SealCipherGameTests.notes(g.drain(2)).size(),1,"A unison plays once");
+            var tag = gift.get(DataComponents.CUSTOM_DATA).copyTag();
+            tag.getCompound("infinity_drift_postmark_v1").orElseThrow().putInt("bearing",8);
+            gift.set(DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.of(tag));
+            c.assertTrue(DriftPostmark.read(gift)==null, "Malformed bearings cannot become a postmark");
+        }
+        c.succeed();
+    }
+
     @GameTest public void feathersRecallOnlyTheirReadersPrintedButterfly(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Drift")) {
             var frame = g.frames.getFirst();

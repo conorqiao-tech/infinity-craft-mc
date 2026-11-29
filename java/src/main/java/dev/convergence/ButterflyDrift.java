@@ -5,7 +5,11 @@ import net.minecraft.core.particles.TrailParticleOption;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.decoration.ItemFrame;
 
-record ButterflyDrift(int bearing, boolean returned) {
+record ButterflyDrift(int bearing, boolean returned, boolean stamped) {
+    ButterflyDrift(int bearing, boolean returned) {
+        this(bearing, returned, false);
+    }
+
     int recallNotch() {
         return (bearing + 4) % 8;
     }

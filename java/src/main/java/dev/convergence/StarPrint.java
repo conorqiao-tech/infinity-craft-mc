@@ -74,6 +74,13 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                     return InteractionResult.SUCCESS_SERVER;
                 }
             }
+            if (held.is(Items.PAPER) && held.getComponentsPatch().isEmpty() && frame.getDirection().getAxis() != Direction.Axis.Y) {
+                var skyprint = Skyprint.read(frame.getItem());
+                if (skyprint != null) {
+                    StarOrbit.postmark(p, frame, skyprint);
+                    return InteractionResult.SUCCESS_SERVER;
+                }
+            }
             if ((held.is(Items.GLOW_INK_SAC) || held.is(Items.PAPER)) && held.getComponentsPatch().isEmpty() && EncoreDuet.useCodaItem(p, frame))
                 return InteractionResult.SUCCESS_SERVER;
             boolean compass = held.is(Items.COMPASS) && held.getComponentsPatch().isEmpty();
@@ -125,6 +132,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             var seal = ChordSeal.read(p.getMainHandItem());
             if (seal != null) {
                 seal.play(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            var mark = DriftPostmark.read(p.getMainHandItem());
+            if (mark != null) {
+                mark.show(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
             var skyprint = Skyprint.read(p.getMainHandItem());

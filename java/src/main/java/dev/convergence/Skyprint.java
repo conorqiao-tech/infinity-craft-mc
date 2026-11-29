@@ -26,22 +26,30 @@ record Skyprint(StarLoom.Chart chart, int column, int voice, StarLoom.Chart pitc
             "Use bone meal at the solved notch to plant an Echo Bloom.",
             "On the finished bloom, use honeycomb to fly the two wings in reverse, then land at the seed.",
             "After delivery, use an ink sac at both wing notches to print a butterfly.",
-            "Release it with a feather at any notch. Turn four notches and use the feather to call it home.");
+            "Release it with a feather at any notch. Turn four notches and use the feather to call it home.",
+            "After recall, press one plain paper on the frame to keep its Drift Postmark.");
+        var tag = new CompoundTag();
+        tag.put(KEY, scoreTag());
+        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return sheet;
+    }
+
+    CompoundTag scoreTag() {
         var score = new CompoundTag();
         score.putIntArray("pitches", new int[]{chart.note, pitch.note});
         score.putInt("column", column);
         score.putInt("voice", voice);
-        var tag = new CompoundTag();
-        tag.put(KEY, score);
-        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        return sheet;
+        return score;
     }
 
     static Skyprint read(ItemStack sheet) {
         if (!sheet.is(Items.PAPER)) return null;
         var data = sheet.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var tag = data.copyTag().getCompound(KEY).orElse(null);
+        return fromScore(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static Skyprint fromScore(CompoundTag tag) {
         if (tag == null || !(tag.get("pitches") instanceof IntArrayTag pitches) || pitches.size() != 2) return null;
         var notes = MirrorComposer.decode(pitches);
         int column = tag.getIntOr("column", -1);

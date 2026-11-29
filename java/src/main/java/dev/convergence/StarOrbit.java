@@ -201,9 +201,28 @@ final class StarOrbit {
             CircuitConductor.soundVoice(reader, print.voice(), launch ? print.pitch() : print.chart());
         }
         drift.draw(reader, frame, launch || recall);
-        String message = drift.returned() ? "Home from notch " + drift.bearing() + " • Relaunch the orbit for another flight"
+        String message = drift.returned() ? "Home from notch " + drift.bearing() + (drift.stamped() ? " • Postmark kept" : " • Press plain paper for a postmark")
             : "Away at notch " + drift.bearing() + " • Call home at " + drift.recallNotch();
         ConcertStage.overlay(reader, "Butterfly Drift • " + message);
+    }
+
+    static void postmark(ServerPlayer reader, ItemFrame frame, Skyprint print) {
+        if (!CodaPostcard.canListen(reader)) return;
+        var flight = phaseAt(reader, frame, print) == Phase.ECHOED ? flights.get(reader) : null;
+        var drift = flight == null ? null : flight.drift();
+        String message;
+        if (drift == null || !drift.returned()) {
+            message = "Recall the butterfly on this print first";
+        } else if (drift.stamped()) {
+            message = "Already stamped this flight";
+        } else if (StarPrint.inkSheet(reader, new DriftPostmark(print, drift.bearing()).paper())) {
+            flights.put(reader, new Flight(flight.frame(), print, flight.phase(), flight.petals(), flight.firstWing(),
+                flight.visited(), flight.wings(), new ButterflyDrift(drift.bearing(), true, true)));
+            message = "Stamped • Use your postmark in the air";
+        } else {
+            message = "Hold one sheet or free a slot for your spare paper";
+        }
+        ConcertStage.overlay(reader, "Drift Postmark • " + message);
     }
 
     private static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, Phase phase, int angle, int home, int satellite) {
