@@ -67,6 +67,32 @@ async function play(browser, url, touch) {
   await page.close();
 }
 
+async function offlineShortcut(browser, origin) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+    const shortcut = await page.evaluate(async () => {
+      const response = await fetch('/manifest.webmanifest');
+      const manifest = await response.json();
+      return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
+    });
+    const button = page.getByRole('link',{name:'Play Strip Countermelody'});
+    const destination = new URL(await button.getAttribute('href'),origin);
+    assert.equal(destination.href,new URL(shortcut,origin).href);
+    await context.setOffline(true);
+    const offline = await context.newPage();
+    const response = await offline.goto(destination.href);
+    assert(response.ok() && response.fromServiceWorker());
+    await offline.locator('#scmSample_p').click();
+    await offline.locator('#scmPick1_p').click();
+    assert.match(await offline.locator('#scmStatus_p').innerText(),/Beat 2\/3/);
+    console.log('PASS offline: Chrome navigated to the shared homepage and manifest shortcut with networking disabled, received the guide from its service worker and played the sample.');
+  } finally { await context.close(); }
+}
+
+
 (async () => {
   const arg = process.argv[2];
   if (!arg) throw Error('Pass a Field Guide URL or standalone file');
@@ -75,6 +101,7 @@ async function play(browser, url, touch) {
   url.hash='pairs';
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
+    if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
     console.log('PASS Strip Countermelody: fresh sample, silent retry, swapped pitches, simultaneous chord, shared progress, completed notation, unison, restart, kept-strip preservation, reload and muted touch.');
   } finally { await browser.close(); }

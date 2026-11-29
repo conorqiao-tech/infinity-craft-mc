@@ -16,9 +16,11 @@ self.addEventListener("activate", event => {
 
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.search) return;
+  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   const path = url.pathname === "/field-guide" ? "/field-guide/" : url.pathname;
-  if (!paths.includes(path)) return;
+  // The practice shortcut opens the same cached guide with a different initial activity.
+  const practice = event.request.mode === "navigate" && path === "/field-guide/" && url.search === "?play=countermelody";
+  if ((url.search && !practice) || !paths.includes(path)) return;
   event.respondWith((async () => {
     try {
       return await fetch(event.request);
