@@ -404,7 +404,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 .slens .btn[aria-pressed=true]{background:#e8fbff;border-color:#e8fbff;color:#0e1030}
 .orbit-map{width:min(100%,360px);margin:0 auto}.orbit-map svg{display:block;width:100%;height:auto}
 .trail-compass{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;max-width:24rem;margin:.6rem auto}.trail-compass .btn{min-height:44px;padding:.35em .12em}
-.scm-board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px;align-items:center;padding:20px;margin:16px 0;border:1px solid #577079;border-radius:12px}
+.scm-board[hidden]{display:none}.scm-board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px;align-items:center;padding:20px;margin:16px 0;border:1px solid #577079;border-radius:12px}
 .scm-board h2{margin-top:0}.scm-board .orbit-map{max-width:420px}.scm-board .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 @media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
 </style>
@@ -437,6 +437,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="scmPick1_g">Recall</button>
 <button type="button" class="btn" id="scmPick2_g">Both</button></div>
 <p class="status" role="status" id="scmStatus_g"></p></div></section>
+<section class="scm-board" id="cnBoard_g" aria-labelledby="cnTitle_g" hidden>
+<div><h2 id="cnTitle_g">Canon Lanterns</h2>
+<p>The printed phrase leads. Its answer enters one pulse later. Count each different pitch once and light a lantern for each of the four pulses.</p>
+<button class="btn" type="button" id="cnStart_g">Start canon</button></div>
+<div><div class="orbit-map" id="cnFig_g" role="img"></div>
+<div class="row"><button type="button" class="btn" id="cnOne_g">Lantern · 1 pitch</button>
+<button type="button" class="btn" id="cnTwo_g">Soul lantern · 2 pitches</button></div>
+<p class="status" role="status" id="cnStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -867,6 +875,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Swatch Reel: tap a framed swatch with plain string to record three musical pins. Repeats count. Once wound, each string tap plays the next beat, at your pace. Sneak-tap with string to clear your reel.</li>
 <li>Reel Strip: press plain paper onto your finished reel, then carry the three beats away or give them to a friend. Use the paper in the air to read forward. Sneak-use to read backward. A flower punches both note rows.</li>
 <li>Strip Countermelody: tap the top of a note block with your Reel Strip. Swap each single hole and keep double holes together. On that same block, a plain feather answers Launch, an ink sac answers Recall and a glow ink sac answers Both.</li>
+<li>Canon Lanterns: finish Strip Countermelody and tap that note block with a plain clock. The answer enters one beat after the printed phrase. Tap with a plain lantern when you see one distinct pitch or a soul lantern when you see two.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -939,6 +948,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="scmPick1_p">Recall</button>
 <button type="button" class="btn" id="scmPick2_p">Both</button></div>
 <p class="status" role="status" id="scmStatus_p"></p></div></section>
+<section class="scm-board" id="cnBoard_p" aria-labelledby="cnTitle_p" hidden>
+<div><h2 id="cnTitle_p">Canon Lanterns</h2>
+<p>The printed phrase leads. Its answer enters one pulse later. Count each different pitch once and light a lantern for each of the four pulses.</p>
+<button class="btn" type="button" id="cnStart_p">Start canon</button></div>
+<div><div class="orbit-map" id="cnFig_p" role="img"></div>
+<div class="row"><button type="button" class="btn" id="cnOne_p">Lantern · 1 pitch</button>
+<button type="button" class="btn" id="cnTwo_p">Soul lantern · 2 pitches</button></div>
+<p class="status" role="status" id="cnStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3125,8 +3142,86 @@ const practiceStrip = {
 let counterRound = null;
 let counterMessage = '';
 
+let canonPulse = -1;
+let canonMessage = '';
+
+function canonLines(round, beat) {
+  const lead = beat < 3 ? round.pins[round.columns[beat]].tones : [];
+  const echo = beat > 0 ? round.pins[counterAnswer(round.columns[beat-1])].tones : [];
+  return {lead, echo, tones:[...new Set([...lead,...echo])]};
+}
+
+function startCanon() {
+  if (counterRound?.solved !== 3) return;
+  canonPulse = 0;
+  canonMessage = '';
+  FFK.forEach(renderCanon);
+}
+
+function liftLantern(count) {
+  if (counterRound?.solved !== 3 || canonPulse < 0 || canonPulse >= 4) return;
+  const chord = canonLines(counterRound,canonPulse);
+  if (count !== chord.tones.length) canonMessage = 'Try the same pulse again. ';
+  else {
+    canonMessage = soundSwatchPin(counterRound.strip.swatch,chord);
+    canonPulse++;
+  }
+  FFK.forEach(renderCanon);
+}
+
+function lanternArt(round) {
+  let lamps = '';
+  for (let beat=0;beat<4;beat++) {
+    const x = 45 + beat*76;
+    const lit = beat < canonPulse;
+    const active = beat === canonPulse;
+    const two = lit && canonLines(round,beat).tones.length===2;
+    const light = two ? '#72f4ea' : '#ffbd65';
+    const frame = active ? '#ffdda1' : '#a79985';
+    const y = [81,70,70,81][beat];
+    const flames = (two ? [-7,7] : [0]).map(dx=>'<path d="M'+(x+dx)+' '+(y+18)+'q-9-4 0-18q9 14 0 18Z" fill="'+light+'"/>').join('');
+    lamps += '<g data-lamp="'+beat+'" data-flames="'+(lit?(two?2:1):0)+'">'+
+      '<path d="M'+x+' 32V'+(y-16)+'m-7 0q0-13 7-13t7 13" fill="none" stroke="'+frame+'" stroke-width="2"/>'+
+      '<path d="M'+(x-19)+' '+(y-7)+'l8-10h22l8 10z" fill="'+frame+'"/>'+
+      '<path d="M'+(x-16)+' '+(y-6)+'h32l-3 32h-26Z" fill="'+(lit?(two?'#27605e':'#65492e'):'#233442')+'" stroke="'+frame+'" stroke-width="2"/>'+
+      (lit?flames:'<circle cx="'+x+'" cy="'+(y+11)+'" r="3" fill="#81919b"/>')+
+      '<path d="M'+(x-15)+' '+(y+26)+'h30l-6 6h-18z" fill="'+frame+'"/>'+
+      '<text x="'+x+'" y="141" text-anchor="middle" font-size="11" fill="'+(active?'#fff0cf':'#c4d6db')+'">'+
+      (lit?(two?'2 pitches':'1 pitch'):(active?'Your turn':'Pulse '+(beat+1)))+'</text></g>';
+  }
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif"><rect width="320" height="176" rx="11" fill="#13242f"/>'+
+    '<path d="M0 21Q160 46 320 21" fill="none" stroke="#9c896e" stroke-width="3"/>'+
+    '<path d="M0 28Q160 53 320 28" fill="none" stroke="#77688a" stroke-width="1.4"/>'+
+    lamps+'<path d="M23 156h274" stroke="#435762"/><text x="160" y="169" text-anchor="middle" font-size="9" fill="#c4d6db">PRINT  1 — 2 — 3 · ECHO ENTERS ON PULSE 2</text></svg>';
+}
+
+function renderCanon(panel) {
+  const round = counterRound;
+  const ready = round?.solved===3;
+  const active = ready && canonPulse>=0 && canonPulse<4;
+  $('cnBoard_'+panel).hidden = !ready;
+  if (!ready) return;
+  $('cnStart_'+panel).textContent = canonPulse<0 ? 'Start canon' : 'Restart canon';
+  $('cnOne_'+panel).disabled = $('cnTwo_'+panel).disabled = !active;
+  const art = $('cnFig_'+panel);
+  art.innerHTML = lanternArt(round);
+  const counts = Array.from({length:Math.max(0,canonPulse)},(_,i)=>canonLines(round,i).tones.length);
+  art.setAttribute('aria-label', counts.length ? 'Lit lanterns in order, by pitch count: '+counts.join(', ')+'.' : 'Four unlit lanterns.');
+  const status = $('cnStatus_'+panel);
+  if (!active) {
+    status.textContent = canonPulse===4 ? canonMessage+'Canon complete · All four lanterns lit.' : 'The score is ready. Start the four-pulse canon.';
+    return;
+  }
+  const notes = ids => ids.map(id=>byId(id).name).join(' + ') || 'rest';
+  const chord = canonLines(round,canonPulse);
+  status.textContent = canonMessage+'Pulse '+(canonPulse+1)+'/4 · Print: '+notes(chord.lead)+' · Echo: '+notes(chord.echo)+'.';
+}
+
+
 function startCounter(strip) {
   if (!validStrip(strip)) return;
+  canonPulse = -1;
+  canonMessage = '';
   const pins = swatchPins(strip.swatch);
   counterRound = {pins, strip, columns:strip.pins.map(n=>pins.findIndex(pin=>pin.notch===n)), solved:0};
   counterMessage = '';
@@ -3174,6 +3269,7 @@ function counterArt(round) {
 }
 
 function renderCounter(panel) {
+  renderCanon(panel);
   const round = counterRound;
   const fig = $('scmFig_'+panel);
   const status = $('scmStatus_'+panel);
@@ -4054,6 +4150,9 @@ for (const panel of FFK) {
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
+  $('cnStart_'+panel).addEventListener('click',startCanon);
+  $('cnOne_'+panel).addEventListener('click',()=>liftLantern(1));
+  $('cnTwo_'+panel).addEventListener('click',()=>liftLantern(2));
   $('scmSample_'+panel).addEventListener('click',()=>startCounter(practiceStrip));
   $('scmKept_'+panel).addEventListener('click',()=>startCounter(state.strip));
   for (let i=0;i<3;i++) $('scmPick'+i+'_'+panel).addEventListener('click',()=>answerCounter(i));

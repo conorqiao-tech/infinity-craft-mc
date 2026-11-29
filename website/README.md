@@ -46,3 +46,5 @@ Swatch Reel lets the reader record any three musical pins on a kept swatch and s
 Reel Strip keeps a completed three-beat phrase on this device. Read it in either direction after closing the reel or replacing the original swatch. The first backward tap starts at the last column.
 
 Strip Countermelody opens at `/field-guide/?play=countermelody#pairs`. Start with the sample or a kept strip. The Guide and Postcard Pairs share the current exercise until reload.
+
+Canon Lanterns unlocks after the third Strip Countermelody answer. Solve the print and its one-beat-delayed answer by counting distinct pitches on each of four pulses.

@@ -22,6 +22,7 @@ async function play(browser, url, touch) {
   const key = url.startsWith('file:') ? 'icfg' : 'infinitycraft.field-guide.v1';
   const sharedStrip = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').strip,key);
   const tones = () => page.evaluate(()=>window.notes.splice(0));
+  assert(await id('cnBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
   if (touch && await id('sound2').isChecked()) await tap(id('sound2'));
@@ -46,6 +47,33 @@ async function play(browser, url, touch) {
   assert.match(await id('scmStatus_g').innerText(),/Countermelody complete · Recall · Launch · Both/);
   assert(await id('scmPick1_g').isDisabled());
   assert.equal(await page.locator('#scmFig_g [data-answer]').count(),3);
+  assert(await id('cnStart_g').isVisible());
+  assert(await id('cnOne_g').isDisabled());
+  await tap(id('cnStart_g'));
+  assert.match(await id('cnStatus_g').innerText(),/Pulse 1\/4 · Print: Half Moon · Echo: rest/);
+  assert.deepEqual(await tones(),[]);
+  const pulses = [second, first, double, double];
+  const counts = [1,1,2,2];
+  for (let i=0;i<4;i++) {
+    const panel = i%2 ? 'p' : 'g';
+    await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+    const one = id('cnOne_'+panel), two = id('cnTwo_'+panel);
+    await tap(counts[i]===1 ? two : one);
+    assert.match(await id('cnStatus_'+panel).innerText(),/Try the same pulse again/);
+    assert.deepEqual(await tones(),[]);
+    await tap(counts[i]===1 ? one : two);
+    const heard = await tones();
+    assert.deepEqual(heard.map(n=>n.hz).sort((a,b)=>a-b),pulses[i].map(n=>n.hz).sort((a,b)=>a-b));
+    if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1);
+    for (const k of ['p','g'])
+      assert.equal(await page.locator('#cnFig_'+k+' [data-lamp="'+i+'"]').getAttribute('data-flames'),String(counts[i]));
+  }
+  assert.match(await id('cnStatus_p').innerText(),/Canon complete/);
+  assert(await id('cnOne_p').isDisabled());
+  await tap(id('cnStart_p'));
+  assert.equal(await page.locator('#cnFig_p [data-flames="0"]').count(),4);
+  await tap(page.getByRole('tab',{name:'Guide',exact:true}));
+
   assert.equal(await sharedStrip(),undefined);
   const kept = {ver:1,swatch:{ver:1,flower:'Sun',mark:{ver:1,bearing:0,score:{ver:1,chart:'moon',col:1,role:'harp',note:'moon'}}},pins:[2,2,4]};
   await page.evaluate(([k,strip])=>{
@@ -62,6 +90,18 @@ async function play(browser, url, touch) {
   assert.match(await id('scmStatus_g').innerText(),/Beat 2\/3 · Printed Both/);
   await tap(id('scmKept_g'));
   assert.equal(await page.locator('#scmFig_g [data-answer]').count(),0);
+  for (const key of ['scmPick2_g','scmPick2_g','scmPick0_g']) await tap(id(key));
+  await tones();
+  await tap(id('cnStart_g'));
+  for (let i=0;i<4;i++) {
+    await tap(id('cnTwo_g'));
+    assert.deepEqual(await tones(),[]);
+    await tap(id('cnOne_g'));
+    assert.equal((await tones()).length,touch ? 0 : 4);
+  }
+  assert.match(await id('cnStatus_g').innerText(),/Canon complete/);
+  await tap(id('scmSample_g'));
+  assert(await id('cnBoard_g').isHidden());
   assert.deepEqual(await sharedStrip(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -88,6 +128,10 @@ async function offlineShortcut(browser, origin) {
     await offline.locator('#scmSample_p').click();
     await offline.locator('#scmPick1_p').click();
     assert.match(await offline.locator('#scmStatus_p').innerText(),/Beat 2\/3/);
+    for (const key of ['scmPick0_p','scmPick2_p','cnStart_p','cnOne_p','cnOne_p','cnTwo_p','cnTwo_p'])
+      await offline.locator('#'+key).click();
+    assert.match(await offline.locator('#cnStatus_p').innerText(),/Canon complete/);
+    console.log('PASS offline canon: all four lanterns lit.');
     console.log('PASS offline: Chrome navigated to the shared homepage and manifest shortcut with networking disabled, received the guide from its service worker and played the sample.');
   } finally { await context.close(); }
 }
@@ -103,6 +147,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Canon Lanterns: delayed entry, distinct pitches and simultaneous onset, same-pitch overlap, full unison, silent misses, muted touch, private kept strip, both panels, lamp counts and restart.');
     console.log('PASS Strip Countermelody: fresh sample, silent retry, swapped pitches, simultaneous chord, shared progress, completed notation, unison, restart, kept-strip preservation, reload and muted touch.');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
