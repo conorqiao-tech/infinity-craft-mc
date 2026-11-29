@@ -591,10 +591,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="ebTurn_g" disabled>Turn the bloom needle</button>
 <button type="button" class="btn" id="ebPlant_g" disabled>Use bone meal</button>
 <button type="button" class="btn" id="nfFly_g" disabled>Fly with honeycomb</button>
+<button type="button" class="btn" id="ppInk_g" disabled>Press with ink sac</button>
 </div>
 <p class="status" id="ebStatus_g" role="status" aria-live="polite">Solve Orbit Echo to plant a bloom.</p>
 <p id="nfHint_g">Nectar Flight unlocks when all three petals are open. Fly back through the two wings in reverse order, then land on the gold seed.</p>
 <p class="status" id="nfStatus_g" role="status" aria-live="polite"></p>
+<p class="status" id="ppStatus_g" role="status" aria-live="polite"></p>
 </div>
 </div>
 </div>
@@ -787,6 +789,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Orbit Echo: after closing an orbit, use the frame and a plain echo shard to answer its pitch shape. Up for rise, right for level, down for fall. The joined figure redraws silently on repeat.</li>
 <li>Echo Bloom: use plain bone meal at the solved echo notch, then open the two side petals in either order. Wrong notches and redrawing an open flower are silent.</li>
 <li>Nectar Flight: on a finished bloom, turn the frame and tap with plain honeycomb. Visit the last wing, then the first wing, then the gold seed. Each landing extends the bee’s pollen trail.</li>
+<li>Pollen Print: after the bee delivers its pollen, use a plain ink sac at each wing notch. Rose plays the home note, mint plays the satellite, and the two impressions form a butterfly.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1168,10 +1171,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="ebTurn_p" disabled>Turn the bloom needle</button>
 <button type="button" class="btn" id="ebPlant_p" disabled>Use bone meal</button>
 <button type="button" class="btn" id="nfFly_p" disabled>Fly with honeycomb</button>
+<button type="button" class="btn" id="ppInk_p" disabled>Press with ink sac</button>
 </div>
 <p class="status" id="ebStatus_p" role="status" aria-live="polite">Solve Orbit Echo to plant a bloom.</p>
 <p id="nfHint_p">Nectar Flight unlocks when all three petals are open. Fly back through the two wings in reverse order, then land on the gold seed.</p>
 <p class="status" id="nfStatus_p" role="status" aria-live="polite"></p>
+<p class="status" id="ppStatus_p" role="status" aria-live="polite"></p>
 </div>
 </div>
 </div>
@@ -2864,6 +2869,46 @@ let firstBloomWing = 0;
 let nectarStops = 0;
 let nectarFeedback = '';
 
+let pollenWings = 0;
+let pollenFeedback = '';
+
+function pollenHint(root) {
+  const rose = (root + 3) % 8, mint = (root + 5) % 8;
+  switch (pollenWings) {
+    case 0: return 'Press rose at notch '+rose+' or mint at notch '+mint+'.';
+    case 1: return 'Add mint at notch '+mint+'.';
+    case 2: return 'Add rose at notch '+rose+'.';
+    default: return 'Butterfly complete.';
+  }
+}
+
+function pollenImpression() {
+  const wings = [1, 2].map(bit => {
+    const filled = Boolean(pollenWings & bit);
+    const color = bit === 1 ? '#f4a9c7' : '#82d9cc';
+    return '<g data-pollen-wing="'+bit+'" data-inked="'+filled+'" transform="scale('+(bit===1?1:-1)+' 1)">'+
+      '<path d="M0 0C4 -13 21 -28 29 -23C36 -17 26 -1 15 2C27 5 23 18 16 21C7 24 1 10 0 0Z" fill="'+(filled?color:'none')+'" stroke="'+color+'" '+(filled?'':'stroke-dasharray="2 3"')+'/>'+
+      (filled?'<path d="M1 0L24 -18M3 4L15 15" fill="none" stroke="#533951"/><circle cx="22" cy="-13" r="2" fill="#fff7d8"/>':'')+'</g>';
+  }).join('');
+  const body = pollenWings === 3 ? '<g data-pollen-body="" fill="#ffcf70"><ellipse rx="2.8" ry="11"/><circle cy="-11" r="3"/><path d="M0 -12Q-1 -18 -5 -19M0 -12Q1 -18 5 -19" fill="none" stroke="#ffcf70"/></g>' : '';
+  return '<g transform="translate(265 105)">'+wings+body+'</g>';
+}
+
+function pressPollen() {
+  const card = keptDialCard();
+  if (!card || nectarStops !== 3) return;
+  const offset = (dialNotch - bloomRoot(card) + 8) % 8;
+  const wing = offset === 3 ? 1 : offset === 5 ? 2 : 0;
+  if (!wing) pollenFeedback = 'Turn to a wing.';
+  else if (pollenWings & wing) pollenFeedback = 'Already inked.';
+  else {
+    pollenWings |= wing;
+    const sound = sounded(() => playVoice(chVoice(card.role, wing === 1 ? card.chart : card.note), ensureCtx()));
+    pollenFeedback = sound + (wing === 1 ? 'Rose wing printed.' : 'Mint wing printed.');
+  }
+  FFK.forEach(renderDial);
+}
+
 function nectarRoute(root) {
   return [8 - firstBloomWing, firstBloomWing, 0].map(offset => (root + offset) % 8);
 }
@@ -2947,11 +2992,12 @@ function bloomDrawing(root) {
   const count=[1,2,4].filter(bit=>bloomPetals & bit).length;
   return '<svg aria-hidden="true" viewBox="0 0 320 192" font-family="sans-serif">'+
     '<rect x="2" y="2" width="316" height="188" rx="14" fill="#211a32" stroke="#90769a" stroke-width="2"/>'+
-    '<text x="16" y="29" font-family="Georgia,serif" font-size="21" fill="#fff1d9">'+(bloomPetals===7 ? 'Nectar Flight' : 'Echo Bloom')+'</text>'+
+    '<text x="16" y="29" font-family="Georgia,serif" font-size="21" fill="#fff1d9">'+(nectarStops===3 ? 'Pollen Print' : bloomPetals===7 ? 'Nectar Flight' : 'Echo Bloom')+'</text>'+
     '<text x="304" y="27" text-anchor="end" fill="#e4cfdf" font-size="12">'+count+' / 3 petals</text>'+
     '<circle cx="160" cy="109" r="54" fill="none" stroke="#614862" stroke-dasharray="1 5"/>'+
     ticks+petals+'<circle cx="160" cy="109" r="6" fill="#35233b" stroke="#f9dc96" stroke-width="2"/>'+
     (bloomPetals===7 ? nectarOverlay(root) : '')+
+    (nectarStops===3 ? pollenImpression() : '')+
     '<path transform="rotate('+45*dialNotch+' 160 109)" d="M156 34L160 40L164 34Z" fill="#fff2d3"/></svg>';
 }
 
@@ -2959,13 +3005,16 @@ function renderBloom(panel, card) {
   const active = !!card && echoPhase === 'solved';
   const figure = $('ebFig_'+panel), status = $('ebStatus_'+panel);
   const flying = active && bloomPetals === 7;
+  const pressing = flying && nectarStops === 3;
+  $('ppInk_'+panel).disabled = !pressing;
+  $('ppStatus_'+panel).textContent = pressing ? [pollenFeedback, pollenHint(bloomRoot(card))].filter(Boolean).join(' ') : '';
   $('nfFly_'+panel).disabled = !flying;
   $('nfStatus_'+panel).textContent = flying ? [nectarFeedback, nectarStops+'/3.', nectarHint()].filter(Boolean).join(' ') : '';
   $('ebTurn_'+panel).disabled = $('ebPlant_'+panel).disabled = !active;
   figure.hidden = !active;
   figure.innerHTML = active ? bloomDrawing(bloomRoot(card)) : '';
   const hint = active ? bloomHint(bloomRoot(card)) : 'Solve Orbit Echo to plant a bloom.';
-  figure.setAttribute('aria-label', 'Echo Bloom. '+hint+' Needle at '+dialNotch+'.'+(flying?' Nectar Flight '+nectarStops+'/3. '+nectarHint():''));
+  figure.setAttribute('aria-label', 'Echo Bloom. '+hint+' Needle at '+dialNotch+'.'+(flying?' Nectar Flight '+nectarStops+'/3. '+nectarHint():'')+(pressing?' Pollen Print. '+pollenHint(bloomRoot(card)) : ''));
   status.textContent = active ? [bloomFeedback,hint,'Needle '+dialNotch+'.'].filter(Boolean).join(' ') : hint;
 }
 
@@ -3070,6 +3119,8 @@ function clockOrbit() {
     if (orbitPhase === 'closed') orbitPhase = 'ready';
   } else if (orbitPhase === 'ready' || orbitPhase === 'closed') {
     orbitPhase = 'outbound';
+    pollenWings = 0;
+    pollenFeedback = '';
     firstBloomWing = nectarStops = 0;
     nectarFeedback = '';
     bloomPetals = 0;
@@ -3088,6 +3139,8 @@ function clockOrbit() {
 
 
 function resetDial() {
+  pollenWings = 0;
+  pollenFeedback = '';
   firstBloomWing = nectarStops = 0;
   nectarFeedback = '';
   bloomPetals = 0;
@@ -3150,6 +3203,7 @@ function turnDial() {
   if (!keptDialCard()) return;
   orbitMessage = '';
   nectarFeedback = '';
+  pollenFeedback = '';
   if (echoPhase === 'ready') echoMessage = '';
   bloomFeedback = '';
   dialNotch = (dialNotch+1)%8;
@@ -3174,6 +3228,7 @@ function readDial() {
 }
 
 for (const panel of FFK) {
+  $('ppInk_'+panel).addEventListener('click',pressPollen);
   $('nfFly_'+panel).addEventListener('click',flyNectar);
   $('ebPlant_'+panel).addEventListener('click',growBloom);
   $('ebTurn_'+panel).addEventListener('click',turnDial);

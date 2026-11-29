@@ -884,15 +884,41 @@ async function verify(page, origin) {
       await aim((goal+wing)%8);
       await tap(guideTab);
       await fly('g',[wing===3 ? chart : note],2);
+      assert(await page.locator('#ppInk_g').isDisabled(), 'Ink requires delivery at the gold seed');
       await tap(page.locator('#ebPlant_g'));
       await tap(pairsTab);
       await aim(goal);
       await fly('p',expected,3);
       await fly('p',[],3);
+      async function stamp(side, pitches, count) {
+        const before = (await heard()).length;
+        await tap(page.locator('#ppInk_'+side));
+        const played = (await heard()).slice(before);
+        assert.equal(played.length, pitches.length * width, 'Only a first impression sounds');
+        pitches.forEach(pitch => assertAudio(played,{notes:Array(3).fill(pitch)},[role],true));
+        for (const panel of ['g','p']) {
+          const fig = page.locator('#ebFig_'+panel);
+          assert.equal(await fig.locator('[data-inked="true"]').count(), count);
+          assert.equal(await fig.locator('[data-pollen-body]').count(), count === 2 ? 1 : 0);
+          if (count === 1) assert.equal(await fig.locator('[data-inked="true"]').getAttribute('data-pollen-wing'), wing === 3 ? '1' : '2');
+        }
+      }
+      await stamp('p',[],0);
+      await aim((goal+wing)%8);
+      await stamp('p',[wing===3 ? chart : note],1);
+      await tap(page.locator('#nfFly_p'));
+      await stamp('p',[],1);
+      await aim((goal+8-wing)%8);
+      await tap(guideTab);
+      await stamp('g',[wing===3 ? note : chart],2);
+      await stamp('g',[],2);
+      assert.match(await page.locator('#ppStatus_g').innerText(), /Butterfly complete/);
+      await tap(pairsTab);
 
 
       await aim(home);
       await tap(page.locator('#soClock_p'));
+      assert(await page.locator('#ppInk_p').isDisabled(), 'Relaunch clears the butterfly');
       assert(await page.locator('#nfFly_p').isDisabled(),'Relaunch resets Nectar Flight');
       assert(await page.locator('#ebPlant_p').isDisabled(),'Relaunch clears flower');
       assert(await page.locator('#oeShard_p').isDisabled(),'New launch consumes the old echo');
@@ -938,6 +964,7 @@ async function verify(page, origin) {
     console.log('PASS: Star Lens projected the stored observer chart and solo for both tie orders, synchronized panels and silently reprojected across free play and a failed replacement.');
     console.log('PASS: Star Trace selected the densest Kite column, played its assigned unison instrument once, held the mark across tabs and cleared on a fresh walk.');
     console.log('PASS: Skyprint enforced the trace gate, preserved a pressed card across reset, and replayed the selected harp with audible, quiet and muted controls.');
+    console.log('PASS: Pollen Print checked both stamp orders, exact pitched wing sounds, silent duplicate impressions, gold body after two wings, shared panels and relaunch across nine scores.');
     console.log('PASS: Nectar Flight retraced both actual wing orders on all nine contour/instrument combinations, exact wing notes and final chord, one unison, route geometry, duplicate silence, two panels and relaunch.');
     console.log('PASS: Echo Bloom checked both wing orders, all nine instrument and contour pairs, petal counts, simultaneous final notes, silent misses and redraw, panel sharing and fresh launch.');
     console.log('PASS: Orbit Echo checked all nine contour/instrument combinations, same-onset pitches, single unison, shared panels, silent retries and replay, plus relaunch and reload gates.');

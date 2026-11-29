@@ -26,3 +26,5 @@ Orbit Echo opens when a Star Orbit closes. Match the pitch from satellite to hom
 Echo Bloom grows from a solved echo. Plant at the contour notch, then open the rose and mint petals in either order. Both panels share the flower. A new orbit or newly pressed print clears it.
 
 Nectar Flight remembers which wing opened first. After a full bloom, use honeycomb to retrace the petals in reverse and deliver pollen to the seed. Both panels share the same bee, route and notes.
+
+Pollen Print follows Nectar Flight in both Field Guide panels. Deliver the pollen, aim the needle at the rose and mint wings, and press the ink sac once at each notch. The impressions share the dial session and clear on relaunch.
