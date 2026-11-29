@@ -82,10 +82,12 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean boneMeal = held.is(Items.BONE_MEAL) && held.getComponentsPatch().isEmpty();
             boolean honeycomb = held.is(Items.HONEYCOMB) && held.getComponentsPatch().isEmpty();
             boolean ink = held.is(Items.INK_SAC) && held.getComponentsPatch().isEmpty();
-            if ((clock || compass || echoShard || boneMeal || honeycomb || ink) && frame.getDirection().getAxis() != Direction.Axis.Y) {
+            boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
+            if ((clock || compass || echoShard || boneMeal || honeycomb || ink || feather) && frame.getDirection().getAxis() != Direction.Axis.Y) {
                 var skyprint = Skyprint.read(frame.getItem());
                 if (skyprint != null) {
-                    if (ink) StarOrbit.pressPollen(p, frame, skyprint);
+                    if (feather) StarOrbit.drift(p, frame, skyprint);
+                    else if (ink) StarOrbit.pressPollen(p, frame, skyprint);
                     else if (honeycomb) StarOrbit.nectar(p, frame, skyprint);
                     else if (boneMeal) StarOrbit.bloom(p, frame, skyprint);
                     else if (echoShard) StarOrbit.echo(p, frame, skyprint);
@@ -94,9 +96,9 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                     return InteractionResult.SUCCESS_SERVER;
                 }
             }
-            boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty() && GalleryTrail.encoreReady(p);
+            boolean conducting = feather && GalleryTrail.encoreReady(p);
             boolean stick = EncoreDuet.hasBaton(p) && GalleryTrail.encoreReady(p);
-            if (!stick && !feather && !compass && !held.is(Items.AMETHYST_SHARD)) return InteractionResult.PASS;
+            if (!stick && !conducting && !compass && !held.is(Items.AMETHYST_SHARD)) return InteractionResult.PASS;
             var print = read(frame.getItem());
             if (print == null && !(stick && GalleryTrail.route(p).stream().anyMatch(s -> s.frameId().equals(frame.getUUID()))))
                 return InteractionResult.PASS;
@@ -105,7 +107,7 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 else if (stick) EncoreDuet.tap(p, frame);
                 else {
                     EncoreDuet.leave(p);
-                    if (feather) GalleryTrail.conduct(p, frame);
+                    if (conducting) GalleryTrail.conduct(p, frame);
                     else if (compass) GalleryTrail.visit(p, frame, print);
                     else print.playFrame(p, frame);
                 }

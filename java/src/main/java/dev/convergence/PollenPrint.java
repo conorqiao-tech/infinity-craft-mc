@@ -15,7 +15,7 @@ final class PollenPrint {
             case 0 -> "Press rose at " + rose + " or mint at " + mint;
             case EchoBloom.CLOCKWISE -> "Add mint at notch " + mint;
             case EchoBloom.COUNTERCLOCKWISE -> "Add rose at notch " + rose;
-            default -> "Butterfly complete";
+            default -> "Butterfly complete • Choose a notch and use a feather";
         };
     }
 

@@ -11,9 +11,9 @@ import net.minecraft.world.phys.Vec3;
 
 final class StarOrbit {
     private enum Phase { READY, OUTBOUND, RETURN, CLOSED, ECHOED }
-    private record Flight(UUID frame, Skyprint print, Phase phase, int petals, int firstWing, int visited, int wings) {
+    private record Flight(UUID frame, Skyprint print, Phase phase, int petals, int firstWing, int visited, int wings, ButterflyDrift drift) {
         Flight(UUID frame, Skyprint print, Phase phase) {
-            this(frame, print, phase, 0, 0, 0, 0);
+            this(frame, print, phase, 0, 0, 0, 0, null);
         }
     }
     // The session follows the reader. A flight never holds a reference to its player or world.
@@ -106,7 +106,7 @@ final class StarOrbit {
         if (opens) {
             int firstWing = petals == EchoBloom.SEED ? next : flight.firstWing();
             petals |= next;
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals, firstWing, 0, 0));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, petals, firstWing, 0, 0, null));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
             var pitch = next == EchoBloom.CLOCKWISE ? print.chart() : print.pitch();
@@ -136,7 +136,7 @@ final class StarOrbit {
             && frame.getRotation() == NectarFlight.notch(root, flight.firstWing(), visited);
         if (landed) {
             visited++;
-            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, EchoBloom.FULL, flight.firstWing(), visited, 0));
+            flights.put(player, new Flight(frame.getUUID(), print, Phase.ECHOED, EchoBloom.FULL, flight.firstWing(), visited, 0, null));
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
             if (visited == NectarFlight.STOPS) {
@@ -171,13 +171,39 @@ final class StarOrbit {
         if ((wing == EchoBloom.CLOCKWISE || wing == EchoBloom.COUNTERCLOCKWISE) && (wings & wing) == 0) {
             wings |= wing;
             flights.put(reader, new Flight(flight.frame(), print, flight.phase(), flight.petals(),
-                flight.firstWing(), flight.visited(), wings));
+                flight.firstWing(), flight.visited(), wings, null));
             InfinityChimes.stopPlayback(reader);
             EncoreDuet.leave(reader);
             CircuitConductor.soundVoice(reader, print.voice(), wing == EchoBloom.CLOCKWISE ? print.chart() : print.pitch());
         }
         PollenPrint.draw(reader, frame, wings);
         ConcertStage.overlay(reader, "Pollen Print • " + PollenPrint.hint(root, wings));
+    }
+
+    static void drift(ServerPlayer reader, ItemFrame frame, Skyprint print) {
+        if (!CodaPostcard.canListen(reader)) return;
+        if (phaseAt(reader, frame, print) != Phase.ECHOED ||
+                flights.get(reader).wings() != (EchoBloom.CLOCKWISE | EchoBloom.COUNTERCLOCKWISE)) {
+            ConcertStage.overlay(reader, "Butterfly Drift • Print both wings with ink first");
+            return;
+        }
+        var flight = flights.get(reader);
+        var drift = flight.drift();
+        int notch = Math.floorMod(frame.getRotation(), 8);
+        boolean launch = drift == null;
+        boolean recall = !launch && !drift.returned() && notch == drift.recallNotch();
+        if (launch || recall) {
+            drift = new ButterflyDrift(launch ? notch : drift.bearing(), recall);
+            flights.put(reader, new Flight(flight.frame(), print, flight.phase(), flight.petals(),
+                flight.firstWing(), flight.visited(), flight.wings(), drift));
+            InfinityChimes.stopPlayback(reader);
+            EncoreDuet.leave(reader);
+            CircuitConductor.soundVoice(reader, print.voice(), launch ? print.pitch() : print.chart());
+        }
+        drift.draw(reader, frame, launch || recall);
+        String message = drift.returned() ? "Home from notch " + drift.bearing() + " • Relaunch the orbit for another flight"
+            : "Away at notch " + drift.bearing() + " • Call home at " + drift.recallNotch();
+        ConcertStage.overlay(reader, "Butterfly Drift • " + message);
     }
 
     private static void draw(ServerPlayer player, ItemFrame frame, Skyprint print, Phase phase, int angle, int home, int satellite) {

@@ -94,6 +94,8 @@
 
 **Pollen Print.** After delivering nectar to the seed, hold a plain ink sac and tap the rose and mint wing notches in either order. Each wing appears in its own ink and plays its note once. The second impression reveals a gold butterfly body. The ink sac is reusable, and each reader keeps a separate impression until their next launch.
 
+**Butterfly Drift.** Finish both ink impressions, then point the wall frame in any of its eight directions and tap with a plain feather. The butterfly follows that bearing in rose and mint trails, sounding the satellite note. Turn four notches to the opposite bearing and tap again to call it home on the chart note. Other readers can choose their own courses on the same frame. A new clock launch starts a fresh session.
+
 
 
 **Infinity Glassworks.** At a crafting table, place eight matching glass panes in eight different slots. The empty slot can be anywhere. Take three full blocks of the same glass. Clear panes and all sixteen stained colors work. Picking up any of these panes unlocks the Glassworks recipes in the Java recipe book. To cut panes again, the ordinary recipe turns six blocks into sixteen panes. The Builder Exchange guide in Infinity Journey also lists the recipe.

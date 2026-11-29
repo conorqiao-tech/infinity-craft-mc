@@ -8,6 +8,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleType;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.particles.TrailParticleOption;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -58,6 +59,118 @@ public class GalleryTrailGameTests {
         reader.setItemInHand(InteractionHand.MAIN_HAND, held);
         frame.setRotation(notch);
         visit(reader, frame, false);
+    }
+
+    @GameTest public void feathersRecallOnlyTheirReadersPrintedButterfly(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Drift")) {
+            var frame = g.frames.getFirst();
+            var twin = g.frames.get(1);
+            var print = new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON);
+            frame.setItem(print.paper());
+            twin.setItem(print.paper());
+            var feather = new ItemStack(Items.FEATHER, 4);
+            var clock = new ItemStack(Items.CLOCK);
+            int home = SkyDial.home(print);
+            int root = EchoBloom.root(print);
+            for (int id : List.of(1, 2)) {
+                var reader = g.players.get(id);
+                for (int n : List.of(home, (home+2)%8, home)) touchAt(reader, frame, n, clock);
+                touchAt(reader, frame, root, new ItemStack(Items.ECHO_SHARD));
+                for (int offset : List.of(0,3,5)) touchAt(reader, frame, (root+offset)%8, new ItemStack(Items.BONE_MEAL));
+                for (int offset : List.of(5,3,0)) touchAt(reader, frame, (root+offset)%8, new ItemStack(Items.HONEYCOMB));
+                touchAt(reader, frame, (root+3)%8, new ItemStack(Items.INK_SAC));
+                g.drain(id);
+                touchAt(reader, frame, 2, feather);
+                var locked = g.drain(id);
+                c.assertTrue(overlays(locked).stream().anyMatch(x -> x.contains("Print both wings"))
+                    && SealCipherGameTests.notes(locked).isEmpty() && particles(locked, ParticleTypes.TRAIL).isEmpty(), "One wing cannot fly");
+                touchAt(reader, frame, (root+5)%8, new ItemStack(Items.INK_SAC));
+                g.drain(id);
+            }
+            for (int step = 0; step < 5; step++) {
+                for (int id : List.of(1, 2)) {
+                    int bearing = id == 1 ? 0 : 5;
+                    var reader = g.players.get(id);
+                    if (step == 0) {
+                        touchAt(reader, twin, bearing, feather);
+                        c.assertTrue(overlays(g.drain(id)).stream().anyMatch(x -> x.contains("Print both wings")), "Identical twin frame stays locked");
+                    }
+                    if (step == 1) {
+                        touchAt(reader, frame, root, new ItemStack(Items.COMPASS));
+                        touchAt(reader, frame, root, new ItemStack(Items.INK_SAC));
+                        g.drain(id);
+                    }
+                    // Neither a reflected bearing nor another reader's recall notch returns this butterfly.
+                    int recall = (bearing + 4) % 8;
+                    int notch = List.of(bearing,(8-bearing)%8,id == 1 ? 1 : 4,recall,recall).get(step);
+                    touchAt(reader, frame, notch, feather);
+                    var packets = g.drain(id);
+                    var notes = SealCipherGameTests.notes(packets);
+                    boolean moving = step == 0 || step == 3;
+                    c.assertValueEqual(notes.size(), moving ? 1 : 0, "One note per departure or recall");
+                    if (moving) {
+                        var pitch = step == 0 ? print.pitch() : print.chart();
+                        c.assertTrue(notes.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_HARP)
+                            && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote(pitch.note), "Departure and home have distinct pitches");
+                    }
+                    c.assertValueEqual(particles(packets, ParticleTypes.TRAIL).size(), moving ? 2 : 0, "Only accepted moves animate both wings");
+                    c.assertValueEqual(frame.getRotation(), notch, "Feather reads the chosen notch");
+                    var spectator = g.drain(3-id);
+                    c.assertTrue(SealCipherGameTests.notes(spectator).isEmpty() && particles(spectator, ParticleTypes.TRAIL).isEmpty()
+                        && particles(spectator, ParticleTypes.END_ROD).isEmpty(), "Flight and flight markers are private");
+                }
+            }
+            c.assertValueEqual(feather.getCount(), 4, "Feather is reusable");
+            var a = g.players.get(1);
+            touchAt(a, frame, 1, CommonsEvents.named(Items.FEATHER, 1, "Quill", "Normal rotation"));
+            c.assertValueEqual(frame.getRotation(), 2, "Named feather uses vanilla rotation");
+            touchAt(a, frame, home, clock);
+            touchAt(a, frame, 0, feather);
+            c.assertTrue(overlays(g.drain(1)).stream().anyMatch(x -> x.contains("Print both wings")), "Clock relaunch clears flight");
+            touchAt(g.players.get(2), frame, 0, feather);
+            c.assertTrue(overlays(g.drain(2)).stream().anyMatch(x -> x.contains("Home from notch 5")), "Second reader stays home");
+            var b = g.players.get(2);
+            frame.setItem(new Skyprint(HALF_MOON, 1, 2, HALF_MOON).paper());
+            touchAt(b, frame, 0, feather);
+            frame.setItem(print.paper());
+            touchAt(b, frame, 0, feather);
+            c.assertValueEqual(overlays(g.drain(2)).stream().filter(x -> x.contains("Print both wings")).count(),
+                2L, "Observing a replacement prevents an old course from reappearing");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void butterflyTrailsReverseOnEveryWallAndBearing(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "DriftMap")) {
+            var reader = g.players.get(1);
+            for (var face : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                var frame = new ItemFrame(reader.level(), g.frames.getFirst().blockPosition(), face);
+                var center = GalleryTrail.framePoint(frame);
+                var normal = face.getUnitVec3();
+                var right = face.getCounterClockWise().getUnitVec3();
+                for (int bearing = 0; bearing < 8; bearing++) {
+                    double angle = bearing * Math.PI / 4;
+                    var expected = center.add(right.scale(.92 * Math.sin(angle))).add(0, .92 * Math.cos(angle), 0).add(normal.scale(.18));
+                    var tangent = right.scale(Math.cos(angle)).add(0, -Math.sin(angle), 0);
+                    for (boolean returning : List.of(false,true)) {
+                        new ButterflyDrift(bearing, returning).draw(reader, frame, true);
+                        var packets = g.drain(1).stream().filter(ClientboundLevelParticlesPacket.class::isInstance)
+                            .map(ClientboundLevelParticlesPacket.class::cast).filter(p -> p.particle() instanceof TrailParticleOption).toList();
+                        c.assertValueEqual(packets.size(), 2, "A pair of trails leaves the frame");
+                        for (int i = 0; i < 2; i++) {
+                            var packet = packets.get(i);
+                            var trail = (TrailParticleOption) packet.particle();
+                            var offset = tangent.scale(i == 0 ? -.085 : .085);
+                            var source = new Vec3(packet.x(),packet.y(),packet.z());
+                            c.assertTrue(source.distanceTo((returning ? expected : center).add(offset)) < .0001 &&
+                                trail.target().distanceTo((returning ? center : expected).add(offset)) < .0001, "Trail endpoints " + face + " notch " + bearing);
+                            c.assertValueEqual(trail.color(), i == 0 ? 0x82d9cc : 0xf4a9c7, "Wing color");
+                        }
+                    }
+                }
+            }
+        }
+        c.succeed();
     }
 
     @GameTest public void inkPrintsTwoPrivateButterflyWingsAfterDelivery(GameTestHelper c) {
