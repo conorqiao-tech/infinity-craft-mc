@@ -29,6 +29,7 @@ async function walk(browser, url, touch) {
   const tones = () => page.evaluate(() => window.tones.splice(0));
   const stone = (panel,dir) => page.locator('#ptCompass_'+panel).getByRole('button',{name:'Visit '+names[dir]+' stone',exact:true});
   const tab = name => tap(page.getByRole('tab',{name,exact:true}));
+  let standaloneStrip;
   for (let bearing = 0; bearing < 8; bearing++) {
     const [role, harmonics] = instruments[bearing%3];
     const recall = (bearing+4)%8;
@@ -166,6 +167,33 @@ async function walk(browser, url, touch) {
           await checkNote(...(beat===2 ? knot : [1318.51]));
           assert.match(await page.locator('#srStatus_g').innerText(),new RegExp('Beat '+(1+beat%3)+'/3'));
         }
+        if (flower==='Tide' && bearing===1) {
+          const before = await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).strip,key);
+          await page.evaluate(()=>{window.realSet=Storage.prototype.setItem;Storage.prototype.setItem=()=>{throw new Error('full')};});
+          await tap(page.locator('#rsPress_g'));
+          assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).strip,key),before);
+          assert.match(await page.locator('#rsStatus_g').innerText(),/Could not save/);
+          assert.equal(await page.locator('#rsFig_g [data-reader="0"]').count(),1);
+          await page.evaluate(()=>{Storage.prototype.setItem=window.realSet;});
+        }
+        await tap(page.locator('#rsPress_g'));
+        await checkNote();
+        const strip = await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).strip,key);
+        assert.deepEqual(strip,{ver:1,swatch:{ver:1,flower,mark},pins:[recall,recall,choice]});
+        standaloneStrip = strip;
+        assert.equal(await page.locator('#rsFig_g [data-punch]').count(),4);
+        assert(await page.locator('#rsPress_g').isDisabled());
+        await tap(page.locator('#srTap_g'));
+        await checkNote(1318.51);
+        assert(await page.locator('#rsPress_g').isDisabled(),'Replaying the reel cannot print a second strip');
+        for (const [control,beat] of [['Back',2],['Back',1],['Next',2],['Next',0]]) {
+          const panel = beat===1 ? 'p' : 'g';
+          await tab(panel==='g'?'Guide':'Postcard Pairs');
+          await tap(page.locator('#rs'+control+'_'+panel));
+          await checkNote(...(beat===2 ? knot : [1318.51]));
+          for (const side of ['p','g']) assert.equal(await page.locator('#rsFig_'+side+' [data-reader="'+beat+'"]').count(),1);
+        }
+
         if (flower==='Tide') {
           await tap(page.locator('#srClear_g'));
           await checkNote();
@@ -198,6 +226,21 @@ async function walk(browser, url, touch) {
   await tap(page.locator('#swTurn_p'));
   await tap(page.locator('#swPluck_p'));
   assert.match(await page.locator('#swStatus_p').innerText(),/Tide chord|Quiet thread|Launch|Recall/);
+  await page.evaluate(([k,strip])=>localStorage.setItem(k,JSON.stringify({strip,sound:false})),[key,standaloneStrip]);
+  await page.reload();
+  await tab('Postcard Pairs');
+  assert(await page.locator('#swBoard_p').isHidden());
+  await tap(page.locator('#rsNext_p'));
+  assert.match(await page.locator('#rsStatus_p').innerText(),/Forward · Beat 1/);
+  await tap(page.locator('#rsBack_p'));
+  assert.match(await page.locator('#rsStatus_p').innerText(),/Backward · Beat 3/);
+  assert.deepEqual(await tones(),[]);
+  const invalidStrip={...standaloneStrip,pins:[8,8,8]};
+  await page.evaluate(([k,strip])=>localStorage.setItem(k,JSON.stringify({strip})),[key,invalidStrip]);
+  await page.reload();
+  await tab('Guide');
+  assert(await page.locator('#rsBoard_g').isHidden());
+  assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).strip,key),invalidStrip);
   const future={ver:2,flower:'Unknown',mark:null};
   await page.evaluate(([k,swatch])=>localStorage.setItem(k,JSON.stringify({postmark:{ver:2,bearing:0},swatch})),[key,future]);
   await page.reload();
@@ -215,6 +258,6 @@ async function walk(browser, url, touch) {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     for (const touch of [false,true]) await walk(browser,url,touch);
-    console.log('PASS Swatch Reel: repeating pins, audition, quiet misses, four-step playback and wrap, unison and chord onset, private session reset, both panels, replacement rollback. Rosette Weave and Woven Swatch: eight launch bearings, Sun and Tide, all eight frame plucks, all voices, chord onset and unison, silent threads and muted touch, single press, failed-save retry, panel handoff and standalone reload.');
+    console.log('PASS Reel Strip: one press per take, failed replacement and retry, panel handoff, forward/backward wrap, punched rows and unison, standalone and malformed reload. Swatch Reel: repeating pins, audition, quiet misses, four-step playback and wrap, unison and chord onset, private session reset, both panels, replacement rollback. Rosette Weave and Woven Swatch: eight launch bearings, Sun and Tide, all eight frame plucks, all voices, chord onset and unison, silent threads and muted touch, single press, failed-save retry, panel handoff and standalone reload.');
   } finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });

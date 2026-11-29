@@ -42,3 +42,5 @@ Rosette Weave gives each bloom a shuttle. Follow the three stone tops in the flo
 Woven Swatch lets a player keep a finished cloth triangle and pluck its three pins in a frame. Both Field Guide panels share the saved swatch and frame angle.
 
 Swatch Reel lets the reader record any three musical pins on a kept swatch and step through the phrase. The guide panels share the current reel for the session. Replacing the swatch or reloading clears the reel.
+
+Reel Strip keeps a completed three-beat phrase on this device. Read it in either direction after closing the reel or replacing the original swatch. The first backward tap starts at the last column.
