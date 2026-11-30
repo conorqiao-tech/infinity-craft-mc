@@ -407,6 +407,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 .scm-board[hidden]{display:none}.scm-board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px;align-items:center;padding:20px;margin:16px 0;border:1px solid #577079;border-radius:12px}
 .scm-board h2{margin-top:0}.scm-board .orbit-map{max-width:420px}.scm-board .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 @media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
+.waypoint-markers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}.waypoint-markers .btn{min-width:0;padding-inline:.15em}
 </style>
 </head>
 <body>
@@ -450,6 +451,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button class="btn" type="button" id="lcStart_g">Chart the lanterns</button></div>
 <div><div class="orbit-map" id="lcFig_g" role="img"></div><div class="row" role="group" aria-label="Cardinal stones"><button type="button" class="btn" id="lcPad0_g">North</button><button type="button" class="btn" id="lcPad1_g">East</button><button type="button" class="btn" id="lcPad2_g">South</button><button type="button" class="btn" id="lcPad3_g">West</button></div>
 <p class="status" role="status" id="lcStatus_g"></p></div></section>
+<section class="scm-board" id="waypointBoard_g" aria-labelledby="waypointTitle_g" hidden>
+<div><h2 id="waypointTitle_g">Lantern Waypoint</h2><p>From the desk, follow each bearing one block from your last position. After four steps the chart folds. Brush the marker where you ended. Each outer marker is two blocks from the desk on its axis.</p>
+<button class="btn" type="button" id="waypointSight_g">Sight the first step</button></div>
+<div><div class="orbit-map" id="waypointFig_g" role="img"></div><div class="waypoint-markers" role="group" aria-label="Waypoint markers, north at the top"><button type="button" class="btn" id="waypointMark0_g">Northwest</button><button type="button" class="btn" id="waypointMark1_g">North</button><button type="button" class="btn" id="waypointMark2_g">Northeast</button><button type="button" class="btn" id="waypointMark3_g">West</button><button type="button" class="btn" id="waypointMark4_g">Desk</button><button type="button" class="btn" id="waypointMark5_g">East</button><button type="button" class="btn" id="waypointMark6_g">Southwest</button><button type="button" class="btn" id="waypointMark7_g">South</button><button type="button" class="btn" id="waypointMark8_g">Southeast</button></div>
+<p class="status" role="status" id="waypointStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -882,6 +888,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Strip Countermelody: tap the top of a note block with your Reel Strip. Swap each single hole and keep double holes together. On that same block, a plain feather answers Launch, an ink sac answers Recall and a glow ink sac answers Both.</li>
 <li>Canon Lanterns: finish Strip Countermelody and tap that note block with a plain clock. The answer enters one beat after the printed phrase. Tap with a plain lantern when you see one distinct pitch or a soul lantern when you see two.</li>
 <li>Lantern Compass: place plain stone on the four cardinal sides of your note block, at its height. Finish Canon Lanterns and tap the desk with a plain compass. Starting north, turn left on amber and right on soul. Tap the top of each new bearing’s stone to trace the route.</li>
+<li>Lantern Waypoint: after charting the four lanterns, tap the top of the desk with a plain spyglass to survey one block per bearing. Brush the top of the endpoint when the chart folds. The desk marks home. Set plain stone markers at desk height two blocks out on either axis or on both.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -967,6 +974,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button class="btn" type="button" id="lcStart_p">Chart the lanterns</button></div>
 <div><div class="orbit-map" id="lcFig_p" role="img"></div><div class="row" role="group" aria-label="Cardinal stones"><button type="button" class="btn" id="lcPad0_p">North</button><button type="button" class="btn" id="lcPad1_p">East</button><button type="button" class="btn" id="lcPad2_p">South</button><button type="button" class="btn" id="lcPad3_p">West</button></div>
 <p class="status" role="status" id="lcStatus_p"></p></div></section>
+<section class="scm-board" id="waypointBoard_p" aria-labelledby="waypointTitle_p" hidden>
+<div><h2 id="waypointTitle_p">Lantern Waypoint</h2><p>From the desk, follow each bearing one block from your last position. After four steps the chart folds. Brush the marker where you ended. Each outer marker is two blocks from the desk on its axis.</p>
+<button class="btn" type="button" id="waypointSight_p">Sight the first step</button></div>
+<div><div class="orbit-map" id="waypointFig_p" role="img"></div><div class="waypoint-markers" role="group" aria-label="Waypoint markers, north at the top"><button type="button" class="btn" id="waypointMark0_p">Northwest</button><button type="button" class="btn" id="waypointMark1_p">North</button><button type="button" class="btn" id="waypointMark2_p">Northeast</button><button type="button" class="btn" id="waypointMark3_p">West</button><button type="button" class="btn" id="waypointMark4_p">Desk</button><button type="button" class="btn" id="waypointMark5_p">East</button><button type="button" class="btn" id="waypointMark6_p">Southwest</button><button type="button" class="btn" id="waypointMark7_p">South</button><button type="button" class="btn" id="waypointMark8_p">Southeast</button></div>
+<p class="status" role="status" id="waypointStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3167,8 +3179,86 @@ let compassStep = -1;
 let compassFacing = 0;
 let compassMessage = '';
 
+const waypointMarkers = ['Northwest','North','Northeast','West','Desk','East','Southwest','South','Southeast'];
+let waypointStep = 0;
+let waypointCue = '';
+
+function waypointPath() {
+  const deltas = [[0,-1],[1,0],[0,1],[-1,0]];
+  const path = [{x:0, z:0, bearing:0}];
+  for (let i=0;i<4;i++) {
+    const previous = path[i];
+    const bearing = (previous.bearing+compassTurn(i)+4)%4;
+    const [dx,dz] = deltas[bearing];
+    path.push({x:previous.x+dx, z:previous.z+dz, bearing});
+  }
+  return path;
+}
+
+function sightWaypoint() {
+  if (compassStep!==4 || canonPulse!==4 || counterRound?.solved!==3) return;
+  const beat = waypointStep>=4 ? 0 : waypointStep;
+  const audio = soundSwatchPin(counterRound.strip.swatch,canonLines(counterRound,beat));
+  waypointStep=beat+1;
+  const bearing=waypointPath()[waypointStep].bearing;
+  waypointCue=audio+'Step '+waypointStep+'/4 · One block '+compassNames[bearing]+'. '+
+    (waypointStep===4 ? 'Chart folded. Mark where you ended, or replay from the desk.' : 'Sight the next step when ready.');
+  FFK.forEach(renderWaypoint);
+}
+
+function markWaypoint(index) {
+  if (compassStep!==4 || canonPulse!==4 || counterRound?.solved!==3 || waypointStep!==4) return;
+  const end = waypointPath()[4];
+  const target = (end.z/2+1)*3+end.x/2+1;
+  if (index===target) {
+    waypointStep=5;
+    waypointCue='Waypoint sealed · '+waypointMarkers[index]+'. The full trail is open.';
+  } else waypointCue='Try another marker, or replay the four steps from the desk.';
+  FFK.forEach(renderWaypoint);
+}
+
+function waypointArt() {
+  const path=waypointPath();
+  const folded=waypointStep===4, sealed=waypointStep===5;
+  const n=folded ? 0 : Math.min(waypointStep,4);
+  const coords=p=>[112+25*p.x,88+25*p.z];
+  let trail='', dots='';
+  for(let z=-2;z<=2;z++) {
+    for(let x=-2;x<=2;x++) {
+      const [cx,cy]=coords({x,z});
+      dots+='<circle cx="'+cx+'" cy="'+cy+'" r="'+(x%2===0 && z%2===0?3:1.4)+'" fill="#809697"/>';
+    }
+  }
+  for(let i=1;i<=n;i++) {
+    const [x,y]=coords(path[i-1]), [ex,ey]=coords(path[i]);
+    trail+='<path data-leg="'+i+'" d="M'+x+' '+y+' L'+ex+' '+ey+'" fill="none" stroke="'+(compassTurn(i-1)<0?'#ffd385':'#7ae9df')+'" stroke-width="4" stroke-linecap="round"/>';
+  }
+  const [ex,ey]=coords(path[n]);
+  const seal=sealed ? '<g transform="translate('+ex+' '+ey+')"><circle r="11" fill="#173941" stroke="#edbd72" stroke-width="2"/><path d="M0 -8l2.5 5.5L8 0 2.5 2.5 0 8 -2.5 2.5 -8 0 -2.5 -2.5Z" fill="#ffe3a1"/></g>' : '';
+  const chart = folded ? '<path d="M63 44l33 -10 30 11 34 -8v89l-34 11 -31 -12 -32 10Z" fill="#b5c7b9" stroke="#fadbaa"/><path d="M96 34l-1 91 31 12V45Z" fill="#839d99"/><path d="M71 60l16 -5m47 61 17 -5" stroke="#546e6a" stroke-width="2"/>' :
+    '<path d="M56 32h112v112H56Z M112 26v124 M50 88h124" fill="none" stroke="#486268" stroke-dasharray="2 4"/>'+dots+trail+'<circle cx="112" cy="88" r="4" fill="#f5e4bf"/>'+seal;
+  const ticks=Array.from({length:4},(_,i)=>'<circle cx="'+(206+20*i)+'" cy="116" r="5" fill="'+(i<waypointStep?'#ecc48a':'#527278')+'"/>').join('');
+  return '<svg aria-hidden="true" viewBox="0 0 320 176"><rect width="320" height="176" rx="10" fill="#152f37"/><rect x="12" y="12" width="296" height="152" rx="5" fill="none" stroke="#76908b"/><path d="M184 21v134" stroke="#536e71"/>'+chart+
+    '<g font-family="sans-serif" fill="#d8ebe2" font-size="10" text-anchor="middle"><text x="112" y="25">N</text><text x="176" y="91">E</text><text x="112" y="158">S</text><text x="40" y="91">W</text></g>'+
+    '<g fill="#f4d39c"><text x="197" y="57" font-family="Georgia,serif" font-size="17">Field chart</text><text x="197" y="86" font-family="sans-serif" font-size="12">'+(sealed?'Sealed':folded?'Folded':'Surveying')+'</text></g>'+ticks+'</svg>';
+}
+
+function renderWaypoint(panel) {
+  const board=$('waypointBoard_'+panel);
+  board.hidden=compassStep!==4 || canonPulse!==4 || counterRound?.solved!==3;
+  if (board.hidden) return;
+  $('waypointSight_'+panel).textContent=waypointStep>=4?'Replay from the desk':waypointStep===0?'Sight the first step':'Sight the next step';
+  for (let i=0;i<waypointMarkers.length;i++) $('waypointMark'+i+'_'+panel).disabled=waypointStep!==4;
+  $('waypointFig_'+panel).innerHTML=waypointArt();
+  $('waypointFig_'+panel).setAttribute('aria-label',waypointStep===5?'Sealed route on the chart':waypointStep===4?'Folded chart':'North-up chart with '+waypointStep+' steps traced');
+  $('waypointStatus_'+panel).textContent=waypointCue || 'Start at the desk. North is up.';
+}
+
+
 function startLanternCompass() {
   if (canonPulse !== 4) return;
+  waypointStep = 0;
+  waypointCue = '';
   compassStep = 0;
   compassFacing = 0;
   compassMessage = '';
@@ -3219,6 +3309,7 @@ function lanternCompassArt() {
 }
 
 function renderLanternCompass(panel) {
+  renderWaypoint(panel);
   const board=$('lcBoard_'+panel);
   board.hidden = canonPulse!==4 || counterRound?.solved!==3;
   if (board.hidden) return;
@@ -4237,6 +4328,8 @@ for (const panel of FFK) {
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
+  $('waypointSight_'+panel).addEventListener('click',sightWaypoint);
+  for (let i=0;i<9;i++) $('waypointMark'+i+'_'+panel).addEventListener('click',()=>markWaypoint(i));
   $('lcStart_'+panel).addEventListener('click',startLanternCompass);
   for (let i=0;i<4;i++) $('lcPad'+i+'_'+panel).addEventListener('click',()=>tapCompassPad(i));
   $('cnStart_'+panel).addEventListener('click',startCanon);
