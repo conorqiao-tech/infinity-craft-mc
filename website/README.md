@@ -52,3 +52,5 @@ Canon Lanterns unlocks after the third Strip Countermelody answer. Solve the pri
 Lantern Compass follows the four lit lamps. Read each turn relative to the previous bearing and play the corresponding cardinal pad. The chart and its turn log are shared between both guide panels for the current session.
 
 Lantern Waypoint follows the compass. Survey four one-block bearings at your own pace. When the chart folds, mark the endpoint on the nine-marker grid. You can retry a marker or replay the bearings.
+
+Homeward Lights unlocks at the sealed waypoint. Trace the four footprints back to the desk to light the return map and play the score in reverse order.

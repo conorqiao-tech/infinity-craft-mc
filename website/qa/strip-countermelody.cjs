@@ -111,10 +111,28 @@ async function play(browser, url, touch) {
   assert.match(await id('waypointStatus_p').innerText(),/Waypoint sealed · West/);
   assert.equal(await page.locator('#waypointFig_p [data-leg]').count(),4);
   assert.deepEqual(await tones(),[]);
+  const homeRoute=[2,1,0,1];
+  for (let i=0;i<4;i++) {
+    const panel=i%2?'p':'g';
+    await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+    const wrong=(homeRoute[i]+2)%4;
+    // At the west border, the west control is disabled. North/south still provide a legal miss.
+    const candidate=id('homeLightPad'+wrong+'_'+panel);
+    await tap(await candidate.isEnabled()?candidate:id('homeLightPad2_'+panel));
+    assert.match(await id('homeLightStatus_'+panel).innerText(),/Try another step/);
+    assert.deepEqual(await tones(),[]);
+    await tap(id('homeLightPad'+homeRoute[i]+'_'+panel));
+    const heard=await tones();
+    assert.deepEqual(heard.map(n=>n.hz).sort((a,b)=>a-b),pulses[3-i].map(n=>n.hz).sort((a,b)=>a-b));
+    for (const k of ['g','p']) assert.equal(await page.locator('#homeLightFig_'+k+' [data-home-light]').count(),i+1);
+  }
+  assert.match(await id('homeLightStatus_p').innerText(),/Homeward Lights complete/);
+  assert(await id('homeLightPad1_p').isDisabled());
   assert(await id('lcPad3_p').isDisabled());
   await tap(id('lcStart_p'));
   assert.equal(await page.locator('#lcFig_p [data-turn]').count(),0);
   assert(await id('waypointBoard_p').isHidden());
+  assert(await id('homeLightBoard_p').isHidden());
 
   await tap(id('cnStart_p'));
   assert.equal(await page.locator('#cnFig_p [data-flames="0"]').count(),4);
@@ -156,6 +174,14 @@ async function play(browser, url, touch) {
   for (let i=0;i<4;i++) await tap(id('waypointSight_g'));
   await tap(id('waypointMark4_g'));
   assert.match(await id('waypointStatus_g').innerText(),/Waypoint sealed · Desk/);
+  await tap(id('homeLightPad2_g'));
+  await tap(id('waypointSight_g'));
+  assert(await id('homeLightBoard_g').isHidden());
+  for(let i=0;i<3;i++) await tap(id('waypointSight_g'));
+  await tap(id('waypointMark4_g'));
+  assert.match(await id('homeLightStatus_g').innerText(),/Lamp 1.4/);
+  for (const dir of [2,3,0,1]) await tap(id('homeLightPad'+dir+'_g'));
+  assert.match(await id('homeLightStatus_g').innerText(),/Homeward Lights complete/);
   await tap(id('scmSample_g'));
   assert(await id('cnBoard_g').isHidden());
   assert.deepEqual(await sharedStrip(),kept);
@@ -174,7 +200,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play the Lantern Waypoint trail'});
+    const button = page.getByRole('link',{name:'Play Homeward Lights'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -192,6 +218,9 @@ async function offlineShortcut(browser, origin) {
     for (let i=0;i<4;i++) await offline.locator('#waypointSight_p').click();
     await offline.locator('#waypointMark3_p').click();
     assert.match(await offline.locator('#waypointStatus_p').innerText(),/Waypoint sealed · West/);
+    for (const dir of [2,1,0,1]) await offline.locator('#homeLightPad'+dir+'_p').click();
+    assert.match(await offline.locator('#homeLightStatus_p').innerText(),/Homeward Lights complete/);
+    console.log('PASS Homeward Lights completed offline from the PWA shortcut.');
     console.log('PASS offline Waypoint: the folded Tide chart resolves two west.');
     console.log('PASS Lantern Compass offline: completed four relative turns from the installed shortcut.');
     console.log('PASS offline canon: all four lanterns lit.');
@@ -210,6 +239,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Homeward Lights: both routes returned to the desk, reverse pulse frequencies, private kept strip, silent retries, shared lamp count, upstream reset and muted touch.');
     console.log('PASS Lantern Waypoint: four player-paced bearings, folded map, silent seal, replay, both panels, west and center endpoints, mute and parent reset.');
     console.log('PASS Lantern Compass: mixed turns, full-unison circuit, silent retry, played pitches, shared panels, four traces, restart, kept strip and muted touch.');
     console.log('PASS Canon Lanterns: delayed entry, distinct pitches and simultaneous onset, same-pitch overlap, full unison, silent misses, muted touch, private kept strip, both panels, lamp counts and restart.');
