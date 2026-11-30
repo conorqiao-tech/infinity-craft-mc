@@ -22,6 +22,7 @@ async function play(browser, url, touch) {
   const key = url.startsWith('file:') ? 'icfg' : 'infinitycraft.field-guide.v1';
   const sharedStrip = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').strip,key);
   const tones = () => page.evaluate(()=>window.notes.splice(0));
+  assert(await id('lcBoard_p').isHidden());
   assert(await id('cnBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
@@ -70,8 +71,30 @@ async function play(browser, url, touch) {
   }
   assert.match(await id('cnStatus_p').innerText(),/Canon complete/);
   assert(await id('cnOne_p').isDisabled());
+  assert(await id('lcPad0_p').isDisabled());
+  await tap(id('lcStart_p'));
+  assert.match(await id('lcStatus_p').innerText(),/Turn 1\/4 · Facing North/);
+  const route = [3,2,3,0];
+  for (let i=0;i<4;i++) {
+    const panel = i%2 ? 'p' : 'g';
+    await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+    await tap(id('lcPad'+((route[i]+2)%4)+'_'+panel));
+    assert.match(await id('lcStatus_'+panel).innerText(),/Try that turn again/);
+    assert.deepEqual(await tones(),[]);
+    await tap(id('lcPad'+route[i]+'_'+panel));
+    const heard=await tones();
+    assert.deepEqual(heard.map(n=>n.hz).sort((a,b)=>a-b),pulses[i].map(n=>n.hz).sort((a,b)=>a-b));
+    if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1);
+    for (const k of ['g','p']) assert.equal(await page.locator('#lcFig_'+k+' [data-turn]').count(),i+1);
+  }
+  assert.match(await id('lcStatus_p').innerText(),/Route complete · Final bearing: North/);
+  assert(await id('lcPad3_p').isDisabled());
+  await tap(id('lcStart_p'));
+  assert.equal(await page.locator('#lcFig_p [data-turn]').count(),0);
+
   await tap(id('cnStart_p'));
   assert.equal(await page.locator('#cnFig_p [data-flames="0"]').count(),4);
+  assert(await id('lcBoard_p').isHidden());
   await tap(page.getByRole('tab',{name:'Guide',exact:true}));
 
   assert.equal(await sharedStrip(),undefined);
@@ -100,6 +123,12 @@ async function play(browser, url, touch) {
     assert.equal((await tones()).length,touch ? 0 : 4);
   }
   assert.match(await id('cnStatus_g').innerText(),/Canon complete/);
+  await tap(id('lcStart_g'));
+  for (const dir of [3,2,1,0]) {
+    await tap(id('lcPad'+dir+'_g'));
+    assert.equal((await tones()).length,touch?0:4);
+  }
+  assert.match(await id('lcStatus_g').innerText(),/Final bearing: North/);
   await tap(id('scmSample_g'));
   assert(await id('cnBoard_g').isHidden());
   assert.deepEqual(await sharedStrip(),kept);
@@ -118,7 +147,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Strip Countermelody'});
+    const button = page.getByRole('link',{name:'Play the Lantern Compass trail'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -131,6 +160,9 @@ async function offlineShortcut(browser, origin) {
     for (const key of ['scmPick0_p','scmPick2_p','cnStart_p','cnOne_p','cnOne_p','cnTwo_p','cnTwo_p'])
       await offline.locator('#'+key).click();
     assert.match(await offline.locator('#cnStatus_p').innerText(),/Canon complete/);
+    for (const key of ['lcStart_p','lcPad3_p','lcPad2_p','lcPad3_p','lcPad0_p']) await offline.locator('#'+key).click();
+    assert.match(await offline.locator('#lcStatus_p').innerText(),/Route complete/);
+    console.log('PASS Lantern Compass offline: completed four relative turns from the installed shortcut.');
     console.log('PASS offline canon: all four lanterns lit.');
     console.log('PASS offline: Chrome navigated to the shared homepage and manifest shortcut with networking disabled, received the guide from its service worker and played the sample.');
   } finally { await context.close(); }
@@ -147,6 +179,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Lantern Compass: mixed turns, full-unison circuit, silent retry, played pitches, shared panels, four traces, restart, kept strip and muted touch.');
     console.log('PASS Canon Lanterns: delayed entry, distinct pitches and simultaneous onset, same-pitch overlap, full unison, silent misses, muted touch, private kept strip, both panels, lamp counts and restart.');
     console.log('PASS Strip Countermelody: fresh sample, silent retry, swapped pitches, simultaneous chord, shared progress, completed notation, unison, restart, kept-strip preservation, reload and muted touch.');
   } finally { await browser.close(); }

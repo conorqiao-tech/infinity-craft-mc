@@ -445,6 +445,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="cnOne_g">Lantern · 1 pitch</button>
 <button type="button" class="btn" id="cnTwo_g">Soul lantern · 2 pitches</button></div>
 <p class="status" role="status" id="cnStatus_g"></p></div></section>
+<section class="scm-board" id="lcBoard_g" aria-labelledby="lcTitle_g" hidden>
+<div><h2 id="lcTitle_g">Lantern Compass</h2><p>Start facing north. Each amber lamp turns you left. Each soul lamp turns you right. Pick the stone at your new bearing.</p>
+<button class="btn" type="button" id="lcStart_g">Chart the lanterns</button></div>
+<div><div class="orbit-map" id="lcFig_g" role="img"></div><div class="row" role="group" aria-label="Cardinal stones"><button type="button" class="btn" id="lcPad0_g">North</button><button type="button" class="btn" id="lcPad1_g">East</button><button type="button" class="btn" id="lcPad2_g">South</button><button type="button" class="btn" id="lcPad3_g">West</button></div>
+<p class="status" role="status" id="lcStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -876,6 +881,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Reel Strip: press plain paper onto your finished reel, then carry the three beats away or give them to a friend. Use the paper in the air to read forward. Sneak-use to read backward. A flower punches both note rows.</li>
 <li>Strip Countermelody: tap the top of a note block with your Reel Strip. Swap each single hole and keep double holes together. On that same block, a plain feather answers Launch, an ink sac answers Recall and a glow ink sac answers Both.</li>
 <li>Canon Lanterns: finish Strip Countermelody and tap that note block with a plain clock. The answer enters one beat after the printed phrase. Tap with a plain lantern when you see one distinct pitch or a soul lantern when you see two.</li>
+<li>Lantern Compass: place plain stone on the four cardinal sides of your note block, at its height. Finish Canon Lanterns and tap the desk with a plain compass. Starting north, turn left on amber and right on soul. Tap the top of each new bearing’s stone to trace the route.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -956,6 +962,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="cnOne_p">Lantern · 1 pitch</button>
 <button type="button" class="btn" id="cnTwo_p">Soul lantern · 2 pitches</button></div>
 <p class="status" role="status" id="cnStatus_p"></p></div></section>
+<section class="scm-board" id="lcBoard_p" aria-labelledby="lcTitle_p" hidden>
+<div><h2 id="lcTitle_p">Lantern Compass</h2><p>Start facing north. Each amber lamp turns you left. Each soul lamp turns you right. Pick the stone at your new bearing.</p>
+<button class="btn" type="button" id="lcStart_p">Chart the lanterns</button></div>
+<div><div class="orbit-map" id="lcFig_p" role="img"></div><div class="row" role="group" aria-label="Cardinal stones"><button type="button" class="btn" id="lcPad0_p">North</button><button type="button" class="btn" id="lcPad1_p">East</button><button type="button" class="btn" id="lcPad2_p">South</button><button type="button" class="btn" id="lcPad3_p">West</button></div>
+<p class="status" role="status" id="lcStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3151,8 +3162,83 @@ function canonLines(round, beat) {
   return {lead, echo, tones:[...new Set([...lead,...echo])]};
 }
 
+const compassNames = ['North','East','South','West'];
+let compassStep = -1;
+let compassFacing = 0;
+let compassMessage = '';
+
+function startLanternCompass() {
+  if (canonPulse !== 4) return;
+  compassStep = 0;
+  compassFacing = 0;
+  compassMessage = '';
+  FFK.forEach(renderLanternCompass);
+}
+
+function compassTurn(beat) {
+  return canonLines(counterRound,beat).tones.length === 1 ? -1 : 1;
+}
+
+function tapCompassPad(direction) {
+  if (canonPulse!==4 || compassStep<0 || compassStep>=4) return;
+  const target = (compassFacing+compassTurn(compassStep)+4)%4;
+  if (direction!==target) compassMessage = 'Try that turn again. ';
+  else {
+    compassMessage = soundSwatchPin(counterRound.strip.swatch,canonLines(counterRound,compassStep));
+    compassFacing = target;
+    compassStep++;
+  }
+  FFK.forEach(renderLanternCompass);
+}
+
+function lanternCompassArt() {
+  const points = [[86,36],[134,84],[86,132],[38,84]];
+  let from = 0, trail = '', ledger = '';
+  for (let i=0;i<4;i++) {
+    const turn = compassTurn(i), to = (from+turn+4)%4;
+    const ink = turn===-1 ? '#f3b45c' : '#74dfda';
+    if (i<compassStep) {
+      const [x,y]=points[from], [ex,ey]=points[to];
+      const r=40+(i*3);
+      trail += '<path data-turn="'+i+'" d="M'+x+' '+y+' A'+r+' '+r+' 0 0 '+(turn===1?1:0)+' '+ex+' '+ey+'" stroke="'+ink+'" stroke-width="3" fill="none"/>';
+    }
+    const y=49+i*29, played=i<compassStep;
+    ledger+='<g fill="'+(played?ink:'#a2b8bb')+'" font-family="sans-serif" font-size="12">'+
+      '<text x="187" y="'+y+'">'+(i+1)+'</text><text x="209" y="'+y+'">'+(turn===-1?'↶ Left':'↷ Right')+'</text>'+
+      '<text x="268" y="'+y+'">'+(played?compassNames[to]:'·')+'</text></g>';
+    from=to;
+  }
+  const needle='<g transform="rotate('+(90*compassFacing)+' 86 84)"><path d="M86 47l-7 36 7 6 7-6Z" fill="#f9dfac"/><path d="M86 119l-6-34 6 4 6-4Z" fill="#7e96a5"/></g>';
+  return '<svg aria-hidden="true" viewBox="0 0 320 176"><rect width="320" height="176" rx="10" fill="#18323a"/>'+
+    '<circle cx="86" cy="84" r="63" fill="#203e46" stroke="#a99063" stroke-width="2"/><circle cx="86" cy="84" r="48" fill="none" stroke="#698588" stroke-dasharray="2 5"/>'+
+    '<path d="M86 30v108m-54-54h108" stroke="#526b70"/>'+trail+needle+
+    '<circle cx="86" cy="84" r="5" fill="#edca8d"/>'+
+    '<g font-size="10" font-family="sans-serif" text-anchor="middle" fill="#f4e6cd"><text x="86" y="17">N</text><text x="158" y="88">E</text><text x="86" y="159">S</text><text x="15" y="88">W</text></g>'+
+    '<text x="186" y="25" font-family="Georgia,serif" font-size="16" fill="#f2deb1">Turn log</text>'+
+    '<path d="M183 32h122m-122 29h122m-122 29h122m-122 29h122m-122 29h122" stroke="#45616a"/>'+ledger+'</svg>';
+}
+
+function renderLanternCompass(panel) {
+  const board=$('lcBoard_'+panel);
+  board.hidden = canonPulse!==4 || counterRound?.solved!==3;
+  if (board.hidden) return;
+  const active = compassStep>=0 && compassStep<4;
+  $('lcStart_'+panel).textContent=compassStep<0?'Chart the lanterns':'Restart from north';
+  const fig=$('lcFig_'+panel);
+  fig.innerHTML=lanternCompassArt();
+  fig.setAttribute('aria-label','Compass points '+compassNames[compassFacing]+'. '+Math.max(0,compassStep)+' of 4 turns traced.');
+  for (let i=0;i<4;i++) $('lcPad'+i+'_'+panel).disabled=!active;
+  const status=$('lcStatus_'+panel);
+  if (active) status.textContent=compassMessage+'Turn '+(compassStep+1)+'/4 · Facing '+compassNames[compassFacing]+' · '+(compassTurn(compassStep)<0?'Amber: turn left.':'Soul: turn right.');
+  else status.textContent=compassStep===4 ? compassMessage+'Route complete · Final bearing: '+compassNames[compassFacing]+'.' : 'Start at north and chart the four lit lanterns.';
+}
+
+
 function startCanon() {
   if (counterRound?.solved !== 3) return;
+  compassStep = -1;
+  compassFacing = 0;
+  compassMessage = '';
   canonPulse = 0;
   canonMessage = '';
   FFK.forEach(renderCanon);
@@ -3196,6 +3282,7 @@ function lanternArt(round) {
 }
 
 function renderCanon(panel) {
+  renderLanternCompass(panel);
   const round = counterRound;
   const ready = round?.solved===3;
   const active = ready && canonPulse>=0 && canonPulse<4;
@@ -4150,6 +4237,8 @@ for (const panel of FFK) {
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
+  $('lcStart_'+panel).addEventListener('click',startLanternCompass);
+  for (let i=0;i<4;i++) $('lcPad'+i+'_'+panel).addEventListener('click',()=>tapCompassPad(i));
   $('cnStart_'+panel).addEventListener('click',startCanon);
   $('cnOne_'+panel).addEventListener('click',()=>liftLantern(1));
   $('cnTwo_'+panel).addEventListener('click',()=>liftLantern(2));

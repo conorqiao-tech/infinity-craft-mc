@@ -48,3 +48,5 @@ Reel Strip keeps a completed three-beat phrase on this device. Read it in either
 Strip Countermelody opens at `/field-guide/?play=countermelody#pairs`. Start with the sample or a kept strip. The Guide and Postcard Pairs share the current exercise until reload.
 
 Canon Lanterns unlocks after the third Strip Countermelody answer. Solve the print and its one-beat-delayed answer by counting distinct pitches on each of four pulses.
+
+Lantern Compass follows the four lit lamps. Read each turn relative to the previous bearing and play the corresponding cardinal pad. The chart and its turn log are shared between both guide panels for the current session.
