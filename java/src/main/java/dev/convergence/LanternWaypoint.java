@@ -1,5 +1,7 @@
 package dev.convergence;
 
+import java.util.ArrayList;
+import java.util.List;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.minecraft.core.BlockPos;
@@ -14,12 +16,12 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /** Survey the four compass bearings as consecutive steps, then brush their endpoint. */
-record LanternWaypoint(LanternCompass route, int surveyed) {
+record LanternWaypoint(LanternCompass route, int surveyed, int homeLights) {
     private static final AttachmentType<LanternWaypoint> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "lantern_waypoint"));
 
     static void unlock(ServerPlayer player, LanternCompass route) {
-        player.setAttached(ACTIVE, new LanternWaypoint(route, 0));
+        player.setAttached(ACTIVE, new LanternWaypoint(route, 0, 0));
     }
 
     static void clear(ServerPlayer player) {
@@ -44,6 +46,8 @@ record LanternWaypoint(LanternCompass route, int surveyed) {
             if (CodaPostcard.canListen(player)) survey.sight(player);
         } else if (held.is(Items.BRUSH) && survey.surveyed == 4 && isMarker(player, desk, pos)) {
             if (CodaPostcard.canListen(player)) survey.mark(player, pos);
+        } else if (held.is(Items.GLOWSTONE_DUST) && survey.surveyed == 5 && survey.homeLights < 4) {
+            return survey.lightHomeward(player, pos);
         } else return InteractionResult.PASS;
         return InteractionResult.SUCCESS_SERVER;
     }
@@ -61,18 +65,25 @@ record LanternWaypoint(LanternCompass route, int surveyed) {
         for (int i = 0; i <= beat; i++) bearing = route.turn(bearing, i);
         route.canon().sound(player, beat);
         if (beat < 3) plot(player, beat + 1);
-        player.setAttached(ACTIVE, new LanternWaypoint(route, beat + 1));
+        player.setAttached(ACTIVE, new LanternWaypoint(route, beat + 1, 0));
         ConcertStage.overlay(player, "Step " + (beat + 1) + "/4 • One block " + bearing.getName()
             + (beat == 3 ? " • Chart folded • Brush the endpoint, or survey again" : " • Tap the desk for the next step"));
     }
 
-    private void mark(ServerPlayer player, BlockPos marker) {
-        var end = route.canon().score().desk();
-        Direction bearing = Direction.NORTH;
-        for (int i = 0; i < 4; i++) {
-            bearing = route.turn(bearing, i);
-            end = end.relative(bearing);
+    private List<BlockPos> footprints() {
+        var path = new ArrayList<BlockPos>(5);
+        path.add(route.canon().score().desk());
+        var bearing = Direction.NORTH;
+        for (int beat = 0; beat < 4; beat++) {
+            bearing = route.turn(bearing, beat);
+            path.add(path.getLast().relative(bearing));
         }
+        return path;
+    }
+
+    private void mark(ServerPlayer player, BlockPos marker) {
+        var path = footprints();
+        var end = path.getLast();
         if (!end.equals(marker)) {
             ConcertStage.overlay(player, "Try another marker • Spyglass: survey the four steps again");
             return;
@@ -83,8 +94,39 @@ record LanternWaypoint(LanternCompass route, int surveyed) {
             double angle = i * Math.PI / 6;
             GalleryTrail.spark(player, ParticleTypes.WAX_ON, center.add(.32 * Math.cos(angle), 0, .32 * Math.sin(angle)));
         }
-        player.setAttached(ACTIVE, new LanternWaypoint(route, 5));
-        ConcertStage.overlay(player, "Lantern Waypoint sealed • Spyglass: survey again");
+        player.setAttached(ACTIVE, new LanternWaypoint(route, 5, 0));
+        ConcertStage.overlay(player, "Lantern Waypoint sealed • Glowstone: retrace the path • " + returnClue(path, 3));
+    }
+
+    private static String returnClue(List<BlockPos> path, int beat) {
+        var delta = path.get(beat + 1).subtract(path.get(beat));
+        var outward = Direction.getNearest(delta, Direction.NORTH);
+        return "Outward step " + (beat + 1) + " went " + outward.getName();
+    }
+
+    private InteractionResult lightHomeward(ServerPlayer player, BlockPos pos) {
+        var path = footprints();
+        int beat = 3 - homeLights;
+        if (path.get(beat + 1).distManhattan(pos) != 1
+            || !(pos.equals(path.getFirst()) || player.level().getBlockState(pos).is(Blocks.STONE)))
+            return InteractionResult.PASS;
+        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
+        if (!pos.equals(path.get(beat))) {
+            ConcertStage.overlay(player, "Try another step • " + returnClue(path, beat));
+            return InteractionResult.SUCCESS_SERVER;
+        }
+        route.canon().sound(player, beat);
+        for (int i = 3; i >= beat; i--) {
+            var lamp = Vec3.atBottomCenterOf(path.get(i)).add(0, 1.25, 0);
+            var flame = route.canon().notes(i).size() == 1 ? ParticleTypes.FLAME : ParticleTypes.SOUL_FIRE_FLAME;
+            GalleryTrail.spark(player, flame, lamp);
+            for (int side : new int[]{-1, 1})
+                GalleryTrail.spark(player, ParticleTypes.WAX_ON, lamp.add(.09 * side, -.1, 0));
+        }
+        player.setAttached(ACTIVE, new LanternWaypoint(route, surveyed, homeLights + 1));
+        ConcertStage.overlay(player, beat == 0 ? "Homeward Lights complete • Four lamps lead home • Spyglass: survey again"
+            : "Homeward light " + (homeLights + 1) + "/4 • " + returnClue(path, beat - 1));
+        return InteractionResult.SUCCESS_SERVER;
     }
 
     private void plot(ServerPlayer player, int steps) {

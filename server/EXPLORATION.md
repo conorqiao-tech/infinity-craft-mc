@@ -194,3 +194,9 @@ Place a plain stone block directly north, east, south and west of your note bloc
 Finish Lantern Compass, then tap the top of the same note block with a plain spyglass. Each tap gives one compass bearing and plays its pulse. Count one block from the last position for each bearing, starting at the desk. After the fourth step the chart folds.
 
 Brush the top of the block where you ended. Use the note block for the center. For the other eight possible markers, use plain stone at desk height, two blocks north or south and/or two blocks east or west. A miss lets you try another marker. Tap the spyglass on the desk to hear the four steps again, one at a time. A correct brushstroke traces your route and stamps a gold ring visible only to you.
+
+### Homeward Lights
+
+After brushing the correct waypoint, retrace your four steps from the seal back to the desk. Lay plain stone under each footstep at desk height. Tap the **top of the next stone** with plain glowstone dust, and tap the note block for a step that lands on the desk. Each clue names the original outward step, so take its opposite on the way back. A wrong neighboring stone lets you retry.
+
+Each correct step plays the corresponding pulse in reverse order and lights a private amber or soul flame along the way. The fourth lamp brings you home. Survey again with the spyglass to play another return.

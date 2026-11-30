@@ -164,6 +164,41 @@ public class GalleryTrailGameTests {
                     && particles(seal, ParticleTypes.WAX_ON).size() == 12 && particles(seal, ParticleTypes.DUST).size() == 16
                     && SealCipherGameTests.notes(seal).isEmpty() && brush.getDamageValue() == 0,
                     "Mixed steps resolve two west and unison returns to the desk, with a silent private seal");
+                var dust = new ItemStack(Items.GLOWSTONE_DUST, 3);
+                var path = new java.util.ArrayList<BlockPos>();
+                path.add(desk);
+                for (var side : directions) {
+                    var point = path.getLast().relative(side);
+                    path.add(point);
+                    if (!point.equals(desk)) level.setBlockAndUpdate(point, Blocks.STONE.defaultBlockState());
+                }
+                p.setItemInHand(InteractionHand.MAIN_HAND, dust);
+                gallery.drain(2);
+                for (int beat = 3; beat >= 0; beat--) {
+                    var from = path.get(beat + 1);
+                    var target = path.get(beat);
+                    var wrong = List.of(from.north(), from.south(), from.east(), from.west()).stream()
+                        .filter(q -> !q.equals(target) && !q.equals(desk) && Math.abs(q.getX() - desk.getX()) <= 2
+                            && Math.abs(q.getZ() - desk.getZ()) <= 2).findFirst().orElseThrow();
+                    level.setBlockAndUpdate(wrong, Blocks.STONE.defaultBlockState());
+                    tapTrailBlock(p, wrong, Direction.UP);
+                    var wrongStep = gallery.drain(1);
+                    c.assertTrue(overlays(wrongStep).stream().anyMatch(x -> x.contains("Try another step"))
+                        && SealCipherGameTests.notes(wrongStep).isEmpty(), "A missed return step stays quiet and holds the cursor");
+                    tapTrailBlock(p, target, Direction.UP);
+                    var lights = gallery.drain(1);
+                    var heard = SealCipherGameTests.notes(lights);
+                    c.assertTrue(heard.size() == ((!unison && beat >= 2) ? 2 : 1)
+                        && heard.getFirst().getPitch() == NoteBlock.getPitchFromNote((beat == 1 ? score.chart() : score.pitch()).note)
+                        && particles(lights, ParticleTypes.WAX_ON).size() == 2 * (4 - beat)
+                        && particles(lights, ParticleTypes.FLAME).size() + particles(lights, ParticleTypes.SOUL_FIRE_FLAME).size() == 4 - beat,
+                        "Each return footstep sounds its original beat and lights the trail behind the reader");
+                    if (beat == 0) c.assertTrue(overlays(lights).stream().anyMatch(x -> x.contains("Homeward Lights complete")), "Fourth step finishes at the desk");
+                }
+                var otherLights = gallery.drain(2);
+                c.assertTrue(SealCipherGameTests.notes(otherLights).isEmpty() && particles(otherLights, ParticleTypes.WAX_ON).isEmpty()
+                    && dust.getCount() == 3 && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 0,
+                    "Return lights are private and spend no glowstone or note-block tuning");
                 p.setItemInHand(InteractionHand.MAIN_HAND, scope);
                 tapTrailBlock(p, desk, Direction.UP);
                 c.assertTrue(overlays(gallery.drain(1)).stream().anyMatch(x -> x.contains("Step 1/4")), "A sealed route can be surveyed again");
