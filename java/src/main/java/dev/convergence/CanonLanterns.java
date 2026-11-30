@@ -25,6 +25,7 @@ record CanonLanterns(StripCountermelody score, int pulse) {
 
     static void clear(ServerPlayer player) {
         player.removeAttached(ACTIVE);
+        LanternCompass.clear(player);
     }
 
     static InteractionResult tap(ServerPlayer player, BlockPos pos) {
@@ -33,7 +34,12 @@ record CanonLanterns(StripCountermelody score, int pulse) {
         if (round == null || !round.score.desk().equals(pos) || !round.score.dimension().equals(player.level().dimension())
             || !held.getComponentsPatch().isEmpty()) return InteractionResult.PASS;
         if (held.is(Items.CLOCK)) {
-            if (CodaPostcard.canListen(player)) new CanonLanterns(round.score, 0).show(player, "");
+            if (CodaPostcard.canListen(player)) {
+                LanternCompass.clear(player);
+                new CanonLanterns(round.score, 0).show(player, "");
+            }
+        } else if (held.is(Items.COMPASS) && round.pulse == PULSES) {
+            if (CodaPostcard.canListen(player)) LanternCompass.start(player, round);
         } else {
             if (round.pulse < 0 || round.pulse >= PULSES || !(held.is(Items.LANTERN) || held.is(Items.SOUL_LANTERN)))
                 return InteractionResult.PASS;
@@ -49,7 +55,7 @@ record CanonLanterns(StripCountermelody score, int pulse) {
         return strip.swatch().tones(answer ? score.opposite(pin) : pin);
     }
 
-    private List<StarLoom.Chart> notes(int beat) {
+    List<StarLoom.Chart> notes(int beat) {
         var pitches = new LinkedHashSet<>(line(beat, false));
         pitches.addAll(line(beat - 1, true));
         return List.copyOf(pitches);
@@ -61,11 +67,15 @@ record CanonLanterns(StripCountermelody score, int pulse) {
             show(player, "Try again • ");
             return;
         }
+        sound(player, pulse);
+        new CanonLanterns(score, pulse + 1).show(player, "");
+    }
+
+    void sound(ServerPlayer player, int beat) {
         InfinityChimes.stopPlayback(player);
         EncoreDuet.leave(player);
         int voice = score.strip().swatch().mark().score().voice();
-        for (var pitch : pitches) CircuitConductor.soundVoice(player, voice, pitch);
-        new CanonLanterns(score, pulse + 1).show(player, "");
+        for (var pitch : notes(beat)) CircuitConductor.soundVoice(player, voice, pitch);
     }
 
     private static String names(List<StarLoom.Chart> pitches) {
@@ -88,7 +98,7 @@ record CanonLanterns(StripCountermelody score, int pulse) {
                     GalleryTrail.spark(player, brass, lamp.add(right.scale(side * .075)).add(0, -.065, 0));
             } else if (beat == pulse) GalleryTrail.spark(player, ParticleTypes.END_ROD, lamp);
         }
-        if (pulse == PULSES) ConcertStage.overlay(player, "Canon Lanterns complete • Tap with a clock to play again");
+        if (pulse == PULSES) ConcertStage.overlay(player, "Canon Lanterns complete • Compass: chart the lanterns • Clock: play again");
         else ConcertStage.overlay(player, prefix + "Pulse " + (pulse + 1) + "/4 • Print: " + names(line(pulse, false))
             + " • Echo: " + names(line(pulse - 1, true)) + " • Lantern: 1 pitch / Soul: 2");
     }

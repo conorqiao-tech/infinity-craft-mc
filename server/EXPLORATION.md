@@ -184,3 +184,7 @@ Tap the same top face with a plain feather for Launch, an ink sac for Recall, or
 ### Canon Lanterns
 
 Finish Strip Countermelody, then tap the top of the same note block with a plain clock. The printed phrase starts on the first pulse. Your answer enters one pulse later and plays alone on the fourth. Read the pitch names for both lines, counting a repeated pitch only once. A plain lantern plays one distinct pitch; a plain soul lantern plays two. A correct choice lights one of four floating lamps and sounds the combined notes. A miss leaves the lamp unlit for another try. Tap with the clock to restart, or use a new Reel Strip to change the score.
+
+### Lantern Compass
+
+Place a plain stone block directly north, east, south and west of your note block at the same height. Finish Canon Lanterns, then tap the top of the note block with a plain compass. The needle starts at world north. For each amber lamp turn a quarter turn left; for each blue soul lamp turn right. Tap the top of the stone at your new bearing with the compass. Each correct pad sounds that pulse and traces the turn above the desk. A miss leaves the needle in place. After four turns the chart shows your final bearing. Tap the desk with the compass to replay from north.

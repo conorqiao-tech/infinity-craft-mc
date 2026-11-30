@@ -78,6 +78,76 @@ public class GalleryTrailGameTests {
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
     }
 
+    @GameTest public void lanternCompassFollowsRelativeTurnsAtTheCompletedDesk(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Chart")) {
+            var p = gallery.players.get(1);
+            var guest = gallery.players.get(2);
+            var level = p.level();
+            var desk = p.blockPosition().above(2);
+            var compass = new ItemStack(Items.COMPASS);
+            for (boolean unison : List.of(false, true)) {
+                level.setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState());
+                for (var side : Direction.Plane.HORIZONTAL) level.setBlockAndUpdate(desk.relative(side), Blocks.STONE.defaultBlockState());
+                var score = new Skyprint(EMBER_PEAKS, 0, 1, unison ? EMBER_PEAKS : HALF_MOON);
+                var sheet = new ReelStrip(new WovenSwatch(new DriftPostmark(score, 1), false), List.of(1,5,7)).paper();
+                p.setItemInHand(InteractionHand.MAIN_HAND, sheet);
+                tapTrailBlock(p, desk, Direction.UP);
+                for (var item : List.of(Items.INK_SAC, Items.FEATHER, Items.GLOW_INK_SAC, Items.CLOCK,
+                    Items.LANTERN, Items.LANTERN, unison ? Items.LANTERN : Items.SOUL_LANTERN, unison ? Items.LANTERN : Items.SOUL_LANTERN)) {
+                    p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item));
+                    tapTrailBlock(p, desk, Direction.UP);
+                }
+                p.setItemInHand(InteractionHand.MAIN_HAND, compass);
+                tapTrailBlock(p, desk, Direction.UP);
+                c.assertTrue(overlays(gallery.drain(1)).stream().anyMatch(x -> x.contains("Facing north")), "The solved desk starts the course at world north");
+                var west = desk.west();
+                guest.setItemInHand(InteractionHand.MAIN_HAND, compass.copy());
+                tapTrailBlock(guest, west, Direction.UP);
+                p.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.COMPASS, 1, "Personal compass"));
+                tapTrailBlock(p, west, Direction.UP);
+                p.setItemInHand(InteractionHand.MAIN_HAND, compass);
+                tapTrailBlock(p, west, Direction.NORTH);
+                level.setBlockAndUpdate(west, Blocks.COBBLESTONE.defaultBlockState());
+                tapTrailBlock(p, west, Direction.UP);
+                level.setBlockAndUpdate(west, Blocks.STONE.defaultBlockState());
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(1)).isEmpty() && SealCipherGameTests.notes(gallery.drain(2)).isEmpty(),
+                    "Other players, modified compasses, side faces and lookalike pads cannot move the needle");
+                var directions = List.of(Direction.WEST, Direction.SOUTH, unison ? Direction.EAST : Direction.WEST, Direction.NORTH);
+                for (int beat = 0; beat < 4; beat++) {
+                    var correct = directions.get(beat);
+                    tapTrailBlock(p, desk.relative(correct.getOpposite()), Direction.UP);
+                    var miss = gallery.drain(1);
+                    String label = "Try again • Turn " + (beat + 1) + "/4";
+                    c.assertTrue(overlays(miss).stream().anyMatch(x -> x.contains(label)) && SealCipherGameTests.notes(miss).isEmpty(),
+                        "A wrong stone leaves the bearing and beat available to retry");
+                    tapTrailBlock(p, desk.relative(correct), Direction.UP);
+                    var packets = gallery.drain(1);
+                    var notes = SealCipherGameTests.notes(packets);
+                    c.assertTrue(notes.size() == ((!unison && beat >= 2) ? 2 : 1)
+                        && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote((beat == 1 ? score.chart() : score.pitch()).note)
+                        && particles(packets, ParticleTypes.DUST).size() == 7 * (beat + 1),
+                        "A correct pad sounds the printed pulse and extends the four-turn trail");
+                    if (beat == 3) c.assertTrue(overlays(packets).stream().anyMatch(x -> x.contains("Final bearing: north")), "The sample closes at north");
+                    var others = gallery.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(others).isEmpty() && particles(others, ParticleTypes.DUST).isEmpty(), "The route is private");
+                }
+                tapTrailBlock(p, west, Direction.UP);
+                c.assertTrue(overlays(gallery.drain(1)).isEmpty(), "Pads are free after the fourth turn");
+                tapTrailBlock(p, desk, Direction.UP);
+                tapTrailBlock(p, west, Direction.UP);
+                p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));
+                tapTrailBlock(p, desk, Direction.UP);
+                gallery.drain(1);
+                p.setItemInHand(InteractionHand.MAIN_HAND, compass);
+                tapTrailBlock(p, desk.south(), Direction.UP);
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(1)).isEmpty() && compass.getCount() == 1
+                    && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 0, "Restarting the canon retires the route without charging the compass or retuning the desk");
+            }
+        }
+        c.succeed();
+    }
+
+
     @GameTest public void canonLanternsCombineThePrintedPhraseAndItsDelayedAnswer(GameTestHelper c) {
         try (var gallery = new EncoreDuetGameTests.Gallery(c, "Canon")) {
             var player = gallery.players.get(1);
