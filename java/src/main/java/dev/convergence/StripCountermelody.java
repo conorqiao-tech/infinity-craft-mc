@@ -26,10 +26,11 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND
                 || hit.getDirection() != Direction.UP) return InteractionResult.PASS;
+            var held = p.getMainHandItem();
+            if (held.is(Items.SPYGLASS) || held.is(Items.BRUSH)) return LanternWaypoint.tap(p, hit.getBlockPos());
             var block = level.getBlockState(hit.getBlockPos());
             if (block.is(Blocks.STONE)) return LanternCompass.tapStone(p, hit.getBlockPos());
             if (!block.is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
-            var held = p.getMainHandItem();
             var sheet = ReelStrip.read(held);
             if (sheet != null) {
                 if (CodaPostcard.canListen(p)) {

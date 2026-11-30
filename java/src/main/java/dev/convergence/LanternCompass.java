@@ -19,11 +19,13 @@ record LanternCompass(CanonLanterns canon, int steps, Direction heading) {
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "lantern_compass"));
 
     static void start(ServerPlayer player, CanonLanterns canon) {
+        clear(player);
         new LanternCompass(canon, 0, Direction.NORTH).show(player, "");
     }
 
     static void clear(ServerPlayer player) {
         player.removeAttached(ACTIVE);
+        LanternWaypoint.clear(player);
     }
 
     static InteractionResult tapStone(ServerPlayer player, BlockPos pos) {
@@ -47,7 +49,7 @@ record LanternCompass(CanonLanterns canon, int steps, Direction heading) {
         return InteractionResult.SUCCESS_SERVER;
     }
 
-    private Direction turn(Direction from, int beat) {
+    Direction turn(Direction from, int beat) {
         return canon.notes(beat).size() == 1 ? from.getCounterClockWise() : from.getClockWise();
     }
 
@@ -71,7 +73,8 @@ record LanternCompass(CanonLanterns canon, int steps, Direction heading) {
         GalleryTrail.spark(player, ParticleTypes.END_ROD, point(center, heading, .47));
         if (steps == 4) {
             clear(player);
-            ConcertStage.overlay(player, "Lantern Compass complete • Final bearing: " + heading.getName());
+            LanternWaypoint.unlock(player, this);
+            ConcertStage.overlay(player, "Lantern Compass complete • Final bearing: " + heading.getName() + " • Spyglass: survey the route");
         } else {
             player.setAttached(ACTIVE, this);
             String hint = canon.notes(steps).size() == 1 ? "Amber: turn left" : "Soul: turn right";

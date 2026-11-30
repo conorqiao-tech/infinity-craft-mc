@@ -133,6 +133,41 @@ public class GalleryTrailGameTests {
                 }
                 tapTrailBlock(p, west, Direction.UP);
                 c.assertTrue(overlays(gallery.drain(1)).isEmpty(), "Pads are free after the fourth turn");
+                var scope = new ItemStack(Items.SPYGLASS);
+                var brush = new ItemStack(Items.BRUSH);
+                var marker = desk.west(2);
+                level.setBlockAndUpdate(marker, Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(desk.east(2), Blocks.STONE.defaultBlockState());
+                p.setItemInHand(InteractionHand.MAIN_HAND, scope);
+                for (int step = 0; step < 4; step++) {
+                    tapTrailBlock(p, desk, Direction.UP);
+                    var sight = gallery.drain(1);
+                    String clue = "One block " + directions.get(step).getName();
+                    c.assertTrue(overlays(sight).stream().anyMatch(x -> x.contains(clue))
+                        && SealCipherGameTests.notes(sight).size() == ((!unison && step >= 2) ? 2 : 1)
+                        && particles(sight, ParticleTypes.DUST).size() == (step == 3 ? 0 : 4 * (step + 1)),
+                        "The spyglass plays one pulse per step and folds on the fourth clue");
+                }
+                guest.setItemInHand(InteractionHand.MAIN_HAND, brush.copy());
+                tapTrailBlock(guest, marker, Direction.UP);
+                var guestView = gallery.drain(2);
+                c.assertTrue(overlays(guestView).isEmpty() && particles(guestView, ParticleTypes.DUST).isEmpty()
+                    && SealCipherGameTests.notes(guestView).isEmpty(), "A bystander cannot claim another survey");
+                p.setItemInHand(InteractionHand.MAIN_HAND, brush);
+                tapTrailBlock(p, desk.east(2), Direction.UP);
+                var miss = gallery.drain(1);
+                c.assertTrue(overlays(miss).stream().anyMatch(x -> x.contains("Try another marker"))
+                    && SealCipherGameTests.notes(miss).isEmpty(), "Misses leave the folded chart available");
+                tapTrailBlock(p, unison ? desk : marker, Direction.UP);
+                var seal = gallery.drain(1);
+                c.assertTrue(overlays(seal).stream().anyMatch(x -> x.contains("Waypoint sealed"))
+                    && particles(seal, ParticleTypes.WAX_ON).size() == 12 && particles(seal, ParticleTypes.DUST).size() == 16
+                    && SealCipherGameTests.notes(seal).isEmpty() && brush.getDamageValue() == 0,
+                    "Mixed steps resolve two west and unison returns to the desk, with a silent private seal");
+                p.setItemInHand(InteractionHand.MAIN_HAND, scope);
+                tapTrailBlock(p, desk, Direction.UP);
+                c.assertTrue(overlays(gallery.drain(1)).stream().anyMatch(x -> x.contains("Step 1/4")), "A sealed route can be surveyed again");
+                p.setItemInHand(InteractionHand.MAIN_HAND, compass);
                 tapTrailBlock(p, desk, Direction.UP);
                 tapTrailBlock(p, west, Direction.UP);
                 p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CLOCK));

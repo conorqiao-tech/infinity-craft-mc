@@ -188,3 +188,9 @@ Finish Strip Countermelody, then tap the top of the same note block with a plain
 ### Lantern Compass
 
 Place a plain stone block directly north, east, south and west of your note block at the same height. Finish Canon Lanterns, then tap the top of the note block with a plain compass. The needle starts at world north. For each amber lamp turn a quarter turn left; for each blue soul lamp turn right. Tap the top of the stone at your new bearing with the compass. Each correct pad sounds that pulse and traces the turn above the desk. A miss leaves the needle in place. After four turns the chart shows your final bearing. Tap the desk with the compass to replay from north.
+
+### Lantern Waypoint
+
+Finish Lantern Compass, then tap the top of the same note block with a plain spyglass. Each tap gives one compass bearing and plays its pulse. Count one block from the last position for each bearing, starting at the desk. After the fourth step the chart folds.
+
+Brush the top of the block where you ended. Use the note block for the center. For the other eight possible markers, use plain stone at desk height, two blocks north or south and/or two blocks east or west. A miss lets you try another marker. Tap the spyglass on the desk to hear the four steps again, one at a time. A correct brushstroke traces your route and stamps a gold ring visible only to you.
