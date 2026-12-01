@@ -199,6 +199,43 @@ public class GalleryTrailGameTests {
                 c.assertTrue(SealCipherGameTests.notes(otherLights).isEmpty() && particles(otherLights, ParticleTypes.WAX_ON).isEmpty()
                     && dust.getCount() == 3 && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 0,
                     "Return lights are private and spend no glowstone or note-block tuning");
+                var blanks = new ItemStack(Items.PAPER, 2);
+                p.setItemInHand(InteractionHand.MAIN_HAND, blanks);
+                var inventory = p.getInventory();
+                while (inventory.getFreeSlot() >= 0) inventory.setItem(inventory.getFreeSlot(), new ItemStack(Items.DIRT));
+                tapTrailBlock(p, desk, Direction.UP);
+                c.assertTrue(p.getMainHandItem() == blanks && blanks.getCount() == 2, "Full pockets preserve both paper and the stamp opportunity");
+                int free = (inventory.getSelectedSlot() + 1) % 9;
+                inventory.setItem(free, ItemStack.EMPTY);
+                tapTrailBlock(p, desk, Direction.UP);
+                var gift = p.getMainHandItem().copy();
+                c.assertValueEqual(HearthPostcard.read(gift), new HearthPostcard(ReelStrip.read(sheet)), "A transferable card carries the earned score");
+                c.assertTrue(inventory.getItem(free).is(Items.PAPER) && inventory.getItem(free).getCount() == 1
+                    && ReelStrip.read(gift) == null, "Printing spends exactly one blank and uses a distinct item signature");
+                p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+                tapTrailBlock(p, desk, Direction.UP);
+                c.assertTrue(HearthPostcard.read(p.getMainHandItem()) == null && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 0,
+                    "One completed walk prints one card without retuning the desk");
+                guest.setItemInHand(InteractionHand.MAIN_HAND, gift);
+                guest.setXRot(-80);
+                gallery.drain(1);
+                gallery.drain(2);
+                for (int i = 0; i < 5; i++) {
+                    guest.setShiftKeyDown(true);
+                    guest.gameMode.useItem(guest, level, gift, InteractionHand.MAIN_HAND);
+                    var silentCard = gallery.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(silentCard).isEmpty() && particles(silentCard, ParticleTypes.DUST).size() == 8
+                        && particles(silentCard, ParticleTypes.END_ROD).isEmpty(), "Quiet view displays the complete card without selecting a lamp");
+                    guest.setShiftKeyDown(false);
+                    guest.gameMode.useItem(guest, level, gift, InteractionHand.MAIN_HAND);
+                    var read = gallery.drain(2);
+                    int beat = 3 - i % 4;
+                    var heard = SealCipherGameTests.notes(read);
+                    c.assertTrue(heard.size() == ((!unison && beat >= 2) ? 2 : 1)
+                        && heard.getFirst().getPitch() == NoteBlock.getPitchFromNote((beat == 1 ? score.chart() : score.pitch()).note)
+                        && particles(read, ParticleTypes.END_ROD).size() == 1, "Gifted score plays the four homeward lamps and wraps");
+                }
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(1)).isEmpty(), "Card playback belongs to its reader");
                 p.setItemInHand(InteractionHand.MAIN_HAND, scope);
                 tapTrailBlock(p, desk, Direction.UP);
                 c.assertTrue(overlays(gallery.drain(1)).stream().anyMatch(x -> x.contains("Step 1/4")), "A sealed route can be surveyed again");

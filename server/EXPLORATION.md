@@ -200,3 +200,9 @@ Brush the top of the block where you ended. Use the note block for the center. F
 After brushing the correct waypoint, retrace your four steps from the seal back to the desk. Lay plain stone under each footstep at desk height. Tap the **top of the next stone** with plain glowstone dust, and tap the note block for a step that lands on the desk. Each clue names the original outward step, so take its opposite on the way back. A wrong neighboring stone lets you retry.
 
 Each correct step plays the corresponding pulse in reverse order and lights a private amber or soul flame along the way. The fourth lamp brings you home. Survey again with the spyglass to play another return.
+
+### Hearth Postcard
+
+When the fourth Homeward Light brings you back, tap the top of the same note block with plain paper. Each completed walk earns one Hearth Postcard. If you are holding several blanks, keep a slot free for the spare sheets.
+
+Keep the card or give it to another player. Use it in the air to play the four lamps in homeward order, one pulse per tap. A white spark marks the current lamp. Sneak-use for a silent view of the whole card. Your next tap resumes where you left off. The card carries the score and works away from the original desk.

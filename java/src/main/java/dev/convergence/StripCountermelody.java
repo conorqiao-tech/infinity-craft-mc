@@ -32,6 +32,8 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
             var block = level.getBlockState(hit.getBlockPos());
             if (block.is(Blocks.STONE)) return LanternCompass.tapStone(p, hit.getBlockPos());
             if (!block.is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
+            if (held.is(Items.PAPER) && held.getComponentsPatch().isEmpty())
+                return LanternWaypoint.tap(p, hit.getBlockPos());
             var sheet = ReelStrip.read(held);
             if (sheet != null) {
                 if (CodaPostcard.canListen(p)) {
@@ -62,13 +64,6 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
         return stack.is(Items.GLOW_INK_SAC) ? swatch.flowerNotch() : -1;
     }
 
-    int opposite(int pin) {
-        var mark = strip.swatch().mark();
-        if (pin == mark.bearing()) return mark.recall();
-        if (pin == mark.recall()) return mark.bearing();
-        return pin;
-    }
-
     private void prompt(ServerPlayer p, String prefix) {
         var printed = strip.swatch().pinName(strip.pins().get(solved));
         ConcertStage.overlay(p, prefix + "Beat " + (solved + 1) + "/3 • Print: " + printed
@@ -76,7 +71,7 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
     }
 
     private void answer(ServerPlayer p, int choice) {
-        if (choice != opposite(strip.pins().get(solved))) {
+        if (choice != strip.opposite(strip.pins().get(solved))) {
             draw(p);
             prompt(p, "Try again • ");
             return;
@@ -88,7 +83,7 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
             p.removeAttached(ACTIVE);
             CanonLanterns.unlock(p, next);
             ConcertStage.overlay(p, "Countermelody complete • " + String.join(" · ", strip.pins().stream()
-                .map(pin -> strip.swatch().pinName(opposite(pin))).toList()) + " • Tap with a clock for Canon Lanterns");
+                .map(pin -> strip.swatch().pinName(strip.opposite(pin))).toList()) + " • Tap with a clock for Canon Lanterns");
         } else {
             p.setAttached(ACTIVE, next);
             next.prompt(p, "");
@@ -106,7 +101,7 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
             var column = center.add(across.scale((col - 1) * .32));
             int pin = strip.pins().get(col);
             punch(p, print, column.add(away.scale(.23)), away, pin);
-            if (col < solved) punch(p, answer, column.add(away.scale(-.23)), away, opposite(pin));
+            if (col < solved) punch(p, answer, column.add(away.scale(-.23)), away, strip.opposite(pin));
             if (col == solved || solved == 3) GalleryTrail.spark(p, ParticleTypes.END_ROD, column);
         }
     }

@@ -16,12 +16,12 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /** Survey the four compass bearings as consecutive steps, then brush their endpoint. */
-record LanternWaypoint(LanternCompass route, int surveyed, int homeLights) {
+record LanternWaypoint(LanternCompass route, int surveyed, int homeLights, boolean printed) {
     private static final AttachmentType<LanternWaypoint> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "lantern_waypoint"));
 
     static void unlock(ServerPlayer player, LanternCompass route) {
-        player.setAttached(ACTIVE, new LanternWaypoint(route, 0, 0));
+        player.setAttached(ACTIVE, new LanternWaypoint(route, 0, 0, false));
     }
 
     static void clear(ServerPlayer player) {
@@ -48,6 +48,16 @@ record LanternWaypoint(LanternCompass route, int surveyed, int homeLights) {
             if (CodaPostcard.canListen(player)) survey.mark(player, pos);
         } else if (held.is(Items.GLOWSTONE_DUST) && survey.surveyed == 5 && survey.homeLights < 4) {
             return survey.lightHomeward(player, pos);
+        } else if (held.is(Items.PAPER) && pos.equals(desk) && survey.homeLights == 4) {
+            if (survey.printed) {
+                ConcertStage.overlay(player, "Card already stamped • Survey again to print another");
+            } else if (CodaPostcard.canListen(player)) {
+                var card = new HearthPostcard(survey.route.canon().score().strip());
+                if (StarPrint.inkSheet(player, card.paper())) {
+                    player.setAttached(ACTIVE, new LanternWaypoint(survey.route, survey.surveyed, 4, true));
+                    ConcertStage.overlay(player, "Hearth Postcard stamped • Use in air to play • Sneak to view");
+                } else ConcertStage.overlay(player, "Make room for the spare paper, then stamp again");
+            }
         } else return InteractionResult.PASS;
         return InteractionResult.SUCCESS_SERVER;
     }
@@ -65,7 +75,7 @@ record LanternWaypoint(LanternCompass route, int surveyed, int homeLights) {
         for (int i = 0; i <= beat; i++) bearing = route.turn(bearing, i);
         route.canon().sound(player, beat);
         if (beat < 3) plot(player, beat + 1);
-        player.setAttached(ACTIVE, new LanternWaypoint(route, beat + 1, 0));
+        player.setAttached(ACTIVE, new LanternWaypoint(route, beat + 1, 0, false));
         ConcertStage.overlay(player, "Step " + (beat + 1) + "/4 • One block " + bearing.getName()
             + (beat == 3 ? " • Chart folded • Brush the endpoint, or survey again" : " • Tap the desk for the next step"));
     }
@@ -94,7 +104,7 @@ record LanternWaypoint(LanternCompass route, int surveyed, int homeLights) {
             double angle = i * Math.PI / 6;
             GalleryTrail.spark(player, ParticleTypes.WAX_ON, center.add(.32 * Math.cos(angle), 0, .32 * Math.sin(angle)));
         }
-        player.setAttached(ACTIVE, new LanternWaypoint(route, 5, 0));
+        player.setAttached(ACTIVE, new LanternWaypoint(route, 5, 0, false));
         ConcertStage.overlay(player, "Lantern Waypoint sealed • Glowstone: retrace the path • " + returnClue(path, 3));
     }
 
@@ -123,8 +133,8 @@ record LanternWaypoint(LanternCompass route, int surveyed, int homeLights) {
             for (int side : new int[]{-1, 1})
                 GalleryTrail.spark(player, ParticleTypes.WAX_ON, lamp.add(.09 * side, -.1, 0));
         }
-        player.setAttached(ACTIVE, new LanternWaypoint(route, surveyed, homeLights + 1));
-        ConcertStage.overlay(player, beat == 0 ? "Homeward Lights complete • Four lamps lead home • Spyglass: survey again"
+        player.setAttached(ACTIVE, new LanternWaypoint(route, surveyed, homeLights + 1, false));
+        ConcertStage.overlay(player, beat == 0 ? "Homeward Lights complete • Tap the desk with plain paper for a Hearth Postcard"
             : "Homeward light " + (homeLights + 1) + "/4 • " + returnClue(path, beat - 1));
         return InteractionResult.SUCCESS_SERVER;
     }

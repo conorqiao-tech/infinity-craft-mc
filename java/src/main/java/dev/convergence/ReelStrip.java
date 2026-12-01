@@ -1,6 +1,7 @@
 package dev.convergence;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -29,24 +30,57 @@ record ReelStrip(WovenSwatch swatch, List<Integer> pins) {
             String.join(" • ", pins.stream().map(swatch::pinName).toList()),
             "Use in the air to step forward. Sneak-use to step backward.",
             "Tap the top of a note block to play Strip Countermelody.");
-        var score = swatch.payload();
-        score.putIntArray("pins", pins.stream().mapToInt(Integer::intValue).toArray());
         var tag = new CompoundTag();
-        tag.put(KEY, score);
+        tag.put(KEY, payload());
         sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         return sheet;
+    }
+
+    CompoundTag payload() {
+        var score = swatch.payload();
+        score.putIntArray("pins", pins.stream().mapToInt(Integer::intValue).toArray());
+        return score;
     }
 
     static ReelStrip read(ItemStack sheet) {
         if (!sheet.is(Items.PAPER)) return null;
         var data = sheet.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var payload = data.copyTag().getCompound(KEY).orElse(null);
+        return fromPayload(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static ReelStrip fromPayload(CompoundTag payload) {
         if (payload == null || !(payload.get("pins") instanceof IntArrayTag array) || array.size() != 3) return null;
         var swatch = WovenSwatch.fromPayload(payload);
         if (swatch == null) return null;
         var pins = Arrays.stream(array.getAsIntArray()).boxed().toList();
         return pins.stream().allMatch(pin -> swatch.pinName(pin) != null) ? new ReelStrip(swatch, pins) : null;
+    }
+
+    int opposite(int pin) {
+        var mark = swatch.mark();
+        if (pin == mark.bearing()) return mark.recall();
+        if (pin == mark.recall()) return mark.bearing();
+        return pin;
+    }
+
+    List<StarLoom.Chart> canonLine(int column, boolean answer) {
+        if (column < 0 || column >= pins.size()) return List.of();
+        int pin = pins.get(column);
+        return swatch.tones(answer ? opposite(pin) : pin);
+    }
+
+    List<StarLoom.Chart> canonNotes(int beat) {
+        var pitches = new LinkedHashSet<>(canonLine(beat, false));
+        pitches.addAll(canonLine(beat - 1, true));
+        return List.copyOf(pitches);
+    }
+
+    void soundCanon(ServerPlayer player, int beat) {
+        InfinityChimes.stopPlayback(player);
+        EncoreDuet.leave(player);
+        int voice = swatch.mark().score().voice();
+        for (var pitch : canonNotes(beat)) CircuitConductor.soundVoice(player, voice, pitch);
     }
 
     void play(ServerPlayer reader) {

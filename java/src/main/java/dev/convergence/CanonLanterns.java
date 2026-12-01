@@ -1,6 +1,5 @@
 package dev.convergence;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
@@ -48,17 +47,8 @@ record CanonLanterns(StripCountermelody score, int pulse) {
         return InteractionResult.SUCCESS_SERVER;
     }
 
-    private List<StarLoom.Chart> line(int column, boolean answer) {
-        var strip = score.strip();
-        if (column < 0 || column >= strip.pins().size()) return List.of();
-        int pin = strip.pins().get(column);
-        return strip.swatch().tones(answer ? score.opposite(pin) : pin);
-    }
-
     List<StarLoom.Chart> notes(int beat) {
-        var pitches = new LinkedHashSet<>(line(beat, false));
-        pitches.addAll(line(beat - 1, true));
-        return List.copyOf(pitches);
+        return score.strip().canonNotes(beat);
     }
 
     private void lift(ServerPlayer player, int choice) {
@@ -72,10 +62,7 @@ record CanonLanterns(StripCountermelody score, int pulse) {
     }
 
     void sound(ServerPlayer player, int beat) {
-        InfinityChimes.stopPlayback(player);
-        EncoreDuet.leave(player);
-        int voice = score.strip().swatch().mark().score().voice();
-        for (var pitch : notes(beat)) CircuitConductor.soundVoice(player, voice, pitch);
+        score.strip().soundCanon(player, beat);
     }
 
     private static String names(List<StarLoom.Chart> pitches) {
@@ -99,7 +86,7 @@ record CanonLanterns(StripCountermelody score, int pulse) {
             } else if (beat == pulse) GalleryTrail.spark(player, ParticleTypes.END_ROD, lamp);
         }
         if (pulse == PULSES) ConcertStage.overlay(player, "Canon Lanterns complete • Compass: chart the lanterns • Clock: play again");
-        else ConcertStage.overlay(player, prefix + "Pulse " + (pulse + 1) + "/4 • Print: " + names(line(pulse, false))
-            + " • Echo: " + names(line(pulse - 1, true)) + " • Lantern: 1 pitch / Soul: 2");
+        else ConcertStage.overlay(player, prefix + "Pulse " + (pulse + 1) + "/4 • Print: " + names(score.strip().canonLine(pulse, false))
+            + " • Echo: " + names(score.strip().canonLine(pulse - 1, true)) + " • Lantern: 1 pitch / Soul: 2");
     }
 }

@@ -151,6 +151,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 seal.play(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
+            var hearth = HearthPostcard.read(p.getMainHandItem());
+            if (hearth != null) {
+                hearth.show(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
             var strip = ReelStrip.read(p.getMainHandItem());
             if (strip != null) {
                 strip.play(p);
