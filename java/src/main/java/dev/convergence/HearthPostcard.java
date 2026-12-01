@@ -21,7 +21,8 @@ record HearthPostcard(ReelStrip strip) {
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Hearth Postcard", strip.swatch().mark().score().caption(),
-            "Use in air to play the next homeward lamp.", "Sneak-use to show all four lamps silently.");
+            "Use in air to play the next homeward lamp.", "Sneak-use to show all four lamps silently.",
+            "Match lamps on a note block: top for single, side for twin.");
         var tag = new CompoundTag();
         tag.put(KEY, strip.payload());
         sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));

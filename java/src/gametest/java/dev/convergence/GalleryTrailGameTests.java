@@ -236,6 +236,25 @@ public class GalleryTrailGameTests {
                         && particles(read, ParticleTypes.END_ROD).size() == 1, "Gifted score plays the four homeward lamps and wraps");
                 }
                 c.assertTrue(SealCipherGameTests.notes(gallery.drain(1)).isEmpty(), "Card playback belongs to its reader");
+                for (int pane = 0; pane < 4; pane++) {
+                    boolean twin = !unison && pane < 2;
+                    tapTrailBlock(guest, desk, twin ? Direction.UP : Direction.NORTH);
+                    var wrongPane = gallery.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(wrongPane).isEmpty() && overlays(wrongPane).stream().anyMatch(x -> x.contains("Try this pane again")),
+                        "Choosing the wrong glass holds the current pane silently");
+                    tapTrailBlock(guest, desk, twin ? Direction.EAST : Direction.UP);
+                    var match = gallery.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(match).size() == (twin ? 2 : 1)
+                        && particles(match, ParticleTypes.DUST).size() == 16
+                        && particles(match, ParticleTypes.END_ROD).size() == (pane == 3 ? 1 : 0),
+                        "Each match fits one scored pane and the fourth lights the center");
+                }
+                tapTrailBlock(guest, desk, unison ? Direction.UP : Direction.WEST);
+                var replay = gallery.drain(2);
+                c.assertTrue(overlays(replay).stream().anyMatch(x -> x.contains("1/4 panes"))
+                    && level.getBlockState(desk).getValue(NoteBlock.NOTE) == 0 && gift.getCount() == 1,
+                    "A new window starts with the original card and tuning");
+                c.assertTrue(SealCipherGameTests.notes(gallery.drain(1)).isEmpty(), "Only the glassworker hears a fitted pane");
                 p.setItemInHand(InteractionHand.MAIN_HAND, scope);
                 tapTrailBlock(p, desk, Direction.UP);
                 c.assertTrue(overlays(gallery.drain(1)).stream().anyMatch(x -> x.contains("Step 1/4")), "A sealed route can be surveyed again");

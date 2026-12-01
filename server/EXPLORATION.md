@@ -206,3 +206,9 @@ Each correct step plays the corresponding pulse in reverse order and lights a pr
 When the fourth Homeward Light brings you back, tap the top of the same note block with plain paper. Each completed walk earns one Hearth Postcard. If you are holding several blanks, keep a slot free for the spare sheets.
 
 Keep the card or give it to another player. Use it in the air to play the four lamps in homeward order, one pulse per tap. A white spark marks the current lamp. Sneak-use for a silent view of the whole card. Your next tap resumes where you left off. The card carries the score and works away from the original desk.
+
+### Hearth Window
+
+Take an earned or gifted Hearth Postcard to a note block. Read its four lamps from left to right. With the card in your main hand, tap the top for a single amber lamp or a side for a twin teal lamp. Each match plays that lamp and lights a diamond pane above the block. A miss is silent and lets you try the same pane again. Four matches finish the window with a white spark at its center.
+
+You can play another round with the same card. Moving to a different note block or playing a different score starts a fresh window. The window belongs to its player and leaves the note block's tuning intact.
