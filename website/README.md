@@ -62,3 +62,5 @@ Play Hearth Window with a kept postcard. Match each lamp with a single or twin p
 Shadow Mosaic opens after all four Hearth Window panes are fitted. Cast Dawn to reflect columns or Dusk to reflect rows, then tap the four floor tiles in pane order. Recasting silently starts a new projection.
 
 After finishing a Shadow Mosaic, compose a Mosaic Melody by choosing four tiles. Repeats count. Tap Play next beat to hear each recorded pulse. Clearing the phrase or casting a new light lets you compose again.
+
+Pendulum Coda opens when the fourth Mosaic Melody beat is recorded. Start the pendulum, then match recorded tiles 1, 2, 3, 4, 3, 2 and 1. Misses are silent. Restarting the pendulum preserves your phrase, while clearing the phrase or casting a new mosaic resets the coda.

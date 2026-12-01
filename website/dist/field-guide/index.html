@@ -477,6 +477,10 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="melodyTitle_g">Mosaic Melody</h2><p>Play four tiles in any order to write your phrase. Each tile keeps the pulse cast there by the light. You can use a tile more than once.</p><div class="mosaic-tiles"><button type="button" class="btn" id="melodyTile0_g">Northwest</button><button type="button" class="btn" id="melodyTile1_g">Northeast</button><button type="button" class="btn" id="melodyTile2_g">Southwest</button><button type="button" class="btn" id="melodyTile3_g">Southeast</button></div></div>
 <div><div class="orbit-map" role="img" id="melodyFig_g"></div><div class="row"><button type="button" class="btn" id="melodyPlay_g">Play next beat</button><button type="button" class="btn" id="melodyClear_g">Clear phrase</button></div>
 <p class="status" role="status" id="melodyStatus_g"></p></div></section>
+<section class="scm-board" id="pendulumBoard_g" aria-labelledby="pendulumTitle_g" hidden>
+<div><h2 id="pendulumTitle_g">Pendulum Coda</h2><p>Play your four recorded tiles in order, then swing back through beats 3, 2 and 1. A repeated tile counts on each swing.</p><button type="button" class="btn" id="pendulumStart_g">Start pendulum</button></div>
+<div><div class="orbit-map" role="img" id="pendulumFig_g"></div><div class="mosaic-tiles"><button type="button" class="btn" id="pendulumTile0_g">Northwest</button><button type="button" class="btn" id="pendulumTile1_g">Northeast</button><button type="button" class="btn" id="pendulumTile2_g">Southwest</button><button type="button" class="btn" id="pendulumTile3_g">Southeast</button></div>
+<p class="status" role="status" id="pendulumStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -915,6 +919,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Hearth Window: take the card to a note block. Tap the top for a single lamp or a side for a twin. Four matches light a stained-glass window above the desk.</li>
 <li>Shadow Mosaic: finish the window and tap its desk with a plain gold nugget. Stand for Dawn or sneak for Dusk. Tap the four diagonal stone tops in reflected pane order.</li>
 <li>Mosaic Melody: with a plain copper ingot, tap any four finished mosaic tiles. Repeats count. Tap the desk top to play one beat at a time, or sneak-tap it to clear the phrase.</li>
+<li>Pendulum Coda: with a plain iron nugget, tap the finished melody’s note-block desk to start. Tap the tops of its tiles to play beats 1, 2, 3, 4, 3, 2 and 1. Tap the desk again to restart.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1025,6 +1030,10 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="melodyTitle_p">Mosaic Melody</h2><p>Play four tiles in any order to write your phrase. Each tile keeps the pulse cast there by the light. You can use a tile more than once.</p><div class="mosaic-tiles"><button type="button" class="btn" id="melodyTile0_p">Northwest</button><button type="button" class="btn" id="melodyTile1_p">Northeast</button><button type="button" class="btn" id="melodyTile2_p">Southwest</button><button type="button" class="btn" id="melodyTile3_p">Southeast</button></div></div>
 <div><div class="orbit-map" role="img" id="melodyFig_p"></div><div class="row"><button type="button" class="btn" id="melodyPlay_p">Play next beat</button><button type="button" class="btn" id="melodyClear_p">Clear phrase</button></div>
 <p class="status" role="status" id="melodyStatus_p"></p></div></section>
+<section class="scm-board" id="pendulumBoard_p" aria-labelledby="pendulumTitle_p" hidden>
+<div><h2 id="pendulumTitle_p">Pendulum Coda</h2><p>Play your four recorded tiles in order, then swing back through beats 3, 2 and 1. A repeated tile counts on each swing.</p><button type="button" class="btn" id="pendulumStart_p">Start pendulum</button></div>
+<div><div class="orbit-map" role="img" id="pendulumFig_p"></div><div class="mosaic-tiles"><button type="button" class="btn" id="pendulumTile0_p">Northwest</button><button type="button" class="btn" id="pendulumTile1_p">Northeast</button><button type="button" class="btn" id="pendulumTile2_p">Southwest</button><button type="button" class="btn" id="pendulumTile3_p">Southeast</button></div>
+<p class="status" role="status" id="pendulumStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3452,16 +3461,22 @@ let melodyActive=-1;
 let melodyMessage='';
 
 function clearMelody() {
+  pendulumSteps=-1;
+  pendulumMessage='';
   melodyTiles=[];
   melodyNext=0;
   melodyActive=-1;
   melodyMessage='';
 }
 
+function melodyPulse(beat) {
+  const pane=mosaicOrder[mosaicLight].indexOf(melodyTiles[beat]);
+  return canonLines(counterScore(state.hearth),3-pane);
+}
+
 function soundMelody(beat) {
   const corner=melodyTiles[beat];
-  const pane=mosaicOrder[mosaicLight].indexOf(corner);
-  const pulse=canonLines(counterScore(state.hearth),3-pane);
+  const pulse=melodyPulse(beat);
   melodyActive=beat;
   melodyMessage=soundSwatchPin(state.hearth.swatch,pulse)+'Beat '+(beat+1)+'/4 · '+mosaicCorners[corner]+
     ' · '+pulse.tones.map(id=>byId(id).name).join(' + ')+'.';
@@ -3510,7 +3525,90 @@ function melodyArt() {
     (wire?'<path d="'+wire+'" fill="none" stroke="#dfac83" stroke-width="3"/>':'')+notes+'</svg>';
 }
 
+const pendulumPhrase=[0,1,2,3,2,1,0];
+let pendulumSteps=-1;
+let pendulumMessage='';
+
+function pendulumReady() {
+  return melodyTiles.length===4 && mosaicLit===4 && windowPanes===4 && validStrip(state.hearth);
+}
+
+function startPendulum() {
+  if (!pendulumReady()) return;
+  pendulumSteps=0;
+  pendulumMessage='';
+  FFK.forEach(renderPendulum);
+}
+
+function tapPendulum(corner) {
+  if (!pendulumReady() || pendulumSteps<0 || pendulumSteps===pendulumPhrase.length) return;
+  const beat=pendulumPhrase[pendulumSteps];
+  if (corner===melodyTiles[beat]) {
+    pendulumMessage=soundSwatchPin(state.hearth.swatch,melodyPulse(beat));
+    pendulumSteps++;
+  } else {
+    pendulumMessage='Try again. ';
+  }
+  FFK.forEach(renderPendulum);
+}
+
+function pendulumArt() {
+  const count=Math.max(0,pendulumSteps);
+  const angles=[35,12,-12,-35];
+  const last=count ? pendulumPhrase[count-1] : -1;
+  const angle=last<0 ? 0 : angles[last];
+  const marks=angles.map((a,i)=>'<g transform="rotate('+a+' 160 27)"><path d="M160 128v8" stroke="'+
+    (i===last?'#fff5cc':'#9a9585')+'" stroke-width="'+(i===last?4:2)+'"/></g>').join('');
+  const pips=pendulumPhrase.map((beat,i)=>{
+    const x=65+i*32;
+    const lit=i<count;
+    return '<g transform="translate('+x+' 151)"><circle r="7" fill="'+(lit?'#eece87':'#333e43')+'" stroke="'+
+      (lit?'#f9e6af':'#aa9b7c')+'"/><text y="3" text-anchor="middle" font-size="9" fill="'+
+      (lit?'#323332':'#f6eaca')+'">'+(beat+1)+'</text></g>';
+  }).join('');
+  const done=count===pendulumPhrase.length;
+  let arrow='';
+  if (pendulumSteps>=0 && !done) {
+    const shape=count===4?'M-10 -6h13a5 5 0 0 1 0 10h-13m4 -4-4 4 4 4':
+      count<4?'M-10 0h20M5 -5l5 5-5 5':'M10 0h-20m5 -5-5 5 5 5';
+    arrow='<path transform="translate(256 51)" d="'+shape+'" fill="none" stroke="#f5dda8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>';
+  }
+  return '<svg aria-hidden="true" viewBox="0 0 320 176" data-pendulum-steps="'+count+'">'+
+    '<rect width="320" height="176" rx="7" fill="#28333c"/><path d="M15 142V40L40 13h240l25 27v102Z" fill="#523d3b" stroke="#b27c57" stroke-width="2"/>'+
+    '<path d="M25 134V46l22-24h226l22 24v88Z" fill="#163b40" stroke="#c0a47d"/>'+
+    '<path d="M76 100Q160 177 244 100M87 96Q160 161 233 96" fill="none" stroke="#64817a"/>'+marks+arrow+
+    '<g transform="rotate('+angle+' 160 27)"><path d="M156.5 28h7L162 97h-4Z" fill="#d4b784" stroke="#73573f"/>'+
+    '<circle cx="160" cy="105" r="15" fill="#bc8f58" stroke="#f2da98" stroke-width="2"/>'+
+    '<circle cx="160" cy="105" r="10" fill="'+(done?'#fceab8':'#b0dbcb')+'" stroke="#745b45"/>'+
+    (done?'<path d="m160 96 2.5 6.5 6.5 2.5-6.5 2.5-2.5 6.5-2.5-6.5-6.5-2.5 6.5-2.5Z" fill="#92683e"/>':
+      '<path d="m160 99 4 6-4 6-4-6Z" fill="#547978"/>')+'</g>'+
+    '<circle cx="160" cy="27" r="6" fill="#ddbc84" stroke="#806148"/>'+
+    '<path d="M38 151h244" stroke="#9e8a69"/>'+pips+'</svg>';
+}
+
+function renderPendulum(panel) {
+  const board=$('pendulumBoard_'+panel);
+  board.hidden=!pendulumReady();
+  if (board.hidden) return;
+  const count=Math.max(0,pendulumSteps);
+  const done=count===pendulumPhrase.length;
+  const fig=$('pendulumFig_'+panel);
+  fig.innerHTML=pendulumArt();
+  let direction='';
+  if (pendulumSteps>=0 && !done) {
+    if (count===4) direction='Turn. Begin the return swing. ';
+    else direction=count<4?'Outward swing. ':'Back on the return swing. ';
+  }
+  fig.setAttribute('aria-label','Pendulum Coda. '+direction+count+' of 7 swings matched.');
+  $('pendulumStart_'+panel).textContent=pendulumSteps<0?'Start pendulum':'Restart pendulum';
+  for (let corner=0;corner<4;corner++) $('pendulumTile'+corner+'_'+panel).disabled=pendulumSteps<0 || done;
+  const cue=done?'Pendulum Coda complete.':pendulumSteps<0?'Start the pendulum to play your phrase out and back.':
+    direction+'Swing '+(count+1)+'/7 · Play recorded beat '+(pendulumPhrase[count]+1)+'.';
+  $('pendulumStatus_'+panel).textContent=pendulumMessage+cue;
+}
+
 function renderMelody(panel) {
+  renderPendulum(panel);
   const board=$('melodyBoard_'+panel);
   board.hidden=mosaicLit!==4 || windowPanes!==4 || !validStrip(state.hearth);
   if(board.hidden) return;
@@ -4735,6 +4833,8 @@ for (const panel of FFK) {
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
   for(let i=0;i<4;i++) $('melodyTile'+i+'_'+panel).addEventListener('click',()=>recordTile(i));
+  $('pendulumStart_'+panel).addEventListener('click',startPendulum);
+  for(let i=0;i<4;i++) $('pendulumTile'+i+'_'+panel).addEventListener('click',()=>tapPendulum(i));
   $('melodyPlay_'+panel).addEventListener('click',playMelody);
   $('melodyClear_'+panel).addEventListener('click',()=>{clearMelody(); FFK.forEach(renderMelody);});
   for(const light of ['Dawn','Dusk']) $('mosaic'+light+'_'+panel).addEventListener('click',()=>chooseLight(light));

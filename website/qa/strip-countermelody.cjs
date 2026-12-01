@@ -22,11 +22,18 @@ async function play(browser, url, touch) {
   const key = url.startsWith('file:') ? 'icfg' : 'infinitycraft.field-guide.v1';
   const sharedStrip = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').strip,key);
   const tones = () => page.evaluate(()=>window.notes.splice(0));
+  const codaSteps = async expected => {
+    for (const panel of ['g','p']) {
+      const dial = id('pendulumFig_'+panel).locator('[data-pendulum-steps]');
+      assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
+    }
+  };
   assert(await id('lcBoard_p').isHidden());
   assert(await id('cnBoard_p').isHidden());
   assert(await id('hearthBoard_p').isHidden());
   assert(await id('windowBoard_p').isHidden());
   assert(await id('mosaicBoard_p').isHidden());
+  assert(await id('pendulumBoard_p').isHidden());
   assert(await id('melodyBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
@@ -190,6 +197,7 @@ async function play(browser, url, touch) {
     for (let i=0;i<4;i++) {
       const panel=i%2?'p':'g';
       await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+      assert(await id('pendulumBoard_'+panel).isHidden());
       await tap(id('melodyTile'+phrase[i]+'_'+panel));
       assert.deepEqual((await tones()).map(note=>note.hz).sort((a,b)=>a-b),expected(phrase[i]));
       for (const k of ['g','p']) {
@@ -204,7 +212,45 @@ async function play(browser, url, touch) {
       assert.deepEqual((await tones()).map(note=>note.hz).sort((a,b)=>a-b),expected(phrase[i%4]));
       assert.equal(await id('melodyFig_p').locator('[data-beat="'+(i%4)+'"] [data-playhead]').count(),1);
     }
+    assert(await id('pendulumBoard_p').isVisible());
+    assert(await id('pendulumTile0_p').isDisabled());
+    await tap(id('pendulumStart_p'));
+    assert.deepEqual(await tones(),[]);
+    await codaSteps(0);
+
+    await tap(id('pendulumTile'+phrase[0]+'_p'));
+    await tones();
+    await codaSteps(1);
+    const start = id('pendulumStart_p');
+    if (touch) await tap(start);
+    else await start.press('Enter');
+    assert.deepEqual(await tones(),[]);
+    await codaSteps(0);
+
+    const swing = [phrase[0],phrase[1],phrase[2],phrase[3],phrase[2],phrase[1],phrase[0]];
+    for (let step=0; step<swing.length; step++) {
+      const corner=swing[step];
+      const panel=step%2===0?'p':'g';
+      await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+      await tap(id('pendulumTile'+((corner+1)%4)+'_'+panel));
+      assert.deepEqual(await tones(),[]);
+      await codaSteps(step);
+      const tile=id('pendulumTile'+corner+'_'+panel);
+      if (!touch && step===3) await tile.press('Enter');
+      else await tap(tile);
+      assert.deepEqual((await tones()).map(note=>note.hz).sort((a,b)=>a-b),expected(corner));
+      await codaSteps(step+1);
+      if (step===3) {
+        assert.match(await id('pendulumStatus_'+panel).innerText(),/return|turn back/i);
+        assert.match(await id('pendulumFig_'+panel).getAttribute('aria-label'),/return|turn back/i);
+        await tap(id('melodyPlay_'+panel));
+        await tones();
+        await codaSteps(4);
+      }
+    }
+    assert.match(await id('pendulumStatus_p').innerText(),/Pendulum Coda complete/i);
     await tap(id('melodyClear_p'));
+    assert(await id('pendulumBoard_p').isHidden());
     assert.deepEqual(await tones(),[]);
     assert.equal(await id('melodyFig_g').locator('[data-beat]').count(),0);
     await tap(id('melodyTile0_p'));
@@ -214,6 +260,7 @@ async function play(browser, url, touch) {
   await tap(id('windowTwin_p'));
   await tones();
   assert(await id('mosaicBoard_p').isHidden());
+  assert(await id('pendulumBoard_p').isHidden());
   assert(await id('melodyBoard_p').isHidden());
   assert.equal(await page.locator('#windowFig_p [data-lit="true"]').count(),1);
   assert(await id('lcPad3_p').isDisabled());
@@ -299,6 +346,31 @@ async function play(browser, url, touch) {
   assert.equal(recordedUnison.length,playedUnison.length*4);
   if(!touch) assert(playedUnison.length>0);
   assert.match(await id('melodyStatus_g').innerText(),/Beat 1.4 · Northeast/);
+  await tap(id('pendulumStart_g'));
+  assert.deepEqual(await tones(),[]);
+  // Both corners sound the same pitch on this card. Only the recorded corner advances.
+  await tap(id('pendulumTile2_g'));
+  assert.deepEqual(await tones(),[]);
+  await codaSteps(0);
+  for (let step=1;step<=7;step++) {
+    await tap(id('pendulumTile1_g'));
+    const heard=await tones();
+    assert.deepEqual(heard.map(note=>note.hz),playedUnison.map(note=>note.hz));
+    await codaSteps(step);
+  }
+  assert.match(await id('pendulumStatus_g').innerText(),/Pendulum Coda complete/i);
+  await tap(id('pendulumStart_g'));
+  await tap(id('pendulumTile1_g'));
+  await codaSteps(1);
+  await tones();
+  await tap(id('mosaicDawn_g'));
+  assert.deepEqual(await tones(),[]);
+  assert(await id('pendulumBoard_g').isHidden());
+  for (const corner of [1,0,3,2]) await tap(id('mosaicTile'+corner+'_g'));
+  for (const corner of [0,2,1,3]) await tap(id('melodyTile'+corner+'_g'));
+  assert(await id('pendulumBoard_g').isVisible());
+  assert(await id('pendulumTile0_g').isDisabled());
+  await codaSteps(0);
   assert.deepEqual(await hearth(),kept);
   assert.equal(await page.locator('#windowFig_g [data-lit="true"]').count(),4);
   assert(await id('hearthStamp_g').isDisabled());
@@ -320,7 +392,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Compose a Mosaic Melody'});
+    const button = page.getByRole('link',{name:'Play Pendulum Coda'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -352,6 +424,10 @@ async function offlineShortcut(browser, origin) {
     for(const tile of [3,0,0,1]) await offline.locator('#melodyTile'+tile+'_p').click();
     await offline.locator('#melodyPlay_p').click();
     assert.match(await offline.locator('#melodyStatus_p').innerText(),/Beat 1.4 · Southeast/);
+    await offline.locator('#pendulumStart_p').click();
+    for (const corner of [3,0,0,1,0,0,3]) await offline.locator('#pendulumTile'+corner+'_p').click();
+    assert.match(await offline.locator('#pendulumStatus_p').innerText(),/Pendulum Coda complete/i);
+    console.log('PASS offline Pendulum Coda: seven tile taps completed the return from the installed shortcut.');
     console.log('PASS offline Mosaic Melody: composed and replayed a four-tile phrase.');
     console.log('PASS Shadow Mosaic cast and solved offline from the installed shortcut.');
     console.log('PASS offline Hearth Window from the kept postcard.');
@@ -375,6 +451,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Pendulum Coda: seven reflected pulses, repeated tiles, unison tile identity, silent miss and restart, shared progress, melody playback, clear and recast, keyboard and muted touch.');
     console.log('PASS Mosaic Melody: both reflected scores, repeated tiles, mixed chords and unison, pitch order, wrap, shared score, clear, recast and muted touch.');
     console.log('PASS Shadow Mosaic: Dawn and Dusk tile geometry, mixed and unison scores, silent retry, actual pitches, mirrored art, panel handoff, reset and muted touch.');
     console.log('PASS Hearth Window: mixed and unison cards, silent retry, pitch order, four lit panes, panel handoff, replay, reload and muted touch.');
