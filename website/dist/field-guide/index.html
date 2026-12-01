@@ -460,6 +460,10 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="homeLightTitle_g">Homeward Lights</h2><p>Start at the seal. Walk the four bearings backward, one block at a time. Each correct step lights a lantern and plays its part of the score.</p></div>
 <div><div class="orbit-map" role="img" id="homeLightFig_g"></div><div class="row" role="group" aria-label="Next homeward step"><button type="button" class="btn" id="homeLightPad0_g">North</button><button type="button" class="btn" id="homeLightPad1_g">East</button><button type="button" class="btn" id="homeLightPad2_g">South</button><button type="button" class="btn" id="homeLightPad3_g">West</button></div>
 <p class="status" role="status" id="homeLightStatus_g"></p></div></section>
+<section class="scm-board" id="hearthBoard_g" aria-labelledby="hearthTitle_g" hidden>
+<div><h2 id="hearthTitle_g">Hearth Postcard</h2><p>Keep the four lamps from your completed return. Each tap plays one pulse, starting at the seal and ending at the desk.</p><button class="btn" type="button" id="hearthStamp_g">Stamp postcard</button></div>
+<div><div class="orbit-map" role="img" id="hearthFig_g"></div><div class="row"><button class="btn" type="button" id="hearthPlay_g">Play next lamp</button><button class="btn" type="button" id="hearthView_g">View silently</button></div>
+<p class="status" role="status" id="hearthStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -894,6 +898,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Lantern Compass: place plain stone on the four cardinal sides of your note block, at its height. Finish Canon Lanterns and tap the desk with a plain compass. Starting north, turn left on amber and right on soul. Tap the top of each new bearing’s stone to trace the route.</li>
 <li>Lantern Waypoint: after charting the four lanterns, tap the top of the desk with a plain spyglass to survey one block per bearing. Brush the top of the endpoint when the chart folds. The desk marks home. Set plain stone markers at desk height two blocks out on either axis or on both.</li>
 <li>Homeward Lights: from a sealed waypoint, retrace the four steps with plain glowstone dust. Tap the top of each previous footprint, using plain stone at desk height or the note block when you reach the desk. Each step lights a private flame and plays its pulse.</li>
+<li>Hearth Postcard: after the last light, tap the same desk with plain paper. One completed walk earns one card. Hand it to a friend, play its next lamp in the air, or sneak-use it to see all four lamps silently.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -988,6 +993,10 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="homeLightTitle_p">Homeward Lights</h2><p>Start at the seal. Walk the four bearings backward, one block at a time. Each correct step lights a lantern and plays its part of the score.</p></div>
 <div><div class="orbit-map" role="img" id="homeLightFig_p"></div><div class="row" role="group" aria-label="Next homeward step"><button type="button" class="btn" id="homeLightPad0_p">North</button><button type="button" class="btn" id="homeLightPad1_p">East</button><button type="button" class="btn" id="homeLightPad2_p">South</button><button type="button" class="btn" id="homeLightPad3_p">West</button></div>
 <p class="status" role="status" id="homeLightStatus_p"></p></div></section>
+<section class="scm-board" id="hearthBoard_p" aria-labelledby="hearthTitle_p" hidden>
+<div><h2 id="hearthTitle_p">Hearth Postcard</h2><p>Keep the four lamps from your completed return. Each tap plays one pulse, starting at the seal and ending at the desk.</p><button class="btn" type="button" id="hearthStamp_p">Stamp postcard</button></div>
+<div><div class="orbit-map" role="img" id="hearthFig_p"></div><div class="row"><button class="btn" type="button" id="hearthPlay_p">Play next lamp</button><button class="btn" type="button" id="hearthView_p">View silently</button></div>
+<p class="status" role="status" id="hearthStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3244,7 +3253,89 @@ function homewardArt(path) {
     '<text x="190" y="45" fill="#efdbb9" font-size="17" font-family="Georgia,serif">Homeward</text><text x="191" y="67" fill="#c2d5cd" font-size="11">'+(homeLights===4?'Back at the desk':homeLights+' of 4 lamps lit')+'</text>'+score+'</svg>';
 }
 
+if (Object.prototype.hasOwnProperty.call(store,'hearth')) state.hearth = store.hearth;
+let hearthStamped = false;
+let hearthBeat = -1;
+let hearthHighlight = -1;
+let hearthMessage = '';
+
+function canStampHearth() {
+  return counterRound?.solved===3 && canonPulse===4 && compassStep===4 && waypointStep===5 && homeLights===4 && !hearthStamped;
+}
+
+function stampHearth() {
+  if (!canStampHearth()) return;
+  const previous = state.hearth;
+  state.hearth = counterRound.strip;
+  if (save()) {
+    hearthStamped = true;
+    hearthBeat = hearthHighlight = -1;
+    hearthMessage = 'Postcard stamped. Play the first homeward lamp.';
+  } else {
+    if (previous===undefined) delete state.hearth;
+    else state.hearth = previous;
+    hearthMessage = 'The card could not be saved. Stamp again to retry.';
+  }
+  FFK.forEach(renderHearth);
+}
+
+function readHearth(silent) {
+  if (!validStrip(state.hearth)) return;
+  if (silent) {
+    hearthHighlight = -1;
+    hearthMessage = 'Silent view · Four homeward lamps. Your place is saved for the next tap.';
+  } else {
+    hearthBeat = (hearthBeat+1)%4;
+    hearthHighlight = hearthBeat;
+    const pulse = canonLines(counterScore(state.hearth),3-hearthBeat);
+    const sound = soundSwatchPin(state.hearth.swatch,pulse);
+    hearthMessage = sound+'Lamp '+(hearthBeat+1)+'/4 · '+pulse.tones.map(id=>byId(id).name).join(' + ')+'.';
+  }
+  FFK.forEach(renderHearth);
+}
+
+function hearthArt(round, active) {
+  const sun = round.strip.swatch.flower==='Sun';
+  let lamps='', edge='';
+  for (let i=0;i<4;i++) {
+    const x = 72+i*56;
+    const dual = canonLines(round,3-i).tones.length===2;
+    const shade = dual ? '#7bcfc9' : '#f1ba6b';
+    lamps+='<g data-card-lamp="'+i+'" transform="translate('+x+' 89)"><path d="M-13 -10Q0 -34 13 -10" stroke="#ece4bf" fill="none"/><path d="M-11 -7h22l-3 23H-8Z" fill="'+shade+'" stroke="#31393d" stroke-width="2"/><path d="M-14 -7l14 -10 14 10Z M-9 17H9" fill="#d3b78d" stroke="#554d41"/>'+
+      (dual?'<path d="M-4 -2v11m8 -11v11" stroke="#32686b" stroke-width="2"/>':'<path d="M0 -2v11" stroke="#88532f" stroke-width="2"/>')+
+      (i===active?'<path data-playing="true" d="M0 22l5 7H-5Z" fill="#fff8d8"/>':'')+'</g>';
+  }
+  for(let x=12;x<313;x+=14) edge+='<path d="M'+x+' 6l5 0m-5 164h5" stroke="#9b6d5b" stroke-width="2"/>';
+  return '<svg viewBox="0 0 320 176" aria-hidden="true"><rect width="320" height="176" rx="7" fill="#ebdfc3"/>'+edge+
+    '<rect x="14" y="16" width="292" height="131" rx="2" fill="'+(sun?'#41515a':'#233f4b')+'"/>'+
+    '<circle cx="249" cy="49" r="17" fill="#e7d39c"/><path d="M14 100l50 -42 35 33 40 -44 49 47 35 -26 83 39v40H14Z" fill="#526f71"/>'+
+    '<path d="M14 117l43 -23 28 13 35 -26 51 35 42 -20 45 17 48 -15v49H14Z" fill="#324d52"/>'+
+    '<path d="M49 77Q160 43 270 77" fill="none" stroke="#ceb68c" stroke-width="1.3"/>'+lamps+
+    '<text x="28" y="38" fill="#f6ebce" font-family="Georgia,serif" font-size="15">Homeward Lights</text>'+
+    '<text x="17" y="161" fill="#5f4e41" font-family="Georgia,serif" font-size="10">Hearth Postcard</text><text x="301" y="161" text-anchor="end" font-family="sans-serif" font-size="9" fill="#5f4e41">'+(sun?'Sun':'Tide')+' series</text></svg>';
+}
+
+function renderHearth(panel) {
+  const card = validStrip(state.hearth) ? state.hearth : null;
+  const canStamp = canStampHearth();
+  const board = $('hearthBoard_'+panel);
+  board.hidden = !card && !canStamp;
+  if (board.hidden) return;
+  const stamp = $('hearthStamp_'+panel);
+  stamp.disabled = !canStamp;
+  stamp.textContent = card && canStamp ? 'Replace my kept postcard' : 'Stamp postcard';
+  $('hearthPlay_'+panel).disabled = $('hearthView_'+panel).disabled = !card;
+  const round = card ? counterScore(card) : counterRound;
+  const fig = $('hearthFig_'+panel);
+  fig.innerHTML = hearthArt(round,card?hearthHighlight:-1);
+  const flames = [3,2,1,0].map(i=>canonLines(round,i).tones.length===2?'twin':'single');
+  fig.setAttribute('aria-label',(card?'Kept postcard':'Postcard proof')+'. Lamps from left: '+flames.join(', ')+'.');
+  $('hearthStatus_'+panel).textContent = hearthMessage || (card?'Your kept card is ready to play.':'Your homeward score is ready to stamp.');
+}
+
+
 function renderHomeward(panel) {
+  renderHearth(panel);
   const board=$('homeLightBoard_'+panel);
   board.hidden=waypointStep!==5 || compassStep!==4 || canonPulse!==4 || counterRound?.solved!==3;
   if (board.hidden) return;
@@ -3279,6 +3370,8 @@ function markWaypoint(index) {
   const end = waypointPath()[4];
   const target = (end.z/2+1)*3+end.x/2+1;
   if (index===target) {
+    hearthStamped=false;
+    hearthMessage='';
     homeLights=0;
     homeFeedback='';
     waypointStep=5;
@@ -3467,12 +3560,16 @@ function renderCanon(panel) {
 }
 
 
+function counterScore(strip) {
+  const pins = swatchPins(strip.swatch);
+  return {pins,strip,columns:strip.pins.map(n=>pins.findIndex(pin=>pin.notch===n)),solved:0};
+}
+
 function startCounter(strip) {
   if (!validStrip(strip)) return;
   canonPulse = -1;
   canonMessage = '';
-  const pins = swatchPins(strip.swatch);
-  counterRound = {pins, strip, columns:strip.pins.map(n=>pins.findIndex(pin=>pin.notch===n)), solved:0};
+  counterRound = counterScore(strip);
   counterMessage = '';
   FFK.forEach(renderCounter);
 }
@@ -4399,6 +4496,9 @@ for (const panel of FFK) {
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
+  $('hearthStamp_'+panel).addEventListener('click',stampHearth);
+  $('hearthPlay_'+panel).addEventListener('click',()=>readHearth(false));
+  $('hearthView_'+panel).addEventListener('click',()=>readHearth(true));
   for (let i=0;i<4;i++) $('homeLightPad'+i+'_'+panel).addEventListener('click',()=>lightHomeward(i));
   $('waypointSight_'+panel).addEventListener('click',sightWaypoint);
   for (let i=0;i<9;i++) $('waypointMark'+i+'_'+panel).addEventListener('click',()=>markWaypoint(i));

@@ -54,3 +54,5 @@ Lantern Compass follows the four lit lamps. Read each turn relative to the previ
 Lantern Waypoint follows the compass. Survey four one-block bearings at your own pace. When the chart folds, mark the endpoint on the nine-marker grid. You can retry a marker or replay the bearings.
 
 Homeward Lights unlocks at the sealed waypoint. Trace the four footprints back to the desk to light the return map and play the score in reverse order.
+
+Stamp a Hearth Postcard after the fourth Homeward Light. The guide keeps one card on this device until you replace it. Its four lamps play at your pace, and silent view preserves your place.

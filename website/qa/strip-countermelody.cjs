@@ -24,6 +24,7 @@ async function play(browser, url, touch) {
   const tones = () => page.evaluate(()=>window.notes.splice(0));
   assert(await id('lcBoard_p').isHidden());
   assert(await id('cnBoard_p').isHidden());
+  assert(await id('hearthBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
   if (touch && await id('sound2').isChecked()) await tap(id('sound2'));
@@ -128,6 +129,23 @@ async function play(browser, url, touch) {
   }
   assert.match(await id('homeLightStatus_p').innerText(),/Homeward Lights complete/);
   assert(await id('homeLightPad1_p').isDisabled());
+  const hearth = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').hearth,key);
+  assert(await id('hearthPlay_p').isDisabled());
+  await tap(id('hearthStamp_p'));
+  const firstCard=await hearth();
+  assert.equal(firstCard.swatch.flower,'Tide');
+  assert.equal(await page.locator('#hearthFig_p [data-card-lamp]').count(),4);
+  assert(await id('hearthStamp_p').isDisabled());
+  for (let i=0;i<5;i++) {
+    await tap(id('hearthView_p'));
+    assert.deepEqual(await tones(),[]);
+    assert.equal(await page.locator('#hearthFig_p [data-playing]').count(),0);
+    await tap(id('hearthPlay_p'));
+    assert.match(await id('hearthStatus_p').innerText(),new RegExp('Lamp '+(i%4+1)+'/4'));
+    const heard=await tones();
+    assert.deepEqual(heard.map(n=>n.hz).sort((a,b)=>a-b),pulses[3-i%4].map(n=>n.hz).sort((a,b)=>a-b));
+    for (const k of ['g','p']) assert.equal(await page.locator('#hearthFig_'+k+' [data-card-lamp="'+(i%4)+'"] [data-playing]').count(),1);
+  }
   assert(await id('lcPad3_p').isDisabled());
   await tap(id('lcStart_p'));
   assert.equal(await page.locator('#lcFig_p [data-turn]').count(),0);
@@ -147,6 +165,10 @@ async function play(browser, url, touch) {
   },[key,kept]);
   await page.reload();
   assert(await id('scmPick0_g').isDisabled());
+  assert(await id('hearthPlay_g').isEnabled());
+  await tap(id('hearthPlay_g'));
+  assert.match(await id('hearthStatus_g').innerText(),/Lamp 1.4/);
+  await tones();
   await tap(id('scmKept_g'));
   await tap(id('scmPick0_g'));
   assert.deepEqual(await tones(),[]);
@@ -182,6 +204,17 @@ async function play(browser, url, touch) {
   assert.match(await id('homeLightStatus_g').innerText(),/Lamp 1.4/);
   for (const dir of [2,3,0,1]) await tap(id('homeLightPad'+dir+'_g'));
   assert.match(await id('homeLightStatus_g').innerText(),/Homeward Lights complete/);
+  await page.evaluate(()=>{
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(){Storage.prototype.setItem=original;throw Error('Full storage');};
+  });
+  await tap(id('hearthStamp_g'));
+  assert.match(await id('hearthStatus_g').innerText(),/could not be saved/);
+  assert.deepEqual(await hearth(),firstCard);
+  assert(await id('hearthStamp_g').isEnabled());
+  await tap(id('hearthStamp_g'));
+  assert.deepEqual(await hearth(),kept);
+  assert(await id('hearthStamp_g').isDisabled());
   await tap(id('scmSample_g'));
   assert(await id('cnBoard_g').isHidden());
   assert.deepEqual(await sharedStrip(),kept);
@@ -200,7 +233,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Homeward Lights'});
+    const button = page.getByRole('link',{name:'Stamp a Hearth Postcard'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -220,6 +253,11 @@ async function offlineShortcut(browser, origin) {
     assert.match(await offline.locator('#waypointStatus_p').innerText(),/Waypoint sealed · West/);
     for (const dir of [2,1,0,1]) await offline.locator('#homeLightPad'+dir+'_p').click();
     assert.match(await offline.locator('#homeLightStatus_p').innerText(),/Homeward Lights complete/);
+    await offline.locator('#hearthStamp_p').click();
+    await offline.reload();
+    await offline.locator('#hearthPlay_p').click();
+    assert.match(await offline.locator('#hearthStatus_p').innerText(),/Lamp 1.4/);
+    console.log('PASS offline Hearth Postcard: stamp, reload and play from the installed shortcut.');
     console.log('PASS Homeward Lights completed offline from the PWA shortcut.');
     console.log('PASS offline Waypoint: the folded Tide chart resolves two west.');
     console.log('PASS Lantern Compass offline: completed four relative turns from the installed shortcut.');
@@ -239,6 +277,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Hearth Postcard: earned stamp, once per walk, four original pulses and wrap, silent view, shared panels, storage rollback, replacement, reload and muted touch.');
     console.log('PASS Homeward Lights: both routes returned to the desk, reverse pulse frequencies, private kept strip, silent retries, shared lamp count, upstream reset and muted touch.');
     console.log('PASS Lantern Waypoint: four player-paced bearings, folded map, silent seal, replay, both panels, west and center endpoints, mute and parent reset.');
     console.log('PASS Lantern Compass: mixed turns, full-unison circuit, silent retry, played pitches, shared panels, four traces, restart, kept strip and muted touch.');
