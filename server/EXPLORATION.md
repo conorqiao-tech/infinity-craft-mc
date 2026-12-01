@@ -218,3 +218,9 @@ You can play another round with the same card. Moving to a different note block 
 Finish a Hearth Window, then place plain stone at the four diagonal corners around the same note block, at desk height. Picture the upright window laid flat with its top facing north. Its four panes read northwest, northeast, southwest, southeast.
 
 Tap the desk top with a plain gold nugget for Dawn, or sneak-tap for Dusk. Dawn swaps east and west. Dusk swaps north and south. Tap the top of each reflected stone with the nugget in pane order. A match projects that pane’s color and plays its original pulse. A miss lets you retry silently. Tap the desk again to change the light or restart. The projection is private and spends no gold.
+
+### Mosaic Melody
+
+Finish a Dawn or Dusk Shadow Mosaic. With a plain copper ingot in your main hand, tap the tops of any four of its stone tiles in the order you want to hear them. A tile plays the pulse projected there, so changing the light changes the instrument notes under your feet. Repeated tiles count as separate beats. Copper-colored sparks trace your phrase and a white glint marks the current beat.
+
+Once all four beats are recorded, tap the top of the same note-block desk with copper to play them back, one tap per beat. After beat four the phrase loops. Sneak-tap the desk with copper to erase a partial or complete phrase and compose another. Recasting the mosaic with gold starts a fresh score.

@@ -291,6 +291,46 @@ public class GalleryTrailGameTests {
                     tapTrailBlock(guest, tiles.get(0), Direction.UP);
                     c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty() && gold.getCount()==1,
                         "Finished mosaic redraws silently without spending gold");
+                    var copper = new ItemStack(Items.COPPER_INGOT);
+                    var paneOrder = List.of(2,0,0,3);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, copper);
+                    tapTrailBlock(guest, desk, Direction.UP);
+                    c.assertTrue(overlays(gallery.drain(2)).stream().anyMatch(x -> x.contains("0/4 beats")), "Each cast has its own empty melody");
+                    for (int i = 0; i < 4; i++) {
+                        int pane = paneOrder.get(i);
+                        var tile = tiles.get(reflected.get(pane));
+                        tapTrailBlock(guest, tile, Direction.NORTH);
+                        guest.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.COPPER_INGOT, 1, "Token"));
+                        tapTrailBlock(guest, tile, Direction.UP);
+                        guest.setItemInHand(InteractionHand.MAIN_HAND, copper);
+                        c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty(), "Only the stone top and plain copper record a beat");
+                        tapTrailBlock(guest, tile, Direction.UP);
+                        var stroke = gallery.drain(2);
+                        var notes = SealCipherGameTests.notes(stroke);
+                        c.assertTrue(notes.size() == (!unison && pane < 2 ? 2 : 1)
+                            && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote((pane==2 ? score.chart() : score.pitch()).note)
+                            && particles(stroke, ParticleTypes.DUST).size() == 7*i
+                            && particles(stroke, ParticleTypes.END_ROD).size() == 1, "The recorded order includes repeats and matches the floor reflection");
+                    }
+                    tapTrailBlock(guest, tiles.get(0), Direction.UP);
+                    c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty(), "A fifth tile cannot overwrite the score");
+                    for (int i=0;i<5;i++) {
+                        tapTrailBlock(guest, desk, Direction.UP);
+                        int pane=paneOrder.get(i%4);
+                        var playback=SealCipherGameTests.notes(gallery.drain(2));
+                        c.assertTrue(playback.size()==(!unison && pane<2 ? 2 : 1)
+                            && playback.getFirst().getPitch()==NoteBlock.getPitchFromNote((pane==2 ? score.chart() : score.pitch()).note),
+                            "The copper desk replays the composed phrase and wraps");
+                    }
+                    guest.setShiftKeyDown(true);
+                    tapTrailBlock(guest,desk,Direction.UP);
+                    guest.setShiftKeyDown(false);
+                    var cleared=gallery.drain(2);
+                    c.assertTrue(SealCipherGameTests.notes(cleared).isEmpty() && overlays(cleared).stream().anyMatch(x->x.contains("cleared"))
+                        && copper.getCount()==1 && level.getBlockState(desk).getValue(NoteBlock.NOTE)==0, "Clearing spends no copper and preserves tuning");
+                    tapTrailBlock(guest,tiles.get(0),Direction.UP);
+                    c.assertTrue(overlays(gallery.drain(2)).stream().anyMatch(x->x.contains("Beat 1/4")), "Clearing makes room for a fresh first beat");
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, gold);
                 }
                 guest.setItemInHand(InteractionHand.MAIN_HAND, gift);
                 tapTrailBlock(guest, desk, unison ? Direction.UP : Direction.WEST);

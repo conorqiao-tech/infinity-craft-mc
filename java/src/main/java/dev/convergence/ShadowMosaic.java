@@ -7,8 +7,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** A north-up floor projection. Dawn reflects columns and dusk reflects rows. */
-record ShadowMosaic(boolean dusk, int lit) {
-    private BlockPos tile(BlockPos desk, int pane) {
+record ShadowMosaic(boolean dusk, int lit, MosaicMelody melody) {
+    BlockPos tile(BlockPos desk, int pane) {
         int east = pane % 2 == 0 ? -1 : 1;
         int south = pane < 2 ? -1 : 1;
         return desk.offset(dusk ? east : -east, 0, dusk ? -south : south);
@@ -24,7 +24,7 @@ record ShadowMosaic(boolean dusk, int lit) {
             return this;
         }
         window.card().strip().soundCanon(player, 3 - lit);
-        var next = new ShadowMosaic(dusk, lit + 1);
+        var next = new ShadowMosaic(dusk, lit + 1, MosaicMelody.EMPTY);
         next.show(player, window, "");
         return next;
     }
@@ -45,7 +45,7 @@ record ShadowMosaic(boolean dusk, int lit) {
         }
         if (lit == 4) GalleryTrail.spark(player, ParticleTypes.END_ROD, Vec3.atCenterOf(window.desk()).add(0, .8, 0));
         String light = dusk ? "Dusk" : "Dawn";
-        String cue = lit == 4 ? "Shadow Mosaic complete" : "Pane " + (lit + 1) + "/4 • "
+        String cue = lit == 4 ? "Shadow Mosaic complete • Compose four tile taps with plain copper" : "Pane " + (lit + 1) + "/4 • "
             + (dusk ? "reflect north ↔ south" : "reflect east ↔ west");
         ConcertStage.overlay(player, prefix + light + " • " + cue);
     }
