@@ -58,3 +58,5 @@ Homeward Lights unlocks at the sealed waypoint. Trace the four footprints back t
 Stamp a Hearth Postcard after the fourth Homeward Light. The guide keeps one card on this device until you replace it. Its four lamps play at your pace, and silent view preserves your place.
 
 Play Hearth Window with a kept postcard. Match each lamp with a single or twin pane to hear its pulse and light the glass. Pane progress is shared across the two panels for the current session.
+
+Shadow Mosaic opens after all four Hearth Window panes are fitted. Cast Dawn to reflect columns or Dusk to reflect rows, then tap the four floor tiles in pane order. Recasting silently starts a new projection.
