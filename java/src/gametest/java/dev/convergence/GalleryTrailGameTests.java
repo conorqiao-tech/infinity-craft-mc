@@ -293,6 +293,7 @@ public class GalleryTrailGameTests {
                         "Finished mosaic redraws silently without spending gold");
                     var copper = new ItemStack(Items.COPPER_INGOT);
                     var paneOrder = List.of(2,0,0,3);
+                    var phrasePitches = new ArrayList<List<Float>>();
                     guest.setItemInHand(InteractionHand.MAIN_HAND, copper);
                     tapTrailBlock(guest, desk, Direction.UP);
                     c.assertTrue(overlays(gallery.drain(2)).stream().anyMatch(x -> x.contains("0/4 beats")), "Each cast has its own empty melody");
@@ -307,6 +308,7 @@ public class GalleryTrailGameTests {
                         tapTrailBlock(guest, tile, Direction.UP);
                         var stroke = gallery.drain(2);
                         var notes = SealCipherGameTests.notes(stroke);
+                        phrasePitches.add(notes.stream().map(note -> note.getPitch()).toList());
                         c.assertTrue(notes.size() == (!unison && pane < 2 ? 2 : 1)
                             && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote((pane==2 ? score.chart() : score.pitch()).note)
                             && particles(stroke, ParticleTypes.DUST).size() == 7*i
@@ -322,6 +324,9 @@ public class GalleryTrailGameTests {
                             && playback.getFirst().getPitch()==NoteBlock.getPitchFromNote((pane==2 ? score.chart() : score.pitch()).note),
                             "The copper desk replays the composed phrase and wraps");
                     }
+                    var phraseTiles = paneOrder.stream().map(pane -> tiles.get(reflected.get(pane))).toList();
+                    playPendulumCoda(c, gallery, desk, phraseTiles, phrasePitches);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, copper);
                     guest.setShiftKeyDown(true);
                     tapTrailBlock(guest,desk,Direction.UP);
                     guest.setShiftKeyDown(false);
@@ -330,6 +335,24 @@ public class GalleryTrailGameTests {
                         && copper.getCount()==1 && level.getBlockState(desk).getValue(NoteBlock.NOTE)==0, "Clearing spends no copper and preserves tuning");
                     tapTrailBlock(guest,tiles.get(0),Direction.UP);
                     c.assertTrue(overlays(gallery.drain(2)).stream().anyMatch(x->x.contains("Beat 1/4")), "Clearing makes room for a fresh first beat");
+                    var iron = new ItemStack(Items.IRON_NUGGET);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, iron);
+                    tapTrailBlock(guest, phraseTiles.get(1), Direction.UP);
+                    c.assertTrue(overlays(gallery.drain(2)).isEmpty(), "Clearing the copper phrase retires the iron coda");
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, copper);
+                    for (int i = 1; i < 4; i++) tapTrailBlock(guest, phraseTiles.get(i), Direction.UP);
+                    gallery.drain(2);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, iron);
+                    tapTrailBlock(guest, phraseTiles.get(1), Direction.UP);
+                    c.assertTrue(overlays(gallery.drain(2)).isEmpty(), "A rebuilt phrase waits for a new iron desk start");
+                    tapTrailBlock(guest, desk, Direction.UP);
+                    gallery.drain(2);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, gold);
+                    tapTrailBlock(guest, desk, Direction.UP);
+                    gallery.drain(2);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, iron);
+                    tapTrailBlock(guest, phraseTiles.get(0), Direction.UP);
+                    c.assertTrue(overlays(gallery.drain(2)).isEmpty(), "A gold recast retires the old pendulum");
                     guest.setItemInHand(InteractionHand.MAIN_HAND, gold);
                 }
                 guest.setItemInHand(InteractionHand.MAIN_HAND, gift);
@@ -357,6 +380,83 @@ public class GalleryTrailGameTests {
         c.succeed();
     }
 
+
+    private static void playPendulumCoda(GameTestHelper c, EncoreDuetGameTests.Gallery gallery, BlockPos desk,
+                                         List<BlockPos> phrase, List<List<Float>> pitches) {
+        var player = gallery.players.get(2);
+        var other = gallery.players.get(1);
+        var iron = new ItemStack(Items.IRON_NUGGET);
+        var copper = new ItemStack(Items.COPPER_INGOT);
+        player.setItemInHand(InteractionHand.MAIN_HAND, iron);
+        tapTrailBlock(player, phrase.getFirst(), Direction.UP);
+        c.assertTrue(overlays(gallery.drain(2)).isEmpty(), "A recorded phrase waits for the iron desk start");
+        tapTrailBlock(player, desk, Direction.UP);
+        var start = gallery.drain(2);
+        c.assertTrue(SealCipherGameTests.notes(start).isEmpty() && overlays(start).stream().anyMatch(x -> x.contains("Swing 1/7")),
+            "Starting cues the outward swing silently");
+        tapTrailBlock(player, phrase.getFirst(), Direction.UP);
+        gallery.drain(2);
+        tapTrailBlock(player, desk, Direction.UP);
+        var restart = gallery.drain(2);
+        c.assertTrue(SealCipherGameTests.notes(restart).isEmpty() && overlays(restart).stream().anyMatch(x -> x.contains("Swing 1/7")),
+            "Restarting a partial coda returns to swing one");
+
+        var target = phrase.getFirst();
+        tapTrailBlock(player, target, Direction.WEST);
+        player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.IRON_NUGGET, 1, "Token"));
+        tapTrailBlock(player, target, Direction.UP);
+        player.setItemInHand(InteractionHand.MAIN_HAND, iron);
+        player.level().setBlockAndUpdate(target, Blocks.COBBLESTONE.defaultBlockState());
+        tapTrailBlock(player, target, Direction.UP);
+        player.level().setBlockAndUpdate(target, Blocks.STONE.defaultBlockState());
+        other.setItemInHand(InteractionHand.MAIN_HAND, iron.copy());
+        tapTrailBlock(other, target, Direction.UP);
+        c.assertTrue(overlays(gallery.drain(2)).isEmpty() && overlays(gallery.drain(1)).isEmpty(),
+            "Side faces, named iron, lookalike tiles and bystanders cannot advance the coda");
+
+        var beats = List.of(0, 1, 2, 3, 2, 1, 0);
+        var bob = new ArrayList<Vec3>();
+        for (int swing = 0; swing < beats.size(); swing++) {
+            int beat = beats.get(swing);
+            var expected = phrase.get(beat);
+            var wrong = expected.equals(phrase.getFirst()) ? phrase.getLast() : phrase.getFirst();
+            tapTrailBlock(player, wrong, Direction.UP);
+            var miss = gallery.drain(2);
+            String cue = "Swing " + (swing + 1) + "/7";
+            c.assertTrue(SealCipherGameTests.notes(miss).isEmpty() && overlays(miss).stream().anyMatch(x -> x.contains(cue) && x.contains("Try again")),
+                "A miss preserves the exact step even when the other tile has the same pitch");
+            if (swing == 1) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, copper);
+                tapTrailBlock(player, desk, Direction.UP);
+                c.assertTrue(overlays(gallery.drain(2)).stream().anyMatch(x -> x.contains("Mosaic Melody")), "Copper playback stays available mid-coda");
+                player.setItemInHand(InteractionHand.MAIN_HAND, iron);
+            }
+            tapTrailBlock(player, expected, Direction.UP);
+            var hit = gallery.drain(2);
+            c.assertValueEqual(SealCipherGameTests.notes(hit).stream().map(note -> note.getPitch()).toList(), pitches.get(beat),
+                "The selected tile sounds its original pulse in pendulum order");
+            var sparks = particles(hit, ParticleTypes.END_ROD);
+            c.assertTrue(sparks.size() == 1 && particles(hit, ParticleTypes.WAX_ON).size() == (swing == 6 ? 8 : 0),
+                "One bob rides the swing and the last beat lights its ring");
+            bob.add(sparks.getFirst());
+            if (swing == 3) c.assertTrue(overlays(hit).stream().anyMatch(x -> x.contains("Turn back")), "The fourth beat marks the turnaround");
+        }
+        c.assertTrue(bob.get(0).x < bob.get(1).x && bob.get(1).x < bob.get(2).x && bob.get(2).x < bob.get(3).x
+            && bob.get(0).equals(bob.get(6)) && bob.get(1).equals(bob.get(5)) && bob.get(2).equals(bob.get(4)),
+            "The pendulum crosses four distinct positions and retraces them");
+        var bystander = gallery.drain(1);
+        c.assertTrue(SealCipherGameTests.notes(bystander).isEmpty() && particles(bystander, ParticleTypes.END_ROD).isEmpty(),
+            "Pendulum sound and light reach only the performer");
+        tapTrailBlock(player, target, Direction.UP);
+        var done = gallery.drain(2);
+        c.assertTrue(SealCipherGameTests.notes(done).isEmpty() && overlays(done).stream().anyMatch(x -> x.contains("Pendulum Coda complete")),
+            "A finished coda redraws silently until the desk restarts it");
+        tapTrailBlock(player, desk, Direction.UP);
+        tapTrailBlock(player, target, Direction.UP);
+        gallery.drain(2);
+        c.assertTrue(iron.getCount() == 1 && player.level().getBlockState(desk).getValue(NoteBlock.NOTE) == 0,
+            "Playing and restarting preserve the nugget and desk tuning");
+    }
 
     @GameTest public void canonLanternsCombineThePrintedPhraseAndItsDelayedAnswer(GameTestHelper c) {
         try (var gallery = new EncoreDuetGameTests.Gallery(c, "Canon")) {

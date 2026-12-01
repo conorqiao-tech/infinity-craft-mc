@@ -9,8 +9,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** Four pane indices, chosen by the player in the currently reflected floor. */
-record MosaicMelody(List<Integer> panes, int nextBeat) {
-    static final MosaicMelody EMPTY = new MosaicMelody(List.of(), 0);
+record MosaicMelody(List<Integer> panes, int nextBeat, PendulumCoda coda) {
+    static final MosaicMelody EMPTY = new MosaicMelody(List.of(), 0, null);
 
     MosaicMelody { panes = List.copyOf(panes); }
 
@@ -26,7 +26,7 @@ record MosaicMelody(List<Integer> panes, int nextBeat) {
                 return this;
             }
             play(player, window, nextBeat);
-            return new MosaicMelody(panes, (nextBeat + 1) % 4);
+            return new MosaicMelody(panes, (nextBeat + 1) % 4, coda);
         }
         if (panes.size() == 4) {
             ConcertStage.overlay(player, "Phrase full • Tap the desk to play • Sneak-tap the desk to clear");
@@ -36,11 +36,16 @@ record MosaicMelody(List<Integer> panes, int nextBeat) {
             if (!selected.equals(mosaic.tile(window.desk(), pane))) continue;
             var notes = new ArrayList<>(panes);
             notes.add(pane);
-            var recorded = new MosaicMelody(notes, 0);
+            var recorded = new MosaicMelody(notes, 0, null);
             recorded.play(player, window, notes.size() - 1);
             return recorded;
         }
         return this;
+    }
+
+    MosaicMelody tapCoda(ServerPlayer player, HearthWindow window, BlockPos pos) {
+        var next = pos.equals(window.desk()) ? PendulumCoda.start(player, pos) : coda.tap(player, window, pos);
+        return new MosaicMelody(panes, nextBeat, next);
     }
 
     private void play(ServerPlayer player, HearthWindow window, int beat) {
@@ -62,6 +67,6 @@ record MosaicMelody(List<Integer> panes, int nextBeat) {
             previous = point;
         }
         ConcertStage.overlay(player, "Mosaic Melody • Beat " + (beat + 1) + "/4"
-            + (panes.size() == 4 ? " • Tap the desk for the next beat" : " • Tap a tile to add a beat"));
+            + (panes.size() == 4 ? " • Desk: copper plays • Iron nugget starts coda" : " • Tap a tile to add a beat"));
     }
 }

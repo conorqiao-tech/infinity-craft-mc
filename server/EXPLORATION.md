@@ -224,3 +224,9 @@ Tap the desk top with a plain gold nugget for Dawn, or sneak-tap for Dusk. Dawn 
 Finish a Dawn or Dusk Shadow Mosaic. With a plain copper ingot in your main hand, tap the tops of any four of its stone tiles in the order you want to hear them. A tile plays the pulse projected there, so changing the light changes the instrument notes under your feet. Repeated tiles count as separate beats. Copper-colored sparks trace your phrase and a white glint marks the current beat.
 
 Once all four beats are recorded, tap the top of the same note-block desk with copper to play them back, one tap per beat. After beat four the phrase loops. Sneak-tap the desk with copper to erase a partial or complete phrase and compose another. Recasting the mosaic with gold starts a fresh score.
+
+### Pendulum Coda
+
+Record four beats in Mosaic Melody. With a plain iron nugget in your main hand, tap the top of that mosaic's note-block desk to start the pendulum. Tap the stone tops where you recorded phrase beats **1, 2, 3, 4, 3, 2, 1**. Repeated tiles still take one tap per beat. Match the tile even when two tiles sound alike.
+
+Each match plays that tile's original pulse and swings a silver pendulum over the desk. Seven matches light a ring around the bob. A wrong tile is silent and holds your place. Tap the desk with iron to restart. You can listen to the phrase with copper between swings. Clearing the phrase or recasting the mosaic ends the coda.

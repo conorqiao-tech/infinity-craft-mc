@@ -12,6 +12,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -28,9 +29,9 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
                 || hit.getDirection() == Direction.DOWN)
                 return InteractionResult.PASS;
             var held = p.getMainHandItem();
-            boolean copper = held.is(Items.COPPER_INGOT);
-            if ((copper || held.is(Items.GOLD_NUGGET)) && held.getComponentsPatch().isEmpty() && hit.getDirection() == Direction.UP)
-                return project(p, hit.getBlockPos(), copper);
+            var material = held.getItem();
+            if ((material == Items.COPPER_INGOT || material == Items.GOLD_NUGGET || material == Items.IRON_NUGGET) && held.getComponentsPatch().isEmpty() && hit.getDirection() == Direction.UP)
+                return project(p, hit.getBlockPos(), material);
             if (!level.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
             var card = HearthPostcard.read(held);
             if (card == null) return InteractionResult.PASS;
@@ -45,22 +46,25 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
         });
     }
 
-    private static InteractionResult project(ServerPlayer p, BlockPos pos, boolean composing) {
+    private static InteractionResult project(ServerPlayer p, BlockPos pos, Item material) {
         var window = p.getAttached(ACTIVE);
         var level = p.level();
         if (window == null || window.fitted != 4 || !window.dimension.equals(level.dimension())
             || !level.hasChunkAt(window.desk) || !level.getBlockState(window.desk).is(Blocks.NOTE_BLOCK))
             return InteractionResult.PASS;
-        if (composing && (window.mosaic == null || window.mosaic.lit() != 4)) return InteractionResult.PASS;
+        if (material != Items.GOLD_NUGGET && (window.mosaic == null || window.mosaic.lit() != 4)) return InteractionResult.PASS;
         boolean atDesk = window.desk.equals(pos);
+        if (material == Items.IRON_NUGGET && (window.mosaic.melody().panes().size() != 4
+            || (!atDesk && window.mosaic.melody().coda() == null))) return InteractionResult.PASS;
         if (!atDesk && (window.mosaic == null || pos.getY() != window.desk.getY()
             || Math.abs(pos.getX() - window.desk.getX()) != 1 || Math.abs(pos.getZ() - window.desk.getZ()) != 1
             || !level.getBlockState(pos).is(Blocks.STONE))) return InteractionResult.PASS;
         if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
         ShadowMosaic next;
-        if (composing) {
+        if (material != Items.GOLD_NUGGET) {
             var mosaic = window.mosaic;
-            next = new ShadowMosaic(mosaic.dusk(), 4, mosaic.melody().tap(p, window, pos));
+            var melody = material == Items.IRON_NUGGET ? mosaic.melody().tapCoda(p, window, pos) : mosaic.melody().tap(p, window, pos);
+            next = new ShadowMosaic(mosaic.dusk(), 4, melody);
         } else if (atDesk) {
             next = new ShadowMosaic(p.isShiftKeyDown(), 0, MosaicMelody.EMPTY);
             next.show(p, window, "");
