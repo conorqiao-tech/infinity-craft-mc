@@ -212,3 +212,9 @@ Keep the card or give it to another player. Use it in the air to play the four l
 Take an earned or gifted Hearth Postcard to a note block. Read its four lamps from left to right. With the card in your main hand, tap the top for a single amber lamp or a side for a twin teal lamp. Each match plays that lamp and lights a diamond pane above the block. A miss is silent and lets you try the same pane again. Four matches finish the window with a white spark at its center.
 
 You can play another round with the same card. Moving to a different note block or playing a different score starts a fresh window. The window belongs to its player and leaves the note block's tuning intact.
+
+### Shadow Mosaic
+
+Finish a Hearth Window, then place plain stone at the four diagonal corners around the same note block, at desk height. Picture the upright window laid flat with its top facing north. Its four panes read northwest, northeast, southwest, southeast.
+
+Tap the desk top with a plain gold nugget for Dawn, or sneak-tap for Dusk. Dawn swaps east and west. Dusk swaps north and south. Tap the top of each reflected stone with the nugget in pane order. A match projects that pane’s color and plays its original pulse. A miss lets you retry silently. Tap the desk again to change the light or restart. The projection is private and spends no gold.

@@ -12,31 +12,56 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /** Four panes above a note block, each cut to match the next lamp on a carried postcard. */
-record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos desk, int fitted) {
+record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos desk, int fitted, ShadowMosaic mosaic) {
     private static final AttachmentType<HearthWindow> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "hearth_window"));
 
     static void register() {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND
-                || hit.getDirection() == Direction.DOWN || !level.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK))
+                || hit.getDirection() == Direction.DOWN)
                 return InteractionResult.PASS;
-            var card = HearthPostcard.read(p.getMainHandItem());
+            var held = p.getMainHandItem();
+            if (held.is(Items.GOLD_NUGGET) && held.getComponentsPatch().isEmpty() && hit.getDirection() == Direction.UP)
+                return project(p, hit.getBlockPos());
+            if (!level.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
+            var card = HearthPostcard.read(held);
             if (card == null) return InteractionResult.PASS;
             if (CodaPostcard.canListen(p)) {
                 var window = p.getAttached(ACTIVE);
                 if (window == null || window.fitted == 4 || !window.card.equals(card)
                     || !window.dimension.equals(level.dimension()) || !window.desk.equals(hit.getBlockPos()))
-                    window = new HearthWindow(card, level.dimension(), hit.getBlockPos().immutable(), 0);
+                    window = new HearthWindow(card, level.dimension(), hit.getBlockPos().immutable(), 0, null);
                 window.fit(p, hit.getDirection() != Direction.UP);
             }
             return InteractionResult.SUCCESS_SERVER;
         });
+    }
+
+    private static InteractionResult project(ServerPlayer p, BlockPos pos) {
+        var window = p.getAttached(ACTIVE);
+        var level = p.level();
+        if (window == null || window.fitted != 4 || !window.dimension.equals(level.dimension())
+            || !level.hasChunkAt(window.desk) || !level.getBlockState(window.desk).is(Blocks.NOTE_BLOCK))
+            return InteractionResult.PASS;
+        boolean atDesk = window.desk.equals(pos);
+        if (!atDesk && (window.mosaic == null || pos.getY() != window.desk.getY()
+            || Math.abs(pos.getX() - window.desk.getX()) != 1 || Math.abs(pos.getZ() - window.desk.getZ()) != 1
+            || !level.getBlockState(pos).is(Blocks.STONE))) return InteractionResult.PASS;
+        if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
+        ShadowMosaic next;
+        if (atDesk) {
+            next = new ShadowMosaic(p.isShiftKeyDown(), 0);
+            next.show(p, window, "");
+        } else next = window.mosaic.tap(p, window, pos);
+        p.setAttached(ACTIVE, new HearthWindow(window.card, window.dimension, window.desk, 4, next));
+        return InteractionResult.SUCCESS_SERVER;
     }
 
     private boolean twin(int pane) {
@@ -46,11 +71,11 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
     private void fit(ServerPlayer p, boolean choseTwin) {
         boolean correct = choseTwin == twin(fitted);
         int filled = correct ? fitted + 1 : fitted;
-        p.setAttached(ACTIVE, new HearthWindow(card, dimension, desk, filled));
+        p.setAttached(ACTIVE, new HearthWindow(card, dimension, desk, filled, null));
         if (correct) card.strip().soundCanon(p, 3 - fitted);
         draw(p, filled);
         String message;
-        if (filled == 4) message = "Hearth Window complete • Four panes lit • Tap to play again";
+        if (filled == 4) message = "Hearth Window complete • Use gold on the desk for a Dawn mosaic • Sneak for Dusk";
         else if (!correct) message = "Try this pane again • " + (twin(filled) ? "Twin lamp: tap a side" : "Single lamp: tap the top");
         else message = "Hearth Window • " + filled + "/4 panes lit • Match the next lamp";
         ConcertStage.overlay(p, message);

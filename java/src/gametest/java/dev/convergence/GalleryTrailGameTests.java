@@ -249,6 +249,50 @@ public class GalleryTrailGameTests {
                         && particles(match, ParticleTypes.END_ROD).size() == (pane == 3 ? 1 : 0),
                         "Each match fits one scored pane and the fourth lights the center");
                 }
+                var tiles = List.of(desk.north().west(), desk.north().east(), desk.south().west(), desk.south().east());
+                for (var tile : tiles) level.setBlockAndUpdate(tile, Blocks.STONE.defaultBlockState());
+                var gold = new ItemStack(Items.GOLD_NUGGET);
+                guest.setItemInHand(InteractionHand.MAIN_HAND, gold);
+                for (boolean dusk : List.of(false, true)) {
+                    guest.setShiftKeyDown(dusk);
+                    tapTrailBlock(guest, desk, Direction.UP);
+                    guest.setShiftKeyDown(false);
+                    var start = gallery.drain(2);
+                    c.assertTrue(overlays(start).stream().anyMatch(x -> x.contains(dusk ? "Dusk" : "Dawn"))
+                        && SealCipherGameTests.notes(start).isEmpty(), "Desk selects the reflection silently");
+                    var reflected = dusk ? List.of(2,3,0,1) : List.of(1,0,3,2);
+                    var firstTile = tiles.get(reflected.getFirst());
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.GOLD_NUGGET, 1, "Keepsake"));
+                    tapTrailBlock(guest, firstTile, Direction.UP);
+                    guest.setItemInHand(InteractionHand.MAIN_HAND, gold);
+                    tapTrailBlock(guest, firstTile, Direction.NORTH);
+                    level.setBlockAndUpdate(firstTile, Blocks.COBBLESTONE.defaultBlockState());
+                    tapTrailBlock(guest, firstTile, Direction.UP);
+                    level.setBlockAndUpdate(firstTile, Blocks.STONE.defaultBlockState());
+                    p.setItemInHand(InteractionHand.MAIN_HAND, gold.copy());
+                    tapTrailBlock(p, firstTile, Direction.UP);
+                    c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty() && SealCipherGameTests.notes(gallery.drain(1)).isEmpty(),
+                        "Named gold, side taps, lookalike stone and bystanders cannot claim a pane");
+                    for (int i = 0; i < 4; i++) {
+                        tapTrailBlock(guest, tiles.get(reflected.get((i + 1) % 4)), Direction.UP);
+                        var wrongTile = gallery.drain(2);
+                        c.assertTrue(SealCipherGameTests.notes(wrongTile).isEmpty() && overlays(wrongTile).stream().anyMatch(x -> x.contains("Try again")),
+                            "Wrong reflected tile preserves the pane");
+                        var tile = tiles.get(reflected.get(i));
+                        tapTrailBlock(guest, tile, Direction.UP);
+                        var projected = gallery.drain(2);
+                        var notes = SealCipherGameTests.notes(projected);
+                        c.assertTrue(notes.size() == (!unison && i < 2 ? 2 : 1)
+                            && notes.getFirst().getPitch() == NoteBlock.getPitchFromNote((i==2 ? score.chart() : score.pitch()).note)
+                            && particles(projected, ParticleTypes.DUST).size() == (i+1)*4
+                            && particles(projected, ParticleTypes.END_ROD).size() == (i==3 ? 1 : 0),
+                            "Reflected panes light in order and play the original score");
+                    }
+                    tapTrailBlock(guest, tiles.get(0), Direction.UP);
+                    c.assertTrue(SealCipherGameTests.notes(gallery.drain(2)).isEmpty() && gold.getCount()==1,
+                        "Finished mosaic redraws silently without spending gold");
+                }
+                guest.setItemInHand(InteractionHand.MAIN_HAND, gift);
                 tapTrailBlock(guest, desk, unison ? Direction.UP : Direction.WEST);
                 var replay = gallery.drain(2);
                 c.assertTrue(overlays(replay).stream().anyMatch(x -> x.contains("1/4 panes"))
