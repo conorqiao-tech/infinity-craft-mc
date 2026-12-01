@@ -464,6 +464,9 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="hearthTitle_g">Hearth Postcard</h2><p>Keep the four lamps from your completed return. Each tap plays one pulse, starting at the seal and ending at the desk.</p><button class="btn" type="button" id="hearthStamp_g">Stamp postcard</button></div>
 <div><div class="orbit-map" role="img" id="hearthFig_g"></div><div class="row"><button class="btn" type="button" id="hearthPlay_g">Play next lamp</button><button class="btn" type="button" id="hearthView_g">View silently</button></div>
 <p class="status" role="status" id="hearthStatus_g"></p></div></section>
+<section class="scm-board" id="windowBoard_g" aria-labelledby="windowTitle_g" hidden>
+<div><h2 id="windowTitle_g">Hearth Window</h2><p>Read your postcard from left to right. Fit amber glass for a single lamp or teal glass for a twin. Each match plays the lamp and lights a pane.</p><div class="row"><button type="button" class="btn" id="windowSingle_g">Single pane</button><button type="button" class="btn" id="windowTwin_g">Twin pane</button></div></div>
+<div><div class="orbit-map" role="img" id="windowFig_g"></div><p class="status" role="status" id="windowStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -899,6 +902,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Lantern Waypoint: after charting the four lanterns, tap the top of the desk with a plain spyglass to survey one block per bearing. Brush the top of the endpoint when the chart folds. The desk marks home. Set plain stone markers at desk height two blocks out on either axis or on both.</li>
 <li>Homeward Lights: from a sealed waypoint, retrace the four steps with plain glowstone dust. Tap the top of each previous footprint, using plain stone at desk height or the note block when you reach the desk. Each step lights a private flame and plays its pulse.</li>
 <li>Hearth Postcard: after the last light, tap the same desk with plain paper. One completed walk earns one card. Hand it to a friend, play its next lamp in the air, or sneak-use it to see all four lamps silently.</li>
+<li>Hearth Window: take the card to a note block. Tap the top for a single lamp or a side for a twin. Four matches light a stained-glass window above the desk.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -997,6 +1001,9 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="hearthTitle_p">Hearth Postcard</h2><p>Keep the four lamps from your completed return. Each tap plays one pulse, starting at the seal and ending at the desk.</p><button class="btn" type="button" id="hearthStamp_p">Stamp postcard</button></div>
 <div><div class="orbit-map" role="img" id="hearthFig_p"></div><div class="row"><button class="btn" type="button" id="hearthPlay_p">Play next lamp</button><button class="btn" type="button" id="hearthView_p">View silently</button></div>
 <p class="status" role="status" id="hearthStatus_p"></p></div></section>
+<section class="scm-board" id="windowBoard_p" aria-labelledby="windowTitle_p" hidden>
+<div><h2 id="windowTitle_p">Hearth Window</h2><p>Read your postcard from left to right. Fit amber glass for a single lamp or teal glass for a twin. Each match plays the lamp and lights a pane.</p><div class="row"><button type="button" class="btn" id="windowSingle_p">Single pane</button><button type="button" class="btn" id="windowTwin_p">Twin pane</button></div></div>
+<div><div class="orbit-map" role="img" id="windowFig_p"></div><p class="status" role="status" id="windowStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3268,6 +3275,8 @@ function stampHearth() {
   const previous = state.hearth;
   state.hearth = counterRound.strip;
   if (save()) {
+    windowPanes=0;
+    windowMessage='';
     hearthStamped = true;
     hearthBeat = hearthHighlight = -1;
     hearthMessage = 'Postcard stamped. Play the first homeward lamp.';
@@ -3315,7 +3324,57 @@ function hearthArt(round, active) {
     '<text x="17" y="161" fill="#5f4e41" font-family="Georgia,serif" font-size="10">Hearth Postcard</text><text x="301" y="161" text-anchor="end" font-family="sans-serif" font-size="9" fill="#5f4e41">'+(sun?'Sun':'Tide')+' series</text></svg>';
 }
 
+let windowPanes = 0;
+let windowMessage = '';
+
+function fitPane(twin) {
+  if (!validStrip(state.hearth)) return;
+  if (windowPanes===4) windowPanes=0;
+  const pulse=canonLines(counterScore(state.hearth),3-windowPanes);
+  if (twin===(pulse.tones.length===2)) {
+    const sound=soundSwatchPin(state.hearth.swatch,pulse);
+    windowPanes++;
+    windowMessage=sound+(windowPanes===4?'Hearth Window complete. Choose a pane to play again.':windowPanes+'/4 panes lit. Match the next lamp.');
+  } else {
+    windowMessage='Try pane '+(windowPanes+1)+' again. Look for '+(pulse.tones.length===2?'a twin lamp.':'a single lamp.');
+  }
+  FFK.forEach(renderWindow);
+}
+
+function windowArt(round) {
+  let panes='';
+  for (let i=0;i<4;i++) {
+    const x=131+(i%2)*58, y=60+Math.floor(i/2)*57;
+    const twin=canonLines(round,3-i).tones.length===2;
+    const lit=i<windowPanes;
+    const glass=lit ? (twin?'#57bcba':'#e7a950') : '#344654';
+    const shine=lit ? (twin?'#bcf1da':'#ffe1a0') : '#566a75';
+    const marks=twin?'M-6 -6v12m12 -12v12':'M0 -6v12';
+    panes+='<g data-pane="'+i+'" data-lit="'+lit+'" transform="translate('+x+' '+y+')">'+
+      '<path d="M0 -27 28 0 0 27 -28 0Z" fill="'+glass+'" stroke="#dec49b" stroke-width="2"/>'+
+      '<path d="M0 -24 24 0 1 -5 -24 0Z" fill="'+shine+'"/>'+
+      (lit?'<path d="'+marks+'" stroke="#303944" stroke-width="3" stroke-linecap="round"/>':'')+'</g>';
+  }
+  const glint=windowPanes===4?'<path data-center-light="" d="m160 76 3 9 8 3 -8 3 -3 10 -3 -10 -8 -3 8 -3Z" fill="#fff0b5"/>':'';
+  return '<svg aria-hidden="true" viewBox="0 0 320 176"><rect width="320" height="176" rx="6" fill="#1d303c"/>'+
+    '<path d="M72 158V88Q72 36 160 9Q248 36 248 88V158Z" fill="#263e48" stroke="#d5a76b" stroke-width="3"/>'+
+    '<path d="M89 152V86Q89 46 160 22Q231 46 231 86V152Z" fill="#283443" stroke="#749191"/>'+
+    '<path d="M95 88h130m-65 -60v122" stroke="#b09373"/>'+panes+glint+
+    '<path d="M61 159h198l6 6H55Z" fill="#947c62"/></svg>';
+}
+
+function renderWindow(panel) {
+  const board=$('windowBoard_'+panel);
+  board.hidden=!validStrip(state.hearth);
+  if (board.hidden) return;
+  const fig=$('windowFig_'+panel);
+  fig.innerHTML=windowArt(counterScore(state.hearth));
+  fig.setAttribute('aria-label',windowPanes+' of 4 stained-glass panes lit.');
+  $('windowStatus_'+panel).textContent=windowMessage || 'Read the first lamp on your postcard.';
+}
+
 function renderHearth(panel) {
+  renderWindow(panel);
   const card = validStrip(state.hearth) ? state.hearth : null;
   const canStamp = canStampHearth();
   const board = $('hearthBoard_'+panel);
@@ -4496,6 +4555,8 @@ for (const panel of FFK) {
   $('swPluck_'+panel).addEventListener('click',pluckSwatch);
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
+  $('windowSingle_'+panel).addEventListener('click',()=>fitPane(false));
+  $('windowTwin_'+panel).addEventListener('click',()=>fitPane(true));
   $('hearthStamp_'+panel).addEventListener('click',stampHearth);
   $('hearthPlay_'+panel).addEventListener('click',()=>readHearth(false));
   $('hearthView_'+panel).addEventListener('click',()=>readHearth(true));

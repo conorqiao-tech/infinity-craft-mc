@@ -56,3 +56,5 @@ Lantern Waypoint follows the compass. Survey four one-block bearings at your own
 Homeward Lights unlocks at the sealed waypoint. Trace the four footprints back to the desk to light the return map and play the score in reverse order.
 
 Stamp a Hearth Postcard after the fourth Homeward Light. The guide keeps one card on this device until you replace it. Its four lamps play at your pace, and silent view preserves your place.
+
+Play Hearth Window with a kept postcard. Match each lamp with a single or twin pane to hear its pulse and light the glass. Pane progress is shared across the two panels for the current session.
