@@ -27,6 +27,7 @@ async function play(browser, url, touch) {
   assert(await id('hearthBoard_p').isHidden());
   assert(await id('windowBoard_p').isHidden());
   assert(await id('mosaicBoard_p').isHidden());
+  assert(await id('melodyBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
   if (touch && await id('sound2').isChecked()) await tap(id('sound2'));
@@ -182,10 +183,38 @@ async function play(browser, url, touch) {
       }
     }
     assert.match(await id('mosaicStatus_p').innerText(),/Shadow Mosaic complete/);
+    assert(await id('melodyPlay_p').isDisabled());
+    assert(await id('melodyClear_p').isDisabled());
+    const phrase=[2,0,0,3];
+    const expected=corner=>pulses[3-order.indexOf(corner)].map(note=>note.hz).sort((a,b)=>a-b);
+    for (let i=0;i<4;i++) {
+      const panel=i%2?'p':'g';
+      await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+      await tap(id('melodyTile'+phrase[i]+'_'+panel));
+      assert.deepEqual((await tones()).map(note=>note.hz).sort((a,b)=>a-b),expected(phrase[i]));
+      for (const k of ['g','p']) {
+        const fig=id('melodyFig_'+k);
+        assert.equal(await fig.locator('[data-beat]').count(),i+1);
+        assert.equal(await fig.locator('[data-beat="'+i+'"][data-corner="'+phrase[i]+'"]').count(),1);
+      }
+    }
+    assert(await id('melodyTile0_p').isDisabled());
+    for(let i=0;i<5;i++) {
+      await tap(id('melodyPlay_p'));
+      assert.deepEqual((await tones()).map(note=>note.hz).sort((a,b)=>a-b),expected(phrase[i%4]));
+      assert.equal(await id('melodyFig_p').locator('[data-beat="'+(i%4)+'"] [data-playhead]').count(),1);
+    }
+    await tap(id('melodyClear_p'));
+    assert.deepEqual(await tones(),[]);
+    assert.equal(await id('melodyFig_g').locator('[data-beat]').count(),0);
+    await tap(id('melodyTile0_p'));
+    await tones();
+    assert(await id('melodyPlay_p').isDisabled());
   }
   await tap(id('windowTwin_p'));
   await tones();
   assert(await id('mosaicBoard_p').isHidden());
+  assert(await id('melodyBoard_p').isHidden());
   assert.equal(await page.locator('#windowFig_p [data-lit="true"]').count(),1);
   assert(await id('lcPad3_p').isDisabled());
   await tap(id('lcStart_p'));
@@ -262,6 +291,14 @@ async function play(browser, url, touch) {
   await tap(id('mosaicDusk_g'));
   for(const corner of [2,3,0,1]) await tap(id('mosaicTile'+corner+'_g'));
   assert.match(await id('mosaicStatus_g').innerText(),/Shadow Mosaic complete/);
+  await tones();
+  for(let i=0;i<4;i++) await tap(id('melodyTile1_g'));
+  const recordedUnison=await tones();
+  await tap(id('melodyPlay_g'));
+  const playedUnison=await tones();
+  assert.equal(recordedUnison.length,playedUnison.length*4);
+  if(!touch) assert(playedUnison.length>0);
+  assert.match(await id('melodyStatus_g').innerText(),/Beat 1.4 · Northeast/);
   assert.deepEqual(await hearth(),kept);
   assert.equal(await page.locator('#windowFig_g [data-lit="true"]').count(),4);
   assert(await id('hearthStamp_g').isDisabled());
@@ -283,7 +320,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Cast a Shadow Mosaic'});
+    const button = page.getByRole('link',{name:'Compose a Mosaic Melody'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -312,6 +349,10 @@ async function offlineShortcut(browser, origin) {
     await offline.locator('#mosaicDawn_p').click();
     for(const corner of [1,0,3,2]) await offline.locator('#mosaicTile'+corner+'_p').click();
     assert.match(await offline.locator('#mosaicStatus_p').innerText(),/Shadow Mosaic complete/);
+    for(const tile of [3,0,0,1]) await offline.locator('#melodyTile'+tile+'_p').click();
+    await offline.locator('#melodyPlay_p').click();
+    assert.match(await offline.locator('#melodyStatus_p').innerText(),/Beat 1.4 · Southeast/);
+    console.log('PASS offline Mosaic Melody: composed and replayed a four-tile phrase.');
     console.log('PASS Shadow Mosaic cast and solved offline from the installed shortcut.');
     console.log('PASS offline Hearth Window from the kept postcard.');
     console.log('PASS offline Hearth Postcard: stamp, reload and play from the installed shortcut.');
@@ -334,6 +375,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Mosaic Melody: both reflected scores, repeated tiles, mixed chords and unison, pitch order, wrap, shared score, clear, recast and muted touch.');
     console.log('PASS Shadow Mosaic: Dawn and Dusk tile geometry, mixed and unison scores, silent retry, actual pitches, mirrored art, panel handoff, reset and muted touch.');
     console.log('PASS Hearth Window: mixed and unison cards, silent retry, pitch order, four lit panes, panel handoff, replay, reload and muted touch.');
     console.log('PASS Hearth Postcard: earned stamp, once per walk, four original pulses and wrap, silent view, shared panels, storage rollback, replacement, reload and muted touch.');

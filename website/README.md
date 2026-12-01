@@ -60,3 +60,5 @@ Stamp a Hearth Postcard after the fourth Homeward Light. The guide keeps one car
 Play Hearth Window with a kept postcard. Match each lamp with a single or twin pane to hear its pulse and light the glass. Pane progress is shared across the two panels for the current session.
 
 Shadow Mosaic opens after all four Hearth Window panes are fitted. Cast Dawn to reflect columns or Dusk to reflect rows, then tap the four floor tiles in pane order. Recasting silently starts a new projection.
+
+After finishing a Shadow Mosaic, compose a Mosaic Melody by choosing four tiles. Repeats count. Tap Play next beat to hear each recorded pulse. Clearing the phrase or casting a new light lets you compose again.
