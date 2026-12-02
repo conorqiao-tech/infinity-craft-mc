@@ -66,3 +66,5 @@ After finishing a Shadow Mosaic, compose a Mosaic Melody by choosing four tiles.
 Pendulum Coda opens when the fourth Mosaic Melody beat is recorded. Start the pendulum, then match recorded tiles 1, 2, 3, 4, 3, 2 and 1. Misses are silent. Restarting the pendulum preserves your phrase, while clearing the phrase or casting a new mosaic resets the coda.
 
 Fold a completed Pendulum Coda into a Coda Scorefold. The guide saves the casting light, the original strip and the four recorded corners on this device. Play seven swings at your pace or open Quiet view to read all seven corners. Complete another coda to replace your fold.
+
+Load a saved fold into the Scorefold Music Box. Trim either end, then turn the crank to play the selected panels in a loop. Restore all panels to rewind the seven-panel score. Reloading the page keeps the saved fold and clears the music box.

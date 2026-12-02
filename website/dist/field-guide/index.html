@@ -486,6 +486,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="foldFig_g" hidden></div>
 <div class="mosaic-tiles"><button type="button" class="btn" id="foldPlay_g">Play next swing</button><button type="button" class="btn" id="foldQuiet_g">Quiet view</button></div>
 <p class="status" role="status" id="foldStatus_g"></p></div></section>
+<section class="scm-board" id="boxBoard_g" aria-labelledby="boxTitle_g" hidden>
+<div><h2 id="boxTitle_g">Scorefold Music Box</h2><p>Trim either end of your seven-panel score to make a loop. Turn the crank once for each panel.</p>
+<button type="button" class="btn" id="boxLoad_g">Load music box</button></div>
+<div><div class="orbit-map" role="img" id="boxFig_g" hidden></div>
+<div class="row"><button type="button" class="btn" id="boxTrimStart_g">Trim start</button><button type="button" class="btn" id="boxTrimEnd_g">Trim end</button>
+<button type="button" class="btn" id="boxCrank_g">Turn crank</button><button type="button" class="btn" id="boxReset_g">Restore all panels</button></div>
+<p class="status" role="status" id="boxStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -926,6 +933,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Mosaic Melody: with a plain copper ingot, tap any four finished mosaic tiles. Repeats count. Tap the desk top to play one beat at a time, or sneak-tap it to clear the phrase.</li>
 <li>Pendulum Coda: with a plain iron nugget, tap the finished melody’s note-block desk to start. Tap the tops of its tiles to play beats 1, 2, 3, 4, 3, 2 and 1. Tap the desk again to restart.</li>
 <li>Coda Scorefold: after the seventh swing, tap the top of the note-block desk with plain paper. Pass the fold to another player. Use it in the air to play a swing or sneak-use for a quiet reading.</li>
+<li>Scorefold Music Box: tap the top of an empty jukebox with the folded score to load it. Tap west to trim the start or east to trim the end. Tap the top to play one panel. Sneak-tap the top to restore all seven.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1045,6 +1053,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="foldFig_p" hidden></div>
 <div class="mosaic-tiles"><button type="button" class="btn" id="foldPlay_p">Play next swing</button><button type="button" class="btn" id="foldQuiet_p">Quiet view</button></div>
 <p class="status" role="status" id="foldStatus_p"></p></div></section>
+<section class="scm-board" id="boxBoard_p" aria-labelledby="boxTitle_p" hidden>
+<div><h2 id="boxTitle_p">Scorefold Music Box</h2><p>Trim either end of your seven-panel score to make a loop. Turn the crank once for each panel.</p>
+<button type="button" class="btn" id="boxLoad_p">Load music box</button></div>
+<div><div class="orbit-map" role="img" id="boxFig_p" hidden></div>
+<div class="row"><button type="button" class="btn" id="boxTrimStart_p">Trim start</button><button type="button" class="btn" id="boxTrimEnd_p">Trim end</button>
+<button type="button" class="btn" id="boxCrank_p">Turn crank</button><button type="button" class="btn" id="boxReset_p">Restore all panels</button></div>
+<p class="status" role="status" id="boxStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3619,6 +3634,7 @@ function keepFold() {
   const previous=state.fold;
   state.fold={ver:1,strip:JSON.parse(JSON.stringify(state.hearth)),light:mosaicLight,tiles:[...melodyTiles]};
   if (save()) {
+    musicBox=null;
     foldedRun=true;
     foldNext=0;
     foldActive=-1;
@@ -3684,7 +3700,101 @@ function foldArt(card) {
     '<path d="M22 154h119m-4-3 4 3-4 3m157-3H177m4-3-4 3 4 3" fill="none" stroke="#c8bb95"/></svg>';
 }
 
+let musicBox=null;
+
+function setBoxRange(first,last) {
+  musicBox={first,last,next:first,played:-1,message:''};
+  FFK.forEach(renderBox);
+}
+
+function loadBox() {
+  if (validFold(state.fold) && !musicBox) setBoxRange(0,pendulumPhrase.length-1);
+}
+
+function trimBox(fromStart) {
+  if (!musicBox || musicBox.first===musicBox.last) return;
+  setBoxRange(musicBox.first+(fromStart?1:0),musicBox.last-(fromStart?0:1));
+}
+
+function crankBox() {
+  if (!musicBox) return;
+  const box=musicBox;
+  const card=state.fold;
+  const index=box.next;
+  const corner=card.tiles[pendulumPhrase[index]];
+  const pulse=foldPulse(card,corner);
+  box.message=soundSwatchPin(card.strip.swatch,pulse)+'Played panel '+(index+1)+'/7 · '+mosaicCorners[corner]+' · '+
+    pulse.tones.map(id=>byId(id).name).join(' + ')+'. ';
+  box.played=index;
+  box.next=index===box.last?box.first:index+1;
+  FFK.forEach(renderBox);
+}
+
+function musicBoxArt(card,box,panel) {
+  const brass='boxBrass_'+panel;
+  const cornerLabels=['NW','NE','SW','SE'];
+  const tracks=pendulumPhrase.map((beat,i)=>{
+    const x=39+i*34;
+    const corner=card.tiles[beat];
+    const included=i>=box.first && i<=box.last;
+    const active=i===box.played;
+    const next=i===box.next;
+    const twin=foldPulse(card,corner).tones.length===2;
+    const cy=66+corner*6;
+    const toothEnd=115+(3-corner)*2;
+    return '<g transform="translate('+x+' 0)" data-box-panel="'+i+'" data-corner="'+corner+'" data-in-loop="'+included+'"'+
+      (next?' data-next="true"':'')+(active?' data-played="true"':'')+'>'+
+      '<path d="M-13 52Q-17 72-13 95" fill="none" stroke="#756238" stroke-width=".8"/>'+
+      '<g fill="'+(included?'#284a48':'#796c54')+'" stroke="#553f28" stroke-width=".7">'+
+      '<circle cx="'+(twin?-3:0)+'" cy="'+cy+'" r="2.7"/>'+(twin?'<circle cx="4" cy="'+cy+'" r="2.7"/>':'')+'</g>'+
+      '<path d="M-4 95l2 '+(toothEnd-95)+'h5l2 -'+(toothEnd-95)+'Z" fill="'+(active?'#ffdc83':'#a6b4a5')+'" stroke="#293f41"/>'+
+      '<rect x="-14" y="128" width="28" height="30" rx="3" fill="'+(included?'#f2dfb6':'#4b4540')+'"/>'+
+      '<text y="141" text-anchor="middle" font-size="11" fill="'+(included?'#413c35':'#d1c4a8')+'">'+(i+1)+'</text>'+
+      '<text y="153" text-anchor="middle" font-weight="bold" font-size="9" fill="'+(included?'#324746':'#d1c4a8')+'">'+cornerLabels[corner]+'</text>'+
+      (!included?'<path d="m-12 155 24-24" stroke="#c7b69e"/>':'')+
+      (active?'<circle cy="122" r="4" fill="#ffd978" stroke="#fff2c5"/>':'')+
+      (next?'<path d="M-6 42H6L0 51Z" fill="#89ecce" stroke="#d5ffee"/>':'')+'</g>';
+  }).join('');
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
+    '<defs><linearGradient id="'+brass+'" x2="0" y2="1" gradientUnits="objectBoundingBox">'+
+    '<stop stop-color="#876641"/><stop offset=".22" stop-color="#f4cf87"/><stop offset=".38" stop-color="#ffdf97"/>'+
+    '<stop offset=".76" stop-color="#bf9656"/><stop offset="1" stop-color="#705136"/></linearGradient></defs>'+
+    '<rect width="320" height="176" rx="7" fill="#4f3931"/><rect x="6" y="6" width="308" height="164" rx="5" fill="#283936" stroke="#c39e65"/>'+
+    '<text x="19" y="29" font-family="Georgia,serif" font-size="17" fill="#f9e6bd">Scorefold Music Box</text>'+
+    '<text x="300" y="28" text-anchor="end" font-size="10" fill="#a8dcc8">Loop '+(box.first+1)+'–'+(box.last+1)+'</text>'+
+    '<path d="M13 35h294" stroke="#687267"/><path d="M15 76H289V62h12" fill="none" stroke="#b39766" stroke-width="5"/>'+
+    '<rect x="296" y="57" width="11" height="10" rx="4" fill="#deba81" stroke="#5a4738"/>'+
+    '<rect x="20" y="50" width="247" height="48" rx="13" fill="url(#'+brass+')" stroke="#e2be7f"/>'+
+    '<ellipse cx="265" cy="74" rx="7" ry="24" fill="#8a6e44" stroke="#e5bf7d"/>'+
+    '<path d="M26 55h230" stroke="#ffe4a8" opacity=".65"/><path d="M25 117h242" stroke="#758777" stroke-width="5"/>'+
+    tracks+(box.played===box.last?
+      '<path data-box-wrap="true" d="M295 91v12q0 5-5 5h-9m5-5-5 5 5 5" stroke="#b8edcb" stroke-width="2" fill="none"/>':'')+'</svg>';
+}
+
+function renderBox(panel) {
+  const card=state.fold;
+  const board=$('boxBoard_'+panel);
+  board.hidden=!card;
+  if (!card) return;
+  const box=musicBox;
+  $('boxLoad_'+panel).disabled=!!box;
+  $('boxTrimStart_'+panel).disabled=$('boxTrimEnd_'+panel).disabled=!box || box.first===box.last;
+  $('boxCrank_'+panel).disabled=$('boxReset_'+panel).disabled=!box;
+  const fig=$('boxFig_'+panel);
+  fig.hidden=!box;
+  let cue='Load your folded score to set the pins.';
+  if (box) {
+    const corner=card.tiles[pendulumPhrase[box.next]];
+    cue=box.message+'Loop '+(box.first+1)+'–'+(box.last+1)+'. Next panel '+(box.next+1)+'/7 · '+mosaicCorners[corner]+'.';
+    if (box.played===box.last) cue+=box.first===box.last?' This panel repeats.':' Loop wraps to its start.';
+    fig.innerHTML=musicBoxArt(card,box,panel);
+    fig.setAttribute('aria-label',cue);
+  }
+  $('boxStatus_'+panel).textContent=cue;
+}
+
 function renderFold(panel) {
+  renderBox(panel);
   const card=state.fold;
   const ready=canFold();
   const board=$('foldBoard_'+panel);
@@ -4953,6 +5063,11 @@ for (const panel of FFK) {
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
   for(let i=0;i<4;i++) $('melodyTile'+i+'_'+panel).addEventListener('click',()=>recordTile(i));
+  $('boxLoad_'+panel).addEventListener('click',loadBox);
+  $('boxTrimStart_'+panel).addEventListener('click',()=>trimBox(true));
+  $('boxTrimEnd_'+panel).addEventListener('click',()=>trimBox(false));
+  $('boxCrank_'+panel).addEventListener('click',crankBox);
+  $('boxReset_'+panel).addEventListener('click',()=>{if (musicBox) setBoxRange(0,pendulumPhrase.length-1);});
   $('foldKeep_'+panel).addEventListener('click',keepFold);
   $('foldPlay_'+panel).addEventListener('click',()=>readFold(false));
   $('foldQuiet_'+panel).addEventListener('click',()=>readFold(true));

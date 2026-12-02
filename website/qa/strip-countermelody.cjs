@@ -36,6 +36,86 @@ async function play(browser, url, touch) {
       assert.equal(await active.getAttribute('data-corner'),String(corner));
     }
   }
+  async function checkBox(swing, first, last, next, played = -1) {
+    const range = 'Loop '+(first+1)+'–'+(last+1)+'.';
+    const nextCue = 'Next panel '+(next+1)+'/7 · '+cornerNames[swing[next]]+'.';
+    for (const panel of ['g','p']) {
+      const fig = id('boxFig_'+panel);
+      const status = await id('boxStatus_'+panel).textContent();
+      const label = await fig.getAttribute('aria-label');
+      assert(status.includes(range) && label.includes(range), 'Range visible and accessible: '+range);
+      assert(status.includes(nextCue) && label.includes(nextCue), 'Numbered next corner: '+nextCue);
+      const wrapped = played===last && next===first;
+      assert.equal(await fig.locator('[data-box-wrap="true"]').count(),wrapped?1:0);
+      if (wrapped) {
+        const wrapCue = first===last?'This panel repeats.':'Loop wraps to its start.';
+        assert(status.includes(wrapCue) && label.includes(wrapCue),'Announced musical wrap: '+wrapCue);
+      }
+      const teeth = await fig.locator('[data-box-panel]').evaluateAll(groups=>groups.map(g=>({
+        index:Number(g.dataset.boxPanel),corner:Number(g.dataset.corner),inLoop:g.dataset.inLoop,
+        played:g.dataset.played==='true',next:g.dataset.next==='true'
+      })));
+      assert.deepEqual(teeth,swing.map((corner,index)=>({
+        index,corner,inLoop:String(index>=first && index<=last),played:index===played,next:index===next
+      })));
+      assert.equal(await id('boxTrimStart_'+panel).isDisabled(), first===last);
+      assert.equal(await id('boxTrimEnd_'+panel).isDisabled(), first===last);
+    }
+  }
+
+  async function crankBox(step, swing, expected, panel) {
+    await tap(id('boxCrank_'+panel));
+    assert.deepEqual(frequencies(await tones()),expected(swing[step]));
+    const cue = 'Played panel '+(step+1)+'/7 · '+cornerNames[swing[step]];
+    for (const k of ['g','p']) assert((await id('boxStatus_'+k).textContent()).includes(cue));
+  }
+
+  async function exerciseBox(swing, expected) {
+    const load = id('boxLoad_p');
+    assert.equal(await load.count(),1,'A kept score exposes Load music box');
+    assert(await load.isEnabled());
+    assert(await id('boxCrank_p').isDisabled());
+    if (touch) await tap(load);
+    else await load.press('Enter');
+    assert.deepEqual(await tones(),[]);
+    assert(await load.isDisabled());
+    await checkBox(swing,0,6,0);
+
+    // Move off the first tooth before adjusting either end. Each trim must rewind the barrel.
+    await crankBox(0,swing,expected,'p');
+    await tap(id('boxTrimEnd_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkBox(swing,0,5,0);
+    await tap(id('boxTrimEnd_p'));
+    await tap(id('boxTrimEnd_p'));
+    await tap(id('boxTrimStart_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkBox(swing,1,3,1);
+
+    // The first two selected teeth have the same corner; the third has a different pulse.
+    for (const step of [1,2,3,1]) {
+      const panel = step===2 ? 'g' : 'p';
+      await tap(page.getByRole('tab',{name:panel==='p'?'Postcard Pairs':'Guide',exact:true}));
+      await crankBox(step,swing,expected,panel);
+      await checkBox(swing,1,3,step===3?1:step+1,step);
+    }
+    await tap(id('boxTrimStart_p'));
+    await tap(id('boxTrimEnd_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkBox(swing,2,2,2);
+    for (let count=0;count<2;count++) {
+      await crankBox(2,swing,expected,'p');
+      await checkBox(swing,2,2,2,2);
+    }
+    await tap(id('boxReset_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkBox(swing,0,6,0);
+    await tap(id('boxTrimStart_p'));
+    assert.deepEqual(await tones(),[]);
+    await crankBox(1,swing,expected,'p');
+    await checkBox(swing,1,6,2,1);
+  }
+
   const codaSteps = async expected => {
     for (const panel of ['g','p']) {
       const dial = id('pendulumFig_'+panel).locator('[data-pendulum-steps]');
@@ -50,6 +130,7 @@ async function play(browser, url, touch) {
   assert(await id('pendulumBoard_p').isHidden());
   assert(await id('melodyBoard_p').isHidden());
   assert(await id('foldBoard_p').isHidden());
+  assert(await id('boxBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
   if (touch && await id('sound2').isChecked()) await tap(id('sound2'));
@@ -186,7 +267,7 @@ async function play(browser, url, touch) {
     }
   }
   assert(await id('mosaicTile0_p').isDisabled());
-  let previousFold, previousPulse;
+  let previousFold, previousPulse, previousSwing, previousExpected;
   for (const [light,order] of [['Dawn',[1,0,3,2]],['Dusk',[2,3,0,1]]]) {
     await tap(id('mosaic'+light+'_p'));
     assert.deepEqual(await tones(),[]);
@@ -281,6 +362,9 @@ async function play(browser, url, touch) {
       assert.match(await id('foldStatus_p').innerText(),/could not|couldn.t|retry|storage/i);
       assert.deepEqual(await savedFold(),previousFold);
       assert(await keep.isEnabled());
+      // The old loaded barrel is still parked on panel 3 through recomposition and failed replacement.
+      await checkBox(previousSwing,1,6,2,1);
+      await crankBox(2,previousSwing,previousExpected,'p');
       // A failed replacement must preserve the copy being read as well as its stored data.
       const oldCue=id('foldFig_p').locator('[data-fold-panel="0"]');
       assert.equal(await oldCue.getAttribute('data-corner'),String(previousFold.tiles[0]));
@@ -317,7 +401,11 @@ async function play(browser, url, touch) {
         }
       }
     }
+    await exerciseBox(swing,expected);
     await tap(id('melodyClear_p'));
+    await checkBox(swing,1,6,2,1);
+    previousSwing=swing;
+    previousExpected=expected;
     assert(await id('pendulumBoard_p').isHidden());
     assert.deepEqual(await savedFold(),card);
     await playFold(0,swing[0],expected(swing[0]),'p');
@@ -358,6 +446,11 @@ async function play(browser, url, touch) {
   assert(await id('foldBoard_g').isVisible());
   assert(await id('foldKeep_g').isDisabled());
   assert.deepEqual(await savedFold(),previousFold);
+  assert(await id('boxLoad_g').isEnabled());
+  assert(await id('boxCrank_g').isDisabled());
+  await tap(id('boxLoad_g'));
+  assert.deepEqual(await tones(),[]);
+  await checkBox(previousSwing,0,6,0);
   await playFold(0,previousFold.tiles[0],previousPulse,'g');
   assert.equal(await page.locator('#windowFig_g [data-lit="true"]').count(),0);
   await tap(id('hearthPlay_g'));
@@ -441,7 +534,11 @@ async function play(browser, url, touch) {
   const oldSecond=previousFold.tiles[1];
   const oldDuskOrder=[2,3,0,1];
   await playFold(1,oldSecond,frequencies(pulses[3-oldDuskOrder.indexOf(oldSecond)]),'g');
+  await crankBox(0,previousSwing,previousExpected,'g');
+  await checkBox(previousSwing,0,6,1,0);
   await tap(id('foldKeep_g'));
+  assert(await id('boxLoad_g').isEnabled());
+  assert(await id('boxCrank_g').isDisabled());
   assert.deepEqual(await savedFold(),{ver:1,strip:kept,light:'Dusk',tiles:[1,1,1,1]});
   await playFold(0,1,frequencies(playedUnison),'g');
   await tap(id('pendulumStart_g'));
@@ -469,6 +566,7 @@ async function play(browser, url, touch) {
   },key);
   await page.reload();
   assert(await id('foldBoard_g').isHidden());
+  assert(await id('boxBoard_g').isHidden());
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -485,7 +583,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Coda Scorefold'});
+    const button = page.getByRole('link',{name:'Play Scorefold Music Box'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -525,6 +623,15 @@ async function offlineShortcut(browser, origin) {
     await offline.locator('#foldPlay_p').click();
     assert.match(await offline.locator('#foldStatus_p').innerText(),/Swing 1.7 · Southeast/);
     assert.equal(await offline.locator('#foldFig_p [data-fold-panel]').count(),7);
+    await offline.locator('#boxLoad_p').click();
+    await offline.locator('#boxTrimStart_p').click();
+    for (let n=0;n<4;n++) await offline.locator('#boxTrimEnd_p').click();
+    for (const step of [2,3,2]) {
+      await offline.locator('#boxCrank_p').click();
+      assert((await offline.locator('#boxStatus_p').innerText()).includes('Played panel '+step+'/7 · Northwest'));
+      assert((await offline.locator('#boxStatus_p').innerText()).includes('Loop 2–3.'));
+    }
+    console.log('PASS offline Scorefold Music Box: loaded the saved fold and cranked the trimmed loop through wraparound with networking disabled.');
     console.log('PASS offline Coda Scorefold: folded, reloaded and replayed the saved score with networking disabled.');
     console.log('PASS offline Pendulum Coda: seven tile taps completed the return from the installed shortcut.');
     console.log('PASS offline Mosaic Melody: composed and replayed a four-tile phrase.');
@@ -550,6 +657,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Scorefold Music Box: silent load, trims, original pitches, repeated numbered corners, shared controls, trimmed and single-panel loops, reset, recomposition, failed replacement, reload, keyboard and muted touch.');
     console.log('PASS Coda Scorefold: earned once, seven visual cues, duplicate corners, audible chord sequence and wrap, quiet turn, muted touch, rollback and retry, independent recast and reload, malformed score rejection.');
     console.log('PASS Pendulum Coda: seven reflected pulses, repeated tiles, unison tile identity, silent miss and restart, shared progress, melody playback, clear and recast, keyboard and muted touch.');
     console.log('PASS Mosaic Melody: both reflected scores, repeated tiles, mixed chords and unison, pitch order, wrap, shared score, clear, recast and muted touch.');
