@@ -1,5 +1,6 @@
 package dev.convergence;
 
+import java.util.Collection;
 import java.util.List;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
@@ -94,7 +95,10 @@ record WovenSwatch(DriftPostmark mark, boolean sun) {
 
     void sound(ServerPlayer reader, int notch) {
         var pitches = tones(notch);
-        if (pitches.isEmpty()) return;
+        if (!pitches.isEmpty()) soundNotes(reader, pitches);
+    }
+
+    void soundNotes(ServerPlayer reader, Collection<StarLoom.Chart> pitches) {
         InfinityChimes.stopPlayback(reader);
         EncoreDuet.leave(reader);
         for (var pitch : pitches) CircuitConductor.soundVoice(reader, mark.score().voice(), pitch);

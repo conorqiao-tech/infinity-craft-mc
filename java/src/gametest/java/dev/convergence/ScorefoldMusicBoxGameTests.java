@@ -57,7 +57,7 @@ public class ScorefoldMusicBoxGameTests {
                 silent(c, tap(gallery, 1, box, Direction.UP), 7, "Loop 1–7 • Next 1/7 " + corners.get(0));
                 silent(c, tap(gallery, 1, box, Direction.WEST), 6, "Loop 2–7 • Next 2/7 " + corners.get(1));
                 silent(c, tap(gallery, 1, box, Direction.EAST), 5, "Loop 2–6 • Next 2/7 " + corners.get(1));
-                ignored(c, tap(gallery, 1, box, Direction.NORTH));
+                ignored(c, tap(gallery, 1, box, Direction.SOUTH));
                 silent(c, tap(gallery, 2, box, Direction.UP), 7, "Loop 1–7 • Next 1/7 " + corners.get(0));
                 var route = List.of(2,0,0,3,0,0,2);
                 for (int panel : List.of(1,2,3,4,5,1)) {
@@ -102,6 +102,93 @@ public class ScorefoldMusicBoxGameTests {
             }
         }
         c.succeed();
+    }
+
+    @GameTest public void clockworkDuetMirrorsTrimmedPositionsAndCombinesOriginalPitches(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Clockwork")) {
+            var p = gallery.players.get(1);
+            var box = p.blockPosition().above(1);
+            p.level().setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 3, 0, 0));
+            p.setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            gallery.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            float launch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float recall = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            c.assertTrue(launch != recall, "Fixture gives each comb a distinct pitch on asymmetric pairs");
+            ignored(c, tap(gallery, 1, box, Direction.NORTH));
+            tap(gallery, 1, box, Direction.UP);
+            tap(gallery, 1, box, Direction.UP);
+            var on = tap(gallery, 1, box, Direction.NORTH);
+            silent(c, on, 7, "Next lead 2/7 NE + answer 6/7 NE");
+            var together = tap(gallery, 1, box, Direction.UP);
+            checkDuet(c, together, List.of(launch), "Lead 2/7 NE + Answer 6/7 NE • Echo", false);
+            silent(c, tap(gallery, 1, box, Direction.NORTH), 7, "Next 3/7 SW");
+            var solo = tap(gallery, 1, box, Direction.UP);
+            c.assertTrue(particles(solo, ParticleTypes.ELECTRIC_SPARK).isEmpty()
+                && overlays(solo).stream().anyMatch(s -> s.contains("Played 3/7 SW • Next 4/7 SW")), "Solo resumes at the same panel");
+
+            tap(gallery, 1, box, Direction.NORTH);
+            tap(gallery, 1, box, Direction.EAST);
+            silent(c, tap(gallery, 1, box, Direction.EAST), 5, "Next lead 1/7 NE + answer 5/7 SW");
+            var start = tap(gallery, 1, box, Direction.UP);
+            checkDuet(c, start, List.of(launch, recall), "Lead 1/7 NE + Answer 5/7 SW • Harmony", false);
+            var lead = particles(start, ParticleTypes.GLOW).getFirst();
+            var answer = particles(start, ParticleTypes.ELECTRIC_SPARK).getFirst();
+            c.assertTrue(Math.abs(lead.x - (box.getX() + .5 - .26)) < .001
+                && Math.abs(answer.x - (box.getX() + .5)) < .001 && answer.z > lead.z,
+                "Front and back rails point at the upcoming independent panel positions");
+            tap(gallery, 1, box, Direction.UP);
+            checkDuet(c, tap(gallery, 1, box, Direction.UP), List.of(recall), "Lead 3/7 SW + Answer 3/7 SW", true);
+            checkDuet(c, tap(gallery, 1, box, Direction.UP), List.of(recall, launch), "Lead 4/7 SW + Answer 2/7 NE • Harmony", false);
+            var wrap = tap(gallery, 1, box, Direction.UP);
+            checkDuet(c, wrap, List.of(recall, launch), "Next lead 1/7 NE + answer 5/7 SW • Wrap", false);
+
+            var audience = gallery.drain(2);
+            c.assertTrue(notes(audience).isEmpty() && particles(audience, ParticleTypes.ELECTRIC_SPARK).isEmpty(),
+                "Another reader receives neither the duet pitches nor its markers");
+            silent(c, tap(gallery, 2, box, Direction.UP), 7, "Loop 1–7 • Next 1/7 NE");
+            silent(c, tap(gallery, 1, box, Direction.WEST), 4, "Next lead 2/7 NE + answer 5/7 SW");
+            tap(gallery, 1, box, Direction.UP);
+            checkDuet(c, tap(gallery, 1, box, Direction.UP), List.of(recall), "Lead 3/7 SW + Answer 4/7 SW • Echo", false);
+            checkDuet(c, tap(gallery, 1, box, Direction.UP), List.of(recall), "Lead 4/7 SW + Answer 3/7 SW • Echo", false);
+            for (int remaining = 4; remaining > 1; remaining--) tap(gallery, 1, box, Direction.EAST);
+            checkDuet(c, tap(gallery, 1, box, Direction.UP), List.of(launch), "Next lead 2/7 NE + answer 2/7 NE • Again", true);
+            p.setShiftKeyDown(true);
+            silent(c, tap(gallery, 1, box, Direction.UP), 7, "Next lead 1/7 NE + answer 7/7 NE");
+            p.setShiftKeyDown(false);
+            var other = box.east(2);
+            p.level().setBlockAndUpdate(other, Blocks.JUKEBOX.defaultBlockState());
+            ignored(c, tap(gallery, 1, other, Direction.NORTH));
+            var fresh = tap(gallery, 1, other, Direction.UP);
+            silent(c, fresh, 7, "Loop 1–7 • Next 1/7 NE");
+            c.assertTrue(particles(fresh, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "A new jukebox starts in solo mode");
+
+            // Echo compares pitch sets. These different corners carry the same two notes in reverse order.
+            var twins = new ReelStrip(strip.swatch(), List.of(1, 7, 5));
+            c.assertValueEqual(twins.canonNotes(1), twins.canonNotes(2).reversed(), "Reversed two-pitch fixture");
+            var alternate = new CodaScorefold(twins, true, List.of(2, 0, 1, 1));
+            tap(gallery, 1, other, Direction.NORTH);
+            p.setItemInHand(InteractionHand.MAIN_HAND, alternate.paper());
+            silent(c, tap(gallery, 1, other, Direction.UP), 7, "Loop 1–7 • Next 1/7 NW");
+            tap(gallery, 1, other, Direction.NORTH);
+            tap(gallery, 1, other, Direction.EAST);
+            tap(gallery, 1, other, Direction.EAST);
+            checkDuet(c, tap(gallery, 1, other, Direction.UP), List.of(launch, recall),
+                "Lead 1/7 NW + Answer 5/7 SE • Echo", false);
+            checkDuet(c, tap(gallery, 1, other, Direction.UP), List.of(launch, recall),
+                "Lead 2/7 SW + Answer 4/7 SE • Harmony", false);
+        }
+        c.succeed();
+    }
+
+    private static void checkDuet(GameTestHelper c, List<Packet<?>> packets, List<Float> pitches, String cue, boolean meet) {
+        var chord = notes(packets);
+        c.assertValueEqual(chord.stream().map(s -> s.getPitch()).toList(), pitches, "Lead then answer pitches on the same crank");
+        c.assertTrue(chord.stream().allMatch(s -> s.getSound().equals(SoundEvents.NOTE_BLOCK_HARP)), "Both combs keep the recorded voice");
+        c.assertTrue(overlays(packets).stream().anyMatch(s -> s.contains(cue) && s.contains(" • Meet") == meet), cue);
+        c.assertTrue(particles(packets, ParticleTypes.WAX_OFF).size() == (meet ? 4 : 0)
+            && particles(packets, ParticleTypes.ENCHANTED_HIT).size() == 1, "Only a shared panel flashes the four meeting marks");
     }
 
     @GameTest public void scorefoldProtectsDiscAndBindsToExactBoxAndScore(GameTestHelper c) {

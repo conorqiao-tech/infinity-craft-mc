@@ -1,6 +1,7 @@
 package dev.convergence;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -32,6 +33,17 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
 
     void soundPanel(ServerPlayer player, int swing) {
         strip.soundCanon(player, 3 - pane(swing));
+    }
+
+    String playDuet(ServerPlayer player, int lead, int answer) {
+        var leadNotes = strip.canonNotes(3 - pane(lead));
+        var answerNotes = strip.canonNotes(3 - pane(answer));
+        var pitches = new LinkedHashSet<>(leadNotes);
+        pitches.addAll(answerNotes);
+        strip.swatch().soundNotes(player, pitches);
+        if (lead == answer) return "Meet";
+        // Each source chord is already unique. Equal sizes with the union imply equal pitch sets in any order.
+        return pitches.size() == leadNotes.size() && pitches.size() == answerNotes.size() ? "Echo" : "Harmony";
     }
 
     String corner(int swing) {

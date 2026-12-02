@@ -242,3 +242,9 @@ Take the fold away or give it to a friend. Aim into open air and use it to play 
 Hold a Coda Scorefold and tap the top of an empty jukebox to load all seven panels silently. Tap the top again to crank one panel. Trim the first panel by tapping the west face or the last panel by tapping the east face. Trimming returns the crank to the start of your shorter loop. Even a single panel can loop. Sneak-tap the top to restore panels 1–7 and rewind.
 
 The brass barrel shows one pin for each panel. A white glint marks the note you played and a glow marks the next pin. Read the loop bounds and next compass corner in the action bar. Each reader runs their own loop, including a friend holding a copy of the score. The paper stays in your hand. A jukebox holding a disc keeps it.
+
+### Clockwork Duet
+
+Load a Coda Scorefold on an empty jukebox. Tap its north face to engage the second comb. Each crank plays the lead panel and the matching panel counted backward from the far end of your loop. Both combs use your original instrument. Shared pitches ring once. The full seven-panel score mirrors itself. Trim just one end to explore new pairings.
+
+The action bar names both panel numbers and compass corners. Meet means the combs share a panel, Echo means different panels carry the same notes, and Harmony means their notes differ. The two rails point to the next pair. On a shared panel, a four-point flash marks their meeting. Tap north again to return to solo at the same panel. Trimming and rewinding keep the duet engaged.

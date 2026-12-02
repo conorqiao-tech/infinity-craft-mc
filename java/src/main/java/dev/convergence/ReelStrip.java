@@ -77,10 +77,7 @@ record ReelStrip(WovenSwatch swatch, List<Integer> pins) {
     }
 
     void soundCanon(ServerPlayer player, int beat) {
-        InfinityChimes.stopPlayback(player);
-        EncoreDuet.leave(player);
-        int voice = swatch.mark().score().voice();
-        for (var pitch : canonNotes(beat)) CircuitConductor.soundVoice(player, voice, pitch);
+        swatch.soundNotes(player, canonNotes(beat));
     }
 
     void play(ServerPlayer reader) {
