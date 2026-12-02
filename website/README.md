@@ -64,3 +64,5 @@ Shadow Mosaic opens after all four Hearth Window panes are fitted. Cast Dawn to 
 After finishing a Shadow Mosaic, compose a Mosaic Melody by choosing four tiles. Repeats count. Tap Play next beat to hear each recorded pulse. Clearing the phrase or casting a new light lets you compose again.
 
 Pendulum Coda opens when the fourth Mosaic Melody beat is recorded. Start the pendulum, then match recorded tiles 1, 2, 3, 4, 3, 2 and 1. Misses are silent. Restarting the pendulum preserves your phrase, while clearing the phrase or casting a new mosaic resets the coda.
+
+Fold a completed Pendulum Coda into a Coda Scorefold. The guide saves the casting light, the original strip and the four recorded corners on this device. Play seven swings at your pace or open Quiet view to read all seven corners. Complete another coda to replace your fold.

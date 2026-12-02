@@ -22,6 +22,20 @@ async function play(browser, url, touch) {
   const key = url.startsWith('file:') ? 'icfg' : 'infinitycraft.field-guide.v1';
   const sharedStrip = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').strip,key);
   const tones = () => page.evaluate(()=>window.notes.splice(0));
+  const savedFold = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '{}').fold, key);
+  const frequencies = notes => notes.map(note => note.hz).sort((a,b)=>a-b);
+  const cornerNames = ['Northwest','Northeast','Southwest','Southeast'];
+  async function playFold(step, corner, expected, panel) {
+    await tap(id('foldPlay_'+panel));
+    assert.deepEqual(frequencies(await tones()),expected);
+    for (const side of ['g','p']) {
+      assert.match(await id('foldStatus_'+side).textContent(),new RegExp('Swing '+(step+1)+'/7 · '+cornerNames[corner]));
+      const active = id('foldFig_'+side).locator('[data-fold-panel][data-playing="true"]');
+      assert.equal(await active.count(),1);
+      assert.equal(await active.getAttribute('data-fold-panel'),String(step));
+      assert.equal(await active.getAttribute('data-corner'),String(corner));
+    }
+  }
   const codaSteps = async expected => {
     for (const panel of ['g','p']) {
       const dial = id('pendulumFig_'+panel).locator('[data-pendulum-steps]');
@@ -35,6 +49,7 @@ async function play(browser, url, touch) {
   assert(await id('mosaicBoard_p').isHidden());
   assert(await id('pendulumBoard_p').isHidden());
   assert(await id('melodyBoard_p').isHidden());
+  assert(await id('foldBoard_p').isHidden());
   assert(await id('scmKept_p').isHidden());
   assert(await id('scmSample_p').isVisible());
   if (touch && await id('sound2').isChecked()) await tap(id('sound2'));
@@ -171,6 +186,7 @@ async function play(browser, url, touch) {
     }
   }
   assert(await id('mosaicTile0_p').isDisabled());
+  let previousFold, previousPulse;
   for (const [light,order] of [['Dawn',[1,0,3,2]],['Dusk',[2,3,0,1]]]) {
     await tap(id('mosaic'+light+'_p'));
     assert.deepEqual(await tones(),[]);
@@ -192,7 +208,7 @@ async function play(browser, url, touch) {
     assert.match(await id('mosaicStatus_p').innerText(),/Shadow Mosaic complete/);
     assert(await id('melodyPlay_p').isDisabled());
     assert(await id('melodyClear_p').isDisabled());
-    const phrase=[2,0,0,3];
+    const phrase=light==='Dawn' ? [2,0,0,3] : [0,2,2,1];
     const expected=corner=>pulses[3-order.indexOf(corner)].map(note=>note.hz).sort((a,b)=>a-b);
     for (let i=0;i<4;i++) {
       const panel=i%2?'p':'g';
@@ -235,6 +251,8 @@ async function play(browser, url, touch) {
       await tap(id('pendulumTile'+((corner+1)%4)+'_'+panel));
       assert.deepEqual(await tones(),[]);
       await codaSteps(step);
+      const keep=id('foldKeep_'+panel);
+      assert(await keep.isHidden() || await keep.isDisabled());
       const tile=id('pendulumTile'+corner+'_'+panel);
       if (!touch && step===3) await tile.press('Enter');
       else await tap(tile);
@@ -249,8 +267,62 @@ async function play(browser, url, touch) {
       }
     }
     assert.match(await id('pendulumStatus_p').innerText(),/Pendulum Coda complete/i);
+    const keep=id('foldKeep_p');
+    assert(await keep.isEnabled());
+    if (previousFold) {
+      await page.evaluate(() => {
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function() {
+          Storage.prototype.setItem = original;
+          throw new DOMException('Full storage','QuotaExceededError');
+        };
+      });
+      await tap(keep);
+      assert.match(await id('foldStatus_p').innerText(),/could not|couldn.t|retry|storage/i);
+      assert.deepEqual(await savedFold(),previousFold);
+      assert(await keep.isEnabled());
+      // A failed replacement must preserve the copy being read as well as its stored data.
+      const oldCue=id('foldFig_p').locator('[data-fold-panel="0"]');
+      assert.equal(await oldCue.getAttribute('data-corner'),String(previousFold.tiles[0]));
+    }
+    if (touch) await tap(keep);
+    else await keep.press('Enter');
+    assert.deepEqual(await tones(),[]);
+    const card=await savedFold();
+    assert.deepEqual(card,{ver:1,strip:firstCard,light,tiles:phrase});
+    for (const side of ['p','g']) {
+      assert(await id('foldKeep_'+side).isDisabled());
+      const fig=id('foldFig_'+side);
+      const corners=await fig.locator('[data-fold-panel]').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.corner)));
+      assert.deepEqual(corners,swing);
+      assert.match(await fig.getAttribute('aria-label'),new RegExp(swing.map(c=>cornerNames[c]).join('.*'),'i'));
+    }
+    for (let step=0;step<swing.length;step++) {
+      const side=step%2?'g':'p';
+      await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+      await playFold(step,swing[step],expected(swing[step]),side);
+      if (step===1 || step===3) {
+        await tap(id('foldQuiet_'+side));
+        assert.deepEqual(await tones(),[]);
+        const next=step+1;
+        const nextLabel=new RegExp('Next swing '+(next+1)+'/7 · '+cornerNames[swing[next]],'i');
+        for (const k of ['g','p']) {
+          const status=await id('foldStatus_'+k).textContent();
+          assert.match(status,/quiet/i);
+          assert.match(status,nextLabel);
+          const fig=id('foldFig_'+k);
+          assert.match(await fig.getAttribute('aria-label'),nextLabel);
+          assert.equal(await fig.locator('[data-playing="true"]').count(),0);
+          assert.equal(await fig.locator('[data-next="true"]').getAttribute('data-fold-panel'),String(next));
+        }
+      }
+    }
     await tap(id('melodyClear_p'));
     assert(await id('pendulumBoard_p').isHidden());
+    assert.deepEqual(await savedFold(),card);
+    await playFold(0,swing[0],expected(swing[0]),'p');
+    previousFold=card;
+    previousPulse=expected(swing[0]);
     assert.deepEqual(await tones(),[]);
     assert.equal(await id('melodyFig_g').locator('[data-beat]').count(),0);
     await tap(id('melodyTile0_p'));
@@ -283,6 +355,10 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('scmPick0_g').isDisabled());
   assert(await id('hearthPlay_g').isEnabled());
+  assert(await id('foldBoard_g').isVisible());
+  assert(await id('foldKeep_g').isDisabled());
+  assert.deepEqual(await savedFold(),previousFold);
+  await playFold(0,previousFold.tiles[0],previousPulse,'g');
   assert.equal(await page.locator('#windowFig_g [data-lit="true"]').count(),0);
   await tap(id('hearthPlay_g'));
   assert.match(await id('hearthStatus_g').innerText(),/Lamp 1.4/);
@@ -359,6 +435,15 @@ async function play(browser, url, touch) {
     await codaSteps(step);
   }
   assert.match(await id('pendulumStatus_g').innerText(),/Pendulum Coda complete/i);
+  assert(await id('foldKeep_g').isEnabled());
+  assert.deepEqual(await savedFold(),previousFold);
+  // The previous mixed score remains playable even after composing a different unison score.
+  const oldSecond=previousFold.tiles[1];
+  const oldDuskOrder=[2,3,0,1];
+  await playFold(1,oldSecond,frequencies(pulses[3-oldDuskOrder.indexOf(oldSecond)]),'g');
+  await tap(id('foldKeep_g'));
+  assert.deepEqual(await savedFold(),{ver:1,strip:kept,light:'Dusk',tiles:[1,1,1,1]});
+  await playFold(0,1,frequencies(playedUnison),'g');
   await tap(id('pendulumStart_g'));
   await tap(id('pendulumTile1_g'));
   await codaSteps(1);
@@ -377,6 +462,14 @@ async function play(browser, url, touch) {
   await tap(id('scmSample_g'));
   assert(await id('cnBoard_g').isHidden());
   assert.deepEqual(await sharedStrip(),kept);
+  await page.evaluate(k => {
+    const state=JSON.parse(localStorage.getItem(k));
+    state.fold.tiles[0]=4;
+    localStorage.setItem(k,JSON.stringify(state));
+  },key);
+  await page.reload();
+  assert(await id('foldBoard_g').isHidden());
+  assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
 }
@@ -392,7 +485,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Pendulum Coda'});
+    const button = page.getByRole('link',{name:'Play Coda Scorefold'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -427,6 +520,12 @@ async function offlineShortcut(browser, origin) {
     await offline.locator('#pendulumStart_p').click();
     for (const corner of [3,0,0,1,0,0,3]) await offline.locator('#pendulumTile'+corner+'_p').click();
     assert.match(await offline.locator('#pendulumStatus_p').innerText(),/Pendulum Coda complete/i);
+    await offline.locator('#foldKeep_p').click();
+    await offline.reload();
+    await offline.locator('#foldPlay_p').click();
+    assert.match(await offline.locator('#foldStatus_p').innerText(),/Swing 1.7 · Southeast/);
+    assert.equal(await offline.locator('#foldFig_p [data-fold-panel]').count(),7);
+    console.log('PASS offline Coda Scorefold: folded, reloaded and replayed the saved score with networking disabled.');
     console.log('PASS offline Pendulum Coda: seven tile taps completed the return from the installed shortcut.');
     console.log('PASS offline Mosaic Melody: composed and replayed a four-tile phrase.');
     console.log('PASS Shadow Mosaic cast and solved offline from the installed shortcut.');
@@ -451,6 +550,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Coda Scorefold: earned once, seven visual cues, duplicate corners, audible chord sequence and wrap, quiet turn, muted touch, rollback and retry, independent recast and reload, malformed score rejection.');
     console.log('PASS Pendulum Coda: seven reflected pulses, repeated tiles, unison tile identity, silent miss and restart, shared progress, melody playback, clear and recast, keyboard and muted touch.');
     console.log('PASS Mosaic Melody: both reflected scores, repeated tiles, mixed chords and unison, pitch order, wrap, shared score, clear, recast and muted touch.');
     console.log('PASS Shadow Mosaic: Dawn and Dusk tile geometry, mixed and unison scores, silent retry, actual pitches, mirrored art, panel handoff, reset and muted touch.');

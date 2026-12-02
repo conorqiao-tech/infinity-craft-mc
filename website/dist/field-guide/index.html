@@ -481,6 +481,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="pendulumTitle_g">Pendulum Coda</h2><p>Play your four recorded tiles in order, then swing back through beats 3, 2 and 1. A repeated tile counts on each swing.</p><button type="button" class="btn" id="pendulumStart_g">Start pendulum</button></div>
 <div><div class="orbit-map" role="img" id="pendulumFig_g"></div><div class="mosaic-tiles"><button type="button" class="btn" id="pendulumTile0_g">Northwest</button><button type="button" class="btn" id="pendulumTile1_g">Northeast</button><button type="button" class="btn" id="pendulumTile2_g">Southwest</button><button type="button" class="btn" id="pendulumTile3_g">Southeast</button></div>
 <p class="status" role="status" id="pendulumStatus_g"></p></div></section>
+<section class="scm-board" id="foldBoard_g" aria-labelledby="foldTitle_g" hidden>
+<div><h2 id="foldTitle_g">Coda Scorefold</h2><p>Fold your finished coda into seven paper panels. One score stays on this device while you compose another.</p><button type="button" class="btn" id="foldKeep_g">Fold score</button></div>
+<div><div class="orbit-map" role="img" id="foldFig_g" hidden></div>
+<div class="mosaic-tiles"><button type="button" class="btn" id="foldPlay_g">Play next swing</button><button type="button" class="btn" id="foldQuiet_g">Quiet view</button></div>
+<p class="status" role="status" id="foldStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -920,6 +925,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Shadow Mosaic: finish the window and tap its desk with a plain gold nugget. Stand for Dawn or sneak for Dusk. Tap the four diagonal stone tops in reflected pane order.</li>
 <li>Mosaic Melody: with a plain copper ingot, tap any four finished mosaic tiles. Repeats count. Tap the desk top to play one beat at a time, or sneak-tap it to clear the phrase.</li>
 <li>Pendulum Coda: with a plain iron nugget, tap the finished melody’s note-block desk to start. Tap the tops of its tiles to play beats 1, 2, 3, 4, 3, 2 and 1. Tap the desk again to restart.</li>
+<li>Coda Scorefold: after the seventh swing, tap the top of the note-block desk with plain paper. Pass the fold to another player. Use it in the air to play a swing or sneak-use for a quiet reading.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1034,6 +1040,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><h2 id="pendulumTitle_p">Pendulum Coda</h2><p>Play your four recorded tiles in order, then swing back through beats 3, 2 and 1. A repeated tile counts on each swing.</p><button type="button" class="btn" id="pendulumStart_p">Start pendulum</button></div>
 <div><div class="orbit-map" role="img" id="pendulumFig_p"></div><div class="mosaic-tiles"><button type="button" class="btn" id="pendulumTile0_p">Northwest</button><button type="button" class="btn" id="pendulumTile1_p">Northeast</button><button type="button" class="btn" id="pendulumTile2_p">Southwest</button><button type="button" class="btn" id="pendulumTile3_p">Southeast</button></div>
 <p class="status" role="status" id="pendulumStatus_p"></p></div></section>
+<section class="scm-board" id="foldBoard_p" aria-labelledby="foldTitle_p" hidden>
+<div><h2 id="foldTitle_p">Coda Scorefold</h2><p>Fold your finished coda into seven paper panels. One score stays on this device while you compose another.</p><button type="button" class="btn" id="foldKeep_p">Fold score</button></div>
+<div><div class="orbit-map" role="img" id="foldFig_p" hidden></div>
+<div class="mosaic-tiles"><button type="button" class="btn" id="foldPlay_p">Play next swing</button><button type="button" class="btn" id="foldQuiet_p">Quiet view</button></div>
+<p class="status" role="status" id="foldStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3535,6 +3546,8 @@ function pendulumReady() {
 
 function startPendulum() {
   if (!pendulumReady()) return;
+  foldedRun=false;
+  foldMessage='';
   pendulumSteps=0;
   pendulumMessage='';
   FFK.forEach(renderPendulum);
@@ -3586,7 +3599,114 @@ function pendulumArt() {
     '<path d="M38 151h244" stroke="#9e8a69"/>'+pips+'</svg>';
 }
 
+function validFold(fold) {
+  return fold && fold.ver===1 && validStrip(fold.strip) && (fold.light==='Dawn' || fold.light==='Dusk') &&
+    Array.isArray(fold.tiles) && fold.tiles.length===4 && fold.tiles.every(tile=>Number.isInteger(tile) && tile>=0 && tile<4);
+}
+
+if (validFold(store.fold)) state.fold=store.fold;
+let foldedRun=false;
+let foldNext=0;
+let foldActive=-1;
+let foldMessage='';
+
+function canFold() {
+  return !foldedRun && pendulumReady() && pendulumSteps===pendulumPhrase.length;
+}
+
+function keepFold() {
+  if (!canFold()) return;
+  const previous=state.fold;
+  state.fold={ver:1,strip:JSON.parse(JSON.stringify(state.hearth)),light:mosaicLight,tiles:[...melodyTiles]};
+  if (save()) {
+    foldedRun=true;
+    foldNext=0;
+    foldActive=-1;
+    foldMessage='Score folded. Play the first swing or open the quiet view.';
+  } else {
+    if (previous) state.fold=previous;
+    else delete state.fold;
+    foldMessage='Could not save this score. Fold again to retry.';
+  }
+  FFK.forEach(renderFold);
+}
+
+function foldPulse(card,corner) {
+  const pane=mosaicOrder[card.light].indexOf(corner);
+  return canonLines(counterScore(card.strip),3-pane);
+}
+
+function readFold(quiet) {
+  const card=state.fold;
+  if (!validFold(card)) return;
+  if (quiet) {
+    foldActive=-1;
+    foldMessage='Quiet view · '+pendulumPhrase.map(i=>mosaicCorners[card.tiles[i]]).join(' → ')+'.';
+  } else {
+    foldActive=foldNext;
+    foldNext=(foldNext+1)%pendulumPhrase.length;
+    const corner=card.tiles[pendulumPhrase[foldActive]];
+    const pulse=foldPulse(card,corner);
+    foldMessage=soundSwatchPin(card.strip.swatch,pulse)+'Swing '+(foldActive+1)+'/7 · '+mosaicCorners[corner]+' · '+pulse.tones.map(id=>byId(id).name).join(' + ')+'.';
+  }
+  FFK.forEach(renderFold);
+}
+
+function foldArt(card) {
+  const sun=card.strip.swatch.flower==='Sun';
+  const abbr=['NW','NE','SW','SE'];
+  const panels=pendulumPhrase.map((beat,i)=>{
+    const corner=card.tiles[beat];
+    const twin=foldPulse(card,corner).tones.length===2;
+    const x=20+40*i;
+    const high=i%2===0;
+    const slope=high?8:-8;
+    const active=i===foldActive;
+    const next=i===foldNext;
+    const paper=high?'#f9eacc':'#d7c29c';
+    const ink=twin?'#276859':'#9e4f35';
+    return '<g data-fold-panel="'+i+'" data-corner="'+corner+'"'+(active?' data-playing="true"':'')+(next?' data-next="true"':'')+' transform="translate('+x+' '+(high?45:53)+')">'+
+      '<path d="M0 0l40 '+slope+'v82l-40 '+(-slope)+'Z" fill="'+paper+'" stroke="#a39072"/>'+
+      '<g transform="matrix(1 '+(slope/40)+' 0 1 0 0)"><path d="M3 7h34m-34 67h34" stroke="#bb9973"/>'+
+      '<text x="20" y="21" text-anchor="middle" fill="#5b5144" font-size="9">'+(i+1)+'</text>'+
+      '<path d="m20 26 12 13-12 13L8 39Z" fill="'+ink+'"/>'+
+      '<path d="'+(twin?'M17 35v8m6 -8v8':'M20 35v8')+'" fill="none" stroke="#fff1cd" stroke-width="2"/>'+
+      '<text x="20" y="66" font-weight="bold" text-anchor="middle" fill="#3d453c" font-size="11">'+abbr[corner]+'</text></g>'+
+      (next?'<path d="M15 -8h10v13l-5 -3-5 3Z" fill="#355c68" stroke="#fff0c9" stroke-width="1.4"/>':'')+
+      (active?'<path d="M20 90l-5 8h10Z" fill="#ffda83" stroke="#c99252"/>':'')+'</g>';
+  }).join('');
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
+    '<rect width="320" height="176" rx="6" fill="'+(sun?'#263a3e':'#293548')+'"/>'+
+    '<rect x="9" y="9" width="302" height="158" rx="3" fill="none" stroke="#776d5a"/>'+
+    '<text x="20" y="31" fill="#f8ebc9" font-family="Georgia,serif" font-size="16">Coda Scorefold</text>'+
+    '<text x="299" y="29" text-anchor="end" fill="#c8c6ab" font-size="10">'+card.light+' · '+card.strip.swatch.flower+'</text>'+
+    '<path d="m20 134 40 8 40-8 40 8 40-8 40 8 40-8 40 8" fill="none" stroke="#192b2d" stroke-width="5"/>'+panels+
+    '<path d="M22 154h119m-4-3 4 3-4 3m157-3H177m4-3-4 3 4 3" fill="none" stroke="#c8bb95"/></svg>';
+}
+
+function renderFold(panel) {
+  const card=state.fold;
+  const ready=canFold();
+  const board=$('foldBoard_'+panel);
+  board.hidden=!card && !ready;
+  if (board.hidden) return;
+  const keep=$('foldKeep_'+panel);
+  keep.disabled=!ready;
+  keep.textContent=card && ready?'Replace folded score':'Fold score';
+  $('foldPlay_'+panel).disabled=$('foldQuiet_'+panel).disabled=!card;
+  const fig=$('foldFig_'+panel);
+  fig.hidden=!card;
+  const nextCue=card?' Next swing '+(foldNext+1)+'/7 · '+mosaicCorners[card.tiles[pendulumPhrase[foldNext]]]+'.':'';
+  if (card) {
+    fig.innerHTML=foldArt(card);
+    fig.setAttribute('aria-label',card.light+' score. '+pendulumPhrase.map(i=>mosaicCorners[card.tiles[i]]).join(', ')+'.'+
+      (foldActive>=0?' Playing swing '+(foldActive+1)+' of 7.':'')+nextCue);
+  }
+  $('foldStatus_'+panel).textContent=(foldMessage || (card?'Play your saved score one swing at a time.':'Fold this finished coda to keep it on this device.'))+nextCue;
+}
+
 function renderPendulum(panel) {
+  renderFold(panel);
   const board=$('pendulumBoard_'+panel);
   board.hidden=!pendulumReady();
   if (board.hidden) return;
@@ -4833,6 +4953,9 @@ for (const panel of FFK) {
   $('rsPress_'+panel).addEventListener('click',pressStrip);
   $('rsNext_'+panel).addEventListener('click',()=>playStrip(1));
   for(let i=0;i<4;i++) $('melodyTile'+i+'_'+panel).addEventListener('click',()=>recordTile(i));
+  $('foldKeep_'+panel).addEventListener('click',keepFold);
+  $('foldPlay_'+panel).addEventListener('click',()=>readFold(false));
+  $('foldQuiet_'+panel).addEventListener('click',()=>readFold(true));
   $('pendulumStart_'+panel).addEventListener('click',startPendulum);
   for(let i=0;i<4;i++) $('pendulumTile'+i+'_'+panel).addEventListener('click',()=>tapPendulum(i));
   $('melodyPlay_'+panel).addEventListener('click',playMelody);
