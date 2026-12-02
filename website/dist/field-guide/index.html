@@ -487,11 +487,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="mosaic-tiles"><button type="button" class="btn" id="foldPlay_g">Play next swing</button><button type="button" class="btn" id="foldQuiet_g">Quiet view</button></div>
 <p class="status" role="status" id="foldStatus_g"></p></div></section>
 <section class="scm-board" id="boxBoard_g" aria-labelledby="boxTitle_g" hidden>
-<div><h2 id="boxTitle_g">Scorefold Music Box</h2><p>Trim either end of your seven-panel score to make a loop. Turn the crank once for each panel.</p>
+<div><h2 id="boxTitle_g">Scorefold Music Box</h2><p>Trim either end of your seven-panel score to make a loop. Crank once per panel. Engage the second comb for a Clockwork Duet: the answer travels backward through your loop. Trim one end to hear a new pairing.</p>
 <button type="button" class="btn" id="boxLoad_g">Load music box</button></div>
 <div><div class="orbit-map" role="img" id="boxFig_g" hidden></div>
 <div class="row"><button type="button" class="btn" id="boxTrimStart_g">Trim start</button><button type="button" class="btn" id="boxTrimEnd_g">Trim end</button>
-<button type="button" class="btn" id="boxCrank_g">Turn crank</button><button type="button" class="btn" id="boxReset_g">Restore all panels</button></div>
+<button type="button" class="btn" id="boxDuet_g" aria-pressed="false" disabled>Second comb</button><button type="button" class="btn" id="boxCrank_g">Turn crank</button><button type="button" class="btn" id="boxReset_g">Restore all panels</button></div>
 <p class="status" role="status" id="boxStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
@@ -934,6 +934,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Pendulum Coda: with a plain iron nugget, tap the finished melody’s note-block desk to start. Tap the tops of its tiles to play beats 1, 2, 3, 4, 3, 2 and 1. Tap the desk again to restart.</li>
 <li>Coda Scorefold: after the seventh swing, tap the top of the note-block desk with plain paper. Pass the fold to another player. Use it in the air to play a swing or sneak-use for a quiet reading.</li>
 <li>Scorefold Music Box: tap the top of an empty jukebox with the folded score to load it. Tap west to trim the start or east to trim the end. Tap the top to play one panel. Sneak-tap the top to restore all seven.</li>
+<li>Clockwork Duet: tap the north face of the loaded music box with the Scorefold to engage the second comb. Crank the top to play your lead and its answer together. Tap north again to return to solo.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1054,11 +1055,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="mosaic-tiles"><button type="button" class="btn" id="foldPlay_p">Play next swing</button><button type="button" class="btn" id="foldQuiet_p">Quiet view</button></div>
 <p class="status" role="status" id="foldStatus_p"></p></div></section>
 <section class="scm-board" id="boxBoard_p" aria-labelledby="boxTitle_p" hidden>
-<div><h2 id="boxTitle_p">Scorefold Music Box</h2><p>Trim either end of your seven-panel score to make a loop. Turn the crank once for each panel.</p>
+<div><h2 id="boxTitle_p">Scorefold Music Box</h2><p>Trim either end of your seven-panel score to make a loop. Crank once per panel. Engage the second comb for a Clockwork Duet: the answer travels backward through your loop. Trim one end to hear a new pairing.</p>
 <button type="button" class="btn" id="boxLoad_p">Load music box</button></div>
 <div><div class="orbit-map" role="img" id="boxFig_p" hidden></div>
 <div class="row"><button type="button" class="btn" id="boxTrimStart_p">Trim start</button><button type="button" class="btn" id="boxTrimEnd_p">Trim end</button>
-<button type="button" class="btn" id="boxCrank_p">Turn crank</button><button type="button" class="btn" id="boxReset_p">Restore all panels</button></div>
+<button type="button" class="btn" id="boxDuet_p" aria-pressed="false" disabled>Second comb</button><button type="button" class="btn" id="boxCrank_p">Turn crank</button><button type="button" class="btn" id="boxReset_p">Restore all panels</button></div>
 <p class="status" role="status" id="boxStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
@@ -3703,7 +3704,7 @@ function foldArt(card) {
 let musicBox=null;
 
 function setBoxRange(first,last) {
-  musicBox={first,last,next:first,played:-1,message:''};
+  musicBox={first,last,next:first,played:-1,message:'',duet:musicBox?.duet ?? false};
   FFK.forEach(renderBox);
 }
 
@@ -3716,6 +3717,23 @@ function trimBox(fromStart) {
   setBoxRange(musicBox.first+(fromStart?1:0),musicBox.last-(fromStart?0:1));
 }
 
+function toggleBoxDuet() {
+  if (!musicBox) return;
+  musicBox.duet=!musicBox.duet;
+  musicBox.played=-1;
+  musicBox.message='';
+  FFK.forEach(renderBox);
+}
+
+function answerPanel(box,lead) {
+  return box.first+box.last-lead;
+}
+
+function duetPairLabel(card,box,lead) {
+  const label=i=>(i+1)+'/7 · '+mosaicCorners[card.tiles[pendulumPhrase[i]]];
+  return 'lead '+label(lead)+' + answer '+label(answerPanel(box,lead));
+}
+
 function crankBox() {
   if (!musicBox) return;
   const box=musicBox;
@@ -3723,8 +3741,18 @@ function crankBox() {
   const index=box.next;
   const corner=card.tiles[pendulumPhrase[index]];
   const pulse=foldPulse(card,corner);
-  box.message=soundSwatchPin(card.strip.swatch,pulse)+'Played panel '+(index+1)+'/7 · '+mosaicCorners[corner]+' · '+
-    pulse.tones.map(id=>byId(id).name).join(' + ')+'. ';
+  if (box.duet) {
+    const answer=answerPanel(box,index);
+    const other=foldPulse(card,card.tiles[pendulumPhrase[answer]]);
+    const tones=[...new Set([...pulse.tones,...other.tones])];
+    const echo=tones.length===pulse.tones.length && tones.length===other.tones.length;
+    const relation=answer===index?'Meet':echo?'Echo':'Harmony';
+    box.message=soundSwatchPin(card.strip.swatch,{tones})+'Played '+duetPairLabel(card,box,index)+'. '+
+      tones.map(id=>byId(id).name).join(' + ')+'. '+relation+'. ';
+  } else {
+    box.message=soundSwatchPin(card.strip.swatch,pulse)+'Played panel '+(index+1)+'/7 · '+mosaicCorners[corner]+' · '+
+      pulse.tones.map(id=>byId(id).name).join(' + ')+'. ';
+  }
   box.played=index;
   box.next=index===box.last?box.first:index+1;
   FFK.forEach(renderBox);
@@ -3771,6 +3799,53 @@ function musicBoxArt(card,box,panel) {
       '<path data-box-wrap="true" d="M295 91v12q0 5-5 5h-9m5-5-5 5 5 5" stroke="#b8edcb" stroke-width="2" fill="none"/>':'')+'</svg>';
 }
 
+function duetArt(card,box,panel) {
+  const metal='duetMetal_'+panel;
+  const shortCorner=['NW','NE','SW','SE'];
+  const nextAnswer=answerPanel(box,box.next);
+  const playedAnswer=box.played<0?-1:answerPanel(box,box.played);
+  const keys=pendulumPhrase.map((beat,i)=>{
+    const x=39+i*40;
+    const included=i>=box.first && i<=box.last;
+    const lead=i===box.played;
+    const answer=i===playedAnswer;
+    const meeting=lead && answer;
+    const corner=card.tiles[beat];
+    const pins=foldPulse(card,corner).tones.length;
+    const stamp=pins===2?'M-3 88v6m5-6v6':'M0 88v6';
+    return '<g transform="translate('+x+' 0)" data-box-panel="'+i+'" data-corner="'+corner+'" data-in-loop="'+included+'"'+
+      (lead?' data-played="true"':'')+(answer?' data-answer="true"':'')+
+      (i===box.next?' data-next="true"':'')+(i===nextAnswer?' data-next-answer="true"':'')+
+      (meeting?' data-meet="true"':'')+'>'+
+      '<path d="M-16 70q-4 20 0 43" stroke="#80623a" fill="none"/>'+
+      '<text text-anchor="middle" y="85" font-size="13" font-weight="bold" fill="#272c2d">'+(i+1)+'</text>'+
+      '<path d="'+stamp+'" fill="none" stroke="#503d3a" stroke-width="2"/>'+
+      '<text text-anchor="middle" y="107" font-weight="bold" font-size="10" fill="#272c2d">'+shortCorner[corner]+'</text>'+
+      (!included?'<path d="m-14 107 27-33" stroke="#524c42" stroke-width="2"/>':'')+
+      '<path d="M-3 49h6l-1 13-2 6-2-6Z" stroke="#6a9145" fill="'+(lead?'#e4ffa5':'#a7b49e')+'"/>'+
+      '<path d="M-5 135v-17h3v10h4v-10h3v17Z" stroke="#79597f" fill="'+(answer?'#ffc3dd':'#bbabb8')+'"/>'+
+      (lead?'<path d="m0 70-4-4h8Z" fill="#33492f"/>':'')+
+      (answer?'<path d="m0 111-4 4 4 4 4-4Z" fill="#5d3858"/>':'')+
+      (i===box.next?'<path d="M-5 47l5-5 5 5" stroke="#eaffb5" stroke-width="2" fill="none"/>':'')+
+      (i===nextAnswer?'<circle cy="140" r="3" fill="none" stroke="#ffd4e5" stroke-width="2"/>':'')+
+      (meeting?'<rect x="-15" y="71" width="30" height="40" rx="6" fill="none" stroke="#fff6cf" stroke-width="2"/>':'')+'</g>';
+  }).join('');
+  const meeting=box.played>=0 && playedAnswer===box.played;
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif">'+
+    '<defs><linearGradient id="'+metal+'" x2="0" y2="1"><stop stop-color="#b68c57"/><stop offset=".35" stop-color="#f5d598"/><stop offset=".7" stop-color="#edc283"/><stop offset="1" stop-color="#ac8054"/></linearGradient></defs>'+
+    '<rect width="320" height="176" rx="7" fill="#432f31"/><rect x="5" y="5" width="310" height="166" rx="5" fill="#283334" stroke="#bb9975"/>'+
+    '<text x="18" y="29" font-family="Georgia,serif" font-size="18" fill="#f9e8cd">Clockwork Duet</text>'+
+    '<text x="301" y="27" font-size="10" text-anchor="end" fill="#ddcfb7">Loop '+(box.first+1)+'–'+(box.last+1)+'</text>'+
+    '<path d="M18 36h284" stroke="#726f66"/><path d="M25 50h269l-5-3m5 3-5 3" stroke="#b1c992" stroke-width="2" fill="none"/>'+
+    '<path d="M301 93h11v-12m-303 12h10" stroke="#cb9563" stroke-width="4" fill="none"/>'+
+    '<rect x="17" y="68" width="284" height="47" rx="9" fill="url(#'+metal+')" stroke="#eed0a4"/>'+
+    '<path d="M295 134H25l5-3m-5 3 5 3" stroke="#d4aabc" stroke-width="2" fill="none"/>'+keys+
+    '<text x="19" y="158" font-size="10" fill="#ddf3b8">Lead →</text>'+
+    (meeting?'<text x="160" y="158" font-size="11" text-anchor="middle" fill="#fff2c8">Meet · '+(box.played+1)+'</text>':'')+
+    '<text x="301" y="158" text-anchor="end" font-size="10" fill="#fed4e4">← Answer</text>'+
+    (box.played===box.last?'<path data-box-wrap="true" d="M153 40h13v6m-3-3 3 3 3-3" stroke="#faf1c6" fill="none"/>':'')+'</svg>';
+}
+
 function renderBox(panel) {
   const card=state.fold;
   const board=$('boxBoard_'+panel);
@@ -3778,6 +3853,8 @@ function renderBox(panel) {
   if (!card) return;
   const box=musicBox;
   $('boxLoad_'+panel).disabled=!!box;
+  $('boxDuet_'+panel).disabled=!box;
+  $('boxDuet_'+panel).setAttribute('aria-pressed',String(!!box?.duet));
   $('boxTrimStart_'+panel).disabled=$('boxTrimEnd_'+panel).disabled=!box || box.first===box.last;
   $('boxCrank_'+panel).disabled=$('boxReset_'+panel).disabled=!box;
   const fig=$('boxFig_'+panel);
@@ -3786,8 +3863,12 @@ function renderBox(panel) {
   if (box) {
     const corner=card.tiles[pendulumPhrase[box.next]];
     cue=box.message+'Loop '+(box.first+1)+'–'+(box.last+1)+'. Next panel '+(box.next+1)+'/7 · '+mosaicCorners[corner]+'.';
+    if (box.duet) {
+      cue=box.message+'Loop '+(box.first+1)+'–'+(box.last+1)+'. Next '+duetPairLabel(card,box,box.next)+'.';
+      if (box.next===answerPanel(box,box.next)) cue+=' Together next.';
+    }
     if (box.played===box.last) cue+=box.first===box.last?' This panel repeats.':' Loop wraps to its start.';
-    fig.innerHTML=musicBoxArt(card,box,panel);
+    fig.innerHTML=box.duet?duetArt(card,box,panel):musicBoxArt(card,box,panel);
     fig.setAttribute('aria-label',cue);
   }
   $('boxStatus_'+panel).textContent=cue;
@@ -5066,6 +5147,7 @@ for (const panel of FFK) {
   $('boxLoad_'+panel).addEventListener('click',loadBox);
   $('boxTrimStart_'+panel).addEventListener('click',()=>trimBox(true));
   $('boxTrimEnd_'+panel).addEventListener('click',()=>trimBox(false));
+  $('boxDuet_'+panel).addEventListener('click',toggleBoxDuet);
   $('boxCrank_'+panel).addEventListener('click',crankBox);
   $('boxReset_'+panel).addEventListener('click',()=>{if (musicBox) setBoxRange(0,pendulumPhrase.length-1);});
   $('foldKeep_'+panel).addEventListener('click',keepFold);

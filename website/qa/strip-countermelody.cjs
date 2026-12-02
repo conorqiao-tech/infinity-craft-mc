@@ -70,16 +70,110 @@ async function play(browser, url, touch) {
     for (const k of ['g','p']) assert((await id('boxStatus_'+k).textContent()).includes(cue));
   }
 
+  // All indices below address the original seven-panel fold, even after trimming.
+  async function checkDuet(swing, first, last, next, played = -1) {
+    const reflected = position => first + last - position;
+    const name = position => (position+1)+'/7 · '+cornerNames[swing[position]];
+    const pair = position => 'lead '+name(position)+' + answer '+name(reflected(position));
+    for (const panel of ['g','p']) {
+      const fig = id('boxFig_'+panel);
+      const status = await id('boxStatus_'+panel).textContent();
+      assert.equal(await id('boxDuet_'+panel).getAttribute('aria-pressed'),'true');
+      for (const cue of [status, await fig.getAttribute('aria-label')]) {
+        assert(cue.includes('Loop '+(first+1)+'–'+(last+1)+'.'));
+        assert(cue.includes('Next '+pair(next)), 'Numbered upcoming pair: '+cue);
+        if (played>=0) assert(cue.includes('Played '+pair(played)), 'Numbered played pair: '+cue);
+        assert.equal(cue.includes('Meet.'),played>=0 && reflected(played)===played);
+        assert.equal(cue.includes('Together next.'),reflected(next)===next);
+      }
+      const positions = await fig.locator('[data-box-panel]').evaluateAll(nodes =>
+        nodes.map(n => ['played','answer','next','nextAnswer','meet'].map(key => n.dataset[key]==='true')));
+      assert.deepEqual(positions,swing.map((_,i)=>[
+        i===played,played>=0 && i===reflected(played),i===next,i===reflected(next),
+        i===played && i===reflected(played)
+      ]));
+    }
+  }
+
+  async function crankDuet(swing, expected, first, last, step, panel, relation) {
+    const answer = first + last - step;
+    // Each reference pulse was measured from this card before either comb was engaged.
+    const chord = [...new Set([...expected(swing[step]), ...expected(swing[answer])])].sort((a,b)=>a-b);
+    await tap(id('boxCrank_'+panel));
+    const heard = await tones();
+    assert.deepEqual(frequencies(heard),chord);
+    if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1,'Both combs sound at one onset');
+    await checkDuet(swing,first,last,step===last?first:step+1,step);
+    if (!touch) {
+      const equalPitches = expected(swing[step]).join(',')===expected(swing[answer]).join(',');
+      const acousticRelation = step===answer?'Meet':equalPitches?'Echo':'Harmony';
+      if (relation) assert.equal(relation,acousticRelation);
+      relation=acousticRelation;
+    }
+    if (relation) {
+      for (const k of ['p','g']) {
+        const cue=relation+'.';
+        assert((await id('boxStatus_'+k).textContent()).includes(cue),cue);
+        assert((await id('boxFig_'+k).getAttribute('aria-label')).includes(cue),cue);
+      }
+    }
+  }
+
+  async function exerciseDuet(swing, expected) {
+    // Cutting only the east end breaks the palindrome: panels 1 and 4 now answer in harmony.
+    for (let n=0;n<3;n++) await tap(id('boxTrimEnd_p'));
+    await crankBox(0,swing,expected,'p');
+    const toggle=id('boxDuet_p');
+    if (touch) await tap(toggle);
+    else await toggle.press('Enter');
+    assert.deepEqual(await tones(),[]);
+    await checkDuet(swing,0,3,1);
+    if (!touch) {
+      assert.equal(expected(swing[0]).length,4);
+      assert.equal(expected(swing[3]).length,4);
+      assert.notDeepEqual(expected(swing[0]),expected(swing[3]));
+    }
+    // Panels 2/3 share a corner but are distinct positions. Their two combs sound it once.
+    assert.equal(swing[1],swing[2]);
+    await tap(page.getByRole('tab',{name:'Guide',exact:true}));
+    for (const step of [1,2,3,0]) await crankDuet(swing,expected,0,3,step,'g',step===1 || step===2?'Echo':'Harmony');
+    await tap(id('boxDuet_g'));
+    assert.deepEqual(await tones(),[]);
+    await checkBox(swing,0,3,1);
+    await crankBox(1,swing,expected,'g');
+    await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+    await tap(toggle);
+    await tap(id('boxTrimStart_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkDuet(swing,1,3,1);
+    await crankDuet(swing,expected,1,3,1,'p');
+    await crankDuet(swing,expected,1,3,2,'p','Meet'); // Both combs meet on panel 3.
+    await tap(id('boxTrimStart_p'));
+    await tap(id('boxTrimEnd_p'));
+    assert.deepEqual(await tones(),[]);
+    await crankDuet(swing,expected,2,2,2,'p','Meet');
+    await tap(id('boxReset_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkDuet(swing,0,6,0);
+    await tap(toggle);
+    assert.deepEqual(await tones(),[]);
+  }
+
   async function exerciseBox(swing, expected) {
     const load = id('boxLoad_p');
     assert.equal(await load.count(),1,'A kept score exposes Load music box');
     assert(await load.isEnabled());
+    assert.equal(await id('boxDuet_p').count(),1,'The music box has a duet coupling');
+    assert(await id('boxDuet_p').isDisabled());
     assert(await id('boxCrank_p').isDisabled());
     if (touch) await tap(load);
     else await load.press('Enter');
     assert.deepEqual(await tones(),[]);
     assert(await load.isDisabled());
     await checkBox(swing,0,6,0);
+
+    assert.equal(await id('boxDuet_p').getAttribute('aria-pressed'),'false');
+    await exerciseDuet(swing,expected);
 
     // Move off the first tooth before adjusting either end. Each trim must rewind the barrel.
     await crankBox(0,swing,expected,'p');
@@ -363,8 +457,8 @@ async function play(browser, url, touch) {
       assert.deepEqual(await savedFold(),previousFold);
       assert(await keep.isEnabled());
       // The old loaded barrel is still parked on panel 3 through recomposition and failed replacement.
-      await checkBox(previousSwing,1,6,2,1);
-      await crankBox(2,previousSwing,previousExpected,'p');
+      await checkDuet(previousSwing,1,6,2);
+      await crankDuet(previousSwing,previousExpected,1,6,2,'p');
       // A failed replacement must preserve the copy being read as well as its stored data.
       const oldCue=id('foldFig_p').locator('[data-fold-panel="0"]');
       assert.equal(await oldCue.getAttribute('data-corner'),String(previousFold.tiles[0]));
@@ -402,8 +496,10 @@ async function play(browser, url, touch) {
       }
     }
     await exerciseBox(swing,expected);
+    await tap(id('boxDuet_p'));
+    assert.deepEqual(await tones(),[]);
     await tap(id('melodyClear_p'));
-    await checkBox(swing,1,6,2,1);
+    await checkDuet(swing,1,6,2);
     previousSwing=swing;
     previousExpected=expected;
     assert(await id('pendulumBoard_p').isHidden());
@@ -451,6 +547,7 @@ async function play(browser, url, touch) {
   await tap(id('boxLoad_g'));
   assert.deepEqual(await tones(),[]);
   await checkBox(previousSwing,0,6,0);
+  assert.equal(await id('boxDuet_g').getAttribute('aria-pressed'),'false');
   await playFold(0,previousFold.tiles[0],previousPulse,'g');
   assert.equal(await page.locator('#windowFig_g [data-lit="true"]').count(),0);
   await tap(id('hearthPlay_g'));
@@ -508,7 +605,9 @@ async function play(browser, url, touch) {
   for(const corner of [2,3,0,1]) await tap(id('mosaicTile'+corner+'_g'));
   assert.match(await id('mosaicStatus_g').innerText(),/Shadow Mosaic complete/);
   await tones();
-  for(let i=0;i<4;i++) await tap(id('melodyTile1_g'));
+  const unisonPhrase=[1,1,1,0];
+  const unisonSwing=[1,1,1,0,1,1,1];
+  for(const corner of unisonPhrase) await tap(id('melodyTile'+corner+'_g'));
   const recordedUnison=await tones();
   await tap(id('melodyPlay_g'));
   const playedUnison=await tones();
@@ -522,7 +621,7 @@ async function play(browser, url, touch) {
   assert.deepEqual(await tones(),[]);
   await codaSteps(0);
   for (let step=1;step<=7;step++) {
-    await tap(id('pendulumTile1_g'));
+    await tap(id('pendulumTile'+unisonSwing[step-1]+'_g'));
     const heard=await tones();
     assert.deepEqual(heard.map(note=>note.hz),playedUnison.map(note=>note.hz));
     await codaSteps(step);
@@ -539,7 +638,14 @@ async function play(browser, url, touch) {
   await tap(id('foldKeep_g'));
   assert(await id('boxLoad_g').isEnabled());
   assert(await id('boxCrank_g').isDisabled());
-  assert.deepEqual(await savedFold(),{ver:1,strip:kept,light:'Dusk',tiles:[1,1,1,1]});
+  assert.deepEqual(await savedFold(),{ver:1,strip:kept,light:'Dusk',tiles:unisonPhrase});
+  await tap(id('boxLoad_g'));
+  assert.equal(await id('boxDuet_g').getAttribute('aria-pressed'),'false');
+  for (let i=0;i<3;i++) await tap(id('boxTrimEnd_g'));
+  await tap(id('boxDuet_g'));
+  assert.deepEqual(await tones(),[]);
+  // These corners differ, but the underlying card has the same pitch on both.
+  await crankDuet(unisonSwing,()=>frequencies(playedUnison),0,3,0,'g','Echo');
   await playFold(0,1,frequencies(playedUnison),'g');
   await tap(id('pendulumStart_g'));
   await tap(id('pendulumTile1_g'));
@@ -583,7 +689,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Scorefold Music Box'});
+    const button = page.getByRole('link',{name:'Play Clockwork Duet'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -631,6 +737,11 @@ async function offlineShortcut(browser, origin) {
       assert((await offline.locator('#boxStatus_p').innerText()).includes('Played panel '+step+'/7 · Northwest'));
       assert((await offline.locator('#boxStatus_p').innerText()).includes('Loop 2–3.'));
     }
+    await offline.locator('#boxDuet_p').click();
+    await offline.locator('#boxCrank_p').click();
+    assert((await offline.locator('#boxStatus_p').innerText()).includes('Played lead 3/7 · Northwest + answer 2/7 · Northwest'));
+    assert.equal(await offline.locator('#boxFig_p [data-box-panel="1"][data-answer="true"]').count(),1);
+    console.log('PASS offline Clockwork Duet: two distinct combs wrapped a repeated-corner range with networking disabled.');
     console.log('PASS offline Scorefold Music Box: loaded the saved fold and cranked the trimmed loop through wraparound with networking disabled.');
     console.log('PASS offline Coda Scorefold: folded, reloaded and replayed the saved score with networking disabled.');
     console.log('PASS offline Pendulum Coda: seven tile taps completed the return from the installed shortcut.');
@@ -657,6 +768,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Clockwork Duet: silent coupling, asymmetric mirrored panels, one-onset harmony, repeated-corner deduplication, numbered Meet, singleton, trim, restore, rollback, reload, keyboard and muted touch.');
     console.log('PASS Scorefold Music Box: silent load, trims, original pitches, repeated numbered corners, shared controls, trimmed and single-panel loops, reset, recomposition, failed replacement, reload, keyboard and muted touch.');
     console.log('PASS Coda Scorefold: earned once, seven visual cues, duplicate corners, audible chord sequence and wrap, quiet turn, muted touch, rollback and retry, independent recast and reload, malformed score rejection.');
     console.log('PASS Pendulum Coda: seven reflected pulses, repeated tiles, unison tile identity, silent miss and restart, shared progress, melody playback, clear and recast, keyboard and muted touch.');

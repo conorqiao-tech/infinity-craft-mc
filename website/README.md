@@ -68,3 +68,5 @@ Pendulum Coda opens when the fourth Mosaic Melody beat is recorded. Start the pe
 Fold a completed Pendulum Coda into a Coda Scorefold. The guide saves the casting light, the original strip and the four recorded corners on this device. Play seven swings at your pace or open Quiet view to read all seven corners. Complete another coda to replace your fold.
 
 Load a saved fold into the Scorefold Music Box. Trim either end, then turn the crank to play the selected panels in a loop. Restore all panels to rewind the seven-panel score. Reloading the page keeps the saved fold and clears the music box.
+
+For a Clockwork Duet, engage the second comb on a loaded Music Box. Each crank pairs the next lead panel with the panel equally far from the other end of the loop. The two combs share pitches and sound each distinct note once. Trimming one end of the folded score changes which corners pair up. Switching back to solo preserves your next panel. Meet marks one shared panel. Echo marks separate panels with the same notes. Harmony marks different sets of notes.
