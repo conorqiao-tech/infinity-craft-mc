@@ -493,6 +493,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="boxTrimStart_g">Trim start</button><button type="button" class="btn" id="boxTrimEnd_g">Trim end</button>
 <button type="button" class="btn" id="boxDuet_g" aria-pressed="false" disabled>Second comb</button><button type="button" class="btn" id="boxCrank_g">Turn crank</button><button type="button" class="btn" id="boxReset_g">Restore all panels</button></div>
 <p class="status" role="status" id="boxStatus_g"></p></div></section>
+<section class="scm-board" id="dialBoard_g" aria-labelledby="dialTitle_g" hidden>
+<div><h2 id="dialTitle_g">Escapement Dial</h2><p>Catch the duet’s first Meet, Cross and Return. Change the loop to catch all three, then play their saved chords.</p>
+<button type="button" class="btn" id="dialStart_g">Arm dial</button></div>
+<div><div class="orbit-map" role="img" id="dialFig_g" hidden></div>
+<div class="row"><button type="button" class="btn" id="dialReplay_g" disabled>Play next capture</button><button type="button" class="btn" id="dialReset_g" disabled>Restart dial</button></div>
+<p class="status" role="status" id="dialStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -935,6 +941,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Coda Scorefold: after the seventh swing, tap the top of the note-block desk with plain paper. Pass the fold to another player. Use it in the air to play a swing or sneak-use for a quiet reading.</li>
 <li>Scorefold Music Box: tap the top of an empty jukebox with the folded score to load it. Tap west to trim the start or east to trim the end. Tap the top to play one panel. Sneak-tap the top to restore all seven.</li>
 <li>Clockwork Duet: tap the north face of the loaded music box with the Scorefold to engage the second comb. Crank the top to play your lead and its answer together. Tap north again to return to solo.</li>
+<li>Escapement Dial: tap the south face of the loaded duet box with the score to arm. Capture a shared middle panel in an odd loop of at least three, a center swap on consecutive cranks in an even loop, and a return from last to first on consecutive cranks in any loop of at least two. Tap south to inspect or, once all three are captured, play one saved pair. Sneak-tap south to start a fresh dial.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1061,6 +1068,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div class="row"><button type="button" class="btn" id="boxTrimStart_p">Trim start</button><button type="button" class="btn" id="boxTrimEnd_p">Trim end</button>
 <button type="button" class="btn" id="boxDuet_p" aria-pressed="false" disabled>Second comb</button><button type="button" class="btn" id="boxCrank_p">Turn crank</button><button type="button" class="btn" id="boxReset_p">Restore all panels</button></div>
 <p class="status" role="status" id="boxStatus_p"></p></div></section>
+<section class="scm-board" id="dialBoard_p" aria-labelledby="dialTitle_p" hidden>
+<div><h2 id="dialTitle_p">Escapement Dial</h2><p>Catch the duet’s first Meet, Cross and Return. Change the loop to catch all three, then play their saved chords.</p>
+<button type="button" class="btn" id="dialStart_p">Arm dial</button></div>
+<div><div class="orbit-map" role="img" id="dialFig_p" hidden></div>
+<div class="row"><button type="button" class="btn" id="dialReplay_p" disabled>Play next capture</button><button type="button" class="btn" id="dialReset_p" disabled>Restart dial</button></div>
+<p class="status" role="status" id="dialStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3703,8 +3716,108 @@ function foldArt(card) {
 
 let musicBox=null;
 
+const dialMotions=['Meet','Cross','Return'];
+const dialHints={
+  Meet:'Crank to the middle of an odd loop with at least three panels.',
+  Cross:'Crank the two middle panels of an even loop in succession.',
+  Return:'Crank the last panel, then the first, in the same loop of two or more.'
+};
+
+function armDial() {
+  if (!musicBox?.duet) return;
+  musicBox.dial={pairs:{},previous:-1,next:0,played:-1,message:''};
+  FFK.forEach(renderEscapementDial);
+}
+
+function captureMotion(box,lead,answer) {
+  const dial=box.dial;
+  if (!dial) return;
+  const prev=dial.previous;
+  dial.previous=lead;
+  if (box.first===box.last) return;
+  let motion;
+  if (lead===answer) motion='Meet';
+  else if (prev===lead-1 && answer===prev && answerPanel(box,prev)===lead) motion='Cross';
+  else if (prev===box.last && lead===box.first) motion='Return';
+  if (!motion || dial.pairs[motion]) return;
+  dial.pairs[motion]=[lead,answer];
+  dial.message=motion+' captured.';
+}
+
+function dialPairLabel(card,[lead,answer]) {
+  const label=i=>(i+1)+'/7 · '+mosaicCorners[card.tiles[pendulumPhrase[i]]];
+  return 'lead '+label(lead)+' + answer '+label(answer);
+}
+
+function replayDial() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial || !dialMotions.every(m=>dial.pairs[m])) return;
+  const card=state.fold;
+  const motion=dialMotions[dial.next];
+  const pair=dial.pairs[motion];
+  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
+  const tones=[...new Set(notes.flat())];
+  dial.message=soundSwatchPin(card.strip.swatch,{tones})+'Played '+motion+' · '+dialPairLabel(card,pair)+'.';
+  dial.played=dial.next;
+  dial.next=(dial.next+1)%dialMotions.length;
+  FFK.forEach(renderEscapementDial);
+}
+
+function escapementArt(dial,panel) {
+  const points=[[62,67],[114,67],[88,117]];
+  const marks=['M0 -11 9 0 0 11 -9 0Z','M-11 -7h4l12 14h6m-22 0h4l12 -14h6','M-9 2a10 10 0 1 1 3 7m-3 -15v8h8'];
+  const colors=['#f8d67a','#8ddcc7','#edad9d'];
+  const open=dialMotions.filter(m=>!dial.pairs[m]);
+  const ticks=Array.from({length:24},(_,i)=>'<path transform="rotate('+i*15+' 88 88)" d="M88 20v'+(i%2?3:6)+'" stroke="#d1b376" stroke-width="'+(i%2?1:2)+'"/>').join('');
+  const windows=dialMotions.map((motion,i)=>{
+    const pair=dial.pairs[motion],active=i===dial.played;
+    const [x,y]=points[i];
+    const stroke=pair?colors[i]:'#92866e';
+    const yLabel=63+i*36;
+    return '<g data-dial-motion="'+motion+'" data-earned="'+!!pair+'"'+(pair?' data-lead="'+pair[0]+'" data-answer="'+pair[1]+'"':'')+(active?' data-playing="true"':'')+'>'+
+      '<circle cx="'+x+'" cy="'+y+'" r="20" fill="#292e2d" stroke="'+stroke+'" stroke-width="'+(pair?2.5:1.5)+'"'+(pair?'':' stroke-dasharray="3 2"')+'/>'+
+      '<path d="'+marks[i]+'" transform="translate('+x+' '+y+')" stroke="'+stroke+'" fill="'+(i===0&&pair?stroke:'none')+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'+
+      (active?'<path d="m'+(x-4)+' '+(y+24)+' 4 -4 4 4Z" fill="#fff2b2"/>':'')+
+      '<path d="M177 '+(yLabel+9)+'h120" stroke="#555c55"/><text x="178" y="'+yLabel+'" fill="'+stroke+'" font-size="13" font-weight="bold">'+motion+'</text>'+
+      '<text text-anchor="end" x="295" y="'+yLabel+'" fill="#f5e6ca" font-size="11">'+(pair?(pair[0]+1)+' + '+(pair[1]+1):'open')+'</text></g>';
+  }).join('');
+  const pointer=dial.played>=0?points[dial.played]:null;
+  return '<svg viewBox="0 0 320 176" aria-hidden="true" font-family="sans-serif"><defs><linearGradient id="dialBrass_'+panel+'" x2=".8" y2="1"><stop stop-color="#fff0ad"/><stop offset=".4" stop-color="#bd975c"/><stop offset="1" stop-color="#795535"/></linearGradient></defs>'+
+    '<rect width="320" height="176" rx="6" fill="#253c3d"/><rect x="5" y="5" width="310" height="166" rx="5" fill="none" stroke="#927955"/>'+
+    '<circle cx="88" cy="88" r="74" fill="url(#dialBrass_'+panel+')" stroke="#563f2d" stroke-width="2"/><circle cx="88" cy="88" r="69" fill="#334646" stroke="#8a6946"/>'+ticks+
+    '<circle cx="88" cy="88" r="57" fill="none" stroke="#776d54"/><path d="m62 67h52l-26 50Z" fill="none" stroke="#8c7958"/>'+
+    (pointer?'<path d="M88 88L'+pointer[0]+' '+pointer[1]+'" stroke="#fff1ac" stroke-width="4"/>':'')+'<circle cx="88" cy="88" r="4" fill="#f9dd94"/>'+
+    '<text x="177" y="26" fill="#fff0ca" font-family="Georgia,serif" font-size="16">Escapement Dial</text>'+windows+
+    '<text x="178" y="157" fill="#e9dac0" font-size="10">'+(pointer?'Playing '+dialMotions[dial.played]:(3-open.length)+' of 3 captured')+'</text></svg>';
+}
+
+function renderEscapementDial(panel) {
+  const box=musicBox,dial=box?.dial;
+  const board=$('dialBoard_'+panel);
+  board.hidden=!box?.duet && !dial;
+  if (board.hidden) return;
+  $('dialStart_'+panel).hidden=!!dial;
+  const fig=$('dialFig_'+panel);
+  fig.hidden=!dial;
+  const open=dialMotions.filter(m=>!dial?.pairs[m]);
+  $('dialReplay_'+panel).disabled=!box.duet || open.length>0;
+  $('dialReset_'+panel).disabled=!box.duet || !dial;
+  let status='Arm the dial before turning the crank.';
+  if (dial) {
+    const next='Next '+dialMotions[dial.next]+'.';
+    status=[dial.message,(3-open.length)+'/3 captured.',
+      open.length?'Still open: '+open.join(', ')+'. '+dialHints[open[0]]:next,
+      box.duet?'':'Engage the second comb to continue.'].filter(Boolean).join(' ');
+    fig.innerHTML=escapementArt(dial,panel);
+    fig.setAttribute('aria-label',dialMotions.map(m=>m+': '+(dial.pairs[m]?dialPairLabel(state.fold,dial.pairs[m]):'open')).join('. ')+'. '+status);
+  }
+  $('dialStatus_'+panel).textContent=status;
+}
+
 function setBoxRange(first,last) {
-  musicBox={first,last,next:first,played:-1,message:'',duet:musicBox?.duet ?? false};
+  const dial=musicBox?.dial ?? null;
+  if (dial) dial.previous=-1;
+  musicBox={first,last,next:first,played:-1,message:'',duet:musicBox?.duet ?? false,dial};
   FFK.forEach(renderBox);
 }
 
@@ -3720,6 +3833,7 @@ function trimBox(fromStart) {
 function toggleBoxDuet() {
   if (!musicBox) return;
   musicBox.duet=!musicBox.duet;
+  if (musicBox.dial) musicBox.dial.previous=-1;
   musicBox.played=-1;
   musicBox.message='';
   FFK.forEach(renderBox);
@@ -3743,6 +3857,7 @@ function crankBox() {
   const pulse=foldPulse(card,corner);
   if (box.duet) {
     const answer=answerPanel(box,index);
+    captureMotion(box,index,answer);
     const other=foldPulse(card,card.tiles[pendulumPhrase[answer]]);
     const tones=[...new Set([...pulse.tones,...other.tones])];
     const echo=tones.length===pulse.tones.length && tones.length===other.tones.length;
@@ -3847,6 +3962,7 @@ function duetArt(card,box,panel) {
 }
 
 function renderBox(panel) {
+  renderEscapementDial(panel);
   const card=state.fold;
   const board=$('boxBoard_'+panel);
   board.hidden=!card;
@@ -5148,6 +5264,9 @@ for (const panel of FFK) {
   $('boxTrimStart_'+panel).addEventListener('click',()=>trimBox(true));
   $('boxTrimEnd_'+panel).addEventListener('click',()=>trimBox(false));
   $('boxDuet_'+panel).addEventListener('click',toggleBoxDuet);
+  $('dialStart_'+panel).addEventListener('click',()=>{if (!musicBox?.dial) armDial();});
+  $('dialReset_'+panel).addEventListener('click',armDial);
+  $('dialReplay_'+panel).addEventListener('click',replayDial);
   $('boxCrank_'+panel).addEventListener('click',crankBox);
   $('boxReset_'+panel).addEventListener('click',()=>{if (musicBox) setBoxRange(0,pendulumPhrase.length-1);});
   $('foldKeep_'+panel).addEventListener('click',keepFold);
