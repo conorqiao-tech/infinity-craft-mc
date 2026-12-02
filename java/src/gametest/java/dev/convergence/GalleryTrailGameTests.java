@@ -72,7 +72,7 @@ public class GalleryTrailGameTests {
         for (int notch : List.of(3,5)) touchAt(reader, frame, notch, new ItemStack(Items.INK_SAC));
     }
 
-    private static void tapTrailBlock(ServerPlayer player, BlockPos pos, Direction face) {
+    static void tapTrailBlock(ServerPlayer player, BlockPos pos, Direction face) {
         player.setPos(Vec3.atCenterOf(pos).add(0, 1.4, 0));
         var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(new Vec3(face.getStepX(), face.getStepY(), face.getStepZ()).scale(.5)), face, pos, false);
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);

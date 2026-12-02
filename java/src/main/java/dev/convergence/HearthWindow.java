@@ -33,6 +33,15 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
             if ((material == Items.COPPER_INGOT || material == Items.GOLD_NUGGET || material == Items.IRON_NUGGET) && held.getComponentsPatch().isEmpty() && hit.getDirection() == Direction.UP)
                 return project(p, hit.getBlockPos(), material);
             if (!level.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
+            if (held.is(Items.PAPER) && held.getComponentsPatch().isEmpty()
+                && hit.getDirection() == Direction.UP && !p.isShiftKeyDown()) {
+                var window = p.getAttached(ACTIVE);
+                if (window != null && window.dimension.equals(level.dimension()) && window.desk.equals(hit.getBlockPos())
+                    && window.mosaic != null && window.mosaic.melody().coda() != null && window.mosaic.melody().coda().complete()) {
+                    if (CodaPostcard.canListen(p)) window.foldScore(p);
+                    return InteractionResult.SUCCESS_SERVER;
+                }
+            }
             var card = HearthPostcard.read(held);
             if (card == null) return InteractionResult.PASS;
             if (CodaPostcard.canListen(p)) {
@@ -44,6 +53,23 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
             }
             return InteractionResult.SUCCESS_SERVER;
         });
+    }
+
+    private void foldScore(ServerPlayer p) {
+        var melody = mosaic.melody();
+        var coda = melody.coda();
+        if (coda.folded()) {
+            ConcertStage.overlay(p, "Scorefold already kept • Restart with iron for another");
+            return;
+        }
+        var score = new CodaScorefold(card.strip(), mosaic.dusk(), melody.panes());
+        if (!StarPrint.inkSheet(p, score.paper())) {
+            ConcertStage.overlay(p, "Make room for the spare paper, then fold again");
+            return;
+        }
+        var finished = new MosaicMelody(melody.panes(), melody.nextBeat(), new PendulumCoda(coda.played(), true));
+        p.setAttached(ACTIVE, new HearthWindow(card, dimension, desk, fitted, new ShadowMosaic(mosaic.dusk(), mosaic.lit(), finished)));
+        ConcertStage.overlay(p, "Coda Scorefold kept • Use it in air to play • Sneak to read silently");
     }
 
     private static InteractionResult project(ServerPlayer p, BlockPos pos, Item material) {

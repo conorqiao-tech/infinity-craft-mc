@@ -7,18 +7,22 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** The four recorded beats on the outward swing and the first three on the return. */
-record PendulumCoda(int played) {
-    private static final int LAST_SWING = 6;
+record PendulumCoda(int played, boolean folded) {
+    static final int SWINGS = 7;
+
+    boolean complete() {
+        return played == SWINGS;
+    }
 
     static PendulumCoda start(ServerPlayer player, BlockPos desk) {
-        var coda = new PendulumCoda(0);
+        var coda = new PendulumCoda(0, false);
         coda.show(player, desk, "");
         return coda;
     }
 
     PendulumCoda tap(ServerPlayer player, HearthWindow window, BlockPos selected) {
         var mosaic = window.mosaic();
-        if (played > LAST_SWING) {
+        if (complete()) {
             show(player, window.desk(), "");
             return this;
         }
@@ -28,13 +32,13 @@ record PendulumCoda(int played) {
             return this;
         }
         window.card().strip().soundCanon(player, 3 - pane);
-        var next = new PendulumCoda(played + 1);
+        var next = new PendulumCoda(played + 1, false);
         next.show(player, window.desk(), next.played == 4 ? "Turn back • " : "");
         return next;
     }
 
-    private static int phraseIndex(int swing) {
-        return Math.min(swing, LAST_SWING - swing);
+    static int phraseIndex(int swing) {
+        return Math.min(swing, SWINGS - 1 - swing);
     }
 
     private void show(ServerPlayer player, BlockPos desk, String prefix) {
@@ -47,12 +51,13 @@ record PendulumCoda(int played) {
             GalleryTrail.spark(player, silver, pivot.lerp(bob, link / 7.0));
         GalleryTrail.spark(player, ParticleTypes.END_ROD, bob);
 
-        if (played > LAST_SWING) {
+        if (complete()) {
             for (int ray = 0; ray < 8; ray++) {
                 double direction = ray * Math.PI / 4;
                 GalleryTrail.spark(player, ParticleTypes.WAX_ON, bob.add(.22 * Math.cos(direction), .22 * Math.sin(direction), 0));
             }
-            ConcertStage.overlay(player, "Pendulum Coda complete • Tap the desk with iron to restart");
+            ConcertStage.overlay(player, folded ? "Pendulum Coda complete • Tap the desk with iron to restart"
+                : "Pendulum Coda complete • Tap the desk with paper to keep your score • Iron restarts");
         } else {
             ConcertStage.overlay(player, prefix + "Pendulum Coda • Swing " + (played + 1) + "/7 • Play phrase beat "
                 + (phraseIndex(played) + 1) + "/4");

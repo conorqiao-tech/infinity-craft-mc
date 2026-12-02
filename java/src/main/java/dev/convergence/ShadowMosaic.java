@@ -9,9 +9,13 @@ import net.minecraft.world.phys.Vec3;
 /** A north-up floor projection. Dawn reflects columns and dusk reflects rows. */
 record ShadowMosaic(boolean dusk, int lit, MosaicMelody melody) {
     BlockPos tile(BlockPos desk, int pane) {
+        return desk.offset(cornerOffset(dusk, pane));
+    }
+
+    static BlockPos cornerOffset(boolean dusk, int pane) {
         int east = pane % 2 == 0 ? -1 : 1;
         int south = pane < 2 ? -1 : 1;
-        return desk.offset(dusk ? east : -east, 0, dusk ? -south : south);
+        return new BlockPos(dusk ? east : -east, 0, dusk ? -south : south);
     }
 
     ShadowMosaic tap(ServerPlayer player, HearthWindow window, BlockPos selected) {

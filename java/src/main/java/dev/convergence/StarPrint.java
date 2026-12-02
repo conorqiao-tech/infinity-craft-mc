@@ -152,6 +152,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 seal.play(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
+            var fold = CodaScorefold.read(p.getMainHandItem());
+            if (fold != null) {
+                fold.show(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
             var hearth = HearthPostcard.read(p.getMainHandItem());
             if (hearth != null) {
                 hearth.show(p);

@@ -230,3 +230,9 @@ Once all four beats are recorded, tap the top of the same note-block desk with c
 Record four beats in Mosaic Melody. With a plain iron nugget in your main hand, tap the top of that mosaic's note-block desk to start the pendulum. Tap the stone tops where you recorded phrase beats **1, 2, 3, 4, 3, 2, 1**. Repeated tiles still take one tap per beat. Match the tile even when two tiles sound alike.
 
 Each match plays that tile's original pulse and swings a silver pendulum over the desk. Seven matches light a ring around the bob. A wrong tile is silent and holds your place. Tap the desk with iron to restart. You can listen to the phrase with copper between swings. Clearing the phrase or recasting the mosaic ends the coda.
+
+### Coda Scorefold
+
+After the seventh correct Pendulum Coda swing, stand and tap the top of the same note block with plain paper. You fold one sheet into a seven-panel score that carries your four chosen panes out and back. Leave a slot free for any spare sheets. To earn another fold, restart the coda with iron and finish all seven swings again. Sneak-tapping paper still reaches an earned Hearth Postcard at the same desk.
+
+Take the fold away or give it to a friend. Aim into open air and use it to play one panel per tap. A white glint marks the panel you heard. Each crease shows one amber mark for a single lamp or two teal marks for a twin. Sneak-use to open the whole fold quietly and read all seven compass corners in their original Dawn or Dusk reflection. A glow marks the next panel without moving your place. Each reader keeps their own place, and the eighth tap returns to the first panel.
