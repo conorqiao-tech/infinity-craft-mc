@@ -30,7 +30,11 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         return panes.get(PendulumCoda.phraseIndex(swing));
     }
 
-    private String corner(int swing) {
+    void soundPanel(ServerPlayer player, int swing) {
+        strip.soundCanon(player, 3 - pane(swing));
+    }
+
+    String corner(int swing) {
         var offset = ShadowMosaic.cornerOffset(dusk, pane(swing));
         return (offset.getZ() < 0 ? "N" : "S") + (offset.getX() < 0 ? "W" : "E");
     }
@@ -42,7 +46,8 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Coda Scorefold", strip.swatch().mark().score().caption(),
-            (dusk ? "Dusk" : "Dawn") + " • " + panelCorners(), "Use in air to play one panel. Sneak-use to unfold silently.");
+            (dusk ? "Dusk" : "Dawn") + " • " + panelCorners(), "Use in air to play one panel. Sneak-use to unfold silently.",
+            "Tap the top of an empty jukebox to load a music box.");
         var score = new CompoundTag();
         score.put("strip", strip.payload());
         score.putString("light", dusk ? "Dusk" : "Dawn");
@@ -75,7 +80,7 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         boolean quiet = player.isShiftKeyDown();
         if (!quiet) {
             readers.put(player, new Reading(this, active));
-            strip.soundCanon(player, 3 - pane(active));
+            soundPanel(player, active);
         }
         var forward = player.getLookAngle().normalize();
         double yaw = Math.toRadians(player.getYRot());

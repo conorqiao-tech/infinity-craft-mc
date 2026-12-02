@@ -236,3 +236,9 @@ Each match plays that tile's original pulse and swings a silver pendulum over th
 After the seventh correct Pendulum Coda swing, stand and tap the top of the same note block with plain paper. You fold one sheet into a seven-panel score that carries your four chosen panes out and back. Leave a slot free for any spare sheets. To earn another fold, restart the coda with iron and finish all seven swings again. Sneak-tapping paper still reaches an earned Hearth Postcard at the same desk.
 
 Take the fold away or give it to a friend. Aim into open air and use it to play one panel per tap. A white glint marks the panel you heard. Each crease shows one amber mark for a single lamp or two teal marks for a twin. Sneak-use to open the whole fold quietly and read all seven compass corners in their original Dawn or Dusk reflection. A glow marks the next panel without moving your place. Each reader keeps their own place, and the eighth tap returns to the first panel.
+
+### Scorefold Music Box
+
+Hold a Coda Scorefold and tap the top of an empty jukebox to load all seven panels silently. Tap the top again to crank one panel. Trim the first panel by tapping the west face or the last panel by tapping the east face. Trimming returns the crank to the start of your shorter loop. Even a single panel can loop. Sneak-tap the top to restore panels 1–7 and rewind.
+
+The brass barrel shows one pin for each panel. A white glint marks the note you played and a glow marks the next pin. Read the loop bounds and next compass corner in the action bar. Each reader runs their own loop, including a friend holding a copy of the score. The paper stays in your hand. A jukebox holding a disc keeps it.

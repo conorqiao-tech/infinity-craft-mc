@@ -25,7 +25,7 @@ import static dev.convergence.StarLoom.Chart.EMBER_PEAKS;
 import static dev.convergence.StarLoom.Chart.HALF_MOON;
 
 public class CodaScorefoldGameTests {
-    private static ReelStrip strip() {
+    static ReelStrip strip() {
         var score = new Skyprint(EMBER_PEAKS, 0, 1, HALF_MOON);
         return new ReelStrip(new WovenSwatch(new DriftPostmark(score, 1), false), List.of(1, 5, 7));
     }
