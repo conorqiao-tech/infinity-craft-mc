@@ -603,7 +603,7 @@ def verify_saved_helper(original, converted, dimension, registrations, version=V
     originals = expected.get("InfinityAdminStats", {})
     require(isinstance(originals, dict), "invalid original helper admin undo history")
     marker_present = HELPER_POWER_MARKER in originals
-    migrated = version == "2.13.0-explore.51" and not marker_present
+    migrated = version in {"2.13.0-explore.51", "2.13.0-explore.52"} and not marker_present
     changed = []; materialized = []
     if migrated:
         by_id = {row["id"]: row for row in attrs}

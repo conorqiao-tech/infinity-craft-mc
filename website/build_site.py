@@ -3,6 +3,7 @@ from pathlib import Path
 from html import escape
 from hashlib import sha256
 import json
+import re
 from shutil import copyfile
 root=Path(__file__).parent
 catalogue=json.loads((root/'catalogue.json').read_text())
@@ -35,6 +36,8 @@ for tier,style in styles.items():
  support.append(f'''<article data-plan="{tier}"><span class="rank-label {tier}">{label}</span><p class="support-price">${amount(monthly['usdCents'])} <small>USD / 30 days</small></p><p>${amount(permanent['usdCents'])} USD permanent</p><p>{amount(monthly['units'])} / {amount(permanent['units'])} Infini</p><p>{escape(style)}</p><button type="button" disabled aria-label="Public checkout is not connected">Checkout not connected</button></article>''')
 html=((root/'site-template.html').read_text()
       .replace('$PLACE_CARDS','\n'.join(places))
+      .replace('$PLACE_COUNT',str(len(places)))
+      .replace('$RELEASE_VERSION',escape(re.search(r'^mod_version=([^\s]+)$', (root.parent/'java/gradle.properties').read_text(), re.M).group(1)))
       .replace('$REWARD_CARDS','\n'.join(cards))
       .replace('$TRADE_ROWS','\n'.join(rows))
       .replace('$SUPPORT_PLANS','\n'.join(support)))

@@ -1,6 +1,6 @@
 {
   "minecraft": "26.4-snapshot-5",
-  "version": "2.13.0-explore.51",
+  "version": "2.13.0-explore.52",
   "downloads": [
     {
       "path": "fabric/fabric-server-launch.jar",
@@ -17,8 +17,8 @@
   ],
   "bundled": [
     {
-      "path": "fabric/mods/Infinity-Armor-2.13.0-explore.51.jar",
-      "sha256": "c3e427b16776e9a38effa75e3b5350f0cbed8fbb277e05e3e3c0cb66c6a784ab"
+      "path": "fabric/mods/Infinity-Armor-2.13.0-explore.52.jar",
+      "sha256": "0006082342a755e9b9559798f2bdb36a4964f28758eeea9ea720a5fb26aa4b09"
     },
     {
       "path": "fabric/mods/fabric-api-0.164.1+26.4.jar",
@@ -26,7 +26,7 @@
     },
     {
       "path": "geyser/packs/Infinity_Armor_Crossplay.mcpack",
-      "sha256": "9f53d59e915088756c1486c095739a75a84e4261f5ab18d65b5bd951f4875c84"
+      "sha256": "c9407b820260501d9720ab323c1e4a30d858d1b8985fcf398ef4d7a3a3d9dc93"
     },
     {
       "path": "geyser/extensions/InfinityCreativeBridge.jar",

@@ -7,7 +7,7 @@
     ["survival-lobby", "Survival Lobby", "lobby", "Meet before heading into the shared Survival world.", "/lobby survival", "assets/infinity_bricks.png"],
     ["creative-lobby", "Creative Lobby", "lobby", "Choose the building world and preview custom blocks.", "/lobby creative", "assets/builder_wand.png"],
     ["hardcore-lobby", "Hardcore Lobby", "lobby", "Prepare for the separate one-life challenge.", "/lobby hardcore", "assets/obsidian_lattice.png"],
-    ["minigames", "Minigame Hall", "lobby", "Choose from six short courses and replay for a faster personal best.", "/lobby minigames", "assets/sunstone_lamp.png"],
+    ["minigames", "Minigame Hall", "lobby", "Choose from eight short courses and replay for a faster personal best.", "/lobby minigames", "assets/sunstone_lamp.png"],
     ["adventure", "Adventure Hall", "lobby", "Explore two built-in maps with puzzles and landmarks.", "/lobby adventure", "assets/moonstone.png"],
     ["parkour", "Sky Steps", "minigame", "Jump across checkpoints above the void.", "/minigame parkour", "assets/aurora_tiles.png"],
     ["sprint", "Switchback Sprint", "minigame", "Race a winding course and beat your best time.", "/minigame sprint", "assets/copper_circuit.png"],
@@ -15,6 +15,8 @@
     ["redlight", "Red Light Run", "minigame", "Move on green and freeze on red. Text cues support touch play.", "/minigame redlight", "assets/verdant_mosaic.png"],
     ["crystalhunt", "Crystal Hunt", "minigame", "Touch five glowing amethyst pads once each, in any order.", "/minigame crystalhunt", "assets/moonstone.png"],
     ["colorrush", "Color Rush", "minigame", "Reach the named color within five seconds for five pulses.", "/minigame colorrush", "assets/aurora_tiles.png"],
+    ["memory", "Memory Circuit", "minigame", "Watch a five-color sequence, then touch the pads in order.", "/minigame memory", "assets/aurora_tiles.png"],
+    ["gatedash", "Laser Gate Dash", "minigame", "Cross three gates on green, then race to the finish.", "/minigame gatedash", "assets/copper_circuit.png"],
     ["ruins", "The Five Seals", "map", "Find the seals hidden through an ancient ruin.", "/adventure ruins", "assets/radiant_infinity.png"],
     ["maze", "Lantern Labyrinth", "map", "Navigate a maze and find your way out.", "/adventure maze", "assets/moonstone.png"]
   ],

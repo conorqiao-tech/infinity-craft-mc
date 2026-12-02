@@ -40,7 +40,7 @@ Tap or right-click the Minigames or Adventure hub entry sign, or use /play minig
 /minigame parkour, sprint, dropper, redlight, crystalhunt, or colorrush
 /adventure ruins or /adventure maze
 /guide — directions for your current place; /best — personal minigame times
-/leaderboard <map> — fastest saved times on any of the six minigames
+/leaderboard <map> — fastest saved times on any of the eight minigames
 Crystal Hunt: touch five amethyst pads once each, in any order. Color Rush: reach the named color before each five-second pulse expires. Your chosen map stays selected after reconnecting, but an unfinished run starts over. Menus and signs still need a real iPad playtest.
 /ranks — all achievement rank requirements; /rank — your progress and missing achievements
 Enter Creative from its lobby or menu. Select Infinity Menu for the gear catalogue, tool activation, hand swapping and kits. Tap a vanilla icon to equip real Infinity gear. Your previous held item is restored when opening the menu. No /convergence command is required; optional command shortcuts remain. This update still needs a live iPad menu playtest.
@@ -69,7 +69,7 @@ In the stopped-world panel, the host can connect their installed, signed-in nati
 Level-4 operators: /agent spawn buddy, /agent follow buddy, /agent guard buddy, /agent stay buddy, /agent dismiss buddy (opens a confirmation; nothing is removed until you confirm), /agent list.
 Separate OP4 helper action queue: /agent suggest set day; /agent pending; /agent approve <id>. No action runs until a live Codex session reviews and approves the exact proposal from the local console. The six fixed requests are day, night, clear weather, rain, list players, and save world. See AGENTS_GUIDE.md.
 Operators can use any power/cosmetic without earning it and switch modes immediately.
-Helper menu: /agent menu. Six named helpers per OP4 owner; six AI profiles; /agent ask <name> <question>; /agent squad follow|guard|stay. CLI code-change requests require in-game owner approval and live Codex source review/testing. API asks send a limited Minecraft snapshot; /agent data <name> previews it. More details: AGENTS_GUIDE.md.
+Helper menu: /agent menu. Up to 50 named helpers per OP4 owner, with 50 slots shared server-wide including unloaded helpers; six AI profiles; /agent ask <name> <question>; /agent squad follow|guard|stay. CLI code-change requests require in-game owner approval and live Codex source review/testing. API asks send a limited Minecraft snapshot; /agent data <name> previews it. More details: AGENTS_GUIDE.md.
 
 Also available through Infinity Menu: building kits, wardrobe and backpack controls. /ptrade <player> starts a mutually confirmed player trade. Try Crystal Hunt and Color Rush. Read EXPANSION.md and EXPLORATION.md.
 

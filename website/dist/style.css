@@ -42,3 +42,8 @@
 .coda-feature .chord-seal-preview { background:#1b2056; padding:20px; }
 .chord-seal-preview img { max-width:250px; margin:0 auto 14px; }
 .coda-feature .chord-seal-preview figcaption { justify-content:center; text-align:center; }
+
+.gear-preview { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:16px; margin-top:16px; }
+.gear-preview figure { min-width:0; margin:0; }
+.gear-preview img { display:block; max-width:100%; height:auto; }
+.gear-preview figcaption { margin-top:8px; color:var(--muted); font-size:.9rem; }
