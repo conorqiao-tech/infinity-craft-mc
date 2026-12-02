@@ -248,3 +248,9 @@ The brass barrel shows one pin for each panel. A white glint marks the note you 
 Load a Coda Scorefold on an empty jukebox. Tap its north face to engage the second comb. Each crank plays the lead panel and the matching panel counted backward from the far end of your loop. Both combs use your original instrument. Shared pitches ring once. The full seven-panel score mirrors itself. Trim just one end to explore new pairings.
 
 The action bar names both panel numbers and compass corners. Meet means the combs share a panel, Echo means different panels carry the same notes, and Harmony means their notes differ. The two rails point to the next pair. On a shared panel, a four-point flash marks their meeting. Tap north again to return to solo at the same panel. Trimming and rewinding keep the duet engaged.
+
+### Escapement Dial
+
+With Clockwork Duet engaged, tap the south face of the loaded jukebox to arm your dial. Three windows light as you capture three motions. Crank an odd loop of at least three panels to **Meet** on the shared center. In an even loop, crank across its two center panels in succession to **Cross**. To capture **Return**, play the last panel of a loop and crank once more to play its first. Use at least two panels for Cross or Return. The dial follows numbered panels even when both sound the same.
+
+Tap south for a silent progress hint. Trimming, rewinding and switching to solo keep your filled windows. After any of these, play both steps of a Cross or Return again. Once all three windows light, tap south to hear your first Meet, Cross and Return in order, one pair per tap. The hand points to the playing window. Each pair keeps its original panels and pitches, even after a trim. Recital taps leave the crank in place. Sneak-tap south in duet mode to clear and rearm your dial. Loading another score or jukebox starts a fresh music box.

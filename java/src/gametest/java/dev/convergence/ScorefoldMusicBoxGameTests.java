@@ -36,7 +36,8 @@ public class ScorefoldMusicBoxGameTests {
 
     private static void ignored(GameTestHelper c, List<Packet<?>> packets) {
         c.assertTrue(notes(packets).isEmpty() && particles(packets, ParticleTypes.GLOW).isEmpty()
-            && overlays(packets).stream().noneMatch(s -> s.contains("Music Box")), "An unrelated tap leaves the private loop alone");
+            && particles(packets, ParticleTypes.SCRAPE).isEmpty()
+            && overlays(packets).stream().noneMatch(s -> s.contains("Music Box") || s.contains("Escapement Dial")), "An unrelated tap leaves the private loop alone");
     }
 
     @GameTest public void trimAndCrankPreserveOriginalPanelsAndPrivatePlayheads(GameTestHelper c) {
@@ -178,6 +179,153 @@ public class ScorefoldMusicBoxGameTests {
                 "Lead 1/7 NW + Answer 5/7 SE • Echo", false);
             checkDuet(c, tap(gallery, 1, other, Direction.UP), List.of(launch, recall),
                 "Lead 2/7 SW + Answer 4/7 SE • Harmony", false);
+        }
+        c.succeed();
+    }
+
+    private static void dialInspection(GameTestHelper c, List<Packet<?>> packets, int filled, String cue) {
+        c.assertTrue(notes(packets).isEmpty() && particles(packets, ParticleTypes.END_ROD).isEmpty(), "Inspection is silent");
+        c.assertTrue(particles(packets, ParticleTypes.SCRAPE).size() == filled
+            && overlays(packets).stream().anyMatch(s -> s.contains("Escapement Dial • " + filled + "/3 • Need " + cue)),
+            "Filled windows and instructions: " + filled + "/3 • " + cue);
+    }
+
+    private static void recital(GameTestHelper c, List<Packet<?>> packets, int slot, BlockPos box, String cue, Float... pitches) {
+        c.assertTrue(overlays(packets).stream().anyMatch(s -> s.contains("Escapement Dial • " + cue)), cue);
+        c.assertValueEqual(notes(packets).stream().map(note -> note.getPitch()).toList(), List.of(pitches), "Original chord in voice order");
+        c.assertTrue(notes(packets).stream().allMatch(note -> note.getSound().equals(SoundEvents.NOTE_BLOCK_HARP)),
+            "Recital uses the instrument on the scorefold");
+        var hand = particles(packets, ParticleTypes.END_ROD);
+        c.assertTrue(particles(packets, ParticleTypes.SCRAPE).size() == 3 && hand.size() == 1
+            && Math.abs(hand.getFirst().x - (box.getX() + .5 + .19 * (slot - 1))) < .001, "Three filled windows and the active hand");
+    }
+
+    @GameTest public void escapementDialKeepsFirstPhysicalPairsAcrossEditsAndRecitesThem(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "DialRecital")) {
+            var p = gallery.players.get(1);
+            var box = p.blockPosition().above();
+            p.level().setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 3, 0));
+            var sheet = score.paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, sheet);
+            float launch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float recall = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            tap(gallery, 1, box, Direction.UP);
+            tap(gallery, 1, box, Direction.NORTH);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            for (int panel = 1; panel <= 7; panel++) {
+                var crank = tap(gallery, 1, box, Direction.UP);
+                c.assertTrue(overlays(crank).stream().anyMatch(s -> s.contains("Caught Meet")) == (panel == 4),
+                    "Only the physical center earns Meet, even when opposite panels have identical pitches");
+            }
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 1, "Cross, Return");
+            var wrap = tap(gallery, 1, box, Direction.UP);
+            c.assertTrue(overlays(wrap).stream().anyMatch(s -> s.contains("Caught Return • 2/3")), "Playing first after last earns Return");
+            tap(gallery, 1, box, Direction.WEST); // 2–7: the crossing is 4 -> 5, with answer 5 -> 4
+            for (int panel = 2; panel <= 4; panel++) tap(gallery, 1, box, Direction.UP);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 2, "Cross");
+            var cross = tap(gallery, 1, box, Direction.UP);
+            c.assertTrue(overlays(cross).stream().anyMatch(s -> s.contains("Caught Cross • 3/3 • South: play Meet")),
+                "Silent inspection preserves the preceding crank");
+            tap(gallery, 1, box, Direction.WEST);
+            for (int i = 0; i < 6; i++) tap(gallery, 1, box, Direction.UP); // another Meet and Return in 3–7
+            tap(gallery, 1, box, Direction.WEST);
+            for (int i = 0; i < 3; i++) tap(gallery, 1, box, Direction.UP); // another Cross in 4–7
+            p.setShiftKeyDown(true);
+            tap(gallery, 1, box, Direction.UP); // full rewind
+            p.setShiftKeyDown(false);
+            tap(gallery, 1, box, Direction.NORTH);
+            tap(gallery, 1, box, Direction.UP); // solo crank
+            tap(gallery, 1, box, Direction.NORTH);
+            for (int i = 0; i < 5; i++) tap(gallery, 1, box, Direction.EAST); // range 1–2
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 0, box, "Meet • 4/7 SW + 4/7 SW • Next Cross", recall);
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 1, box, "Cross • 5/7 NE + 4/7 SW • Next Return", launch, recall);
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 2, box, "Return • 1/7 NE + 7/7 NE • Next Meet", launch);
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 0, box, "Meet • 4/7 SW + 4/7 SW • Next Cross", recall);
+            var unchanged = tap(gallery, 1, box, Direction.UP);
+            c.assertTrue(overlays(unchanged).stream().anyMatch(s -> s.contains("Lead 1/7 NE + Answer 2/7 SW")),
+                "Four recital taps never advanced the next crank");
+            var audience = gallery.drain(2);
+            c.assertTrue(notes(audience).isEmpty() && particles(audience, ParticleTypes.SCRAPE).isEmpty(),
+                "Chords and earned windows are private to the reader");
+            c.assertTrue(p.getMainHandItem() == sheet && sheet.getCount() == 1, "The score stays in hand");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void escapementDialRejectsFalseTransitionsAndRearmsSilently(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "DialGuards")) {
+            var p = gallery.players.get(1);
+            var box = p.blockPosition().above();
+            var level = p.level();
+            level.setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            var score = new CodaScorefold(CodaScorefoldGameTests.strip(), false, List.of(1, 1, 1, 1));
+            p.setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            tap(gallery, 1, box, Direction.UP);
+            tap(gallery, 1, box, Direction.NORTH);
+            tap(gallery, 1, box, Direction.EAST); // 1–6
+            for (int i = 0; i < 3; i++) tap(gallery, 1, box, Direction.UP);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            for (int i = 0; i < 3; i++) tap(gallery, 1, box, Direction.UP); // 4, 5, 6; no pre-arm Cross
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            tap(gallery, 1, box, Direction.NORTH);
+            ignored(c, tap(gallery, 1, box, Direction.SOUTH));
+            tap(gallery, 1, box, Direction.NORTH);
+            for (int i = 0; i < 3; i++) tap(gallery, 1, box, Direction.UP); // 1, 2, 3; toggle broke Return
+            tap(gallery, 1, box, Direction.NORTH);
+            tap(gallery, 1, box, Direction.NORTH);
+            tap(gallery, 1, box, Direction.UP); // 4 after toggle cannot Cross
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            tap(gallery, 1, box, Direction.UP); // 5, then trim to 1–5 and start at 1
+            tap(gallery, 1, box, Direction.EAST);
+            tap(gallery, 1, box, Direction.UP);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            p.setShiftKeyDown(true);
+            tap(gallery, 1, box, Direction.UP);
+            p.setShiftKeyDown(false);
+            for (int i = 0; i < 7; i++) tap(gallery, 1, box, Direction.UP);
+            p.setShiftKeyDown(true);
+            tap(gallery, 1, box, Direction.UP);
+            p.setShiftKeyDown(false);
+            tap(gallery, 1, box, Direction.UP); // 1–7 remains 1–7, but a rewind interrupts the wrap
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 1, "Cross, Return");
+            p.setShiftKeyDown(true);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            p.setShiftKeyDown(false);
+            for (int i = 0; i < 5; i++) tap(gallery, 1, box, Direction.EAST);
+            tap(gallery, 1, box, Direction.UP); // 1 of 1–2
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            tap(gallery, 1, box, Direction.UP); // 2: Cross, not Return
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 1, "Meet, Return");
+            tap(gallery, 1, box, Direction.UP); // seam: only Return
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 2, "Meet");
+            tap(gallery, 1, box, Direction.EAST);
+            for (int i = 0; i < 3; i++) tap(gallery, 1, box, Direction.UP);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 2, "Meet");
+
+            var friend = gallery.players.get(2);
+            friend.setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            tap(gallery, 2, box, Direction.UP);
+            tap(gallery, 2, box, Direction.NORTH);
+            dialInspection(c, tap(gallery, 2, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            var target = (JukeboxBlockEntity)level.getBlockEntity(box);
+            target.setTheItem(new ItemStack(Items.MUSIC_DISC_CAT));
+            var guarded = tap(gallery, 1, box, Direction.SOUTH);
+            c.assertTrue(target.getTheItem().is(Items.MUSIC_DISC_CAT) && notes(guarded).isEmpty()
+                && overlays(guarded).stream().anyMatch(s -> s.contains("Use an empty jukebox")), "South protects an inserted disc");
+            level.setBlockAndUpdate(box, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            ignored(c, tap(gallery, 1, box, Direction.SOUTH));
+            tap(gallery, 1, box, Direction.UP);
+            tap(gallery, 1, box, Direction.NORTH);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+            for (int i = 0; i < 4; i++) tap(gallery, 1, box, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new CodaScorefold(score.strip(), true, score.panes()).paper());
+            ignored(c, tap(gallery, 1, box, Direction.SOUTH));
+            tap(gallery, 1, box, Direction.UP);
+            tap(gallery, 1, box, Direction.NORTH);
+            dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
         }
         c.succeed();
     }

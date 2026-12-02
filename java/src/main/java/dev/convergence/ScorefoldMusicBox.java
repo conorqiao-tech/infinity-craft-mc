@@ -18,7 +18,7 @@ import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 /** A reader trims a private loop while the physical jukebox stays available for discs. */
-record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold score, int first, int last, int next, boolean duet) {
+record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold score, int first, int last, int next, boolean duet, EscapementDial dial) {
     private static final AttachmentType<ScorefoldMusicBox> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "scorefold_music_box"));
 
@@ -38,28 +38,45 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
             var current = p.getAttached(ACTIVE);
             boolean loaded = current != null && current.box.get() == target && current.score.equals(held);
             Direction face = hit.getDirection();
-            if (face != Direction.UP && (!loaded || (face != Direction.WEST && face != Direction.EAST && face != Direction.NORTH)))
+            if (face != Direction.UP && (!loaded || (face != Direction.WEST && face != Direction.EAST
+                && face != Direction.NORTH && !(face == Direction.SOUTH && current.duet))))
                 return InteractionResult.PASS;
             if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
+            if (face == Direction.SOUTH) {
+                if (current.dial == null || p.isShiftKeyDown()) {
+                    current = new ScorefoldMusicBox(current.box, held, current.first, current.last, current.next, true, new EscapementDial());
+                    p.setAttached(ACTIVE, current);
+                }
+                current.dial.visit(p, hit.getBlockPos(), held);
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            var dial = loaded ? current.dial : null;
             int played = -1;
             String pairing = "";
+            String caught = "";
             if (!loaded || (face == Direction.UP && p.isShiftKeyDown())) {
-                current = new ScorefoldMusicBox(new WeakReference<>(target), held, 0, PendulumCoda.SWINGS - 1, 0, loaded && current.duet);
+                if (dial != null) dial.interrupt();
+                current = new ScorefoldMusicBox(new WeakReference<>(target), held, 0, PendulumCoda.SWINGS - 1, 0, loaded && current.duet, dial);
             } else if (face == Direction.NORTH) {
-                current = new ScorefoldMusicBox(current.box, held, current.first, current.last, current.next, !current.duet);
+                if (dial != null) dial.interrupt();
+                current = new ScorefoldMusicBox(current.box, held, current.first, current.last, current.next, !current.duet, dial);
             } else if (face == Direction.UP) {
                 played = current.next;
-                if (current.duet) pairing = held.playDuet(p, played, current.answer(played));
-                else held.soundPanel(p, played);
+                if (current.duet) {
+                    int answer = current.answer(played);
+                    pairing = held.playDuet(p, played, answer);
+                    if (dial != null) caught = dial.record(current.first, current.last, played, answer);
+                } else held.soundPanel(p, played);
                 int following = played == current.last ? current.first : played + 1;
-                current = new ScorefoldMusicBox(current.box, held, current.first, current.last, following, current.duet);
+                current = new ScorefoldMusicBox(current.box, held, current.first, current.last, following, current.duet, dial);
             } else if (current.first < current.last) {
                 int first = current.first + (face == Direction.WEST ? 1 : 0);
                 int last = current.last - (face == Direction.EAST ? 1 : 0);
-                current = new ScorefoldMusicBox(current.box, held, first, last, first, current.duet);
+                if (dial != null) dial.interrupt();
+                current = new ScorefoldMusicBox(current.box, held, first, last, first, current.duet, dial);
             }
             p.setAttached(ACTIVE, current);
-            current.show(p, hit.getBlockPos(), played, pairing);
+            current.show(p, hit.getBlockPos(), played, pairing, caught);
             return InteractionResult.SUCCESS_SERVER;
         });
     }
@@ -72,7 +89,7 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
         return (index + 1) + "/7 " + score.corner(index);
     }
 
-    private void show(ServerPlayer player, BlockPos pos, int played, String pairing) {
+    private void show(ServerPlayer player, BlockPos pos, int played, String pairing, String caught) {
         var center = Vec3.atCenterOf(pos).add(0, .82, 0);
         var brass = new DustParticleOptions(0xe7ba68, .70f);
         var shaded = new DustParticleOptions(0x796a53, .55f);
@@ -93,7 +110,8 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
         }
         String seam = played == last ? (first == last ? " • Again" : " • Wrap") : "";
         if (duet) {
-            showDuet(player, center, played, seam, pairing);
+            if (dial != null) dial.draw(player, pos);
+            showDuet(player, center, played, seam, pairing, caught);
         } else {
             String playedCue = played < 0 ? "" : " • Played " + panel(played);
             String hint = played < 0 ? " • North face: duet" : "";
@@ -102,7 +120,7 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
         }
     }
 
-    private void showDuet(ServerPlayer player, Vec3 center, int played, String seam, String pairing) {
+    private void showDuet(ServerPlayer player, Vec3 center, int played, String seam, String pairing, String caught) {
         // Facing rails distinguish the two readers even when they point to the same corner.
         var answerPin = center.add((answer(next) - 3) * .13, -.09, .17);
         GalleryTrail.spark(player, ParticleTypes.ELECTRIC_SPARK, answerPin);
@@ -118,9 +136,14 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
                     GalleryTrail.spark(player, ParticleTypes.WAX_OFF, pin.add(.08 * Math.cos(angle), .08 * Math.sin(angle), 0));
                 }
             }
+            if (!caught.isEmpty()) {
+                ConcertStage.overlay(player, "Escapement Dial • " + caught + " • " + panel(played) + " + " + panel(opposite));
+                return;
+            }
             playedCue = " • Lead " + panel(played) + " + Answer " + panel(opposite) + " • " + pairing;
         }
         ConcertStage.overlay(player, "Clockwork Duet " + (first + 1) + "–" + (last + 1) + playedCue
-            + " • Next lead " + panel(next) + " + answer " + panel(answer(next)) + seam);
+            + " • Next lead " + panel(next) + " + answer " + panel(answer(next)) + seam
+            + (played < 0 && dial == null ? " • South: dial" : ""));
     }
 }
