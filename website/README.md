@@ -26,3 +26,49 @@ Orbit Echo opens when a Star Orbit closes. Match the pitch from satellite to hom
 Echo Bloom grows from a solved echo. Plant at the contour notch, then open the rose and mint petals in either order. Both panels share the flower. A new orbit or newly pressed print clears it.
 
 Nectar Flight remembers which wing opened first. After a full bloom, use honeycomb to retrace the petals in reverse and deliver pollen to the seed. Both panels share the same bee, route and notes.
+
+Pollen Print follows Nectar Flight in both Field Guide panels. Deliver the pollen, aim the needle at the rose and mint wings, and press the ink sac once at each notch. The impressions share the dial session and clear on relaunch.
+
+Butterfly Drift unlocks once both Pollen Print wings are inked. Release at any notch with the feather and recall at the opposite notch. Both panels show the same flight and notes. Reduced-motion mode shows the landing position immediately.
+
+Drift Postmark lets a recalled flight replace the one stored postmark. It keeps the original launch notch and score. Both panels can play the chord even after reloading or replacing the current Skyprint.
+
+Postmark Trail uses a kept Drift Postmark on its own. Chart the center table in either Field Guide panel, then tap the launch and recall stones to play the two notes. The walk resets on reload. Run the desktop and touch check with `node website/qa/postmark-trail.cjs <field-guide-url>`.
+
+Crosswind Rosette opens after a Postmark Trail delivery. Choose one perpendicular stone for a four-petal Sun or three-petal Tide. Both Field Guide panels share the choice until the next chart or reload.
+
+Rosette Weave gives each bloom a shuttle. Follow the three stone tops in the flower’s order. The last stitch plays the printed chord and fills the triangle. The Postmark Trail Chrome check covers the audible and muted weaves in both panels.
+
+Woven Swatch lets a player keep a finished cloth triangle and pluck its three pins in a frame. Both Field Guide panels share the saved swatch and frame angle.
+
+Swatch Reel lets the reader record any three musical pins on a kept swatch and step through the phrase. The guide panels share the current reel for the session. Replacing the swatch or reloading clears the reel.
+
+Reel Strip keeps a completed three-beat phrase on this device. Read it in either direction after closing the reel or replacing the original swatch. The first backward tap starts at the last column.
+
+Strip Countermelody opens at `/field-guide/?play=countermelody#pairs`. Start with the sample or a kept strip. The Guide and Postcard Pairs share the current exercise until reload.
+
+Canon Lanterns unlocks after the third Strip Countermelody answer. Solve the print and its one-beat-delayed answer by counting distinct pitches on each of four pulses.
+
+Lantern Compass follows the four lit lamps. Read each turn relative to the previous bearing and play the corresponding cardinal pad. The chart and its turn log are shared between both guide panels for the current session.
+
+Lantern Waypoint follows the compass. Survey four one-block bearings at your own pace. When the chart folds, mark the endpoint on the nine-marker grid. You can retry a marker or replay the bearings.
+
+Homeward Lights unlocks at the sealed waypoint. Trace the four footprints back to the desk to light the return map and play the score in reverse order.
+
+Stamp a Hearth Postcard after the fourth Homeward Light. The guide keeps one card on this device until you replace it. Its four lamps play at your pace, and silent view preserves your place.
+
+Play Hearth Window with a kept postcard. Match each lamp with a single or twin pane to hear its pulse and light the glass. Pane progress is shared across the two panels for the current session.
+
+Shadow Mosaic opens after all four Hearth Window panes are fitted. Cast Dawn to reflect columns or Dusk to reflect rows, then tap the four floor tiles in pane order. Recasting silently starts a new projection.
+
+After finishing a Shadow Mosaic, compose a Mosaic Melody by choosing four tiles. Repeats count. Tap Play next beat to hear each recorded pulse. Clearing the phrase or casting a new light lets you compose again.
+
+Pendulum Coda opens when the fourth Mosaic Melody beat is recorded. Start the pendulum, then match recorded tiles 1, 2, 3, 4, 3, 2 and 1. Misses are silent. Restarting the pendulum preserves your phrase, while clearing the phrase or casting a new mosaic resets the coda.
+
+Fold a completed Pendulum Coda into a Coda Scorefold. The guide saves the casting light, the original strip and the four recorded corners on this device. Play seven swings at your pace or open Quiet view to read all seven corners. Complete another coda to replace your fold.
+
+Load a saved fold into the Scorefold Music Box. Trim either end, then turn the crank to play the selected panels in a loop. Restore all panels to rewind the seven-panel score. Reloading the page keeps the saved fold and clears the music box.
+
+For a Clockwork Duet, engage the second comb on a loaded Music Box. Each crank pairs the next lead panel with the panel equally far from the other end of the loop. The two combs share pitches and sound each distinct note once. Trimming one end of the folded score changes which corners pair up. Switching back to solo preserves your next panel. Meet marks one shared panel. Echo marks separate panels with the same notes. Harmony marks different sets of notes.
+
+With Clockwork Duet engaged, arm the Escapement Dial to capture three pairs of panels. Meet occurs on the shared middle panel of an odd loop of three or more. Cross requires consecutive cranks through the middle two panels of an even loop. Return requires consecutive cranks from the last panel to the first in a loop of two or more. Trimming, restoring the full loop and switching combs break the sequence and keep the captured pairs. Play next capture cycles through Meet, Cross and Return independently of the crank. Restart dial clears the captures.
