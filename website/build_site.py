@@ -34,10 +34,18 @@ for tier,style in styles.items():
   assert product['usdCents']*shop['unitsPerInfini']==product['units']*shop['usdPerInfiniCents']
  label='ADMIN APPLICATION' if tier=='admin' else tier.upper()+' SUPPORTER'
  support.append(f'''<article data-plan="{tier}"><span class="rank-label {tier}">{label}</span><p class="support-price">${amount(monthly['usdCents'])} <small>USD / 30 days</small></p><p>${amount(permanent['usdCents'])} USD permanent</p><p>{amount(monthly['units'])} / {amount(permanent['units'])} Infini</p><p>{escape(style)}</p><button type="button" disabled aria-label="Public checkout is not connected">Checkout not connected</button></article>''')
+release_version=re.search(r'^mod_version=([^\s]+)$', (root.parent/'java/gradle.properties').read_text(), re.M).group(1)
+download_notice = (
+ '<p class="join-note"><strong>Explore.52 Java setup:</strong> The quick-start inside the ZIP lists an older version. '
+ 'Use Minecraft Java <strong>26.4 Snapshot 5</strong>. In Minecraft Launcher → Installations, '
+ 'enable Snapshots if needed and pin <code>26.4-snapshot-5</code>, not Latest Snapshot.</p>'
+ if release_version == '2.13.0-explore.52' else ''
+)
 html=((root/'site-template.html').read_text()
       .replace('$PLACE_CARDS','\n'.join(places))
       .replace('$PLACE_COUNT',str(len(places)))
-      .replace('$RELEASE_VERSION',escape(re.search(r'^mod_version=([^\s]+)$', (root.parent/'java/gradle.properties').read_text(), re.M).group(1)))
+      .replace('$RELEASE_VERSION',escape(release_version))
+      .replace('$SERVER_DOWNLOAD_NOTICE',download_notice)
       .replace('$REWARD_CARDS','\n'.join(cards))
       .replace('$TRADE_ROWS','\n'.join(rows))
       .replace('$SUPPORT_PLANS','\n'.join(support)))

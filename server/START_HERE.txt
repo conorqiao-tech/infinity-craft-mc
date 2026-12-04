@@ -1,4 +1,4 @@
-INFINITY ARMOR — EXPLORATION SERVER 2.13.0-explore.22
+INFINITY ARMOR — EXPLORATION SERVER
 
 1. Extract the entire ZIP into a folder you will keep.
 2. Double-click Start-Mac.command (Mac) or start.bat (Windows).
@@ -8,8 +8,12 @@ Python and Java are set up automatically. First setup needs internet and may tak
 Keep the launcher/Terminal window open while playing.
 
 When the panel says WORLD IS RUNNING:
-- Java 26.3: copy the Java address into Multiplayer > Direct Connection.
-- Bedrock 26.30–26.51: add a server using the Bedrock address and port in the panel.
+- Java Edition: use the exact Minecraft version listed in dependencies.lock.json under "minecraft".
+  For 26.4-snapshot-5, open Minecraft Launcher > Installations, enable Snapshots if needed,
+  and create a named installation pinned to 26.4-snapshot-5. Do not choose Latest Snapshot.
+  Copy the Java address into Multiplayer > Direct Connection.
+- Bedrock Edition: use a client version supported by this package’s Geyser bridge.
+  Add the Bedrock address and port shown separately in the panel.
 - Use devices on the same Wi-Fi. Accept the offered texture packs.
 
 Finished? Click Save & Stop, wait for Ready to start, then Close launcher.
