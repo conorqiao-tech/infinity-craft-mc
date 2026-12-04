@@ -330,7 +330,7 @@ public class ScorefoldMusicBoxGameTests {
         c.succeed();
     }
 
-    private static void fillRondo(EncoreDuetGameTests.Gallery gallery, int reader, BlockPos box) {
+    static void fillRondo(EncoreDuetGameTests.Gallery gallery, int reader, BlockPos box) {
         tap(gallery, reader, box, Direction.UP);
         tap(gallery, reader, box, Direction.NORTH);
         tap(gallery, reader, box, Direction.SOUTH);
@@ -373,7 +373,7 @@ public class ScorefoldMusicBoxGameTests {
             rondoBeat(c, gallery, box, 2, "Cross • 5 + 4", "Next Meet", launch, recall);
             rondoBeat(c, gallery, box, 3, "Meet • 4 + 4", "Next Return", recall);
             rondoBeat(c, gallery, box, 4, "Return • 1 + 7", "Next Meet", launch);
-            rondoBeat(c, gallery, box, 5, "Meet • 4 + 4", "Complete", recall);
+            rondoBeat(c, gallery, box, 5, "Meet • 4 + 4", "Complete • Plain paper below to print", recall);
             rondoBeat(c, gallery, box, 1, "Cross • 5 + 4", "Next Return", launch, recall);
             rondoBeat(c, gallery, box, 2, "Return • 1 + 7", "Next Cross", launch);
             recital(c, tap(gallery, 1, box, Direction.SOUTH), 2, box, "Return • 1/7 NE + 7/7 NE • Next Meet", launch);
@@ -387,7 +387,7 @@ public class ScorefoldMusicBoxGameTests {
             rondoBeat(c, gallery, box, 2, "Meet • 4 + 4", "Next Return", recall);
             rondoBeat(c, gallery, box, 3, "Return • 1 + 7", "Next Cross", launch);
             rondoBeat(c, gallery, box, 4, "Cross • 5 + 4", "Next Return", launch, recall);
-            rondoBeat(c, gallery, box, 5, "Return • 1 + 7", "Complete", launch);
+            rondoBeat(c, gallery, box, 5, "Return • 1 + 7", "Complete • Plain paper below to print", launch);
             var crank = tap(gallery, 1, box, Direction.UP);
             c.assertTrue(overlays(crank).stream().anyMatch(s -> s.contains("Lead 2/7 SW + Answer 6/7 SW")), "Live crank stayed parked");
             recital(c, tap(gallery, 1, box, Direction.SOUTH), 0, box, "Meet • 4/7 SW + 4/7 SW • Next Cross", recall);

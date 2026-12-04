@@ -260,3 +260,9 @@ Tap south for a silent progress hint. Trimming, rewinding and switching to solo 
 Leave room beneath the jukebox so you can tap its underside with your scorefold. Once all three Escapement Dial windows are filled, each tap below plays one beat of a five-beat rondo: **A, B, A, C, A**. The motion you last played on the south face becomes the refrain (A). Before your first audition, the refrain is Meet. The other motions follow the dial's Meet → Cross → Return cycle. For example, audition Cross, then tap below five times to play **Cross, Return, Cross, Meet, Cross**.
 
 Five brass beads show the phrase from below. The bright marker and action bar identify the beat you just played. An audition during a phrase selects the *next* refrain. You can trim the crank or pause in solo and resume the same phrase in duet. Sneak-tap below to rewind the rondo silently. Your captures, crank and south-face playback position stay put. A fresh dial starts a fresh phrase.
+
+### Rondo Folio
+
+Finish all five beats of a Dial Rondo, then tap the underside of the same empty jukebox with plain paper while the duet is engaged. One sheet becomes a **Rondo Folio** of the phrase you finished. If you are holding a stack, leave a free inventory slot for the spare sheets. You can try again after making room. Finishing another phrase replaces any unprinted one, and rearming the dial clears the unprinted phrase.
+
+Hand the folio to a friend or take it away from the jukebox. Use it in the air to play one of the five recorded chords. Five columns of gold and blue ink show the original lead and answer panels, and a bright mark shows the beat you just played. Sneak-use in the air to rewind silently. Each reader starts at beat one and sets their own pace.

@@ -153,6 +153,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 seal.play(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
+            var folio = RondoFolio.read(p.getMainHandItem());
+            if (folio != null) {
+                folio.play(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
             var fold = CodaScorefold.read(p.getMainHandItem());
             if (fold != null) {
                 fold.show(p);

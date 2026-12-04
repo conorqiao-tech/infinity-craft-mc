@@ -60,21 +60,28 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Coda Scorefold", strip.swatch().mark().score().caption(),
             (dusk ? "Dusk" : "Dawn") + " • " + panelCorners(), "Use in air to play one panel. Sneak-use to unfold silently.",
             "Tap the top of an empty jukebox to load a music box.");
+        var tag = new CompoundTag();
+        tag.put(KEY, payload());
+        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return sheet;
+    }
+
+    CompoundTag payload() {
         var score = new CompoundTag();
         score.put("strip", strip.payload());
         score.putString("light", dusk ? "Dusk" : "Dawn");
         score.putIntArray("panes", panes.stream().mapToInt(Integer::intValue).toArray());
-        var tag = new CompoundTag();
-        tag.put(KEY, score);
-        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        return sheet;
+        return score;
     }
 
     static CodaScorefold read(ItemStack sheet) {
         if (!sheet.is(Items.PAPER)) return null;
         var data = sheet.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var tag = data.copyTag().getCompound(KEY).orElse(null);
+        return fromPayload(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static CodaScorefold fromPayload(CompoundTag tag) {
         if (tag == null || !(tag.get("panes") instanceof IntArrayTag array) || array.size() != 4) return null;
         var panes = Arrays.stream(array.getAsIntArray()).boxed().toList();
         if (panes.stream().anyMatch(pane -> pane < 0 || pane > 3)) return null;

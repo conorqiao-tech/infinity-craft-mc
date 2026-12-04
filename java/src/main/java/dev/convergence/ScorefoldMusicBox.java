@@ -28,16 +28,24 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
                 || !p.getMainHandItem().is(Items.PAPER)
                 || !(level.getBlockEntity(hit.getBlockPos()) instanceof JukeboxBlockEntity target))
                 return InteractionResult.PASS;
-            var held = CodaScorefold.read(p.getMainHandItem());
-            if (held == null) return InteractionResult.PASS;
-            // Passing a scorefold click through to an occupied jukebox would eject its disc.
+            var sheet = p.getMainHandItem();
+            var held = CodaScorefold.read(sheet);
+            var current = p.getAttached(ACTIVE);
+            Direction face = hit.getDirection();
+            boolean sameBox = current != null && current.box.get() == target;
+            boolean press = sameBox && current.dial != null && sheet.getComponentsPatch().isEmpty()
+                && face == Direction.DOWN;
+            if (held == null && !press) return InteractionResult.PASS;
+            // Both a scorefold and a printing attempt must leave an occupied jukebox's disc alone.
             if (!target.getTheItem().isEmpty() || target.getBlockState().getValue(JukeboxBlock.HAS_RECORD)) {
                 ConcertStage.overlay(p, "Use an empty jukebox for the Scorefold Music Box");
                 return InteractionResult.SUCCESS_SERVER;
             }
-            var current = p.getAttached(ACTIVE);
-            boolean loaded = current != null && current.box.get() == target && current.score.equals(held);
-            Direction face = hit.getDirection();
+            if (press) {
+                if (CodaPostcard.canListen(p) && current.duet) current.dial.printFolio(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            boolean loaded = sameBox && current.score.equals(held);
             if (face != Direction.UP && (!loaded || !current.acceptsSide(face))) return InteractionResult.PASS;
             if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
             if (face == Direction.DOWN) {

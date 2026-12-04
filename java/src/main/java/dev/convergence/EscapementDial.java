@@ -10,7 +10,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One reader's first three physical motions on one loaded score. Panel numbers are zero-based here. */
 final class EscapementDial {
-    private enum Motion {
+    enum Motion {
         MEET("Meet", "meet at an odd center"),
         CROSS("Cross", "swap the two even centers"),
         RETURN("Return", "crank from last to first");
@@ -27,13 +27,25 @@ final class EscapementDial {
     private static final List<Motion> ORDER = List.of(Motion.MEET, Motion.CROSS, Motion.RETURN);
     // Offsets in the three captured motions. The chosen refrain returns on beats 1, 3 and 5.
     private static final List<Integer> RONDO = List.of(0, 1, 0, 2, 0);
-    private record Pair(int lead, int answer) {}
+    record Pair(int lead, int answer) {}
     private final EnumMap<Motion, Pair> captures = new EnumMap<>(Motion.class);
     private int previous = -1;
     private int recital;
     private int lastAudition;
     private int rondoBeat;
     private int rondoRefrain;
+    private RondoFolio unprinted;
+
+    void printFolio(ServerPlayer player) {
+        if (unprinted == null) {
+            ConcertStage.overlay(player, "Finish five Rondo beats for a new folio");
+        } else if (StarPrint.inkSheet(player, unprinted.paper())) {
+            unprinted = null;
+            ConcertStage.overlay(player, "Rondo Folio printed • Use in air to play");
+        } else {
+            ConcertStage.overlay(player, "Make room for the spare paper, then print again");
+        }
+    }
 
     boolean complete() {
         return captures.size() == ORDER.size();
@@ -92,13 +104,18 @@ final class EscapementDial {
         drawRondo(player, box, rondoBeat);
         int played = rondoBeat + 1;
         rondoBeat = played % RONDO.size();
-        String cue = rondoBeat == 0 ? "Complete" : "Next " + rondoMotion(rondoBeat).label;
+        if (rondoBeat == 0) unprinted = new RondoFolio(score, ORDER.get(rondoRefrain), captures);
+        String cue = rondoBeat == 0 ? "Complete • Plain paper below to print" : "Next " + rondoMotion(rondoBeat).label;
         ConcertStage.overlay(player, "Dial Rondo • " + played + "/5 " + motion.label + " • "
             + (pair.lead + 1) + " + " + (pair.answer + 1) + " • " + cue);
     }
 
     private Motion rondoMotion(int beat) {
-        return ORDER.get((rondoRefrain + RONDO.get(beat)) % ORDER.size());
+        return rondoMotion(ORDER.get(rondoRefrain), beat);
+    }
+
+    static Motion rondoMotion(Motion refrain, int beat) {
+        return ORDER.get((ORDER.indexOf(refrain) + RONDO.get(beat)) % ORDER.size());
     }
 
     private void drawRondo(ServerPlayer player, BlockPos box, int played) {
