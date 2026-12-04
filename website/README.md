@@ -76,3 +76,5 @@ With Clockwork Duet engaged, arm the Escapement Dial to capture three pairs of p
 Dial Rondo opens when the escapement dial has all three captured pairs. Audition a motion to choose it as the refrain, then conduct five saved chords in A–B–A–C–A order. The refrain stays fixed through the fifth beat. Rewinding the rondo lets you start a fresh phrase with the latest audition. The guide shares the phrase between panels and shows every beat while muted.
 
 Finish all five Dial Rondo beats to earn a Rondo Folio print. The most recent finished phrase supplies the print, even if another phrase is underway. Printing keeps its source score, captured panel pairs and chosen refrain on this device. The folio plays independently of the jukebox. Reloading keeps the printed sheet and returns its reader to beat one.
+
+With a kept Rondo Folio, listen to three recorded pairs from printed beats one, two and four. Read the original lead and answer panel numbers, then identify Meet, Cross or Return. Correct answers stamp the strip. A new print or practice restart clears the strip. The folio keeps its own playback position while you solve the soundcheck.
