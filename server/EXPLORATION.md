@@ -266,3 +266,9 @@ Five brass beads show the phrase from below. The bright marker and action bar id
 Finish all five beats of a Dial Rondo, then tap the underside of the same empty jukebox with plain paper while the duet is engaged. One sheet becomes a **Rondo Folio** of the phrase you finished. If you are holding a stack, leave a free inventory slot for the spare sheets. You can try again after making room. Finishing another phrase replaces any unprinted one, and rearming the dial clears the unprinted phrase.
 
 Hand the folio to a friend or take it away from the jukebox. Use it in the air to play one of the five recorded chords. Five columns of gold and blue ink show the original lead and answer panels, and a bright mark shows the beat you just played. Sneak-use in the air to rewind silently. Each reader starts at beat one and sets their own pace.
+
+### Folio Soundcheck
+
+Hold a printed Rondo Folio and tap the top of a note block to hear a pair from your paper. Identify its motion by tapping the west face for **Meet**, north for **Cross**, or east for **Return**. The panel numbers are clues you can read even when all five beats sound alike: equal numbers meet, the lead one panel above the answer crosses, and a lower lead returns to the start.
+
+Each top tap replays the current clue. A wrong guess lets you try again silently. A correct guess inks that motion’s stamp; tap the top for the next clue. The three rounds use printed beats one, two and four. All three stamps complete the seal. Tap the top to inspect the finished seal, or sneak-tap the top to clear the strip silently and play again. Each player keeps their own soundcheck. Starting at another desk or with a different printed score begins a new strip. Reading the folio in the air still uses its own place.

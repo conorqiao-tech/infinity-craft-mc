@@ -54,6 +54,7 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
         PostcardPairs.register();
         SealCipher.register();
         HearthWindow.register();
+        FolioSoundcheck.register();
         ScorefoldMusicBox.register();
         StripCountermelody.register();
         PrismCrossing.register();

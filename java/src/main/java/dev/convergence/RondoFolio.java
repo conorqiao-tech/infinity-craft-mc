@@ -29,7 +29,8 @@ record RondoFolio(CodaScorefold score, Motion refrain, Map<Motion, Pair> pairs) 
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Rondo Folio", score.strip().swatch().mark().score().caption(),
-            refrain.label + " refrain • A B A C A", "Use in air to play a beat. Sneak-use to rewind silently.");
+            refrain.label + " refrain • A B A C A", "Use in air to play a beat. Sneak-use to rewind silently.",
+            "Tap the top of a note block for Folio Soundcheck.");
         var print = new CompoundTag();
         print.put("score", score.payload());
         print.putString("refrain", refrain.label);
