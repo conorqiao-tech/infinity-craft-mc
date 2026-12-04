@@ -180,7 +180,72 @@ async function play(browser, url, touch) {
     }
   }
 
+  async function exerciseRondo(swing, expected) {
+    const phrases = {
+      Meet: ['Meet','Cross','Meet','Return','Meet'],
+      Cross: ['Cross','Return','Cross','Meet','Cross'],
+      Return: ['Return','Meet','Return','Cross','Return']
+    };
+
+    async function conduct(refrain, beat) {
+      const side = beat % 2 ? 'p' : 'g';
+      await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+      const parkedDial = await id('dialStatus_'+side).textContent();
+      const parkedBox = await id('boxStatus_'+side).textContent();
+      const button = id('rondoPlay_'+side);
+      if (touch) await tap(button);
+      else await button.press('Enter');
+      const motion = phrases[refrain][beat-1];
+      const [lead,answer] = completedDial[motion];
+      const heard = await tones();
+      const chord = [...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+      assert.deepEqual(frequencies(heard),chord,'Recorded pitches on beat '+beat);
+      if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1);
+      for (const panel of ['g','p']) {
+        const status = await id('rondoStatus_'+panel).textContent();
+        const fig = id('rondoFig_'+panel);
+        const cue = 'Beat '+beat+'/5 · '+motion+' · lead '+(lead+1)+'/7 · '+cornerNames[swing[lead]]+
+          ' + answer '+(answer+1)+'/7 · '+cornerNames[swing[answer]];
+        assert(status.includes(cue),status);
+        assert((await fig.getAttribute('aria-label')).includes(cue));
+        assert(status.includes(beat<5?'Next: '+phrases[refrain][beat]+'.':'Phrase complete.'));
+        const beads = await fig.locator('[data-rondo-beat]').evaluateAll(nodes =>
+          nodes.map(n=>[Number(n.dataset.rondoBeat),n.dataset.motion,n.dataset.played==='true']));
+        assert.deepEqual(beads,phrases[refrain].map((m,i)=>[i+1,m,i+1===beat]));
+        assert.equal(await id('boxStatus_'+panel).textContent(),parkedBox,'Conducting preserves the crank');
+        assert.equal(await id('dialStatus_'+panel).textContent(),parkedDial,'Conducting preserves the recital');
+      }
+    }
+
+    assert.match(await id('rondoStatus_p').textContent(),/Refrain: Meet\. Next: Meet\./);
+    await conduct('Meet',1);
+    // Audition Cross for the next phrase while Meet remains the current refrain.
+    await tap(id('dialReplay_p'));
+    await tap(id('dialReplay_p'));
+    await tones();
+    await tap(id('boxTrimEnd_p'));
+    await tap(id('boxDuet_p'));
+    assert(await id('rondoPlay_p').isDisabled());
+    assert(await id('rondoRewind_p').isDisabled());
+    await tap(id('boxDuet_p'));
+    assert.deepEqual(await tones(),[]);
+    for (const beat of [2,3,4,5]) await conduct('Meet',beat);
+    assert.match(await id('rondoStatus_p').textContent(),/Next refrain: Cross/);
+    for (const beat of [1,2,3,4,5]) await conduct('Cross',beat);
+    await conduct('Cross',1);
+    await tap(id('dialReplay_p')); // Return becomes the most recent audition.
+    await tones();
+    const recital = await id('dialStatus_p').textContent();
+    await tap(id('rondoRewind_p'));
+    assert.deepEqual(await tones(),[]);
+    assert.equal(await id('dialStatus_p').textContent(),recital);
+    assert.equal(await id('rondoFig_p').locator('[data-played="true"]').count(),0);
+    assert.match(await id('rondoStatus_p').textContent(),/Refrain: Return\. Next: Return\./);
+    for (const beat of [1,2,3,4,5]) await conduct('Return',beat);
+  }
+
   async function exerciseDial(swing, expected) {
+    assert.equal(await id('rondoPlay_p').count(),1,'The Field Guide offers Dial Rondo');
     const control = name => id(name+'_p');
     const press = async name => tap(control(name));
     const crank = (first,last,step) => crankDuet(swing,expected,first,last,step,'p');
@@ -193,6 +258,7 @@ async function play(browser, url, touch) {
     assert.deepEqual(errors,[],'Arming the dial must render without a page error: '+errors.join(', '));
     assert.deepEqual(await tones(),[]);
     await checkDial({});
+    assert(await control('rondoBoard').isHidden(),'A fresh dial must earn all three pairs');
 
     // A stationary pair in a singleton cannot earn any of the three motions.
     for (let i=0;i<6;i++) await press('boxTrimStart');
@@ -254,6 +320,7 @@ async function play(browser, url, touch) {
     await crank(0,2,0);
     await crank(0,2,1);
     await checkDial(completedDial);
+    await exerciseRondo(swing,expected);
     const parked = await control('boxStatus').textContent();
     for (const [index,motion] of [...dialMotions,'Meet'].entries()) {
       const side = index%2===0 ? 'g':'p';
@@ -592,6 +659,7 @@ async function play(browser, url, touch) {
     assert.deepEqual(await tones(),[]);
     const card=await savedFold();
     assert(await id('dialBoard_p').isHidden(),'Keeping a replacement unloads the old dial');
+    assert(await id('rondoBoard_p').isHidden(),'Replacing the fold clears its rondo');
     assert.deepEqual(card,{ver:1,strip:firstCard,light,tiles:phrase});
     for (const side of ['p','g']) {
       assert(await id('foldKeep_'+side).isDisabled());
@@ -669,6 +737,7 @@ async function play(browser, url, touch) {
   assert.deepEqual(await savedFold(),previousFold);
   assert(await id('boxLoad_g').isEnabled());
   assert(await id('dialBoard_g').isHidden(),'Reload clears the in-session dial');
+  assert(await id('rondoBoard_g').isHidden(),'Reload clears the in-session rondo');
   assert(await id('boxCrank_g').isDisabled());
   await tap(id('boxLoad_g'));
   assert.deepEqual(await tones(),[]);
@@ -815,7 +884,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Escapement Dial'});
+    const button = page.getByRole('link',{name:'Play Dial Rondo'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -874,6 +943,16 @@ async function offlineShortcut(browser, origin) {
     for (let i=0;i<4;i++) await offline.locator('#boxCrank_p').click();
     await offline.locator('#dialReplay_p').click();
     assert.match(await offline.locator('#dialStatus_p').innerText(),/Played Meet.*lead 4\/7.*answer 4\/7.*Next Cross/);
+    await offline.locator('#dialReplay_p').click(); // Select Cross as the refrain.
+    const phrase = ['Cross','Return','Cross','Meet','Cross'];
+    for (const [i,motion] of phrase.entries()) {
+      await offline.locator('#rondoPlay_p').click();
+      assert((await offline.locator('#rondoStatus_p').innerText()).includes('Beat '+(i+1)+'/5 · '+motion+' ·'));
+    }
+    assert.match(await offline.locator('#rondoStatus_p').innerText(),/Phrase complete/);
+    await offline.locator('#dialReset_p').click();
+    assert(await offline.locator('#rondoBoard_p').isHidden(),'Rearming discards the recital and the rondo');
+    console.log('PASS offline Dial Rondo: auditioned Cross, conducted five captured pairs through the installed shortcut and rearmed the dial with networking disabled.');
     console.log('PASS offline Escapement Dial: captured Return, Cross and Meet, then replayed the stored Meet from the installed shortcut with networking disabled.');
     console.log('PASS offline Clockwork Duet: two distinct combs wrapped a repeated-corner range with networking disabled.');
     console.log('PASS offline Scorefold Music Box: loaded the saved fold and cranked the trimmed loop through wraparound with networking disabled.');
@@ -902,6 +981,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Dial Rondo: all three five-beat refrains, original pitches at one onset, default and latched auditions, independent cursors, solo pause, silent rewind, shared panels, keyboard and muted touch.');
     console.log('PASS Escapement Dial: numbered first captures, continuity guards, singleton, measured original-pitch replay at one onset, independent wrapping, two synchronized panels, replacement, reload, keyboard and muted touch.');
     console.log('PASS Clockwork Duet: silent coupling, asymmetric mirrored panels, one-onset harmony, repeated-corner deduplication, numbered Meet, singleton, trim, restore, rollback, reload, keyboard and muted touch.');
     console.log('PASS Scorefold Music Box: silent load, trims, original pitches, repeated numbered corners, shared controls, trimmed and single-panel loops, reset, recomposition, failed replacement, reload, keyboard and muted touch.');

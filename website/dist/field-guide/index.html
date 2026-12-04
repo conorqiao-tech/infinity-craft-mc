@@ -499,6 +499,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="dialFig_g" hidden></div>
 <div class="row"><button type="button" class="btn" id="dialReplay_g" disabled>Play next capture</button><button type="button" class="btn" id="dialReset_g" disabled>Restart dial</button></div>
 <p class="status" role="status" id="dialStatus_g"></p></div></section>
+<section class="scm-board" id="rondoBoard_g" aria-labelledby="rondoTitle_g" hidden>
+<div><h2 id="rondoTitle_g">Dial Rondo</h2><p>Play a captured motion on the dial to choose your refrain. Conduct five beats: refrain, second motion, refrain, third motion, refrain.</p></div>
+<div><div class="orbit-map" role="img" id="rondoFig_g"></div>
+<div class="row"><button type="button" class="btn" id="rondoPlay_g">Conduct next beat</button><button type="button" class="btn" id="rondoRewind_g" disabled>Rewind rondo</button></div>
+<p class="status" role="status" id="rondoStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -942,6 +947,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Scorefold Music Box: tap the top of an empty jukebox with the folded score to load it. Tap west to trim the start or east to trim the end. Tap the top to play one panel. Sneak-tap the top to restore all seven.</li>
 <li>Clockwork Duet: tap the north face of the loaded music box with the Scorefold to engage the second comb. Crank the top to play your lead and its answer together. Tap north again to return to solo.</li>
 <li>Escapement Dial: tap the south face of the loaded duet box with the score to arm. Capture a shared middle panel in an odd loop of at least three, a center swap on consecutive cranks in an even loop, and a return from last to first on consecutive cranks in any loop of at least two. Tap south to inspect or, once all three are captured, play one saved pair. Sneak-tap south to start a fresh dial.</li>
+<li>Dial Rondo: once the three windows fill, audition a motion on the south face to choose a refrain. Tap the underside with the score to conduct five beats, returning to your refrain on beats three and five. Sneak-tap the underside to rewind the rondo.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1074,6 +1080,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="dialFig_p" hidden></div>
 <div class="row"><button type="button" class="btn" id="dialReplay_p" disabled>Play next capture</button><button type="button" class="btn" id="dialReset_p" disabled>Restart dial</button></div>
 <p class="status" role="status" id="dialStatus_p"></p></div></section>
+<section class="scm-board" id="rondoBoard_p" aria-labelledby="rondoTitle_p" hidden>
+<div><h2 id="rondoTitle_p">Dial Rondo</h2><p>Play a captured motion on the dial to choose your refrain. Conduct five beats: refrain, second motion, refrain, third motion, refrain.</p></div>
+<div><div class="orbit-map" role="img" id="rondoFig_p"></div>
+<div class="row"><button type="button" class="btn" id="rondoPlay_p">Conduct next beat</button><button type="button" class="btn" id="rondoRewind_p" disabled>Rewind rondo</button></div>
+<p class="status" role="status" id="rondoStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3749,15 +3760,86 @@ function dialPairLabel(card,[lead,answer]) {
   return 'lead '+label(lead)+' + answer '+label(answer);
 }
 
+const rondoSteps=[0,1,0,2,0];
+
+function rondoMotion(refrain,beat) {
+  return dialMotions[(refrain+rondoSteps[beat])%dialMotions.length];
+}
+
+function playRondo() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial || !dialMotions.every(m=>dial.pairs[m])) return;
+  if (!dial.rondo || dial.rondo.beat===rondoSteps.length-1) {
+    dial.rondo={refrain:Math.max(0,dial.played),beat:-1,message:''};
+  }
+  const round=dial.rondo;
+  round.beat++;
+  const motion=rondoMotion(round.refrain,round.beat);
+  const pair=dial.pairs[motion];
+  round.message=soundDialPair(state.fold,pair)+'Beat '+(round.beat+1)+'/5 · '+motion+' · '+dialPairLabel(state.fold,pair)+'.';
+  FFK.forEach(renderRondo);
+}
+
+function rewindRondo() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial?.rondo) return;
+  dial.rondo=null;
+  FFK.forEach(renderRondo);
+}
+
+function rondoArt(refrain,beat) {
+  const y=[83,59,83,105,83];
+  const colors=['#ffdb87','#b5e1de','#f0afd2'];
+  const beads=rondoSteps.map((step,i)=>{
+    const x=40+60*i, motion=rondoMotion(refrain,i);
+    const letter='ABC'[step], active=i===beat, sounded=i<=beat;
+    const outline=step===0 ? '<circle r="14"/>' :
+      step===1 ? '<path d="M0 -17 15 0 0 17 -15 0Z"/>' : '<rect x="-14" y="-14" width="28" height="28" rx="4"/>';
+    return '<g data-rondo-beat="'+(i+1)+'" data-motion="'+motion+'" data-played="'+active+'">'+
+      '<g transform="translate('+x+' '+y[i]+')">'+
+      (active?'<circle r="21" fill="none" stroke="#fff2d2" stroke-width="2"/><path d="m-4 -26 4 4 4 -4Z" fill="#fff2d2"/>':'')+
+      '<g fill="'+(sounded?colors[step]:'#322c48')+'" stroke="'+colors[step]+'" stroke-width="2">'+outline+'</g>'+
+      '<text y="4.5" fill="'+(sounded?'#231e37':colors[step])+'" font-size="13" font-weight="bold">'+letter+'</text></g>'+
+      '<text x="'+x+'" y="135" fill="#ffedcf" font-size="11">'+motion+'</text>'+
+      '<text x="'+x+'" y="150" fill="#d3c4df" font-size="10">'+(i+1)+'</text></g>';
+  }).join('');
+  return '<svg viewBox="0 0 320 166" aria-hidden="true" font-family="sans-serif"><rect width="320" height="166" fill="#242035" rx="7"/>'+
+    '<rect x="5" y="5" width="310" height="156" rx="5" fill="none" stroke="#8d7796"/>'+
+    '<text x="17" y="28" fill="#ffedcf" font-size="19" font-family="Georgia,serif">Dial Rondo</text>'+
+    '<text x="302" y="26" text-anchor="end" fill="#e6d8e9" font-size="11">'+(beat<0?'Ready':beat===4?'Phrase complete':'Beat '+(beat+1)+'/5')+'</text>'+
+    '<path d="M17 84 Q28 72 40 83 C62 98 78 45 100 59 S139 101 160 83 S201 98 220 105 S255 66 280 83 Q292 93 303 81" fill="none" stroke="#c6a5bc" stroke-width="3"/>'+
+    '<g text-anchor="middle">'+beads+'</g></svg>';
+}
+
+function renderRondo(panel) {
+  const box=musicBox, dial=box?.dial;
+  const board=$('rondoBoard_'+panel);
+  board.hidden=!dial || !dialMotions.every(m=>dial.pairs[m]);
+  if (board.hidden) return;
+  const round=dial.rondo, selected=Math.max(0,dial.played);
+  const refrain=round?.refrain ?? selected, beat=round?.beat ?? -1;
+  const complete=beat===rondoSteps.length-1;
+  const status=[round?.message || 'Refrain: '+dialMotions[refrain]+'.',
+    complete?'Phrase complete. Next refrain: '+dialMotions[selected]+'.':'Next: '+rondoMotion(refrain,beat+1)+'.',
+    box.duet?'':'Engage the second comb to continue.'].filter(Boolean).join(' ');
+  $('rondoStatus_'+panel).textContent=status;
+  $('rondoPlay_'+panel).disabled=!box.duet;
+  $('rondoRewind_'+panel).disabled=!box.duet || !round;
+  const fig=$('rondoFig_'+panel);
+  fig.innerHTML=rondoArt(refrain,beat);
+  fig.setAttribute('aria-label','Five beats: '+rondoSteps.map((_,i)=>rondoMotion(refrain,i)).join(', ')+'. '+status);
+}
+
+function soundDialPair(card,pair) {
+  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
+  return soundSwatchPin(card.strip.swatch,{tones:[...new Set(notes.flat())]});
+}
+
 function replayDial() {
   const dial=musicBox?.dial;
   if (!musicBox?.duet || !dial || !dialMotions.every(m=>dial.pairs[m])) return;
-  const card=state.fold;
-  const motion=dialMotions[dial.next];
-  const pair=dial.pairs[motion];
-  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
-  const tones=[...new Set(notes.flat())];
-  dial.message=soundSwatchPin(card.strip.swatch,{tones})+'Played '+motion+' · '+dialPairLabel(card,pair)+'.';
+  const motion=dialMotions[dial.next], pair=dial.pairs[motion];
+  dial.message=soundDialPair(state.fold,pair)+'Played '+motion+' · '+dialPairLabel(state.fold,pair)+'.';
   dial.played=dial.next;
   dial.next=(dial.next+1)%dialMotions.length;
   FFK.forEach(renderEscapementDial);
@@ -3792,6 +3874,7 @@ function escapementArt(dial,panel) {
 }
 
 function renderEscapementDial(panel) {
+  renderRondo(panel);
   const box=musicBox,dial=box?.dial;
   const board=$('dialBoard_'+panel);
   board.hidden=!box?.duet && !dial;
@@ -5267,6 +5350,8 @@ for (const panel of FFK) {
   $('dialStart_'+panel).addEventListener('click',()=>{if (!musicBox?.dial) armDial();});
   $('dialReset_'+panel).addEventListener('click',armDial);
   $('dialReplay_'+panel).addEventListener('click',replayDial);
+  $('rondoPlay_'+panel).addEventListener('click',playRondo);
+  $('rondoRewind_'+panel).addEventListener('click',rewindRondo);
   $('boxCrank_'+panel).addEventListener('click',crankBox);
   $('boxReset_'+panel).addEventListener('click',()=>{if (musicBox) setBoxRange(0,pendulumPhrase.length-1);});
   $('foldKeep_'+panel).addEventListener('click',keepFold);
