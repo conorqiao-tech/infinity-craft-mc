@@ -25,10 +25,19 @@ final class EscapementDial {
     }
 
     private static final List<Motion> ORDER = List.of(Motion.MEET, Motion.CROSS, Motion.RETURN);
+    // Offsets in the three captured motions. The chosen refrain returns on beats 1, 3 and 5.
+    private static final List<Integer> RONDO = List.of(0, 1, 0, 2, 0);
     private record Pair(int lead, int answer) {}
     private final EnumMap<Motion, Pair> captures = new EnumMap<>(Motion.class);
     private int previous = -1;
     private int recital;
+    private int lastAudition;
+    private int rondoBeat;
+    private int rondoRefrain;
+
+    boolean complete() {
+        return captures.size() == ORDER.size();
+    }
 
     void interrupt() {
         previous = -1;
@@ -45,13 +54,14 @@ final class EscapementDial {
         if (motion == null || captures.containsKey(motion)) return "";
         captures.put(motion, new Pair(lead, answer));
         return "Caught " + motion.label + " • " + captures.size() + "/3"
-            + (captures.size() == ORDER.size() ? " • South: play Meet" : "");
+            + (complete() ? " • South: play Meet • Below: rondo" : "");
     }
 
     void visit(ServerPlayer player, BlockPos box, CodaScorefold score) {
         Motion active = null;
         String message;
-        if (captures.size() == ORDER.size()) {
+        if (complete()) {
+            lastAudition = recital;
             active = ORDER.get(recital);
             var pair = captures.get(active);
             score.playDuet(player, pair.lead, pair.answer);
@@ -66,6 +76,49 @@ final class EscapementDial {
         }
         draw(player, box, active);
         ConcertStage.overlay(player, "Escapement Dial • " + message);
+    }
+
+    void conduct(ServerPlayer player, BlockPos box, CodaScorefold score) {
+        if (player.isShiftKeyDown()) {
+            rondoBeat = 0;
+            drawRondo(player, box, -1);
+            ConcertStage.overlay(player, "Dial Rondo • Rewound • Next 1/5 " + ORDER.get(lastAudition).label);
+            return;
+        }
+        if (rondoBeat == 0) rondoRefrain = lastAudition;
+        Motion motion = rondoMotion(rondoBeat);
+        var pair = captures.get(motion);
+        score.playDuet(player, pair.lead, pair.answer);
+        drawRondo(player, box, rondoBeat);
+        int played = rondoBeat + 1;
+        rondoBeat = played % RONDO.size();
+        String cue = rondoBeat == 0 ? "Complete" : "Next " + rondoMotion(rondoBeat).label;
+        ConcertStage.overlay(player, "Dial Rondo • " + played + "/5 " + motion.label + " • "
+            + (pair.lead + 1) + " + " + (pair.answer + 1) + " • " + cue);
+    }
+
+    private Motion rondoMotion(int beat) {
+        return ORDER.get((rondoRefrain + RONDO.get(beat)) % ORDER.size());
+    }
+
+    private void drawRondo(ServerPlayer player, BlockPos box, int played) {
+        // Viewed from below: three refrain beads on the rail, with the two answering beads on opposite sides.
+        var center = Vec3.atBottomCenterOf(box).add(0, -.07, 0);
+        var brass = new DustParticleOptions(0xe7ba68, .64f);
+        for (int beat = 0; beat < RONDO.size(); beat++) {
+            double depth = switch (RONDO.get(beat)) {
+                case 1 -> -.14;
+                case 2 -> .14;
+                default -> 0;
+            };
+            var bead = center.add((beat - 2) * .18, 0, depth);
+            for (int point = 0; point < 6; point++) {
+                double angle = point * Math.PI / 3;
+                GalleryTrail.spark(player, brass, bead.add(.055 * Math.cos(angle), 0, .055 * Math.sin(angle)));
+            }
+            if (beat <= played) GalleryTrail.spark(player, ParticleTypes.SCRAPE, bead);
+            if (beat == played) GalleryTrail.spark(player, ParticleTypes.END_ROD, bead.add(0, -.06, 0));
+        }
     }
 
     void draw(ServerPlayer player, BlockPos box) {

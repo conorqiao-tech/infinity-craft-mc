@@ -38,10 +38,12 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
             var current = p.getAttached(ACTIVE);
             boolean loaded = current != null && current.box.get() == target && current.score.equals(held);
             Direction face = hit.getDirection();
-            if (face != Direction.UP && (!loaded || (face != Direction.WEST && face != Direction.EAST
-                && face != Direction.NORTH && !(face == Direction.SOUTH && current.duet))))
-                return InteractionResult.PASS;
+            if (face != Direction.UP && (!loaded || !current.acceptsSide(face))) return InteractionResult.PASS;
             if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
+            if (face == Direction.DOWN) {
+                current.dial.conduct(p, hit.getBlockPos(), held);
+                return InteractionResult.SUCCESS_SERVER;
+            }
             if (face == Direction.SOUTH) {
                 if (current.dial == null || p.isShiftKeyDown()) {
                     current = new ScorefoldMusicBox(current.box, held, current.first, current.last, current.next, true, new EscapementDial());
@@ -79,6 +81,15 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
             current.show(p, hit.getBlockPos(), played, pairing, caught);
             return InteractionResult.SUCCESS_SERVER;
         });
+    }
+
+    private boolean acceptsSide(Direction face) {
+        return switch (face) {
+            case NORTH, EAST, WEST -> true;
+            case SOUTH -> duet;
+            case DOWN -> duet && dial != null && dial.complete();
+            default -> false;
+        };
     }
 
     private int answer(int lead) {

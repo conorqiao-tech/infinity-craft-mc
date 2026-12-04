@@ -37,7 +37,7 @@ public class ScorefoldMusicBoxGameTests {
     private static void ignored(GameTestHelper c, List<Packet<?>> packets) {
         c.assertTrue(notes(packets).isEmpty() && particles(packets, ParticleTypes.GLOW).isEmpty()
             && particles(packets, ParticleTypes.SCRAPE).isEmpty()
-            && overlays(packets).stream().noneMatch(s -> s.contains("Music Box") || s.contains("Escapement Dial")), "An unrelated tap leaves the private loop alone");
+            && overlays(packets).stream().noneMatch(s -> s.contains("Music Box") || s.contains("Escapement Dial") || s.contains("Dial Rondo")), "An unrelated tap leaves the private loop alone");
     }
 
     @GameTest public void trimAndCrankPreserveOriginalPanelsAndPrivatePlayheads(GameTestHelper c) {
@@ -326,6 +326,114 @@ public class ScorefoldMusicBoxGameTests {
             tap(gallery, 1, box, Direction.UP);
             tap(gallery, 1, box, Direction.NORTH);
             dialInspection(c, tap(gallery, 1, box, Direction.SOUTH), 0, "Meet, Cross, Return");
+        }
+        c.succeed();
+    }
+
+    private static void fillRondo(EncoreDuetGameTests.Gallery gallery, int reader, BlockPos box) {
+        tap(gallery, reader, box, Direction.UP);
+        tap(gallery, reader, box, Direction.NORTH);
+        tap(gallery, reader, box, Direction.SOUTH);
+        for (int i = 0; i < 8; i++) tap(gallery, reader, box, Direction.UP); // Meet 4+4, Return 1+7
+        tap(gallery, reader, box, Direction.WEST);
+        for (int i = 0; i < 4; i++) tap(gallery, reader, box, Direction.UP); // Cross 5+4
+    }
+
+    private static void rondoBeat(GameTestHelper c, EncoreDuetGameTests.Gallery gallery, BlockPos box,
+                                  int beat, String motion, String cue, Float... pitches) {
+        var packets = tap(gallery, 1, box, Direction.DOWN);
+        c.assertValueEqual(notes(packets).stream().map(n -> n.getPitch()).toList(), List.of(pitches), "Original pitches on one tap");
+        c.assertTrue(notes(packets).stream().allMatch(n -> n.getSound().equals(SoundEvents.NOTE_BLOCK_HARP)), "Original instrument");
+        c.assertTrue(overlays(packets).stream().anyMatch(s -> s.contains("Dial Rondo • " + beat + "/5 " + motion) && s.endsWith(cue)),
+            "Rondo beat " + beat + " " + motion + ", " + cue);
+        var hand = particles(packets, ParticleTypes.END_ROD);
+        c.assertTrue(hand.size() == 1 && hand.getFirst().y < box.getY()
+            && Math.abs(hand.getFirst().x - (box.getX() + .5 + (beat - 3) * .18)) < .001
+            && particles(packets, ParticleTypes.SCRAPE).size() == beat, "Filled beads and sounding beat beneath the box");
+    }
+
+    @GameTest public void dialRondoLatchesRefrainAndLeavesCrankAndRecitalIndependent(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "Rondo")) {
+            var p = gallery.players.get(1);
+            var box = p.blockPosition().above();
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 3, 0));
+            float launch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float recall = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            p.level().setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            p.setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            fillRondo(gallery, 1, box);
+            rondoBeat(c, gallery, box, 1, "Meet • 4 + 4", "Next Cross", recall);
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 0, box, "Meet • 4/7 SW + 4/7 SW • Next Cross", recall);
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 1, box, "Cross • 5/7 NE + 4/7 SW • Next Return", launch, recall);
+            tap(gallery, 1, box, Direction.NORTH);
+            ignored(c, tap(gallery, 1, box, Direction.DOWN)); // Solo pauses the active rondo
+            tap(gallery, 1, box, Direction.NORTH);
+            tap(gallery, 1, box, Direction.EAST); // 2–6; does not rewrite the original 1+7 Return
+            rondoBeat(c, gallery, box, 2, "Cross • 5 + 4", "Next Meet", launch, recall);
+            rondoBeat(c, gallery, box, 3, "Meet • 4 + 4", "Next Return", recall);
+            rondoBeat(c, gallery, box, 4, "Return • 1 + 7", "Next Meet", launch);
+            rondoBeat(c, gallery, box, 5, "Meet • 4 + 4", "Complete", recall);
+            rondoBeat(c, gallery, box, 1, "Cross • 5 + 4", "Next Return", launch, recall);
+            rondoBeat(c, gallery, box, 2, "Return • 1 + 7", "Next Cross", launch);
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 2, box, "Return • 1/7 NE + 7/7 NE • Next Meet", launch);
+            p.setShiftKeyDown(true);
+            var rewind = tap(gallery, 1, box, Direction.DOWN);
+            p.setShiftKeyDown(false);
+            c.assertTrue(notes(rewind).isEmpty() && particles(rewind, ParticleTypes.END_ROD).isEmpty()
+                && particles(rewind, ParticleTypes.SCRAPE).isEmpty() && overlays(rewind).stream().anyMatch(s -> s.endsWith("Rewound • Next 1/5 Return")),
+                "Rewind labels the next refrain and clears the sounding marker silently");
+            rondoBeat(c, gallery, box, 1, "Return • 1 + 7", "Next Meet", launch);
+            rondoBeat(c, gallery, box, 2, "Meet • 4 + 4", "Next Return", recall);
+            rondoBeat(c, gallery, box, 3, "Return • 1 + 7", "Next Cross", launch);
+            rondoBeat(c, gallery, box, 4, "Cross • 5 + 4", "Next Return", launch, recall);
+            rondoBeat(c, gallery, box, 5, "Return • 1 + 7", "Complete", launch);
+            var crank = tap(gallery, 1, box, Direction.UP);
+            c.assertTrue(overlays(crank).stream().anyMatch(s -> s.contains("Lead 2/7 SW + Answer 6/7 SW")), "Live crank stayed parked");
+            recital(c, tap(gallery, 1, box, Direction.SOUTH), 0, box, "Meet • 4/7 SW + 4/7 SW • Next Cross", recall);
+            var audience = gallery.drain(2);
+            c.assertTrue(notes(audience).isEmpty() && particles(audience, ParticleTypes.END_ROD).isEmpty(), "Reader-only notes and beads");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void dialRondoRequiresCurrentCompletedDuetAndKeepsOccupiedJukeboxIntact(GameTestHelper c) {
+        try (var gallery = new EncoreDuetGameTests.Gallery(c, "RondoGuards")) {
+            var p = gallery.players.get(1);
+            var box = p.blockPosition().above();
+            var level = p.level();
+            level.setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            var score = new CodaScorefold(CodaScorefoldGameTests.strip(), false, List.of(1, 1, 1, 1));
+            p.setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            ignored(c, tap(gallery, 1, box, Direction.DOWN));
+            fillRondo(gallery, 1, box);
+            var played = tap(gallery, 1, box, Direction.DOWN);
+            c.assertTrue(overlays(played).stream().anyMatch(s -> s.contains("1/5 Meet")), "Unison score can conduct a rondo");
+            gallery.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, score.paper());
+            ignored(c, tap(gallery, 2, box, Direction.DOWN));
+            var target = (JukeboxBlockEntity)level.getBlockEntity(box);
+            target.setTheItem(new ItemStack(Items.MUSIC_DISC_CAT));
+            var occupied = tap(gallery, 1, box, Direction.DOWN);
+            c.assertTrue(notes(occupied).isEmpty() && target.getTheItem().is(Items.MUSIC_DISC_CAT), "Bottom tap preserves disc");
+            level.setBlockAndUpdate(box, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(box, Blocks.JUKEBOX.defaultBlockState());
+            ignored(c, tap(gallery, 1, box, Direction.DOWN));
+            fillRondo(gallery, 1, box);
+            p.setShiftKeyDown(true);
+            tap(gallery, 1, box, Direction.SOUTH); // new dial, same box and score
+            p.setShiftKeyDown(false);
+            ignored(c, tap(gallery, 1, box, Direction.DOWN));
+            for (int i = 0; i < 8; i++) tap(gallery, 1, box, Direction.UP);
+            ignored(c, tap(gallery, 1, box, Direction.DOWN)); // Cross and Return, still missing Meet
+            tap(gallery, 1, box, Direction.EAST);
+            for (int i = 0; i < 3; i++) tap(gallery, 1, box, Direction.UP);
+            c.assertTrue(overlays(tap(gallery, 1, box, Direction.DOWN)).stream().anyMatch(s -> s.contains("1/5 Meet")),
+                "Fresh dial starts a new phrase");
+            p.setItemInHand(InteractionHand.MAIN_HAND, new CodaScorefold(score.strip(), true, score.panes()).paper());
+            ignored(c, tap(gallery, 1, box, Direction.DOWN));
+            tap(gallery, 1, box, Direction.UP);
+            tap(gallery, 1, box, Direction.NORTH);
+            ignored(c, tap(gallery, 1, box, Direction.DOWN));
         }
         c.succeed();
     }
