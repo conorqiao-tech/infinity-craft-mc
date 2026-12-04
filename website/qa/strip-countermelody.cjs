@@ -22,6 +22,7 @@ async function play(browser, url, touch) {
   const key = url.startsWith('file:') ? 'icfg' : 'infinitycraft.field-guide.v1';
   const sharedStrip = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').strip,key);
   const tones = () => page.evaluate(()=>window.notes.splice(0));
+  const savedFolio = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '{}').folio, key);
   const savedFold = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '{}').fold, key);
   const frequencies = notes => notes.map(note => note.hz).sort((a,b)=>a-b);
   const cornerNames = ['Northwest','Northeast','Southwest','Southeast'];
@@ -180,13 +181,38 @@ async function play(browser, url, touch) {
     }
   }
 
-  async function exerciseRondo(swing, expected) {
-    const phrases = {
-      Meet: ['Meet','Cross','Meet','Return','Meet'],
-      Cross: ['Cross','Return','Cross','Meet','Cross'],
-      Return: ['Return','Meet','Return','Cross','Return']
-    };
+  const phrases = {
+    Meet: ['Meet','Cross','Meet','Return','Meet'],
+    Cross: ['Cross','Return','Cross','Meet','Cross'],
+    Return: ['Return','Meet','Return','Cross','Return']
+  };
 
+  async function playFolio(refrain, beat, swing, expected, side) {
+    await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+    const parked = await id('rondoStatus_'+side).textContent();
+    const motion=phrases[refrain][beat-1];
+    const [lead,answer]=completedDial[motion];
+    const button=id('folioPlay_'+side);
+    if (touch) await tap(button);
+    else await button.press('Enter');
+    const heard=await tones();
+    const chord=[...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+    assert.deepEqual(frequencies(heard),chord,'Printed original chord on beat '+beat);
+    if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1,'Folio notes sound together');
+    const cue='Beat '+beat+'/5 · '+motion+' · lead '+(lead+1)+'/7 · '+cornerNames[swing[lead]]+
+      ' + answer '+(answer+1)+'/7 · '+cornerNames[swing[answer]];
+    for (const panel of ['p','g']) {
+      const fig=id('folioFig_'+panel);
+      assert((await id('folioStatus_'+panel).textContent()).includes(cue));
+      assert((await fig.getAttribute('aria-label')).includes(cue));
+      const marks=await fig.locator('[data-folio-beat]').evaluateAll(nodes=>nodes.map(n=>
+        [Number(n.dataset.folioBeat),n.dataset.motion,Number(n.dataset.lead),Number(n.dataset.answer),n.dataset.played==='true']));
+      assert.deepEqual(marks,phrases[refrain].map((m,i)=>[i+1,m,...completedDial[m],i+1===beat]));
+      assert.equal(await id('rondoStatus_'+panel).textContent(),parked,'Folio playback leaves the conductor parked');
+    }
+  }
+
+  async function exerciseRondo(swing, expected) {
     async function conduct(refrain, beat) {
       const side = beat % 2 ? 'p' : 'g';
       await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
@@ -218,6 +244,7 @@ async function play(browser, url, touch) {
     }
 
     assert.match(await id('rondoStatus_p').textContent(),/Refrain: Meet\. Next: Meet\./);
+    assert(await id('folioPrint_p').isDisabled(),'Capturing the dial alone earns no print');
     await conduct('Meet',1);
     // Audition Cross for the next phrase while Meet remains the current refrain.
     await tap(id('dialReplay_p'));
@@ -229,19 +256,54 @@ async function play(browser, url, touch) {
     assert(await id('rondoRewind_p').isDisabled());
     await tap(id('boxDuet_p'));
     assert.deepEqual(await tones(),[]);
-    for (const beat of [2,3,4,5]) await conduct('Meet',beat);
+    for (const beat of [2,3,4]) await conduct('Meet',beat);
+    assert(await id('folioPrint_g').isDisabled(),'Four beats still earn no print');
+    await conduct('Meet',5);
+    assert(await id('folioPrint_p').isEnabled());
     assert.match(await id('rondoStatus_p').textContent(),/Next refrain: Cross/);
     for (const beat of [1,2,3,4,5]) await conduct('Cross',beat);
     await conduct('Cross',1);
     await tap(id('dialReplay_p')); // Return becomes the most recent audition.
     await tones();
+    // A full Cross supersedes the unprinted Meet. A partial next phrase and a new audition must not replace it.
+    await tap(id('boxDuet_p'));
+    assert(await id('folioPrint_p').isDisabled(),'Printing pauses in solo');
+    await tap(id('boxDuet_p'));
+    const beforePrint=await savedFolio();
+    await page.evaluate(()=>{
+      const original=Storage.prototype.setItem;
+      Storage.prototype.setItem=function() {
+        Storage.prototype.setItem=original;
+        throw new DOMException('Full storage','QuotaExceededError');
+      };
+    });
+    await tap(id('folioPrint_p'));
+    assert.deepEqual(await savedFolio(),beforePrint);
+    assert(await id('folioPrint_p').isEnabled(),'A failed save can retry the same claim');
+    await tap(id('folioPrint_p'));
+    assert.deepEqual(await tones(),[],'Printing is silent');
+    const kept=await savedFolio();
+    assert.deepEqual(kept,{ver:1,fold:await savedFold(),refrain:1,pairs:completedDial});
+    for (const panel of ['p','g']) assert(await id('folioPrint_'+panel).isDisabled(),'A completion grants only one print');
+    for (let beat=1;beat<=5;beat++) await playFolio('Cross',beat,swing,expected,beat%2?'p':'g');
+    await playFolio('Cross',1,swing,expected,'g');
+    await tap(id('folioRewind_g'));
+    assert.deepEqual(await tones(),[],'Rewinding the folio is silent');
+    await playFolio('Cross',1,swing,expected,'p');
     const recital = await id('dialStatus_p').textContent();
     await tap(id('rondoRewind_p'));
     assert.deepEqual(await tones(),[]);
     assert.equal(await id('dialStatus_p').textContent(),recital);
     assert.equal(await id('rondoFig_p').locator('[data-played="true"]').count(),0);
     assert.match(await id('rondoStatus_p').textContent(),/Refrain: Return\. Next: Return\./);
-    for (const beat of [1,2,3,4,5]) await conduct('Return',beat);
+    for (const beat of [1,2,3,4]) await conduct('Return',beat);
+    assert(await id('folioPrint_g').isDisabled());
+    await conduct('Return',5);
+    assert.deepEqual(await savedFolio(),kept,'A new completion leaves the printed folio alone');
+    await tap(id('folioPrint_p'));
+    assert.deepEqual(await tones(),[]);
+    assert.equal((await savedFolio()).refrain,2);
+    assert(await id('folioPrint_p').isDisabled());
   }
 
   async function exerciseDial(swing, expected) {
@@ -406,6 +468,7 @@ async function play(browser, url, touch) {
       assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
     }
   };
+  assert.equal(await id('folioPrint_p').count(),1,'The Field Guide offers Rondo Folio');
   assert(await id('lcBoard_p').isHidden());
   assert(await id('cnBoard_p').isHidden());
   assert(await id('hearthBoard_p').isHidden());
@@ -660,6 +723,10 @@ async function play(browser, url, touch) {
     const card=await savedFold();
     assert(await id('dialBoard_p').isHidden(),'Keeping a replacement unloads the old dial');
     assert(await id('rondoBoard_p').isHidden(),'Replacing the fold clears its rondo');
+    if (previousFold) {
+      assert.deepEqual((await savedFolio()).fold,previousFold,'A new score leaves the old printed copy intact');
+      await playFolio('Return',1,previousSwing,previousExpected,'p');
+    }
     assert.deepEqual(card,{ver:1,strip:firstCard,light,tiles:phrase});
     for (const side of ['p','g']) {
       assert(await id('foldKeep_'+side).isDisabled());
@@ -738,6 +805,7 @@ async function play(browser, url, touch) {
   assert(await id('boxLoad_g').isEnabled());
   assert(await id('dialBoard_g').isHidden(),'Reload clears the in-session dial');
   assert(await id('rondoBoard_g').isHidden(),'Reload clears the in-session rondo');
+  await playFolio('Return',1,previousSwing,previousExpected,'g');
   assert(await id('boxCrank_g').isDisabled());
   await tap(id('boxLoad_g'));
   assert.deepEqual(await tones(),[]);
@@ -868,6 +936,14 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('foldBoard_g').isHidden());
   assert(await id('boxBoard_g').isHidden());
+  await playFolio('Return',1,previousSwing,previousExpected,'g');
+  await page.evaluate(k=>{
+    const state=JSON.parse(localStorage.getItem(k));
+    state.folio.pairs.Cross[0]=7;
+    localStorage.setItem(k,JSON.stringify(state));
+  },key);
+  await page.reload();
+  assert(await id('folioPlay_g').isDisabled() || await id('folioBoard_g').isHidden(),'Invalid saved panel cannot play');
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -884,7 +960,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Dial Rondo'});
+    const button = page.getByRole('link',{name:'Play Rondo Folio'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -950,7 +1026,18 @@ async function offlineShortcut(browser, origin) {
       assert((await offline.locator('#rondoStatus_p').innerText()).includes('Beat '+(i+1)+'/5 · '+motion+' ·'));
     }
     assert.match(await offline.locator('#rondoStatus_p').innerText(),/Phrase complete/);
+    await offline.locator('#folioPrint_p').click();
+    assert(await offline.locator('#folioPrint_p').isDisabled());
+    for (let i=0;i<5;i++) await offline.locator('#rondoPlay_p').click();
+    assert(await offline.locator('#folioPrint_p').isEnabled());
     await offline.locator('#dialReset_p').click();
+    assert(await offline.locator('#folioPrint_p').isDisabled(),'Rearming clears the outstanding print');
+    await offline.reload();
+    for (const [i,motion] of phrase.entries()) {
+      await offline.locator('#folioPlay_p').click();
+      assert((await offline.locator('#folioStatus_p').innerText()).includes('Beat '+(i+1)+'/5 · '+motion+' ·'));
+    }
+    console.log('PASS offline Rondo Folio: printed a finished Cross, discarded the next claim on rearm, reloaded and played five stored beats with networking disabled.');
     assert(await offline.locator('#rondoBoard_p').isHidden(),'Rearming discards the recital and the rondo');
     console.log('PASS offline Dial Rondo: auditioned Cross, conducted five captured pairs through the installed shortcut and rearmed the dial with networking disabled.');
     console.log('PASS offline Escapement Dial: captured Return, Cross and Meet, then replayed the stored Meet from the installed shortcut with networking disabled.');
@@ -981,6 +1068,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Rondo Folio: one print per completed phrase, latest complete snapshot, retry after failed save, original captured pitches at one onset, shared keyboard and muted touch play, silent rewind, replacement, reload and malformed stored data.');
     console.log('PASS Dial Rondo: all three five-beat refrains, original pitches at one onset, default and latched auditions, independent cursors, solo pause, silent rewind, shared panels, keyboard and muted touch.');
     console.log('PASS Escapement Dial: numbered first captures, continuity guards, singleton, measured original-pitch replay at one onset, independent wrapping, two synchronized panels, replacement, reload, keyboard and muted touch.');
     console.log('PASS Clockwork Duet: silent coupling, asymmetric mirrored panels, one-onset harmony, repeated-corner deduplication, numbered Meet, singleton, trim, restore, rollback, reload, keyboard and muted touch.');

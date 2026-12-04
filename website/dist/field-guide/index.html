@@ -504,6 +504,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="rondoFig_g"></div>
 <div class="row"><button type="button" class="btn" id="rondoPlay_g">Conduct next beat</button><button type="button" class="btn" id="rondoRewind_g" disabled>Rewind rondo</button></div>
 <p class="status" role="status" id="rondoStatus_g"></p></div></section>
+<section class="scm-board" id="folioBoard_g" aria-labelledby="folioTitle_g" hidden>
+<div><h2 id="folioTitle_g">Rondo Folio</h2><p>Print your finished rondo to keep its five chords on this device. A new print replaces your previous folio.</p>
+<button type="button" class="btn" id="folioPrint_g" disabled>Print folio</button></div>
+<div><div class="orbit-map" role="img" id="folioFig_g" hidden></div>
+<div class="row"><button type="button" class="btn" id="folioPlay_g" disabled>Play folio beat</button><button type="button" class="btn" id="folioRewind_g" disabled>Rewind folio</button></div>
+<p class="status" role="status" id="folioStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -948,6 +954,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Clockwork Duet: tap the north face of the loaded music box with the Scorefold to engage the second comb. Crank the top to play your lead and its answer together. Tap north again to return to solo.</li>
 <li>Escapement Dial: tap the south face of the loaded duet box with the score to arm. Capture a shared middle panel in an odd loop of at least three, a center swap on consecutive cranks in an even loop, and a return from last to first on consecutive cranks in any loop of at least two. Tap south to inspect or, once all three are captured, play one saved pair. Sneak-tap south to start a fresh dial.</li>
 <li>Dial Rondo: once the three windows fill, audition a motion on the south face to choose a refrain. Tap the underside with the score to conduct five beats, returning to your refrain on beats three and five. Sneak-tap the underside to rewind the rondo.</li>
+<li>Rondo Folio: finish the fifth beat, then tap the underside of the duet jukebox with plain paper to print your phrase. Hand the folio to a friend or use it in the air to play one saved beat. Sneak-use to rewind silently.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1085,6 +1092,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="rondoFig_p"></div>
 <div class="row"><button type="button" class="btn" id="rondoPlay_p">Conduct next beat</button><button type="button" class="btn" id="rondoRewind_p" disabled>Rewind rondo</button></div>
 <p class="status" role="status" id="rondoStatus_p"></p></div></section>
+<section class="scm-board" id="folioBoard_p" aria-labelledby="folioTitle_p" hidden>
+<div><h2 id="folioTitle_p">Rondo Folio</h2><p>Print your finished rondo to keep its five chords on this device. A new print replaces your previous folio.</p>
+<button type="button" class="btn" id="folioPrint_p" disabled>Print folio</button></div>
+<div><div class="orbit-map" role="img" id="folioFig_p" hidden></div>
+<div class="row"><button type="button" class="btn" id="folioPlay_p" disabled>Play folio beat</button><button type="button" class="btn" id="folioRewind_p" disabled>Rewind folio</button></div>
+<p class="status" role="status" id="folioStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3766,6 +3779,112 @@ function rondoMotion(refrain,beat) {
   return dialMotions[(refrain+rondoSteps[beat])%dialMotions.length];
 }
 
+function validFolio(card) {
+  if (!card || card.ver!==1 || !validFold(card.fold) || !Number.isInteger(card.refrain) ||
+      card.refrain<0 || card.refrain>=dialMotions.length || !card.pairs) return false;
+  for (const motion of dialMotions) {
+    const pair=card.pairs[motion];
+    if (!Array.isArray(pair) || pair.length!==2 ||
+        !pair.every(i=>Number.isInteger(i) && i>=0 && i<pendulumPhrase.length)) return false;
+  }
+  const {Meet,Cross,Return}=card.pairs;
+  return Meet[0]===Meet[1] && Meet[0]>0 && Meet[0]<pendulumPhrase.length-1 &&
+    Cross[0]===Cross[1]+1 && Return[0]<Return[1];
+}
+
+if (validFolio(store.folio)) state.folio=store.folio;
+let folioBeat=-1;
+let folioMessage='';
+
+function printFolio() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial?.printable) return;
+  const previous=state.folio;
+  state.folio=dial.printable;
+  if (save()) {
+    dial.printable=null;
+    folioBeat=-1;
+    folioMessage='Folio printed.';
+  } else {
+    if (previous) state.folio=previous;
+    else delete state.folio;
+    folioMessage='Could not save the folio. Print again to retry.';
+  }
+  FFK.forEach(renderFolio);
+}
+
+function playFolio() {
+  const card=state.folio;
+  if (!card) return;
+  folioBeat=(folioBeat+1)%rondoSteps.length;
+  const motion=rondoMotion(card.refrain,folioBeat), pair=card.pairs[motion];
+  folioMessage=soundDialPair(card.fold,pair)+'Beat '+(folioBeat+1)+'/5 · '+motion+' · '+dialPairLabel(card.fold,pair)+'.';
+  FFK.forEach(renderFolio);
+}
+
+function rewindFolio() {
+  if (!state.folio) return;
+  folioBeat=-1;
+  folioMessage='Folio rewound.';
+  FFK.forEach(renderFolio);
+}
+
+function folioArt(card) {
+  const ink='#283e49', accent='#9e493d', paper='#f5e5bf';
+  const marks=[
+    '<circle r="7" fill="currentColor"/>',
+    '<path d="m-7 -5 14 10m-14 0 14 -10" stroke="currentColor" stroke-width="3.4"/>',
+    '<path d="M-6 0a7 7 0 1 1 2 5m-6 -10 4 5 5 -4" fill="none" stroke="currentColor" stroke-width="2.5"/>'
+  ];
+  const beats=rondoSteps.map((_,i)=>{
+    const motion=rondoMotion(card.refrain,i), pair=card.pairs[motion];
+    const x=35+i*62, y=[82,72,82,91,82][i], active=i===folioBeat;
+    return '<g data-folio-beat="'+(i+1)+'" data-motion="'+motion+'" data-lead="'+pair[0]+'" data-answer="'+pair[1]+'" data-played="'+active+'">'+
+      (active?'<rect x="'+(x-24)+'" y="45" width="48" height="100" rx="3" fill="#fcf3da" stroke="'+accent+'" stroke-width="1.8"/><path d="m'+(x-4)+' 47h8l-4 5Z" fill="'+accent+'"/>':'')+
+      '<path d="M'+(x+7)+' '+y+'v-19l10 2v5l-10-2" fill="'+ink+'" stroke="'+ink+'" stroke-width="1.4"/>'+
+      '<g transform="translate('+x+' '+y+')" color="'+(active?accent:ink)+'">'+marks[dialMotions.indexOf(motion)]+'</g>'+
+      '<text x="'+x+'" y="110" font-size="11" font-weight="bold">'+motion+'</text>'+
+      '<text x="'+x+'" y="127" font-size="12">'+(pair[0]+1)+' + '+(pair[1]+1)+'</text>'+
+      '<text x="'+x+'" y="141" font-size="8">'+(i+1)+'</text></g>';
+  }).join('');
+  const instrument=card.fold.strip.swatch.mark.score.role;
+  return '<svg viewBox="0 0 320 164" aria-hidden="true" font-family="sans-serif"><rect width="320" height="164" rx="6" fill="#28464d"/>'+
+    '<path d="m4 12 62-6 61 6 63-6 61 6 64-6v143l-64 8-61-7-63 7-61-7-62 7Z" fill="'+paper+'" stroke="#b79d76" stroke-width="2"/>'+
+    '<path d="m66 7 61 5v145l-61-7Zm124 0 61 5v145l-61-7Z" fill="#e6d2aa"/>'+
+    '<g stroke="#bca57c" stroke-width=".8"><path d="M66 8v140m61-135v142m63-146v140m61-135v142" stroke-dasharray="3 2"/>'+
+    '<path d="M12 62h295M12 72h295M12 82h295M12 92h295"/></g>'+
+    '<text x="16" y="37" fill="'+ink+'" font-family="Georgia,serif" font-size="22">Rondo Folio</text>'+
+    '<text x="301" y="34" text-anchor="end" fill="'+accent+'" font-size="11">'+instrument[0].toUpperCase()+instrument.slice(1)+' · '+(folioBeat<0?'Ready':'Beat '+(folioBeat+1)+'/5')+'</text>'+
+    '<g fill="'+ink+'" text-anchor="middle">'+beats+'</g></svg>';
+}
+
+function renderFolio(panel) {
+  const dial=musicBox?.dial, pending=dial?.printable, card=state.folio;
+  const board=$('folioBoard_'+panel);
+  board.hidden=!pending && !card;
+  if (board.hidden) return;
+  const print=$('folioPrint_'+panel);
+  print.disabled=!pending || !musicBox?.duet;
+  print.textContent=card?'Replace kept folio':'Print folio';
+  $('folioPlay_'+panel).disabled=!card;
+  $('folioRewind_'+panel).disabled=!card || folioBeat<0;
+  const fig=$('folioFig_'+panel);
+  fig.hidden=!card;
+  let kept='';
+  if (card) {
+    const next=rondoMotion(card.refrain,(folioBeat+1)%rondoSteps.length);
+    kept='Kept folio: '+dialMotions[card.refrain]+' refrain. Next: '+next+'.';
+    fig.innerHTML=folioArt(card);
+    fig.setAttribute('aria-label',rondoSteps.map((_,i)=>{
+      const motion=rondoMotion(card.refrain,i);
+      return (i+1)+'. '+motion+', '+dialPairLabel(card.fold,card.pairs[motion]);
+    }).join('. ')+'. '+kept+' '+folioMessage);
+  }
+  const ready=pending?'Ready to print: '+dialMotions[pending.refrain]+' refrain.'+
+    (musicBox.duet?'':' Engage the second comb to print.'):'';
+  $('folioStatus_'+panel).textContent=[folioMessage,kept,ready].filter(Boolean).join(' ');
+}
+
 function playRondo() {
   const dial=musicBox?.dial;
   if (!musicBox?.duet || !dial || !dialMotions.every(m=>dial.pairs[m])) return;
@@ -3777,6 +3896,9 @@ function playRondo() {
   const motion=rondoMotion(round.refrain,round.beat);
   const pair=dial.pairs[motion];
   round.message=soundDialPair(state.fold,pair)+'Beat '+(round.beat+1)+'/5 · '+motion+' · '+dialPairLabel(state.fold,pair)+'.';
+  if (round.beat===rondoSteps.length-1) {
+    dial.printable=JSON.parse(JSON.stringify({ver:1,fold:state.fold,refrain:round.refrain,pairs:dial.pairs}));
+  }
   FFK.forEach(renderRondo);
 }
 
@@ -3812,6 +3934,7 @@ function rondoArt(refrain,beat) {
 }
 
 function renderRondo(panel) {
+  renderFolio(panel);
   const box=musicBox, dial=box?.dial;
   const board=$('rondoBoard_'+panel);
   board.hidden=!dial || !dialMotions.every(m=>dial.pairs[m]);
@@ -5352,6 +5475,9 @@ for (const panel of FFK) {
   $('dialReplay_'+panel).addEventListener('click',replayDial);
   $('rondoPlay_'+panel).addEventListener('click',playRondo);
   $('rondoRewind_'+panel).addEventListener('click',rewindRondo);
+  $('folioPrint_'+panel).addEventListener('click',printFolio);
+  $('folioPlay_'+panel).addEventListener('click',playFolio);
+  $('folioRewind_'+panel).addEventListener('click',rewindFolio);
   $('boxCrank_'+panel).addEventListener('click',crankBox);
   $('boxReset_'+panel).addEventListener('click',()=>{if (musicBox) setBoxRange(0,pendulumPhrase.length-1);});
   $('foldKeep_'+panel).addEventListener('click',keepFold);
