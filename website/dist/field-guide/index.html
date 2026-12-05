@@ -537,6 +537,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="diFig_g"></div>
 <div class="row" role="group" aria-label="Compare the lead number with the answer number"><button type="button" class="btn" id="diLower_g" disabled>Lower lead number</button><button type="button" class="btn" id="diSame_g" disabled>Same lead number</button><button type="button" class="btn" id="diHigher_g" disabled>Higher lead number</button></div>
 <p class="status" role="status" id="diStatus_g"></p></div></section>
+<section class="scm-board" id="ccBoard_g" aria-labelledby="ccTitle_g" hidden>
+<div><h2 id="ccTitle_g">Duet Curtain Call</h2><p>Choose who calls each stamp, then play the other voice’s reply. Start at stamp 3 and move back to stamp 1. After three replies, choose a caller to make another arrangement.</p>
+<p>At the desk, tap west for a lead call, east for an answer call, and north for the reply.</p></div>
+<div><div class="orbit-map" id="ccFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Arrange this stamp"><button class="btn" type="button" id="ccLead_g" disabled>Lead calls</button><button class="btn" type="button" id="ccAnswer_g" disabled>Answer calls</button><button class="btn" type="button" id="ccReply_g" disabled>Play reply</button></div>
+<p class="status" id="ccStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -986,6 +992,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Soundcheck Reprise: after stamping all three pairs, use the south face with the folio. Play the proof stamps from right to left on the same three answer faces. South shows your place during a run and starts a fresh run after the last chord. Sneak-use south to clear only the reprise.</li>
 <li>Reprise Duet: finish the three reprise chords and sneak-tap north with the folio to play the first lead. Compare the printed panel numbers. Tap west if the answer number is lower, north if it is the same, or east if it is higher. Sneak-tap north for the next call. Sneak-tap west clears the duet.</li>
 <li>Duet Inversion: after all three duet replies, sneak-tap east with the folio to hear a stamp’s answer panel. Compare the lead number with this answer. Tap west for lower, north for the same or east for higher to play the lead. Sneak-tap east for the next call or to replay the inversion after the third reply. Sneak-tapping north begins the original duet again.</li>
+<li>Duet Curtain Call: after the last inversion reply, tap west for the lead to call or east for the answer to call. Tap north to play the other panel. Choose who calls each of the three stamps. After the last reply, tap west or east to begin a new arrangement.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1156,6 +1163,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="diFig_p"></div>
 <div class="row" role="group" aria-label="Compare the lead number with the answer number"><button type="button" class="btn" id="diLower_p" disabled>Lower lead number</button><button type="button" class="btn" id="diSame_p" disabled>Same lead number</button><button type="button" class="btn" id="diHigher_p" disabled>Higher lead number</button></div>
 <p class="status" role="status" id="diStatus_p"></p></div></section>
+<section class="scm-board" id="ccBoard_p" aria-labelledby="ccTitle_p" hidden>
+<div><h2 id="ccTitle_p">Duet Curtain Call</h2><p>Choose who calls each stamp, then play the other voice’s reply. Start at stamp 3 and move back to stamp 1. After three replies, choose a caller to make another arrangement.</p>
+<p>At the desk, tap west for a lead call, east for an answer call, and north for the reply.</p></div>
+<div><div class="orbit-map" id="ccFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Arrange this stamp"><button class="btn" type="button" id="ccLead_p" disabled>Lead calls</button><button class="btn" type="button" id="ccAnswer_p" disabled>Answer calls</button><button class="btn" type="button" id="ccReply_p" disabled>Play reply</button></div>
+<p class="status" id="ccStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3868,7 +3881,115 @@ function newDuet() {
 let forwardDuet = newDuet();
 let invertedDuet = newDuet();
 
+let curtainCallers = [];
+let curtainPending = '';
+let curtainMessage = '';
+
+function clearCurtainCall() {
+  curtainCallers = [];
+  curtainPending = '';
+  curtainMessage = '';
+}
+
+function curtainPair(card, step, caller) {
+  const [lead, answer] = duetPair(card, step);
+  return caller === 'Lead' ? [lead, answer] : [answer, lead];
+}
+
+function otherVoice(caller) {
+  return caller === 'Lead' ? 'Answer' : 'Lead';
+}
+
+function chooseCurtainCaller(caller) {
+  if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || curtainPending) return;
+  if (curtainCallers.length === checkBeats.length) clearCurtainCall();
+  const [call, reply] = curtainPair(state.folio, curtainCallers.length, caller);
+  curtainPending = caller;
+  curtainMessage = soundDialPair(state.folio.fold, [call]) + 'Stamp ' + (checkBeats.length - curtainCallers.length)
+    + '. ' + caller + ' calls on panel ' + (call + 1) + '. Play the ' + otherVoice(caller).toLowerCase()
+    + ' reply on panel ' + (reply + 1) + '.';
+  FFK.forEach(renderCurtainCall);
+}
+
+function playCurtainReply() {
+  if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || !curtainPending) return;
+  const caller = curtainPending;
+  const [, reply] = curtainPair(state.folio, curtainCallers.length, caller);
+  const sound = soundDialPair(state.folio.fold, [reply]);
+  curtainCallers.push(caller);
+  curtainPending = '';
+  const remaining = checkBeats.length - curtainCallers.length;
+  curtainMessage = sound + otherVoice(caller) + ' replied on panel ' + (reply + 1) + '. '
+    + (remaining ? 'Choose who calls stamp ' + remaining + '.' : 'Curtain call complete. Callers: ' + curtainCallers.join(' → ') + '.');
+  FFK.forEach(renderCurtainCall);
+}
+
+function curtainVoiceMark(role, y, sounded) {
+  const fill = sounded ? (role === 'Lead' ? '#a5dbcd' : '#ffd28b') : 'none';
+  const stroke = role === 'Lead' ? '#a5dbcd' : '#ffd28b';
+  return role === 'Lead' ? '<circle cx="17" cy="' + y + '" r="5" fill="' + fill + '" stroke="' + stroke + '"/>'
+    : '<path d="M17 ' + (y - 6) + 'l6 6-6 6-6-6z" fill="' + fill + '" stroke="' + stroke + '"/>';
+}
+
+function curtainScore(card, fig) {
+  const description = [];
+  const columns = checkBeats.map((_, i) => {
+    const stamp = checkBeats.length - i;
+    const played = i < curtainCallers.length;
+    const current = i === curtainCallers.length;
+    const caller = played ? curtainCallers[i] : current ? curtainPending : '';
+    const phase = played ? 'answered' : caller ? 'called' : 'waiting';
+    const [lead, answer] = duetPair(card, i);
+    const x = 12 + (stamp - 1) * 100;
+    let rows;
+    if (caller) {
+      const [call, reply] = curtainPair(card, i, caller);
+      const responder = otherVoice(caller);
+      description.push('Stamp ' + stamp + '. ' + caller + ' calls on panel ' + (call + 1) + '. ' + responder
+        + ' replies on panel ' + (reply + 1) + '. ' + (played ? 'Both played.' : 'Reply pending.'));
+      rows = curtainVoiceMark(caller, 89, true) + curtainVoiceMark(responder, 144, played)
+        + '<text x="28" y="93">' + caller + ' ' + (call + 1) + '</text>'
+        + '<text x="28" y="148">' + responder + ' ' + (reply + 1) + '</text>';
+    } else {
+      description.push('Stamp ' + stamp + '. Choose a caller.');
+      rows = '<text x="12" y="93">Choose</text><text x="12" y="148">Waiting</text>';
+    }
+    return `<g transform="translate(${x},0)" data-curtain-stamp="${stamp}" data-phase="${phase}" data-current="${current}"
+      ${caller ? 'data-caller="' + caller + '" data-lead="' + (lead + 1) + '" data-answer="' + (answer + 1) + '"' : ''}>
+      <path d="M0 43h96v58q-5 0-5 5t5 5v67H0v-67q5 0 5-5t-5-5z" fill="#353241" stroke="${current ? '#f6cc8d' : '#766a7b'}"/>
+      <text x="48" y="58" text-anchor="middle" font-size="10" letter-spacing="1.3" fill="#ffdaa8">STAMP ${stamp}</text>
+      <path d="M10 106h76" stroke="#827281" stroke-dasharray="2 3"/>
+      <g font-size="9" letter-spacing="1" fill="#d9cbd7"><text x="12" y="74">1 · CALL</text><text x="12" y="129">2 · REPLY</text></g>
+      <g font-size="13" font-weight="bold" fill="#fff1da">${rows}</g>
+      <text x="48" y="168" text-anchor="middle" font-size="10" fill="#e6dbe0">${played ? 'Complete' : caller ? 'Play reply' : current ? 'Your call' : 'Upcoming'}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 190" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="190" rx="8" fill="#251f2b"/>
+    <text x="12" y="28" font-size="22" font-family="Georgia,serif" fill="#ffebc8">Duet Curtain Call</text>
+    <text x="308" y="27" text-anchor="end" font-size="11" fill="#ffcf89">${curtainCallers.length}/3 replies</text>
+    ${columns}</svg>`;
+  fig.setAttribute('aria-label', description.join(' '));
+}
+
+function renderCurtainCall(panel) {
+  const locked = !duetAvailable(true) || invertedDuet.step !== checkBeats.length;
+  $('ccBoard_' + panel).hidden = locked;
+  $('ccLead_' + panel).disabled = locked || Boolean(curtainPending);
+  $('ccAnswer_' + panel).disabled = locked || Boolean(curtainPending);
+  $('ccReply_' + panel).disabled = locked || !curtainPending;
+  const fig = $('ccFig_' + panel);
+  $('ccStatus_' + panel).textContent = locked ? '' : curtainMessage || 'Stamp 3. Choose who calls first.';
+  if (locked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    return;
+  }
+  curtainScore(state.folio, fig);
+}
+
 function clearRepriseDuet() {
+  clearCurtainCall();
   forwardDuet = newDuet();
   invertedDuet = newDuet();
 }
@@ -3890,7 +4011,10 @@ function duetCallCue(step, lead, answer, inverted) {
 
 function hearDuetCall(inverted) {
   if (!duetAvailable(inverted)) return;
-  if (inverted && invertedDuet.step === checkBeats.length) invertedDuet = newDuet();
+  if (inverted && invertedDuet.step === checkBeats.length) {
+    invertedDuet = newDuet();
+    clearCurtainCall();
+  }
   if (!inverted && forwardDuet.step === checkBeats.length) clearRepriseDuet();
   const run = inverted ? invertedDuet : forwardDuet;
   const [lead, answer] = duetPair(state.folio, run.step);
@@ -3985,6 +4109,7 @@ function renderDuetBoard(panel, inverted) {
 function renderRepriseDuet(panel) {
   renderDuetBoard(panel, false);
   renderDuetBoard(panel, true);
+  renderCurtainCall(panel);
 }
 
 function clearReprise() {
@@ -5864,6 +5989,9 @@ for (const panel of FFK) {
   $('repriseStart_'+panel).addEventListener('click', startReprise);
   $('rdCall_' + panel).addEventListener('click', () => hearDuetCall(false));
   $('diCall_' + panel).addEventListener('click', () => hearDuetCall(true));
+  $('ccLead_' + panel).addEventListener('click', () => chooseCurtainCaller('Lead'));
+  $('ccAnswer_' + panel).addEventListener('click', () => chooseCurtainCaller('Answer'));
+  $('ccReply_' + panel).addEventListener('click', playCurtainReply);
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
