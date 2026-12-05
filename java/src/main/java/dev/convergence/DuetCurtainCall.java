@@ -11,8 +11,8 @@ import net.minecraft.world.phys.Vec3;
 import dev.convergence.EscapementDial.Pair;
 
 /** The three callers chosen for a completed inversion, in performance order. */
-record DuetCurtainCall(List<Voice> finished, Voice pending) {
-    static final DuetCurtainCall EMPTY = new DuetCurtainCall(List.of(), null);
+record DuetCurtainCall(List<Voice> finished, Voice pending, int rewindPlayed) {
+    static final DuetCurtainCall EMPTY = new DuetCurtainCall(List.of(), null, 0);
     static final String CHOOSE = "West: Lead calls • East: Answer calls";
 
     enum Voice {
@@ -22,18 +22,42 @@ record DuetCurtainCall(List<Voice> finished, Voice pending) {
         Voice other() { return this == LEAD ? ANSWER : LEAD; }
         int panel(Pair pair) { return this == LEAD ? pair.lead() : pair.answer(); }
 
-        void light(ServerPlayer player, Vec3 center, Vec3 right) {
+        void light(ServerPlayer player, Vec3 center, Vec3 right, boolean highlighted) {
             var mark = center.add(right.scale(this == LEAD ? -.08 : .08));
             GalleryTrail.spark(player, ParticleTypes.END_ROD, mark);
             if (this == ANSWER) GalleryTrail.spark(player, ParticleTypes.END_ROD, mark.add(0, .06, 0));
+            if (highlighted) {
+                GalleryTrail.spark(player, ParticleTypes.ELECTRIC_SPARK, mark.add(right.scale(-.045)));
+                GalleryTrail.spark(player, ParticleTypes.ELECTRIC_SPARK, mark.add(right.scale(.045)));
+            }
         }
     }
 
     boolean started() { return pending != null || !finished.isEmpty(); }
     boolean complete() { return finished.size() == 3; }
-    int nextStep() { return complete() ? 0 : finished.size(); }
+    // Rewind visits the stored exchanges backwards, with the reply before the caller.
+    private int rewindSlot(int beat) { return finished.size() - 1 - (beat - 1) / 2; }
+    private int nextRewindBeat() { return rewindPlayed % (finished.size() * 2) + 1; }
+
+    int nextStep(Direction face) {
+        if (face == Direction.UP) return rewindSlot(nextRewindBeat());
+        return complete() ? 0 : finished.size();
+    }
 
     DuetCurtainCall tap(ServerPlayer player, Direction face, CodaScorefold score, Pair pair) {
+        if (face == Direction.UP) {
+            int beat = nextRewindBeat();
+            int step = rewindSlot(beat);
+            Voice caller = finished.get(step);
+            boolean isReply = beat % 2 == 1;
+            Voice voice = isReply ? caller.other() : caller;
+            int panel = voice.panel(pair);
+            score.soundPanel(player, panel);
+            ConcertStage.overlay(player, "Curtain Rewind " + beat + "/6 • Stamp " + (finished.size() - step)
+                + " • " + voice.label + (isReply ? " reply" : " call") + " • Panel " + (panel + 1)
+                + (beat == 6 ? " • Top to replay" : " • Top for next"));
+            return new DuetCurtainCall(finished, null, beat);
+        }
         if (face == Direction.NORTH) {
             if (pending == null) {
                 ConcertStage.overlay(player, complete() ? finale() : "Inversion complete • Stamp " + (3 - finished.size()) + " • " + CHOOSE);
@@ -43,7 +67,7 @@ record DuetCurtainCall(List<Voice> finished, Voice pending) {
             score.soundPanel(player, reply.panel(pair));
             var callers = new ArrayList<>(finished);
             callers.add(pending);
-            var next = new DuetCurtainCall(List.copyOf(callers), null);
+            var next = new DuetCurtainCall(List.copyOf(callers), null, 0);
             String result = reply.label + " " + (reply.panel(pair) + 1) + " replied";
             ConcertStage.overlay(player, result + " • " + (next.complete() ? next.finale() :
                 "Stamp " + (3 - callers.size()) + " • " + CHOOSE));
@@ -56,7 +80,7 @@ record DuetCurtainCall(List<Voice> finished, Voice pending) {
         }
         Voice caller = face == Direction.WEST ? Voice.LEAD : Voice.ANSWER;
         score.soundPanel(player, caller.panel(pair));
-        var next = new DuetCurtainCall(complete() ? List.of() : finished, caller);
+        var next = new DuetCurtainCall(complete() ? List.of() : finished, caller, 0);
         ConcertStage.overlay(player, "Stamp " + (3 - next.finished.size()) + " • " + caller.label + " "
             + (caller.panel(pair) + 1) + " calls • North: " + caller.other().label + " "
             + (caller.other().panel(pair) + 1) + " replies");
@@ -65,7 +89,7 @@ record DuetCurtainCall(List<Voice> finished, Voice pending) {
 
     private String finale() {
         String roles = finished.stream().map(voice -> voice.label).collect(Collectors.joining(" → "));
-        return "Curtain Call complete • Callers: " + roles + " • West/East to replay";
+        return "Curtain Call complete • Callers: " + roles + " • Top to rewind • West/East to replay";
     }
 
     void drawStamp(ServerPlayer player, int step, Vec3 slot, Vec3 right) {
@@ -73,7 +97,8 @@ record DuetCurtainCall(List<Voice> finished, Voice pending) {
         if (step > finished.size()) return;
         Voice caller = replied ? finished.get(step) : pending;
         if (caller == null) return;
-        caller.light(player, slot.add(0, .33, 0), right);
-        if (replied) caller.other().light(player, slot.add(0, .15, 0), right);
+        boolean rewindingHere = rewindPlayed > 0 && step == rewindSlot(rewindPlayed);
+        caller.light(player, slot.add(0, .33, 0), right, rewindingHere && rewindPlayed % 2 == 0);
+        if (replied) caller.other().light(player, slot.add(0, .15, 0), right, rewindingHere && rewindPlayed % 2 == 1);
     }
 }

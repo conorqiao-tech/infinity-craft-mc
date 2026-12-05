@@ -577,4 +577,102 @@ public class FolioSoundcheckGameTests {
         }
         c.succeed();
     }
+
+    private static void arrange(EncoreDuetGameTests.Gallery g, BlockPos desk, Direction... callers) {
+        for (var face : callers) {
+            tap(g, 1, desk, face);
+            tap(g, 1, desk, Direction.NORTH);
+        }
+    }
+
+    @GameTest public void rewindPlaysRecordedRepliesAndCallersInReverse(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RewindScore")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState().setValue(NoteBlock.NOTE, 17));
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 2, 0));
+            var paper = new RondoFolio(score, Motion.CROSS, PAIRS).paper();
+            var original = paper.copy();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            p.setYRot(0);
+            float low = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float high = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            check(c, air(g, 1), "1/5 Cross", low, high);
+            reprise(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+            finishDuet(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+            finishInversion(g, desk, Direction.NORTH, Direction.WEST, Direction.EAST);
+            arrange(g, desk, Direction.WEST, Direction.EAST, Direction.EAST);
+
+            var roles = List.of("Lead reply", "Answer call", "Lead reply", "Answer call", "Answer reply", "Lead call");
+            var panels = List.of(5, 4, 1, 7, 4, 4);
+            var chords = List.of(List.of(low, high), List.of(high), List.of(low), List.of(low), List.of(high), List.of(high));
+            for (int i = 0; i < 6; i++) {
+                int stamp = 1 + i / 2;
+                var played = tap(g, 1, desk, Direction.UP);
+                check(c, played, "Curtain Rewind " + (i + 1) + "/6 • Stamp " + stamp + " • " + roles.get(i)
+                    + " • Panel " + panels.get(i), chords.get(i).toArray(Float[]::new));
+                var brackets = particles(played, ParticleTypes.ELECTRIC_SPARK);
+                double centerX = desk.getX() + .5 + (2 - stamp) * .31 + (roles.get(i).startsWith("Lead") ? .08 : -.08);
+                double centerY = desk.getY() + (i % 2 == 0 ? 1.39 : 1.57);
+                c.assertTrue(brackets.size() == 2 && brackets.stream().allMatch(v -> Math.abs(v.y - centerY) < .001
+                    && Math.abs(Math.abs(v.x - centerX) - .045) < .001) && (brackets.get(0).x - centerX) * (brackets.get(1).x - centerX) < 0,
+                    "The two sparks bracket the played voice on its original stamp and row for beat " + (i + 1));
+                c.assertValueEqual(particles(played, ParticleTypes.END_ROD).size(), 9, "All caller and reply marks remain");
+                if (i == 0) {
+                    check(c, air(g, 1), "2/5 Return", low);
+                    check(c, tap(g, 1, desk, Direction.NORTH), "Callers: Lead → Answer → Answer");
+                }
+            }
+            check(c, tap(g, 1, desk, Direction.UP), "Curtain Rewind 1/6 • Stamp 1 • Lead reply • Panel 5", low, high);
+            check(c, tap(g, 1, desk, Direction.EAST), "Stamp 3 • Answer 4 calls", high);
+            var waiting = tap(g, 1, desk, Direction.UP);
+            check(c, waiting, "Soundcheck sealed");
+            c.assertTrue(particles(waiting, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "New choices clear the rewind highlight");
+            tap(g, 1, desk, Direction.NORTH);
+            arrange(g, desk, Direction.WEST, Direction.WEST);
+            check(c, tap(g, 1, desk, Direction.UP), "Curtain Rewind 1/6 • Stamp 1 • Answer reply • Panel 4", high);
+            c.assertTrue(ItemStack.matches(original, paper) && p.level().getBlockState(desk).getValue(NoteBlock.NOTE) == 17,
+                "Rewind preserves the paper and the block's tuning");
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && overlays(bystander).isEmpty()
+                && particles(bystander, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "Rewind stays with the performing player");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void rewindKeepsUnisonPartsDistinctAndChecksTheActiveDesk(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RewindScope")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            for (var pos : List.of(desk, spare)) p.level().setBlockAndUpdate(pos, Blocks.NOTE_BLOCK.defaultBlockState());
+            var old = CodaScorefoldGameTests.strip().swatch().mark().score();
+            var print = new Skyprint(old.chart(), old.column(), 0, old.pitch());
+            var strip = new ReelStrip(new WovenSwatch(new DriftPostmark(print, 1), false), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 3, 3, 3));
+            var paper = new RondoFolio(score, Motion.MEET, PAIRS).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            float pitch = NoteBlock.getPitchFromNote(print.pitch().note);
+            reprise(g, desk, Direction.WEST, Direction.NORTH, Direction.EAST);
+            finishDuet(g, desk, Direction.EAST, Direction.WEST, Direction.NORTH);
+            finishInversion(g, desk, Direction.WEST, Direction.EAST, Direction.NORTH);
+            arrange(g, desk, Direction.WEST, Direction.WEST);
+            check(c, tap(g, 1, desk, Direction.UP), "Soundcheck sealed");
+            arrange(g, desk, Direction.WEST);
+            chime(c, tap(g, 1, desk, Direction.UP), "Curtain Rewind 1/6 • Stamp 1 • Answer reply • Panel 4", pitch);
+            check(c, tap(g, 2, desk, Direction.NORTH), "Tap the top to start");
+            check(c, tap(g, 1, spare, Direction.NORTH), "Tap the top to start");
+            chime(c, tap(g, 1, desk, Direction.UP), "Curtain Rewind 2/6 • Stamp 1 • Lead call • Panel 4", pitch);
+            chime(c, sneak(g, desk, Direction.EAST), "Inversion 1/3", pitch);
+            check(c, tap(g, 1, desk, Direction.UP), "Soundcheck sealed");
+            finishInversion(g, desk, Direction.WEST, Direction.EAST, Direction.NORTH);
+            arrange(g, desk, Direction.EAST, Direction.EAST, Direction.EAST);
+            chime(c, tap(g, 1, desk, Direction.UP), "Curtain Rewind 1/6 • Stamp 1 • Lead reply • Panel 4", pitch);
+            check(c, sneak(g, desk, Direction.UP), "Reset • Tap the top");
+            check(c, tap(g, 1, desk, Direction.WEST), "Round 1/3 • Tap the top");
+        }
+        c.succeed();
+    }
 }

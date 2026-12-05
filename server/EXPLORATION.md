@@ -296,3 +296,9 @@ The calls still follow stamps three, two and one. A wrong reply stays silent and
 Finish Duet Inversion, then arrange the same three stamps in performance order **3, 2, 1**. At each stamp, tap west for the original lead to call or east for the original answer to call. The chosen panel sounds immediately. Tap north to play the other panel as its reply. You can give the same voice all three calls or trade parts at each stamp.
 
 Look at the higher row to see who called. Lead leaves one light on the left and Answer leaves two on the right. The reply adds its lights below. The panel names and numbers also appear on screen. Tapping either choice while a reply is pending keeps that call in place silently. At the end, read your three callers in order, then tap west or east to begin a new arrangement. Sneak-north restarts the forward duet, sneak-east restarts inversion, and sneak-west clears both.
+
+### Curtain Rewind
+
+Once the last reply lands, tap the **top** of the same note block with your printed folio to play your curtain call backwards. Each tap plays one original panel at your pace. Start with stamp one's reply and caller, then play the same two parts on stamps two and three. The seventh tap starts again. At each step two sparks bracket the voice you just played. The on-screen cue gives the beat, stamp, role and panel number, including when the two parts sound alike.
+
+You can still tap west or east to arrange new callers. The new arrangement gets its own rewind after all three replies. Sneak-tapping the top resets the desk.

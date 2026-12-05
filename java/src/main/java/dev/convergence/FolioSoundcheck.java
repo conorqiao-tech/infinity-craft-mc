@@ -138,6 +138,10 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
     }
 
     private void tapSealed(ServerPlayer player, Direction face) {
+        if (face == Direction.UP && curtain.complete()) {
+            tapCurtain(player, face);
+            return;
+        }
         if (face == Direction.SOUTH) {
             if (player.isShiftKeyDown()) {
                 progress(player, proved, false, REPRISE_IDLE).draw(player);
@@ -181,7 +185,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
     }
 
     private void tapCurtain(ServerPlayer player, Direction face) {
-        var pair = folio.pairs().get(repriseMotion(curtain.nextStep()));
+        var pair = folio.pairs().get(repriseMotion(curtain.nextStep(face)));
         var next = curtain.tap(player, face, folio.score(), pair);
         if (next == curtain) {
             draw(player);
