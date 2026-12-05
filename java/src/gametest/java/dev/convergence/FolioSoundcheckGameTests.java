@@ -960,6 +960,109 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void medleyPinsRepeatsSilentlyAndLoopsTheSavedChordsIndependentlyOfBrowsing(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "MedleyLoop")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 0, 2, 0)), Motion.CROSS, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER)).paper();
+            var original = paper.copy();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            float lo = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float hi = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            check(c, air(g, 1), "Rewind Playbill 1/6", hi);
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.EAST);
+            check(c, tap(g, 1, desk, Direction.WEST), "Spotlight complete");
+            tap(g, 1, desk, Direction.SOUTH);
+            var first = tap(g, 1, desk, Direction.WEST);
+            check(c, first, "Pinned 1/3 • Stamp 3 • Answer call • Panel 4");
+            c.assertValueEqual(particles(first, ParticleTypes.WAX_OFF).size(), 3, "Three private medley slot bases");
+            c.assertValueEqual(particles(first, ParticleTypes.SOUL_FIRE_FLAME).size(), 3, "Three sparks identify stamp three");
+            check(c, tap(g, 1, desk, Direction.EAST), "West: pin stamp • 1/3");
+            check(c, tap(g, 1, desk, Direction.WEST), "Pinned 2/3 • Stamp 3");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 1 • Lead call", lo, hi);
+            var full = tap(g, 1, desk, Direction.WEST);
+            check(c, full, "Pinned 3/3 • Stamp 1 • Lead call • Panel 5");
+            c.assertValueEqual(particles(full, ParticleTypes.SOUL_FIRE_FLAME).size(), 7, "Stamp 3, 3, 1 pin marks");
+            c.assertTrue(particles(full, ParticleTypes.HAPPY_VILLAGER).isEmpty(), "Setlist has not played yet");
+            check(c, tap(g, 1, desk, Direction.WEST), "East: play medley");
+            var beat1 = tap(g, 1, desk, Direction.EAST);
+            check(c, beat1, "Medley 1/3 • Stamp 3 • Answer call • Panel 4", hi);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 2 • Lead reply", lo);
+            var beat2 = tap(g, 1, desk, Direction.EAST);
+            check(c, beat2, "Medley 2/3 • Stamp 3 • Answer call • Panel 4", hi);
+            check(c, tap(g, 1, desk, Direction.WEST), "East: play medley");
+            var beat3 = tap(g, 1, desk, Direction.EAST);
+            check(c, beat3, "Medley 3/3 • Stamp 1 • Lead call • Panel 5", lo, hi);
+            var bars = List.of(beat1, beat2, beat3);
+            for (int i = 0; i < bars.size(); i++) {
+                var markers = particles(bars.get(i), ParticleTypes.HAPPY_VILLAGER);
+                c.assertValueEqual(markers, List.of(particles(full, ParticleTypes.WAX_OFF).get(i).add(0, .22, 0)),
+                    "Playback highlights slot " + (i + 1));
+            }
+            check(c, tap(g, 1, desk, Direction.EAST), "Medley 1/3 • Stamp 3", hi);
+            check(c, air(g, 1), "Rewind Playbill 2/6 • Stamp 1 • Lead call", lo, hi);
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && particles(bystander, ParticleTypes.HAPPY_VILLAGER).isEmpty()
+                && particles(bystander, ParticleTypes.SOUL_FIRE_FLAME).isEmpty(), "Medley playback stays private");
+            c.assertTrue(ItemStack.matches(original, paper), "The print is intact");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void medleySetlistBelongsToTheFinishedPrintPlayerAndLectern(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "MedleyScope")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var otherDesk = desk.east(2);
+            var stand = Blocks.LECTERN.defaultBlockState();
+            for (var pos : List.of(desk, otherDesk)) p.level().setBlockAndUpdate(pos, stand);
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 3, 3, 3)), Motion.MEET, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.ANSWER, Voice.ANSWER, Voice.LEAD)).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.SOUTH);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.WEST);
+            float pitch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            check(c, tap(g, 1, desk, Direction.EAST), "Medley 1/3 • Stamp 3 • Lead call", pitch);
+            check(c, tap(g, 2, desk, Direction.EAST), "Tap the top to start");
+            check(c, tap(g, 1, otherDesk, Direction.EAST), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND,
+                new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.ANSWER, Voice.LEAD)).paper());
+            check(c, tap(g, 1, desk, Direction.EAST), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            check(c, tap(g, 1, desk, Direction.EAST), "Medley 2/3 • Stamp 3 • Lead call", pitch);
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.NORTH);
+            check(c, tap(g, 1, desk, Direction.EAST), "West: pin stamp • 0/3");
+            check(c, tap(g, 1, desk, Direction.WEST), "Pinned 1/3 • Stamp 1 • Answer call");
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WRITABLE_BOOK));
+            tap(g, 1, desk, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            var occupied = tap(g, 1, desk, Direction.WEST);
+            c.assertTrue(p.level().getBlockState(desk).getValue(LecternBlock.HAS_BOOK)
+                && overlays(occupied).isEmpty() && notes(occupied).isEmpty(), "Occupied lecterns keep vanilla behavior");
+            p.closeContainer(); // Finish reading the mounted book before using the replacement stand.
+            p.level().setBlockAndUpdate(desk, Blocks.AIR.defaultBlockState());
+            p.level().setBlockAndUpdate(desk, stand);
+            check(c, tap(g, 1, desk, Direction.EAST), "Tap the top to start");
+        }
+        c.succeed();
+    }
+
     private static void marqueePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         for (var face : List.of(Direction.NORTH, Direction.SOUTH)) {
             var hit = new BlockHitResult(Vec3.atCenterOf(pos), face, pos, false);

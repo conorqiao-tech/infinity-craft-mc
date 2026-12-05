@@ -1,6 +1,7 @@
 package dev.convergence;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
@@ -20,7 +21,8 @@ import net.minecraft.world.phys.Vec3;
 import dev.convergence.DuetCurtainCall.Voice;
 
 /** At an empty lectern, identify three voices using the holder's printed playbill. */
-record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybill bill, int lit, int marquee) {
+record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybill bill, int lit, int marquee,
+                        List<Integer> pins, int playedSlot) {
     private static final List<Integer> CUES = List.of(2, 3, 6);
     private static final String FACES = "West: Lead • East: Answer";
     private static final AttachmentType<PlaybillSpotlight> ACTIVE =
@@ -52,7 +54,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
                     ConcertStage.overlay(p, "Playbill Spotlight • Tap the top to start");
                     return InteractionResult.SUCCESS_SERVER;
                 }
-                show = new PlaybillSpotlight(new WeakReference<>(stand), held, 0, -1);
+                show = new PlaybillSpotlight(new WeakReference<>(stand), held, 0, -1, List.of(), -1);
                 p.setAttached(ACTIVE, show);
             }
             show.tap(p, pos, face);
@@ -71,12 +73,16 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
     private void tap(ServerPlayer p, BlockPos pos, Direction face) {
         var next = this;
         String result = "Playbill Spotlight";
+        if (complete() && marquee >= 0) {
+            tapMedley(p, pos, face);
+            return;
+        }
         if (face != Direction.UP && !complete()) {
             var note = bill.note(CUES.get(lit));
             Voice choice = face == Direction.WEST ? Voice.LEAD : Voice.ANSWER;
             if (choice == note.voice()) {
                 bill.folio().score().soundPanel(p, note.panel());
-                next = new PlaybillSpotlight(lectern, bill, lit + 1, -1);
+                next = new PlaybillSpotlight(lectern, bill, lit + 1, -1, List.of(), -1);
                 p.setAttached(ACTIVE, next);
                 result = "Lit " + next.lit + "/3 • " + note.label();
             } else {
@@ -93,10 +99,34 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
         int index = Math.floorMod(previous + (forward ? 1 : -1), CUES.size());
         var note = bill.note(CUES.get(index));
         bill.folio().score().soundPanel(p, note.panel());
-        var next = new PlaybillSpotlight(lectern, bill, lit, index);
+        var next = new PlaybillSpotlight(lectern, bill, lit, index, pins, playedSlot);
         p.setAttached(ACTIVE, next);
         next.draw(p, pos);
-        ConcertStage.overlay(p, "Spotlight Marquee • " + note.label() + " • North next, south back");
+        ConcertStage.overlay(p, "Spotlight Marquee • " + note.label() + " • North next, south back • " + next.medleyHint());
+    }
+
+    private String medleyHint() {
+        return pins.size() == CUES.size() ? "East: play medley" : "West: pin stamp • " + pins.size() + "/3";
+    }
+
+    private void tapMedley(ServerPlayer player, BlockPos pos, Direction face) {
+        var next = this;
+        String caption = "Marquee Medley";
+        if (face == Direction.WEST && pins.size() < CUES.size()) {
+            var updated = new ArrayList<>(pins);
+            updated.add(marquee);
+            next = new PlaybillSpotlight(lectern, bill, lit, marquee, List.copyOf(updated), -1);
+            caption = "Pinned " + updated.size() + "/3 • " + bill.note(CUES.get(marquee)).label();
+        } else if (face == Direction.EAST && pins.size() == CUES.size()) {
+            int slot = (playedSlot + 1) % pins.size();
+            var note = bill.note(CUES.get(pins.get(slot)));
+            bill.folio().score().soundPanel(player, note.panel());
+            next = new PlaybillSpotlight(lectern, bill, lit, marquee, pins, slot);
+            caption = "Medley " + (slot + 1) + "/3 • " + note.label();
+        }
+        if (next != this) player.setAttached(ACTIVE, next);
+        next.draw(player, pos);
+        ConcertStage.overlay(player, caption + " • " + next.medleyHint());
     }
 
     private void draw(ServerPlayer p, BlockPos pos) {
@@ -119,6 +149,23 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             } else if (i == lit) {
                 GalleryTrail.spark(p, ParticleTypes.ELECTRIC_SPARK, lamp);
             }
+        }
+        if (marquee >= 0) drawSetlist(p, center, right);
+    }
+
+    private void drawSetlist(ServerPlayer player, Vec3 center, Vec3 right) {
+        for (int slot = 0; slot < CUES.size(); slot++) {
+            var pin = center.add(right.scale((slot - 1) * .34)).add(0, .4, 0);
+            GalleryTrail.spark(player, ParticleTypes.WAX_OFF, pin);
+            if (slot < pins.size()) {
+                // One to three turquoise sparks identify the saved stamp, even for repeated pins.
+                int stamp = pins.get(slot) + 1;
+                for (int dot = 0; dot < stamp; dot++) {
+                    GalleryTrail.spark(player, ParticleTypes.SOUL_FIRE_FLAME,
+                        pin.add(right.scale((dot - (stamp - 1) / 2.0) * .09)).add(0, .08, 0));
+                }
+            }
+            if (slot == playedSlot) GalleryTrail.spark(player, ParticleTypes.HAPPY_VILLAGER, pin.add(0, .22, 0));
         }
     }
 }

@@ -320,3 +320,9 @@ Tap the top to repeat your current cue or to start a fresh round once all three 
 After lighting all three lamps, keep your playbill in hand at the same lectern. Tap the **north face** to play the first winning cue, or the **south face** to play the last. Four sparks frame the chosen lamp as its original chord sounds. The caption names its stamp, voice, part and panel.
 
 Keep tapping north to advance, south to go back, or change direction to revisit a cue. The three lamps wrap around. Tap the top when you want to start a new Spotlight round.
+
+### Marquee Medley
+
+Choose a lit stamp on the Marquee, then tap the **west face** to pin it silently to your three-slot setlist. Browse north or south between pins, or pin the same stamp more than once. A row above the lamps shows your setlist. Count the turquoise sparks in a slot to read its stamp number.
+
+After filling all three slots, tap the **east face** once per chord. A green spark marks the slot you just played. The fourth tap loops to the first chord. You can keep browsing without changing your pins or playback position. Tap the top to restart Spotlight and clear the setlist.
