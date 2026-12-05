@@ -499,6 +499,96 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="dialFig_g" hidden></div>
 <div class="row"><button type="button" class="btn" id="dialReplay_g" disabled>Play next capture</button><button type="button" class="btn" id="dialReset_g" disabled>Restart dial</button></div>
 <p class="status" role="status" id="dialStatus_g"></p></div></section>
+<section class="scm-board" id="rondoBoard_g" aria-labelledby="rondoTitle_g" hidden>
+<div><h2 id="rondoTitle_g">Dial Rondo</h2><p>Play a captured motion on the dial to choose your refrain. Conduct five beats: refrain, second motion, refrain, third motion, refrain.</p></div>
+<div><div class="orbit-map" role="img" id="rondoFig_g"></div>
+<div class="row"><button type="button" class="btn" id="rondoPlay_g">Conduct next beat</button><button type="button" class="btn" id="rondoRewind_g" disabled>Rewind rondo</button></div>
+<p class="status" role="status" id="rondoStatus_g"></p></div></section>
+<section class="scm-board" id="folioBoard_g" aria-labelledby="folioTitle_g" hidden>
+<div><h2 id="folioTitle_g">Rondo Folio</h2><p>Print your finished rondo to keep its five chords on this device. A new print replaces your previous folio.</p>
+<button type="button" class="btn" id="folioPrint_g" disabled>Print folio</button></div>
+<div><div class="orbit-map" role="img" id="folioFig_g" hidden></div>
+<div class="row"><button type="button" class="btn" id="folioPlay_g" disabled>Play folio beat</button><button type="button" class="btn" id="folioRewind_g" disabled>Rewind folio</button></div>
+<p class="status" role="status" id="folioStatus_g"></p></div></section>
+<section class="scm-board" id="soundcheckBoard_g" aria-labelledby="soundcheckTitle_g" hidden>
+<div><h2 id="soundcheckTitle_g">Folio Soundcheck</h2><p>Listen to a pair from your printed folio and compare the panel numbers. Equal numbers mean Meet. A lead one higher than its answer means Cross. A lead lower than its answer means Return.</p>
+<div class="row"><button type="button" class="btn" id="soundcheckListen_g">Listen to round 1</button><button type="button" class="btn" id="soundcheckReset_g" disabled>Restart soundcheck</button></div></div>
+<div><div class="orbit-map" role="img" id="soundcheckFig_g"></div>
+<div class="row" role="group" aria-label="Identify the motion"><button type="button" class="btn" id="soundcheckMeet_g" disabled>Meet</button><button type="button" class="btn" id="soundcheckCross_g" disabled>Cross</button><button type="button" class="btn" id="soundcheckReturn_g" disabled>Return</button></div>
+<p class="status" role="status" id="soundcheckStatus_g"></p></div></section>
+<section class="scm-board" id="repriseBoard_g" aria-labelledby="repriseTitle_g" hidden>
+<div><h2 id="repriseTitle_g">Soundcheck Reprise</h2><p>Read your proof stamps from right to left. Choose each stamped motion to play its original chord and fill the three spaces below.</p>
+<p>With your folio on a note block, use south to start or check your place. Answer on west for Meet, north for Cross or east for Return. Sneak-use south to clear the reprise.</p>
+<div class="row"><button type="button" class="btn" id="repriseStart_g">Start reprise</button><button type="button" class="btn" id="repriseReset_g" disabled>Clear reprise</button></div></div>
+<div><div class="orbit-map" role="img" id="repriseFig_g"></div>
+<div class="row" role="group" aria-label="Play a reprise chord"><button type="button" class="btn" id="repriseMeet_g" disabled>Meet</button><button type="button" class="btn" id="repriseCross_g" disabled>Cross</button><button type="button" class="btn" id="repriseReturn_g" disabled>Return</button></div>
+<p class="status" role="status" id="repriseStatus_g"></p></div></section>
+<section class="scm-board" id="rdBoard_g" aria-labelledby="rdTitle_g" hidden>
+<div><h2 id="rdTitle_g">Reprise Duet</h2><p>Hear the call from one panel, then play the reply. Compare the two printed panel numbers to choose Lower, Same or Higher. Each call and answer sounds separately.</p>
+<p>At the note block, sneak-tap north to hear the call. Tap west for Lower, north for Same or east for Higher. Sneak-tap west to clear the duet.</p>
+<div class="row"><button type="button" class="btn" id="rdCall_g" disabled>Hear call</button><button type="button" class="btn" id="rdReset_g" disabled>Clear duet</button></div></div>
+<div><div class="orbit-map" role="img" id="rdFig_g"></div>
+<div class="row" role="group" aria-label="Choose the answer panel"><button type="button" class="btn" id="rdLower_g" disabled>Lower number</button><button type="button" class="btn" id="rdSame_g" disabled>Same number</button><button type="button" class="btn" id="rdHigher_g" disabled>Higher number</button></div>
+<p class="status" role="status" id="rdStatus_g"></p></div></section>
+<section class="scm-board" id="diBoard_g" aria-labelledby="diTitle_g" hidden>
+<div><h2 id="diTitle_g">Duet Inversion</h2><p>The answer calls first. Read its panel number, then choose whether the printed lead number is lower, the same, or higher to play the lead back.</p>
+<p>At the note block, sneak-tap east for the answer call. Tap west for a lower lead number, north for the same number, or east for a higher number.</p>
+<div class="row"><button type="button" class="btn" id="diCall_g" disabled>Hear answer call</button></div></div>
+<div><div class="orbit-map" role="img" id="diFig_g"></div>
+<div class="row" role="group" aria-label="Compare the lead number with the answer number"><button type="button" class="btn" id="diLower_g" disabled>Lower lead number</button><button type="button" class="btn" id="diSame_g" disabled>Same lead number</button><button type="button" class="btn" id="diHigher_g" disabled>Higher lead number</button></div>
+<p class="status" role="status" id="diStatus_g"></p></div></section>
+<section class="scm-board" id="ccBoard_g" aria-labelledby="ccTitle_g" hidden>
+<div><h2 id="ccTitle_g">Duet Curtain Call</h2><p>Choose who calls each stamp, then play the other voice’s reply. Start at stamp 3 and move back to stamp 1. After three replies, choose a caller to make another arrangement.</p>
+<p>At the desk, tap west for a lead call, east for an answer call, and north for the reply.</p></div>
+<div><div class="orbit-map" id="ccFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Arrange this stamp"><button class="btn" type="button" id="ccLead_g" disabled>Lead calls</button><button class="btn" type="button" id="ccAnswer_g" disabled>Answer calls</button><button class="btn" type="button" id="ccReply_g" disabled>Play reply</button></div>
+<p class="status" id="ccStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="rwBoard_g" aria-labelledby="rwTitle_g" hidden>
+<div><h2 id="rwTitle_g">Curtain Rewind</h2><p>Play your six panels backwards, one tap at a time. Start with the last reply from stamp 1. Follow each reply with the caller who preceded it.</p>
+<p>In Minecraft, tap the top of the desk with the printed folio for each note.</p></div>
+<div><div class="orbit-map" id="rwFig_g" role="img"></div>
+<div class="row"><button class="btn" type="button" id="rwPlay_g" disabled>Play rewind note</button></div>
+<p class="status" id="rwStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="pbBoard_g" aria-labelledby="pbTitle_g" hidden>
+<div><h2 id="pbTitle_g">Rewind Playbill</h2><p>Keep the six notes from this performance. Your playbill has its own place in the score and stays on this device when you start a new arrangement.</p>
+<p>In Minecraft, press plain paper against the north face of the same note block after a full rewind. Give the playbill to a friend, or use it in the air to play each note. Sneak-use it to return silently to the beginning.</p>
+<div class="row"><button type="button" class="btn" id="pbKeep_g" disabled>Keep playbill</button></div></div>
+<div><div class="orbit-map" id="pbFig_g" role="img" hidden></div>
+<div class="row"><button type="button" class="btn" id="pbPlay_g" disabled>Play playbill note</button><button type="button" class="btn" id="pbReset_g" disabled>Rewind playbill</button></div>
+<p class="status" role="status" id="pbStatus_g"></p></div></section>
+<section class="scm-board" id="spotBoard_g" aria-labelledby="spotTitle_g" hidden>
+<div><h2 id="spotTitle_g">Playbill Spotlight</h2><p>Run the lights for your saved playbill. Read the requested stamp and part on the print, then choose which voice to light. Each correct cue plays its printed panel.</p>
+<p>In Minecraft, tap the top of an empty lectern with the playbill. Tap its west face for Lead or its east face for Answer. Tap the top again to check the cue.</p></div>
+<div><div class="orbit-map" id="spotFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Spotlight controls"><button class="btn" type="button" id="spotStart_g" disabled>Start spotlight</button><button class="btn" type="button" id="spotLead_g" disabled>Spotlight Lead</button><button class="btn" type="button" id="spotAnswer_g" disabled>Spotlight Answer</button></div>
+<div id="marqueeControls_g" hidden>
+<h3>Spotlight Marquee</h3>
+<p>Bring a lit stamp back on stage to hear its chord again. Step either way around the three lamps. At the lectern, use the north or south face.</p>
+<div class="row" role="group" aria-label="Marquee controls">
+<button class="btn" type="button" id="marqueePrev_g" disabled>Previous · South</button>
+<button class="btn" type="button" id="marqueeNext_g" disabled>Next · North</button>
+</div></div>
+<p class="status" id="spotStatus_g" role="status"></p>
+<section id="medleyBoard_g" aria-labelledby="medleyTitle_g" hidden>
+<h3 id="medleyTitle_g">Marquee Medley</h3>
+<p>Pin three stamps from the marquee in the order you want to hear them. You can pin a stamp twice, or use it for all three slots.</p>
+<div class="orbit-map" id="medleyFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Medley controls">
+<button class="btn" type="button" id="medleyPin_g" disabled>Pin stamp · West</button>
+<button class="btn" type="button" id="medleyPlay_g" disabled>Play medley · East</button>
+</div>
+<p class="status" id="medleyStatus_g" role="status"></p>
+<section id="encoreBoard_g" aria-labelledby="encoreTitle_g" hidden>
+<h3 id="encoreTitle_g">Medley Encore</h3>
+<p>Answer the setlist from slot three back to slot one. Choose each stamp on the marquee, then submit it.</p>
+<div class="orbit-map" id="encoreFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Encore controls">
+<button class="btn" type="button" id="encoreStart_g" disabled>Start encore</button>
+<button class="btn" type="button" id="encoreSubmit_g" disabled>Submit stamp · West</button>
+</div>
+<p class="status" id="encoreStatus_g" role="status"></p>
+</section>
+</section></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -942,6 +1032,19 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Scorefold Music Box: tap the top of an empty jukebox with the folded score to load it. Tap west to trim the start or east to trim the end. Tap the top to play one panel. Sneak-tap the top to restore all seven.</li>
 <li>Clockwork Duet: tap the north face of the loaded music box with the Scorefold to engage the second comb. Crank the top to play your lead and its answer together. Tap north again to return to solo.</li>
 <li>Escapement Dial: tap the south face of the loaded duet box with the score to arm. Capture a shared middle panel in an odd loop of at least three, a center swap on consecutive cranks in an even loop, and a return from last to first on consecutive cranks in any loop of at least two. Tap south to inspect or, once all three are captured, play one saved pair. Sneak-tap south to start a fresh dial.</li>
+<li>Dial Rondo: once the three windows fill, audition a motion on the south face to choose a refrain. Tap the underside with the score to conduct five beats, returning to your refrain on beats three and five. Sneak-tap the underside to rewind the rondo.</li>
+<li>Rondo Folio: finish the fifth beat, then tap the underside of the duet jukebox with plain paper to print your phrase. Hand the folio to a friend or use it in the air to play one saved beat. Sneak-use to rewind silently.</li>
+<li>Folio Soundcheck: tap the top of a note block with your printed folio to hear a pair of panels. Answer on the west face for Meet, north for Cross or east for Return. Listen again at the top before each new round. Three correct answers stamp the strip. Sneak-tap the top to restart.</li>
+<li>Soundcheck Reprise: after stamping all three pairs, use the south face with the folio. Play the proof stamps from right to left on the same three answer faces. South shows your place during a run and starts a fresh run after the last chord. Sneak-use south to clear only the reprise.</li>
+<li>Reprise Duet: finish the three reprise chords and sneak-tap north with the folio to play the first lead. Compare the printed panel numbers. Tap west if the answer number is lower, north if it is the same, or east if it is higher. Sneak-tap north for the next call. Sneak-tap west clears the duet.</li>
+<li>Duet Inversion: after all three duet replies, sneak-tap east with the folio to hear a stamp’s answer panel. Compare the lead number with this answer. Tap west for lower, north for the same or east for higher to play the lead. Sneak-tap east for the next call or to replay the inversion after the third reply. Sneak-tapping north begins the original duet again.</li>
+<li>Duet Curtain Call: after the last inversion reply, tap west for the lead to call or east for the answer to call. Tap north to play the other panel. Choose who calls each of the three stamps. After the last reply, tap west or east to begin a new arrangement.</li>
+<li>After three curtain call replies, tap the top of the desk with your folio to play Curtain Rewind. Each tap sounds one original panel, tracing stamps 1, 2 and 3 from reply back to caller. Tap again after the sixth note to hear your arrangement from the beginning of the rewind.</li>
+<li>Rewind Playbill: after a full six-note rewind, press plain paper against the north face of the same note block to print your arrangement. Pass the playbill to another player. Use it in the air to play one note, or sneak-use it to rewind silently.</li>
+<li>Playbill Spotlight runs from a printed playbill at an empty lectern. Tap the top to get the cue. Use west for Lead or east for Answer to light the caller on stamp 1, the reply on stamp 2 and the caller on stamp 3. Each correct choice sounds the original panel.</li>
+<li>After the third lamp lights, Spotlight Marquee lets you revisit any winning cue. Tap the lectern’s north face to move forward or its south face to move back. The framed lamp plays its printed chord. Tap the top to start another show.</li>
+<li>Marquee Medley: after selecting a lit stamp, tap west on the lectern to pin that stamp. Once you have three pins, tap east to play one slot at a time. The order loops, and repeated stamps keep their own slots.</li>
+<li>Medley Encore: after playing all three pinned slots, sneak-tap the top of the lectern to start. Answer slots three, two and one. Browse to each pinned stamp with north or south, then tap west to submit it. A match plays the saved chord and lights a pennant.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1074,6 +1177,96 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="dialFig_p" hidden></div>
 <div class="row"><button type="button" class="btn" id="dialReplay_p" disabled>Play next capture</button><button type="button" class="btn" id="dialReset_p" disabled>Restart dial</button></div>
 <p class="status" role="status" id="dialStatus_p"></p></div></section>
+<section class="scm-board" id="rondoBoard_p" aria-labelledby="rondoTitle_p" hidden>
+<div><h2 id="rondoTitle_p">Dial Rondo</h2><p>Play a captured motion on the dial to choose your refrain. Conduct five beats: refrain, second motion, refrain, third motion, refrain.</p></div>
+<div><div class="orbit-map" role="img" id="rondoFig_p"></div>
+<div class="row"><button type="button" class="btn" id="rondoPlay_p">Conduct next beat</button><button type="button" class="btn" id="rondoRewind_p" disabled>Rewind rondo</button></div>
+<p class="status" role="status" id="rondoStatus_p"></p></div></section>
+<section class="scm-board" id="folioBoard_p" aria-labelledby="folioTitle_p" hidden>
+<div><h2 id="folioTitle_p">Rondo Folio</h2><p>Print your finished rondo to keep its five chords on this device. A new print replaces your previous folio.</p>
+<button type="button" class="btn" id="folioPrint_p" disabled>Print folio</button></div>
+<div><div class="orbit-map" role="img" id="folioFig_p" hidden></div>
+<div class="row"><button type="button" class="btn" id="folioPlay_p" disabled>Play folio beat</button><button type="button" class="btn" id="folioRewind_p" disabled>Rewind folio</button></div>
+<p class="status" role="status" id="folioStatus_p"></p></div></section>
+<section class="scm-board" id="soundcheckBoard_p" aria-labelledby="soundcheckTitle_p" hidden>
+<div><h2 id="soundcheckTitle_p">Folio Soundcheck</h2><p>Listen to a pair from your printed folio and compare the panel numbers. Equal numbers mean Meet. A lead one higher than its answer means Cross. A lead lower than its answer means Return.</p>
+<div class="row"><button type="button" class="btn" id="soundcheckListen_p">Listen to round 1</button><button type="button" class="btn" id="soundcheckReset_p" disabled>Restart soundcheck</button></div></div>
+<div><div class="orbit-map" role="img" id="soundcheckFig_p"></div>
+<div class="row" role="group" aria-label="Identify the motion"><button type="button" class="btn" id="soundcheckMeet_p" disabled>Meet</button><button type="button" class="btn" id="soundcheckCross_p" disabled>Cross</button><button type="button" class="btn" id="soundcheckReturn_p" disabled>Return</button></div>
+<p class="status" role="status" id="soundcheckStatus_p"></p></div></section>
+<section class="scm-board" id="repriseBoard_p" aria-labelledby="repriseTitle_p" hidden>
+<div><h2 id="repriseTitle_p">Soundcheck Reprise</h2><p>Read your proof stamps from right to left. Choose each stamped motion to play its original chord and fill the three spaces below.</p>
+<p>With your folio on a note block, use south to start or check your place. Answer on west for Meet, north for Cross or east for Return. Sneak-use south to clear the reprise.</p>
+<div class="row"><button type="button" class="btn" id="repriseStart_p">Start reprise</button><button type="button" class="btn" id="repriseReset_p" disabled>Clear reprise</button></div></div>
+<div><div class="orbit-map" role="img" id="repriseFig_p"></div>
+<div class="row" role="group" aria-label="Play a reprise chord"><button type="button" class="btn" id="repriseMeet_p" disabled>Meet</button><button type="button" class="btn" id="repriseCross_p" disabled>Cross</button><button type="button" class="btn" id="repriseReturn_p" disabled>Return</button></div>
+<p class="status" role="status" id="repriseStatus_p"></p></div></section>
+<section class="scm-board" id="rdBoard_p" aria-labelledby="rdTitle_p" hidden>
+<div><h2 id="rdTitle_p">Reprise Duet</h2><p>Hear the call from one panel, then play the reply. Compare the two printed panel numbers to choose Lower, Same or Higher. Each call and answer sounds separately.</p>
+<p>At the note block, sneak-tap north to hear the call. Tap west for Lower, north for Same or east for Higher. Sneak-tap west to clear the duet.</p>
+<div class="row"><button type="button" class="btn" id="rdCall_p" disabled>Hear call</button><button type="button" class="btn" id="rdReset_p" disabled>Clear duet</button></div></div>
+<div><div class="orbit-map" role="img" id="rdFig_p"></div>
+<div class="row" role="group" aria-label="Choose the answer panel"><button type="button" class="btn" id="rdLower_p" disabled>Lower number</button><button type="button" class="btn" id="rdSame_p" disabled>Same number</button><button type="button" class="btn" id="rdHigher_p" disabled>Higher number</button></div>
+<p class="status" role="status" id="rdStatus_p"></p></div></section>
+<section class="scm-board" id="diBoard_p" aria-labelledby="diTitle_p" hidden>
+<div><h2 id="diTitle_p">Duet Inversion</h2><p>The answer calls first. Read its panel number, then choose whether the printed lead number is lower, the same, or higher to play the lead back.</p>
+<p>At the note block, sneak-tap east for the answer call. Tap west for a lower lead number, north for the same number, or east for a higher number.</p>
+<div class="row"><button type="button" class="btn" id="diCall_p" disabled>Hear answer call</button></div></div>
+<div><div class="orbit-map" role="img" id="diFig_p"></div>
+<div class="row" role="group" aria-label="Compare the lead number with the answer number"><button type="button" class="btn" id="diLower_p" disabled>Lower lead number</button><button type="button" class="btn" id="diSame_p" disabled>Same lead number</button><button type="button" class="btn" id="diHigher_p" disabled>Higher lead number</button></div>
+<p class="status" role="status" id="diStatus_p"></p></div></section>
+<section class="scm-board" id="ccBoard_p" aria-labelledby="ccTitle_p" hidden>
+<div><h2 id="ccTitle_p">Duet Curtain Call</h2><p>Choose who calls each stamp, then play the other voice’s reply. Start at stamp 3 and move back to stamp 1. After three replies, choose a caller to make another arrangement.</p>
+<p>At the desk, tap west for a lead call, east for an answer call, and north for the reply.</p></div>
+<div><div class="orbit-map" id="ccFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Arrange this stamp"><button class="btn" type="button" id="ccLead_p" disabled>Lead calls</button><button class="btn" type="button" id="ccAnswer_p" disabled>Answer calls</button><button class="btn" type="button" id="ccReply_p" disabled>Play reply</button></div>
+<p class="status" id="ccStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="rwBoard_p" aria-labelledby="rwTitle_p" hidden>
+<div><h2 id="rwTitle_p">Curtain Rewind</h2><p>Play your six panels backwards, one tap at a time. Start with the last reply from stamp 1. Follow each reply with the caller who preceded it.</p>
+<p>In Minecraft, tap the top of the desk with the printed folio for each note.</p></div>
+<div><div class="orbit-map" id="rwFig_p" role="img"></div>
+<div class="row"><button class="btn" type="button" id="rwPlay_p" disabled>Play rewind note</button></div>
+<p class="status" id="rwStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="pbBoard_p" aria-labelledby="pbTitle_p" hidden>
+<div><h2 id="pbTitle_p">Rewind Playbill</h2><p>Keep the six notes from this performance. Your playbill has its own place in the score and stays on this device when you start a new arrangement.</p>
+<p>In Minecraft, press plain paper against the north face of the same note block after a full rewind. Give the playbill to a friend, or use it in the air to play each note. Sneak-use it to return silently to the beginning.</p>
+<div class="row"><button type="button" class="btn" id="pbKeep_p" disabled>Keep playbill</button></div></div>
+<div><div class="orbit-map" id="pbFig_p" role="img" hidden></div>
+<div class="row"><button type="button" class="btn" id="pbPlay_p" disabled>Play playbill note</button><button type="button" class="btn" id="pbReset_p" disabled>Rewind playbill</button></div>
+<p class="status" role="status" id="pbStatus_p"></p></div></section>
+<section class="scm-board" id="spotBoard_p" aria-labelledby="spotTitle_p" hidden>
+<div><h2 id="spotTitle_p">Playbill Spotlight</h2><p>Run the lights for your saved playbill. Read the requested stamp and part on the print, then choose which voice to light. Each correct cue plays its printed panel.</p>
+<p>In Minecraft, tap the top of an empty lectern with the playbill. Tap its west face for Lead or its east face for Answer. Tap the top again to check the cue.</p></div>
+<div><div class="orbit-map" id="spotFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Spotlight controls"><button class="btn" type="button" id="spotStart_p" disabled>Start spotlight</button><button class="btn" type="button" id="spotLead_p" disabled>Spotlight Lead</button><button class="btn" type="button" id="spotAnswer_p" disabled>Spotlight Answer</button></div>
+<div id="marqueeControls_p" hidden>
+<h3>Spotlight Marquee</h3>
+<p>Bring a lit stamp back on stage to hear its chord again. Step either way around the three lamps. At the lectern, use the north or south face.</p>
+<div class="row" role="group" aria-label="Marquee controls">
+<button class="btn" type="button" id="marqueePrev_p" disabled>Previous · South</button>
+<button class="btn" type="button" id="marqueeNext_p" disabled>Next · North</button>
+</div></div>
+<p class="status" id="spotStatus_p" role="status"></p>
+<section id="medleyBoard_p" aria-labelledby="medleyTitle_p" hidden>
+<h3 id="medleyTitle_p">Marquee Medley</h3>
+<p>Pin three stamps from the marquee in the order you want to hear them. You can pin a stamp twice, or use it for all three slots.</p>
+<div class="orbit-map" id="medleyFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Medley controls">
+<button class="btn" type="button" id="medleyPin_p" disabled>Pin stamp · West</button>
+<button class="btn" type="button" id="medleyPlay_p" disabled>Play medley · East</button>
+</div>
+<p class="status" id="medleyStatus_p" role="status"></p>
+<section id="encoreBoard_p" aria-labelledby="encoreTitle_p" hidden>
+<h3 id="encoreTitle_p">Medley Encore</h3>
+<p>Answer the setlist from slot three back to slot one. Choose each stamp on the marquee, then submit it.</p>
+<div class="orbit-map" id="encoreFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Encore controls">
+<button class="btn" type="button" id="encoreStart_p" disabled>Start encore</button>
+<button class="btn" type="button" id="encoreSubmit_p" disabled>Submit stamp · West</button>
+</div>
+<p class="status" id="encoreStatus_p" role="status"></p>
+</section>
+</section></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3749,15 +3942,1078 @@ function dialPairLabel(card,[lead,answer]) {
   return 'lead '+label(lead)+' + answer '+label(answer);
 }
 
+const rondoSteps=[0,1,0,2,0];
+
+function rondoMotion(refrain,beat) {
+  return dialMotions[(refrain+rondoSteps[beat])%dialMotions.length];
+}
+
+function validFolio(card) {
+  if (!card || card.ver!==1 || !validFold(card.fold) || !Number.isInteger(card.refrain) ||
+      card.refrain<0 || card.refrain>=dialMotions.length || !card.pairs) return false;
+  for (const motion of dialMotions) {
+    const pair=card.pairs[motion];
+    if (!Array.isArray(pair) || pair.length!==2 ||
+        !pair.every(i=>Number.isInteger(i) && i>=0 && i<pendulumPhrase.length)) return false;
+  }
+  const {Meet,Cross,Return}=card.pairs;
+  return Meet[0]===Meet[1] && Meet[0]>0 && Meet[0]<pendulumPhrase.length-1 &&
+    Cross[0]===Cross[1]+1 && Return[0]<Return[1];
+}
+
+if (validFolio(store.folio)) state.folio=store.folio;
+let folioBeat=-1;
+let folioMessage='';
+
+const checkBeats=[0,1,3];
+let checkRound=0, checkHeard=false;
+let checkMessage='';
+
+let reprisePlayed = -1;
+let repriseMessage = '';
+
+const duetChoices = ['Lower', 'Same', 'Higher'];
+function newDuet() {
+  return {step: 0, heard: false, message: ''};
+}
+let forwardDuet = newDuet();
+let invertedDuet = newDuet();
+
+let curtainCallers = [];
+let curtainPending = '';
+let curtainMessage = '';
+let rewindPlayed = 0;
+let rewindSound = '';
+
+function clearCurtainCall() {
+  curtainCallers = [];
+  curtainPending = '';
+  curtainMessage = '';
+  rewindPlayed = 0;
+  rewindSound = '';
+  playbillEdition = 'locked';
+}
+
+function curtainPair(card, step, caller) {
+  const [lead, answer] = duetPair(card, step);
+  return caller === 'Lead' ? [lead, answer] : [answer, lead];
+}
+
+function otherVoice(caller) {
+  return caller === 'Lead' ? 'Answer' : 'Lead';
+}
+
+function chooseCurtainCaller(caller) {
+  if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || curtainPending) return;
+  if (curtainCallers.length === checkBeats.length) clearCurtainCall();
+  const [call, reply] = curtainPair(state.folio, curtainCallers.length, caller);
+  curtainPending = caller;
+  curtainMessage = soundDialPair(state.folio.fold, [call]) + 'Stamp ' + (checkBeats.length - curtainCallers.length)
+    + '. ' + caller + ' calls on panel ' + (call + 1) + '. Play the ' + otherVoice(caller).toLowerCase()
+    + ' reply on panel ' + (reply + 1) + '.';
+  FFK.forEach(renderCurtainCall);
+}
+
+function playCurtainReply() {
+  if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || !curtainPending) return;
+  const caller = curtainPending;
+  const [, reply] = curtainPair(state.folio, curtainCallers.length, caller);
+  const sound = soundDialPair(state.folio.fold, [reply]);
+  curtainCallers.push(caller);
+  curtainPending = '';
+  const remaining = checkBeats.length - curtainCallers.length;
+  curtainMessage = sound + otherVoice(caller) + ' replied on panel ' + (reply + 1) + '. '
+    + (remaining ? 'Choose who calls stamp ' + remaining + '.' : 'Curtain call complete. Callers: ' + curtainCallers.join(' → ') + '.');
+  FFK.forEach(renderCurtainCall);
+}
+
+function curtainVoiceMark(role, y, sounded) {
+  const fill = sounded ? (role === 'Lead' ? '#a5dbcd' : '#ffd28b') : 'none';
+  const stroke = role === 'Lead' ? '#a5dbcd' : '#ffd28b';
+  return role === 'Lead' ? '<circle cx="17" cy="' + y + '" r="5" fill="' + fill + '" stroke="' + stroke + '"/>'
+    : '<path d="M17 ' + (y - 6) + 'l6 6-6 6-6-6z" fill="' + fill + '" stroke="' + stroke + '"/>';
+}
+
+function curtainScore(card, fig) {
+  const description = [];
+  const columns = checkBeats.map((_, i) => {
+    const stamp = checkBeats.length - i;
+    const played = i < curtainCallers.length;
+    const current = i === curtainCallers.length;
+    const caller = played ? curtainCallers[i] : current ? curtainPending : '';
+    const phase = played ? 'answered' : caller ? 'called' : 'waiting';
+    const [lead, answer] = duetPair(card, i);
+    const x = 12 + (stamp - 1) * 100;
+    let rows;
+    if (caller) {
+      const [call, reply] = curtainPair(card, i, caller);
+      const responder = otherVoice(caller);
+      description.push('Stamp ' + stamp + '. ' + caller + ' calls on panel ' + (call + 1) + '. ' + responder
+        + ' replies on panel ' + (reply + 1) + '. ' + (played ? 'Both played.' : 'Reply pending.'));
+      rows = curtainVoiceMark(caller, 89, true) + curtainVoiceMark(responder, 144, played)
+        + '<text x="28" y="93">' + caller + ' ' + (call + 1) + '</text>'
+        + '<text x="28" y="148">' + responder + ' ' + (reply + 1) + '</text>';
+    } else {
+      description.push('Stamp ' + stamp + '. Choose a caller.');
+      rows = '<text x="12" y="93">Choose</text><text x="12" y="148">Waiting</text>';
+    }
+    return `<g transform="translate(${x},0)" data-curtain-stamp="${stamp}" data-phase="${phase}" data-current="${current}"
+      ${caller ? 'data-caller="' + caller + '" data-lead="' + (lead + 1) + '" data-answer="' + (answer + 1) + '"' : ''}>
+      <path d="M0 43h96v58q-5 0-5 5t5 5v67H0v-67q5 0 5-5t-5-5z" fill="#353241" stroke="${current ? '#f6cc8d' : '#766a7b'}"/>
+      <text x="48" y="58" text-anchor="middle" font-size="10" letter-spacing="1.3" fill="#ffdaa8">STAMP ${stamp}</text>
+      <path d="M10 106h76" stroke="#827281" stroke-dasharray="2 3"/>
+      <g font-size="9" letter-spacing="1" fill="#d9cbd7"><text x="12" y="74">1 · CALL</text><text x="12" y="129">2 · REPLY</text></g>
+      <g font-size="13" font-weight="bold" fill="#fff1da">${rows}</g>
+      <text x="48" y="168" text-anchor="middle" font-size="10" fill="#e6dbe0">${played ? 'Complete' : caller ? 'Play reply' : current ? 'Your call' : 'Upcoming'}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 190" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="190" rx="8" fill="#251f2b"/>
+    <text x="12" y="28" font-size="22" font-family="Georgia,serif" fill="#ffebc8">Duet Curtain Call</text>
+    <text x="308" y="27" text-anchor="end" font-size="11" fill="#ffcf89">${curtainCallers.length}/3 replies</text>
+    ${columns}</svg>`;
+  fig.setAttribute('aria-label', description.join(' '));
+}
+
+function rewindBeats(folio, callers) {
+  return callers.flatMap((caller, step) => {
+    const [call, reply] = curtainPair(folio, step, caller);
+    const stamp = checkBeats.length - step;
+    return [
+      {stamp, voice: caller, part: 'Call', panel: call},
+      {stamp, voice: otherVoice(caller), part: 'Reply', panel: reply}
+    ];
+  }).reverse();
+}
+
+function rewindBeatLabel(beat) {
+  return 'Stamp ' + beat.stamp + ' · ' + beat.voice + ' ' + beat.part.toLowerCase() + ' · panel ' + (beat.panel + 1);
+}
+
+function playRewindNote() {
+  if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || curtainCallers.length !== checkBeats.length) return;
+  const beats = rewindBeats(state.folio, curtainCallers);
+  const index = rewindPlayed % beats.length;
+  rewindSound = soundDialPair(state.folio.fold, [beats[index].panel]);
+  rewindPlayed = index + 1;
+  if (rewindPlayed === beats.length && playbillEdition === 'locked') playbillEdition = 'earned';
+  FFK.forEach(renderCurtainCall);
+}
+
+function renderCurtainRewind(panel, locked) {
+  $('rwBoard_' + panel).hidden = locked;
+  $('rwPlay_' + panel).disabled = locked;
+  const fig = $('rwFig_' + panel);
+  const status = $('rwStatus_' + panel);
+  if (locked) {
+    status.textContent = '';
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    return;
+  }
+
+  const beats = rewindBeats(state.folio, curtainCallers);
+  const last = rewindPlayed ? rewindSound + 'Played beat ' + rewindPlayed + '/' + beats.length + '. '
+    + rewindBeatLabel(beats[rewindPlayed - 1]) + '. ' : '';
+  const complete = rewindPlayed === beats.length;
+  status.textContent = last + (complete ? 'Rewind complete. Play again from beat 1.'
+    : 'Next: beat ' + (rewindPlayed + 1) + '/' + beats.length + '. ' + rewindBeatLabel(beats[rewindPlayed]) + '.');
+
+  const descriptions = [];
+  const marks = beats.map((beat, index) => {
+    const number = index + 1;
+    const phase = index < rewindPlayed ? 'played' : index === rewindPlayed ? 'next' : 'waiting';
+    const cue = {played: 'Played', next: 'Next', waiting: 'Waiting'}[phase];
+    const x = 45 + (index % 2) * 133;
+    const y = 41 + (beat.stamp - 1) * 56;
+    descriptions.push('Beat ' + number + '. ' + rewindBeatLabel(beat) + '. ' + cue + '.');
+    const stamp = index % 2 ? '' : `<text x="14" y="${y + 13}" fill="#bcc7d9" font-size="8">STAMP</text>
+      <text x="26" y="${y + 37}" fill="#ffe6b5" text-anchor="middle" font-size="22" font-family="Georgia,serif">${beat.stamp}</text>`;
+    return `${stamp}<g transform="translate(${x},${y})" data-rewind-beat="${number}" data-stamp="${beat.stamp}"
+      data-voice="${beat.voice}" data-part="${beat.part}" data-panel="${beat.panel + 1}" data-phase="${phase}">
+      <rect x="0" y="0" width="127" height="48" rx="5" fill="${phase === 'next' ? '#3d414a' : '#242c3b'}"
+        stroke="${phase === 'next' ? '#ffda87' : '#667286'}" stroke-width="${phase === 'next' ? 2 : 1}"/>
+      <text x="9" y="14" fill="#d6dde8" font-size="10">Beat ${number} · ${beat.part}</text>
+      <text x="118" y="14" text-anchor="end" fill="${phase === 'next' ? '#ffda87' : '#d6dde8'}" font-size="9">${cue}</text>
+      ${curtainVoiceMark(beat.voice, 33, phase === 'played')}
+      <text x="30" y="38" fill="#fff3db" font-size="14">${beat.voice} ${beat.panel + 1}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 215" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="215" rx="8" fill="#171e2c"/>
+    <text x="12" y="28" fill="#ffe6b5" font-family="Georgia,serif" font-size="22">Curtain Rewind</text>
+    <text x="306" y="27" text-anchor="end" fill="#ffda87" font-size="11">${rewindPlayed}/${beats.length} played</text>
+    ${marks}</svg>`;
+  fig.setAttribute('aria-label', descriptions.join(' '));
+}
+
+function validPlaybill(print) {
+  return print && print.ver === 1 && validFolio(print.folio) && Array.isArray(print.callers)
+    && print.callers.length === checkBeats.length
+    && print.callers.every(voice => voice === 'Lead' || voice === 'Answer');
+}
+
+if (validPlaybill(store.playbill)) state.playbill = store.playbill;
+let playbillEdition = 'locked';
+let playbillPlayed = 0;
+let playbillMessage = '';
+
+function keepPlaybill() {
+  if (playbillEdition !== 'earned' || !state.folio) return;
+  const previous = state.playbill;
+  state.playbill = {ver: 1, folio: JSON.parse(JSON.stringify(state.folio)), callers: curtainCallers.slice()};
+  if (save()) {
+    playbillEdition = 'kept';
+    spotlightStep = -1;
+    marqueeIndex = -1;
+    clearMedley();
+    spotlightMessage = '';
+    playbillPlayed = 0;
+    playbillMessage = 'Playbill kept on this device. ';
+  } else {
+    if (previous) state.playbill = previous;
+    else delete state.playbill;
+    playbillMessage = 'Could not save this playbill. Please try again. ';
+  }
+  FFK.forEach(renderPlaybill);
+}
+
+function playPlaybillNote() {
+  const print = state.playbill;
+  if (!print) return;
+  const beats = rewindBeats(print.folio, print.callers);
+  const index = playbillPlayed % beats.length;
+  playbillPlayed = index + 1;
+  playbillMessage = soundDialPair(print.folio.fold, [beats[index].panel]) + 'Played beat '
+    + playbillPlayed + '/' + beats.length + '. ' + rewindBeatLabel(beats[index]) + '. ';
+  FFK.forEach(renderPlaybill);
+}
+
+function rewindPlaybill() {
+  if (!state.playbill) return;
+  playbillPlayed = 0;
+  playbillMessage = 'Playbill rewound. ';
+  FFK.forEach(renderPlaybill);
+}
+
+function playbillArt(beats) {
+  const ink = '#322a2f';
+  const rows = beats.map((beat, index) => {
+    const number = index + 1;
+    const phase = index < playbillPlayed ? 'played' : index === playbillPlayed ? 'next' : 'waiting';
+    const cue = {played: 'Played', next: 'Next', waiting: 'Waiting'}[phase];
+    const lead = beat.voice === 'Lead';
+    const y = 73 + index * 22;
+    return `<g transform="translate(0,${y})" data-playbill-beat="${number}" data-phase="${phase}"
+      data-stamp="${beat.stamp}" data-part="${beat.part}" data-voice="${beat.voice}" data-panel="${beat.panel + 1}">
+      ${phase === 'next' ? '<rect x="11" y="-13" width="298" height="20" rx="2" fill="#ffe5a1" stroke="#855021"/>' : ''}
+      <text x="19" font-weight="bold">${number}</text><text x="57">${beat.stamp}</text><text x="91">${beat.part}</text>
+      ${lead ? '<circle cx="146" cy="-4" r="4" fill="#16635c"/>' : '<path d="m146 -9 5 5-5 5-5-5Z" fill="#86324a"/>'}
+      <text x="157">${beat.voice}</text><text x="223">${beat.panel + 1}</text>
+      <text x="300" text-anchor="end" font-weight="${phase === 'next' ? 'bold' : 'normal'}">${cue}</text></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 320 207" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="207" rx="6" fill="#5b2839"/>
+    <path d="M5 5h310v197H5v-60a4 4 0 0 0 0-8v-22a4 4 0 0 0 0-8Z" fill="#f8edd4"/>
+    <path d="M12 38h296M12 193h296" stroke="#9b6b55"/>
+    <text x="15" y="29" fill="${ink}" font-family="Georgia,serif" font-size="22">Rewind Playbill</text>
+    <text x="303" y="26" text-anchor="end" fill="#753548" font-size="11">${playbillPlayed}/6 played</text>
+    <g fill="#664a44" font-size="8.5" font-weight="bold"><text x="16" y="53">BEAT</text><text x="45" y="53">STAMP</text>
+    <text x="91" y="53">PART</text><text x="144" y="53">VOICE</text><text x="211" y="53">PANEL</text>
+    <text x="300" y="53" text-anchor="end">READER</text></g><g fill="${ink}" font-size="12">${rows}</g></svg>`;
+}
+
+// Each cue uses the saved playbill, in stamp order: call, reply, call.
+const spotlightBeats = [1, 2, 5];
+let spotlightStep = -1;
+let marqueeIndex = -1;
+const medleyPins = [];
+let medleySlot = -1;
+let medleyMessage = '';
+let encoreUnlocked = false;
+let encoreStep = -1;
+let encoreMessage = '';
+let spotlightMessage = '';
+
+function spotlightPrompt() {
+  return 'Stamp ' + (spotlightStep + 1) + ' · Find the ' + (spotlightStep === 1 ? 'reply' : 'caller') + '.';
+}
+
+function checkSpotlightCue() {
+  if (!state.playbill) return;
+  if (spotlightStep < 0 || spotlightStep === spotlightBeats.length) {
+    spotlightStep = 0;
+    marqueeIndex = -1;
+    clearMedley();
+  }
+  spotlightMessage = '';
+  FFK.forEach(renderSpotlight);
+}
+
+function chooseSpotlight(voice) {
+  const print = state.playbill;
+  if (!print || spotlightStep < 0 || spotlightStep >= spotlightBeats.length) return;
+  const note = rewindBeats(print.folio, print.callers)[spotlightBeats[spotlightStep]];
+  if (voice === note.voice) {
+    spotlightStep++;
+    spotlightMessage = soundDialPair(print.folio.fold, [note.panel]) + 'Lit ' + rewindBeatLabel(note) + '. ';
+  } else {
+    spotlightMessage = 'Try again. ';
+  }
+  FFK.forEach(renderSpotlight);
+}
+
+function stepMarquee(direction) {
+  const print = state.playbill;
+  const count = spotlightBeats.length;
+  if (!print || spotlightStep !== count) return;
+  if (marqueeIndex < 0) {
+    marqueeIndex = direction > 0 ? 0 : count - 1;
+  } else {
+    marqueeIndex = (marqueeIndex + direction + count) % count;
+  }
+  const note = rewindBeats(print.folio, print.callers)[spotlightBeats[marqueeIndex]];
+  const part = note.part === 'Call' ? 'caller' : 'reply';
+  spotlightMessage = soundDialPair(print.folio.fold, [note.panel]) + 'Marquee · Stamp ' + note.stamp
+    + ' · ' + note.voice + ' ' + part + ' · panel ' + (note.panel + 1) + '. ';
+  FFK.forEach(renderSpotlight);
+}
+
+function clearMedley() {
+  encoreUnlocked = false;
+  encoreStep = -1;
+  encoreMessage = '';
+  medleyPins.length = 0;
+  medleySlot = -1;
+  medleyMessage = '';
+}
+
+function medleyLabel(note) {
+  const part = note.part === 'Call' ? 'caller' : 'reply';
+  return 'Stamp ' + note.stamp + ' · ' + note.voice + ' ' + part + ' · panel ' + (note.panel + 1);
+}
+
+function pinMedleyStamp() {
+  if (!state.playbill || marqueeIndex < 0 || medleyPins.length >= 3) return;
+  const print = state.playbill;
+  const note = rewindBeats(print.folio, print.callers)[spotlightBeats[marqueeIndex]];
+  medleyPins.push(note);
+  medleyMessage = 'Pinned slot ' + medleyPins.length + '/3 · ' + medleyLabel(note) + '.';
+  if (medleyPins.length === 3) medleyMessage += ' Play your medley.';
+  FFK.forEach(renderMedley);
+}
+
+function playMedleySlot() {
+  if (!state.playbill || medleyPins.length !== 3) return;
+  medleySlot = (medleySlot + 1) % medleyPins.length;
+  if (medleySlot === medleyPins.length - 1) encoreUnlocked = true;
+  const note = medleyPins[medleySlot];
+  medleyMessage = soundDialPair(state.playbill.folio.fold, [note.panel])
+    + 'Playing slot ' + (medleySlot + 1) + '/3 · ' + medleyLabel(note) + '.';
+  FFK.forEach(renderMedley);
+}
+
+function startEncore() {
+  if (!encoreUnlocked) return;
+  encoreStep = 0;
+  encoreMessage = '';
+  FFK.forEach(renderEncore);
+}
+
+function submitEncoreStamp() {
+  if (!encoreUnlocked || encoreStep < 0 || encoreStep >= medleyPins.length) return;
+  const print = state.playbill;
+  const selected = rewindBeats(print.folio, print.callers)[spotlightBeats[marqueeIndex]];
+  const slot = medleyPins.length - encoreStep;
+  const target = medleyPins[slot - 1];
+  if (selected.stamp === target.stamp) {
+    encoreMessage = soundDialPair(print.folio.fold, [target.panel]) + 'Matched slot ' + slot + ' · ' + medleyLabel(target) + '. ';
+    encoreStep++;
+  } else {
+    encoreMessage = 'Try again. ';
+  }
+  FFK.forEach(renderEncore);
+}
+
+function renderEncore(panel) {
+  const board = $('encoreBoard_' + panel);
+  const start = $('encoreStart_' + panel);
+  const submit = $('encoreSubmit_' + panel);
+  const fig = $('encoreFig_' + panel);
+  const status = $('encoreStatus_' + panel);
+  board.hidden = !encoreUnlocked;
+  start.disabled = !encoreUnlocked;
+  submit.disabled = !encoreUnlocked || encoreStep < 0 || encoreStep === medleyPins.length;
+  if (!encoreUnlocked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  start.textContent = encoreStep < 0 ? 'Start encore' : 'Restart encore';
+  const progress = Math.max(0, encoreStep);
+  const cue = encoreStep < 0 ? 'Start the encore to take the setlist in reverse.'
+    : progress === medleyPins.length ? 'Encore complete. All three slots answered.'
+    : 'Find slot ' + (medleyPins.length - progress) + '. Browse to its stamp, then submit.';
+  status.textContent = encoreMessage + cue;
+  const labels = [];
+  const flags = [3, 2, 1].map((slot, i) => {
+    const earned = i < progress;
+    const current = i === encoreStep;
+    const stamp = medleyPins[slot - 1].stamp;
+    const phase = earned ? 'earned' : current ? 'current' : 'waiting';
+    const ink = earned ? '#f9d99c' : current ? '#b8f0e6' : '#aa9aae';
+    const label = earned ? 'Stamp ' + stamp : current ? 'Your cue' : 'Waiting';
+    labels.push('Slot ' + slot + ', ' + label);
+    return `<g transform="translate(${18 + i * 100},0)" data-encore-slot="${slot}" data-phase="${phase}" ${earned ? 'data-stamp="' + stamp + '"' : ''}>
+      <path d="M2 48h80v79l-40 20-40-20Z" fill="${earned ? '#654252' : current ? '#255156' : '#342a3e'}" stroke="${ink}" stroke-width="${current ? 3 : 1.5}"/>
+      <path d="M7 52h70M7 119l35 18 35-18" fill="none" stroke="${ink}" opacity=".55"/>
+      <text x="42" y="71" fill="${ink}" font-size="10" letter-spacing="1.3">SLOT ${slot}</text>
+      ${earned ? '<path d="m32 88 7 7 13-16" fill="none" stroke="#ffdf9f" stroke-width="4"/>'
+        : current ? '<path d="m42 78 9 10-9 10-9-10Z" fill="#a8e9dc"/>' : '<circle cx="42" cy="88" r="6" fill="none" stroke="#998c9f" stroke-width="2"/>'}
+      <text x="42" y="114" fill="${ink}" font-family="Georgia,serif" font-size="16">${label}</text>
+    </g>`;
+  });
+  fig.setAttribute('aria-label', 'Medley Encore. ' + labels.join('. ') + '.');
+  fig.innerHTML = `<svg viewBox="0 0 320 156" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="156" rx="8" fill="#221d2c"/>
+    <text x="13" y="27" fill="#ffe6c9" font-family="Georgia,serif" font-size="22">Medley Encore</text>
+    <text x="307" y="26" text-anchor="end" font-size="11" fill="#ead4c5">${progress}/3 matched</text>
+    <path d="M7 45h306M7 49h306" stroke="#aa879c"/><g text-anchor="middle">${flags.join('')}</g></svg>`;
+}
+
+
+function renderMedley(panel) {
+  renderEncore(panel);
+  const open = Boolean(state.playbill) && spotlightStep === spotlightBeats.length && marqueeIndex >= 0;
+  $('medleyBoard_' + panel).hidden = !open;
+  $('medleyPin_' + panel).disabled = !open || medleyPins.length === 3;
+  $('medleyPlay_' + panel).disabled = !open || medleyPins.length !== 3;
+  const fig = $('medleyFig_' + panel);
+  const status = $('medleyStatus_' + panel);
+  if (!open) {
+    status.textContent = '';
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    return;
+  }
+  status.textContent = medleyMessage || 'Choose Pin stamp to fill slot one.';
+  const labels = [];
+  const slots = [0, 1, 2].map(i => {
+    const note = medleyPins[i];
+    const playing = i === medleySlot;
+    const ink = playing ? '#fff1b8' : note ? '#e9d7c5' : '#a89bab';
+    labels.push('Slot ' + (i + 1) + '. ' + (note ? medleyLabel(note) : 'Empty') + (playing ? '. Playing.' : '.'));
+    return `<g transform="translate(${11 + i * 102},0)" data-medley-slot="${i + 1}"
+      ${note ? 'data-stamp="' + note.stamp + '" data-part="' + note.part + '" data-voice="' + note.voice + '" data-panel="' + (note.panel + 1) + '"' : ''}
+      ${playing ? 'data-now-playing="true"' : ''}>
+      <path d="M2 46h90v36a4 4 0 0 0 0 8v44H2V90a4 4 0 0 0 0-8Z"
+        fill="${playing ? '#623f38' : note ? '#3f3241' : '#26212c'}" stroke="${ink}" stroke-width="${playing ? 2 : 1}" ${note ? '' : 'stroke-dasharray="3 4"'}/>
+      <circle cx="47" cy="46" r="3" fill="#e5bc81" stroke="#251f28"/>
+      <text x="47" y="64" fill="${ink}" font-size="10">${playing ? '▶ PLAYING ' : 'SLOT '}${i + 1}</text>
+      <path d="M8 73h78" fill="none" stroke="${ink}" stroke-dasharray="2 3" opacity=".55"/>
+      <text x="47" y="93" fill="${ink}" font-family="Georgia,serif" font-size="16">${note ? 'Stamp ' + note.stamp : 'Empty'}</text>
+      ${note ? `<text x="47" y="111" fill="${ink}" font-size="10">${note.voice} ${note.part === 'Call' ? 'caller' : 'reply'}</text>
+      <text x="47" y="126" fill="${ink}" font-size="10">Panel ${note.panel + 1}</text>` : ''}
+    </g>`;
+  });
+  fig.setAttribute('aria-label', 'Marquee Medley setlist. ' + labels.join(' '));
+  fig.innerHTML = `<svg viewBox="0 0 320 148" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="148" rx="8" fill="#211b26"/>
+    <text x="13" y="27" font-size="22" font-family="Georgia,serif" fill="#fff1d4">Marquee Medley</text>
+    <text x="307" y="26" text-anchor="end" font-size="11" fill="#e5c6a3">${medleyPins.length}/3 pinned</text>
+    <path d="M5 43h310M5 46h310" stroke="#b99164"/>
+    <g text-anchor="middle">${slots.join('')}</g></svg>`;
+}
+
+function renderSpotlight(panel) {
+  renderMedley(panel);
+  const print = state.playbill;
+  $('spotBoard_' + panel).hidden = !print;
+  const active = Boolean(print) && spotlightStep >= 0 && spotlightStep < spotlightBeats.length;
+  const complete = Boolean(print) && spotlightStep === spotlightBeats.length;
+  $('marqueeControls_' + panel).hidden = !complete;
+  $('marqueeNext_' + panel).disabled = !complete;
+  $('marqueePrev_' + panel).disabled = !complete;
+  $('spotStart_' + panel).disabled = !print;
+  $('spotStart_' + panel).textContent = active ? 'Check cue' : complete ? 'Play again' : 'Start spotlight';
+  $('spotLead_' + panel).disabled = !active;
+  $('spotAnswer_' + panel).disabled = !active;
+  const fig = $('spotFig_' + panel);
+  const status = $('spotStatus_' + panel);
+  if (!print) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  status.textContent = spotlightMessage + (active ? spotlightPrompt() : complete
+    ? 'Spotlight complete. All three lamps are lit.' : 'Ready. Start the spotlight to get the first cue.');
+  const beats = rewindBeats(print.folio, print.callers);
+  const labels = [];
+  const lamps = spotlightBeats.map((beat, i) => {
+    const note = beats[beat];
+    const lit = i < spotlightStep;
+    const selected = complete && i === marqueeIndex;
+    const phase = lit ? 'lit' : i === spotlightStep ? 'current' : 'upcoming';
+    const phaseLabel = lit ? 'Lit' : phase === 'current' ? 'Your cue' : 'Upcoming';
+    const part = note.part === 'Call' ? 'Caller' : 'Reply';
+    const ink = selected ? '#bffbf0' : lit ? '#ffe4a3' : phase === 'current' ? '#a7e9e2' : '#b2b8c9';
+    const detail = lit ? note.voice + ' · panel ' + (note.panel + 1) : phaseLabel;
+    labels.push('Stamp ' + note.stamp + ', ' + part + '. ' + phaseLabel + (lit ? '. ' + detail : '')
+      + (selected ? '. On the marquee.' : '.'));
+    return `<g transform="translate(${57 + i * 103},0)" data-spotlight-cue="${i + 1}" data-stamp="${note.stamp}"
+      data-part="${note.part}" data-phase="${phase}" ${selected ? 'data-marquee="selected"' : ''} ${lit ? 'data-voice="' + note.voice + '" data-panel="' + (note.panel + 1) + '"' : ''}>
+      ${selected ? '<path d="M-43 125V64q0-17 18-17h50q18 0 18 17v61" fill="#18333d" stroke="#72cabe" stroke-width="3"/><path d="M-43 120V64q0-17 18-17h50q18 0 18 17v56" fill="none" stroke="#fff1c4" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 9"/>' : ''}
+      <path d="M0 40v8m-11 0v8q11 8 22 0v-8" stroke="#9894ab" stroke-width="2" fill="none"/>
+      ${lit ? '<path d="m-8 70-23 51q31 12 62 0L8 70Z" fill="#765937"/><ellipse cy="121" rx="31" ry="6" fill="#e4b568"/>' : ''}
+      <path d="M-13 54h26l-2 16h-22Z" fill="#453f54" stroke="${ink}"/>
+      <ellipse cy="70" rx="11" ry="3" fill="${lit ? '#ffdc78' : '#272532'}" stroke="${ink}"/>
+      ${selected ? '<path d="M-30 103h60l5 7-5 7h-60l-5-7Z" fill="#163c40" stroke="#9ce8d8"/><text y="113" font-size="8" fill="#fff4cd" letter-spacing="1.1">ON STAGE</text>' : ''}
+      <rect x="-47" y="137" width="94" height="57" rx="5" fill="#262330" stroke="${ink}" stroke-width="${selected || phase === 'current' ? 2 : 1}"/>
+      <text y="151" font-size="9" fill="${ink}">STAMP ${note.stamp}${lit ? ' · LIT' : ''}</text>
+      <text y="169" font-size="15" fill="#fff1db" font-family="Georgia,serif">${part}</text>
+      <text y="185" font-size="10" fill="${ink}">${detail}</text></g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 202" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="202" rx="8" fill="#1e1c28"/>
+    <text x="12" y="26" font-size="21" font-family="Georgia,serif" fill="#ffebc4">${complete ? 'Spotlight Marquee' : 'Playbill Spotlight'}</text>
+    <text x="308" y="25" text-anchor="end" font-size="11" fill="#ffe4a3">${Math.max(0, spotlightStep)}/3 lit</text>
+    <path d="M9 38h302M9 42h302M9 128q151 8 302 0" fill="none" stroke="#676277"/>
+    <g text-anchor="middle">${lamps}</g></svg>`;
+  fig.setAttribute('aria-label', labels.join(' '));
+}
+
+function renderPlaybill(panel) {
+  renderSpotlight(panel);
+  const print = state.playbill;
+  const earned = playbillEdition === 'earned';
+  $('pbBoard_' + panel).hidden = !print && !earned;
+  const keep = $('pbKeep_' + panel);
+  keep.disabled = !earned;
+  keep.textContent = print ? 'Replace playbill' : 'Keep playbill';
+  $('pbPlay_' + panel).disabled = !print;
+  $('pbReset_' + panel).disabled = !print || playbillPlayed === 0;
+  const fig = $('pbFig_' + panel);
+  const status = $('pbStatus_' + panel);
+  fig.hidden = !print;
+  if (!print) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = earned ? playbillMessage || 'Your six notes are ready to keep.' : '';
+    return;
+  }
+  const beats = rewindBeats(print.folio, print.callers);
+  fig.innerHTML = playbillArt(beats);
+  fig.setAttribute('aria-label', beats.map((beat, i) => {
+    const cue = i < playbillPlayed ? 'Played' : i === playbillPlayed ? 'Next' : 'Waiting';
+    return 'Beat ' + (i + 1) + '. ' + rewindBeatLabel(beat) + '. ' + cue + '.';
+  }).join(' '));
+  const next = playbillPlayed === beats.length ? 'Playbill complete. Play again from beat 1.'
+    : 'Next: beat ' + (playbillPlayed + 1) + '/' + beats.length + '. ' + rewindBeatLabel(beats[playbillPlayed]) + '.';
+  status.textContent = playbillMessage + next + (earned ? ' Replace playbill saves your new rehearsal over this print.' : '');
+}
+
+function renderCurtainCall(panel) {
+  renderPlaybill(panel);
+  const locked = !duetAvailable(true) || invertedDuet.step !== checkBeats.length;
+  renderCurtainRewind(panel, locked || curtainCallers.length !== checkBeats.length);
+  $('ccBoard_' + panel).hidden = locked;
+  $('ccLead_' + panel).disabled = locked || Boolean(curtainPending);
+  $('ccAnswer_' + panel).disabled = locked || Boolean(curtainPending);
+  $('ccReply_' + panel).disabled = locked || !curtainPending;
+  const fig = $('ccFig_' + panel);
+  $('ccStatus_' + panel).textContent = locked ? '' : curtainMessage || 'Stamp 3. Choose who calls first.';
+  if (locked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    return;
+  }
+  curtainScore(state.folio, fig);
+}
+
+function clearRepriseDuet() {
+  clearCurtainCall();
+  forwardDuet = newDuet();
+  invertedDuet = newDuet();
+}
+
+function duetPair(card, step) {
+  const stamp = checkBeats.length - 1 - step;
+  return card.pairs[soundcheckMotion(card, stamp)];
+}
+
+function duetAvailable(inverted) {
+  return state.folio && reprisePlayed === checkBeats.length && (!inverted || forwardDuet.step === checkBeats.length);
+}
+
+function duetCallCue(step, lead, answer, inverted) {
+  const cue = inverted ? 'Answer panel ' + (answer + 1) + ' → lead panel ' + (lead + 1)
+    : 'Lead panel ' + (lead + 1) + ' → answer panel ' + (answer + 1);
+  return 'Call ' + (step + 1) + '/3 · Stamp ' + (checkBeats.length - step) + ' · ' + cue + '.';
+}
+
+function hearDuetCall(inverted) {
+  if (!duetAvailable(inverted)) return;
+  if (inverted && invertedDuet.step === checkBeats.length) {
+    invertedDuet = newDuet();
+    clearCurtainCall();
+  }
+  if (!inverted && forwardDuet.step === checkBeats.length) clearRepriseDuet();
+  const run = inverted ? invertedDuet : forwardDuet;
+  const [lead, answer] = duetPair(state.folio, run.step);
+  run.heard = true;
+  run.message = soundDialPair(state.folio.fold, [inverted ? answer : lead]) + duetCallCue(run.step, lead, answer, inverted);
+  FFK.forEach(renderRepriseDuet);
+}
+
+function answerDuet(choice, inverted) {
+  const run = inverted ? invertedDuet : forwardDuet;
+  if (!duetAvailable(inverted) || !run.heard) return;
+  const [lead, answer] = duetPair(state.folio, run.step);
+  const call = inverted ? answer : lead;
+  const reply = inverted ? lead : answer;
+  const relation = duetChoices[1 + Math.sign(reply - call)];
+  if (choice !== relation) {
+    run.message = 'Try again. ' + duetCallCue(run.step, lead, answer, inverted);
+  } else {
+    run.step++;
+    run.heard = false;
+    const result = inverted ? 'Played lead panel ' + (lead + 1) + ' · ' + relation : 'Answered ' + relation + ' · Panel ' + (answer + 1);
+    const next = run.step === checkBeats.length ? (inverted ? 'Inversion complete.' : 'Duet complete.') : 'Hear call ' + (run.step + 1) + '/3.';
+    run.message = soundDialPair(state.folio.fold, [reply]) + result + '. ' + next;
+  }
+  FFK.forEach(renderRepriseDuet);
+}
+
+function duetScore(card, fig, run, inverted) {
+  const description = inverted ? ['Answer calls. Lead replies.'] : [];
+  const columns = checkBeats.map((_, i) => {
+    const stamp = checkBeats.length - i;
+    const [lead, answer] = duetPair(card, i);
+    const answered = i < run.step;
+    const called = answered || (i === run.step && run.heard);
+    const phase = answered ? 'answered' : called ? 'called' : 'waiting';
+    const x = 12 + (stamp - 1) * 100;
+    const leadY = 109 - lead * 5;
+    const answerY = 109 - answer * 5;
+    const relation = duetChoices[1 + Math.sign(inverted ? lead - answer : answer - lead)];
+    const caption = answered ? relation : called ? (inverted ? 'Your lead' : 'Your answer') : 'Await call';
+    const labels = inverted ? 'Answer panel ' + (answer + 1) + '. Lead panel ' + (lead + 1)
+      : 'Call panel ' + (lead + 1) + '. Answer panel ' + (answer + 1);
+    description.push('Stamp ' + stamp + ', ' + phase + '. ' + (called ? labels + '.' : ''));
+    return `<g transform="translate(${x},0)" data-${inverted ? 'inversion' : 'duet'}-stamp="${stamp}" data-current="${i === run.step}" data-phase="${phase}"${called ? ' data-lead="' + (lead + 1) + '" data-answer="' + (answer + 1) + '"' : ''}>
+      <rect y="54" width="96" height="124" rx="6" fill="${inverted ? '#393146' : '#283534'}" stroke="${i === run.step ? '#ffe5af' : '#6d8374'}"/>
+      <text x="48" y="70" text-anchor="middle" font-size="10" letter-spacing=".7" fill="#e9dcc4">STAMP ${stamp}</text>
+      <path d="M12 79h72m-72 10h72m-72 10h72m-72 10h72" fill="none" stroke="#53695e"/>
+      ${answered ? `<path d="M27 ${leadY}L69 ${answerY}" fill="none" stroke="#d0c399" stroke-width="2"/>` : ''}
+      ${(inverted ? answered : called) ? `<circle cx="27" cy="${leadY}" r="5" fill="#a7d9c5" stroke="#142925"/>` : ''}
+      ${(inverted ? called : answered) ? `<path d="M69 ${answerY - 6}l6 6-6 6-6-6z" fill="#ffcf7c" stroke="#382e1b"/>` : ''}
+      <text x="48" y="132" text-anchor="middle" font-size="12" fill="#e7e5d7">${called ? (inverted ? 'Lead ' : 'Call ') + (lead + 1) + (inverted ? ' · Ans ' : ' · Reply ') + (answer + 1) : (inverted ? 'Lead · Answer' : 'Call · Reply')}</text>
+      <text x="48" y="157" text-anchor="middle" font-size="14" font-weight="bold" fill="${answered ? '#ffcf7c' : '#e4efdf'}">${caption}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 190" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="190" rx="8" fill="${inverted ? '#2a2038' : '#182a28'}"/><text x="14" y="27" font-family="Georgia,serif" fill="#fff1d2" font-size="22">${inverted ? 'Duet Inversion' : 'Reprise Duet'}</text>
+    <text x="305" y="24" text-anchor="end" fill="#ffcf7c" font-size="11">${run.step}/3 answered</text>
+    <circle cx="19" cy="42" r="4" fill="#a7d9c5"/><text x="28" y="46" font-size="11" fill="#dedfd3">${inverted ? 'Lead reply' : 'Call'}</text>
+    <path d="m${inverted ? 94 : 60} 37 5 5-5 5-5-5z" fill="#ffcf7c"/><text x="${inverted ? 104 : 70}" y="46" font-size="11" fill="#dedfd3">${inverted ? 'Answer call' : 'Answer'}</text>
+    <text x="305" y="46" text-anchor="end" font-size="11" fill="#dedfd3">← Read stamps 3, 2, 1</text>${columns}</svg>`;
+  fig.setAttribute('aria-label', description.join(' '));
+}
+
+function renderDuetBoard(panel, inverted) {
+  const run = inverted ? invertedDuet : forwardDuet;
+  const prefix = inverted ? 'di' : 'rd';
+  const board = $(prefix + 'Board_' + panel);
+  const locked = !duetAvailable(inverted);
+  const finished = run.step === checkBeats.length;
+  board.hidden = locked;
+  const call = $(prefix + 'Call_' + panel);
+  call.disabled = locked;
+  if (inverted) {
+    call.textContent = finished ? 'Play inversion again' : run.heard ? 'Hear answer again' : 'Hear answer call';
+  } else {
+    call.textContent = finished ? 'Play duet again' : run.heard ? 'Hear call again' : 'Hear call';
+    $('rdReset_' + panel).disabled = locked || (run.step === 0 && !run.heard);
+  }
+  for (const choice of duetChoices) $(prefix + choice + '_' + panel).disabled = locked || !run.heard;
+  const status = $(prefix + 'Status_' + panel);
+  const fig = $(prefix + 'Fig_' + panel);
+  if (locked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  duetScore(state.folio, fig, run, inverted);
+  status.textContent = run.message || (inverted ? 'Ready. Hear the answer panel from stamp 3.' : 'Ready. Hear the first call from stamp 3.');
+}
+
+function renderRepriseDuet(panel) {
+  renderDuetBoard(panel, false);
+  renderDuetBoard(panel, true);
+  renderCurtainCall(panel);
+}
+
+function clearReprise() {
+  clearRepriseDuet();
+  reprisePlayed = -1;
+  repriseMessage = '';
+}
+
+function nextRepriseCue(card) {
+  const stamp = checkBeats.length - reprisePlayed;
+  const motion = soundcheckMotion(card, stamp - 1);
+  return 'Beat ' + (reprisePlayed + 1) + '/3. Read stamp ' + stamp + '. ' + soundcheckPanels(card.pairs[motion]);
+}
+
+function startReprise() {
+  const card = state.folio;
+  if (!card || checkRound !== checkBeats.length) return;
+  if (reprisePlayed < 0 || reprisePlayed === checkBeats.length) {
+    clearRepriseDuet();
+    reprisePlayed = 0;
+  }
+  repriseMessage = nextRepriseCue(card);
+  FFK.forEach(renderReprise);
+}
+
+function answerReprise(motion) {
+  const card = state.folio;
+  if (!card || checkRound !== checkBeats.length || reprisePlayed < 0 || reprisePlayed >= checkBeats.length) return;
+  const expected = soundcheckMotion(card, checkBeats.length - 1 - reprisePlayed);
+  if (motion !== expected) {
+    repriseMessage = 'Try again. ' + nextRepriseCue(card);
+  } else {
+    const pair = card.pairs[motion];
+    const played = soundDialPair(card.fold, pair) + 'Played ' + motion + ' · ' + soundcheckPanels(pair);
+    reprisePlayed++;
+    repriseMessage = played + ' ' + (reprisePlayed === checkBeats.length ? 'Reprise complete.' : nextRepriseCue(card));
+  }
+  FFK.forEach(renderReprise);
+}
+
+function repriseArt(card) {
+  const stamps = checkBeats.map((_, index) => {
+    const x = 62 + index * 98;
+    const motion = soundcheckMotion(card, index);
+    return `<g data-reprise-source="${index + 1}" data-motion="${motion}" transform="translate(${x},0)">
+      <rect x="-43" y="59" width="86" height="27" rx="13.5" fill="#eee0c6"/>
+      <text y="77" text-anchor="middle" font-size="13" font-weight="bold" fill="#392e4a">${index + 1} · ${motion}</text>
+      </g>`;
+  }).join('');
+  const beats = checkBeats.map((_, index) => {
+    const stamp = checkBeats.length - 1 - index;
+    const x = 62 + stamp * 98;
+    const motion = soundcheckMotion(card, stamp);
+    const pair = card.pairs[motion];
+    const played = index < reprisePlayed;
+    const current = index === reprisePlayed;
+    const ink = played ? '#29263c' : '#f8eeda';
+    const fill = played ? '#f7c875' : current ? '#645076' : '#302c43';
+    return `<g data-reprise-beat="${index + 1}" data-played="${played}" data-current="${current}"${played ? ' data-motion="' + motion + '"' : ''} transform="translate(${x},0)">
+      <rect x="-43" y="116" width="86" height="65" rx="5" fill="${fill}" stroke="${current ? '#fff1ce' : '#b99b86'}" ${played || current ? '' : 'stroke-dasharray="3 4"'}/>
+      <g text-anchor="middle" fill="${ink}"><text y="133" font-size="10" letter-spacing="1">CHORD ${index + 1}</text>
+      <text y="152" font-size="15" font-weight="bold">${played ? motion : current ? 'Your turn' : 'Open'}</text>
+      <text y="170" font-size="12">${played ? (pair[0] + 1) + ' → ' + (pair[1] + 1) : 'Stamp ' + (stamp + 1)}</text></g></g>`;
+  }).join('');
+  const count = Math.max(0, reprisePlayed);
+  return `<svg viewBox="0 0 320 199" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="199" rx="8" fill="#242135"/>
+    <path d="M6 7h308v185H6z" fill="#3c354c" stroke="#b39885"/>
+    <text x="18" y="33" font-family="Georgia,serif" font-size="22" fill="#fff1d3">Soundcheck Reprise</text>
+    <text x="301" y="31" text-anchor="end" font-size="11" fill="#ffdc97">${count}/3 played</text>
+    <text x="20" y="52" font-size="11" fill="#f8e9da">Proof stamps →</text>${stamps}
+    <path d="M290 93v8H156m0 0 6-4m-6 4 6 4" fill="none" stroke="#e6c39b" stroke-width="1.7"/>
+    <text x="20" y="105" font-size="12" fill="#ffe3a9">← Play right to left</text>${beats}</svg>`;
+}
+
+function renderReprise(panel) {
+  renderRepriseDuet(panel);
+  const card = state.folio;
+  const board = $('repriseBoard_' + panel);
+  const locked = !card || checkRound !== checkBeats.length;
+  const started = reprisePlayed >= 0;
+  const done = reprisePlayed === checkBeats.length;
+  board.hidden = locked;
+  const start = $('repriseStart_' + panel);
+  start.disabled = locked;
+  start.textContent = done ? 'Play reprise again' : started ? 'Show next stamp' : 'Start reprise';
+  $('repriseReset_' + panel).disabled = locked || !started;
+  for (const motion of dialMotions) $('reprise' + motion + '_' + panel).disabled = locked || !started || done;
+  const fig = $('repriseFig_' + panel);
+  const status = $('repriseStatus_' + panel);
+  if (locked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  status.textContent = repriseMessage || 'Ready. Read the three proof stamps from right to left.';
+  const source = checkBeats.map((_, index) => soundcheckMotion(card, index));
+  const chords = source.slice().reverse().map((motion, i) => {
+    if (i >= reprisePlayed) return 'Chord ' + (i + 1) + (i === reprisePlayed ? ' is next.' : ' open.');
+    return 'Chord ' + (i + 1) + ' played ' + motion + '. ' + soundcheckPanels(card.pairs[motion]);
+  });
+  fig.innerHTML = repriseArt(card);
+  fig.setAttribute('aria-label', 'Proof stamps from left to right: ' + source.join(', ') +
+    '. Return from right to left. ' + chords.join(' '));
+}
+
+function clearSoundcheck() {
+  clearReprise();
+  checkRound=0;
+  checkHeard=false;
+  checkMessage='';
+}
+
+function soundcheckMotion(card,round) {
+  return rondoMotion(card.refrain,checkBeats[round]);
+}
+
+function soundcheckPanels(pair) {
+  return 'Lead '+(pair[0]+1)+'/7 → answer '+(pair[1]+1)+'/7.';
+}
+
+function listenSoundcheck() {
+  const card=state.folio;
+  if (!card || checkRound===checkBeats.length) return;
+  const pair=card.pairs[soundcheckMotion(card,checkRound)];
+  checkHeard=true;
+  checkMessage=soundDialPair(card.fold,pair)+'Round '+(checkRound+1)+'/3 · '+soundcheckPanels(pair);
+  FFK.forEach(renderSoundcheck);
+}
+
+function answerSoundcheck(motion) {
+  const card=state.folio;
+  if (!card || !checkHeard) return;
+  const expected=soundcheckMotion(card,checkRound);
+  if (motion!==expected) {
+    checkMessage='Try again. Round '+(checkRound+1)+'/3 · '+soundcheckPanels(card.pairs[expected]);
+  } else {
+    checkHeard=false;
+    checkRound++;
+    checkMessage=checkRound===checkBeats.length?'Soundcheck complete. '+checkBeats.map((_,i)=>soundcheckMotion(card,i)).join(' → ')+'.':
+      expected+' stamped. Listen to round '+(checkRound+1)+'/3.';
+  }
+  FFK.forEach(renderSoundcheck);
+}
+
+function soundcheckArt(card) {
+  const marks={
+    Meet:'<path d="m-12 0 12-13 12 13-12 13Z"/>',
+    Cross:'<path d="m-12 -9 24 18m-24 0 24-18"/>',
+    Return:'<path d="M-10 -2a12 12 0 1 1 2 11m-2-19v9h9"/>'
+  };
+  const stamps=checkBeats.map((_,i)=>{
+    const earned=i<checkRound, motion=earned?soundcheckMotion(card,i):'';
+    const x=58+102*i, active=i===checkRound && checkHeard;
+    return '<g data-soundcheck-stamp="'+(i+1)+'" data-earned="'+earned+'"'+(earned?' data-motion="'+motion+'"':'')+'>'+
+      '<circle cx="'+x+'" cy="76" r="26" fill="'+(earned?'#f2e1b7':'#203d43')+'" stroke="'+(active?'#ffbf69':'#93b9ac')+'" stroke-width="'+(active?3:1.5)+'"'+(earned?'':' stroke-dasharray="3 3"')+'/>'+
+      (earned?'<g transform="translate('+x+' 76)" fill="none" stroke="#244b50" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">'+marks[motion]+'</g>':
+       '<text x="'+x+'" y="82" text-anchor="middle" fill="#bdd4c9" font-size="17">'+(i+1)+'</text>')+
+      '<text x="'+x+'" y="122" text-anchor="middle" fill="#fff1cf" font-weight="bold" font-size="14">'+(earned?motion:active?'Listening':'Open')+'</text></g>';
+  }).join('');
+  const done=checkRound===checkBeats.length;
+  const cue=checkHeard?soundcheckPanels(card.pairs[soundcheckMotion(card,checkRound)]):'';
+  const label=done?'SOUNDCHECK COMPLETE':cue||'Listen for the panel pair';
+  return '<svg viewBox="0 0 320 166" aria-hidden="true" font-family="sans-serif">'+
+    '<rect width="320" height="166" rx="7" fill="#153337"/><rect x="5" y="5" width="310" height="156" rx="5" fill="#2b5155" stroke="#cbad74" stroke-width="1.5"/>'+
+    '<text x="18" y="32" font-family="Georgia,serif" font-size="22" fill="#fff0cd">Folio Soundcheck</text>'+
+    '<text x="301" y="30" text-anchor="end" fill="#f4cd8e" font-size="11">'+checkRound+'/3 stamped</text>'+
+    '<path d="M22 43h276M84 76h50m52 0h50" stroke="#b5c4a3" fill="none"/>'+stamps+
+    '<path d="M17 133h286" stroke="#90b0a1"/><text x="160" y="151" text-anchor="middle" fill="'+(done?'#ffe39b':'#e1eee2')+'" font-size="11">'+label+'</text></svg>';
+}
+
+function renderSoundcheck(panel) {
+  renderReprise(panel);
+  const card=state.folio;
+  const board=$('soundcheckBoard_'+panel);
+  board.hidden=!card;
+  if (!card) return;
+  const done=checkRound===checkBeats.length;
+  const status=checkMessage||'Round 1/3. Listen for your panel pair.';
+  $('soundcheckListen_'+panel).textContent=done?'Soundcheck complete':checkHeard?'Listen again':'Listen to round '+(checkRound+1);
+  $('soundcheckListen_'+panel).disabled=done;
+  for (const motion of dialMotions) $('soundcheck'+motion+'_'+panel).disabled=!checkHeard;
+  $('soundcheckReset_'+panel).disabled=!checkRound && !checkHeard;
+  $('soundcheckStatus_'+panel).textContent=status;
+  const fig=$('soundcheckFig_'+panel);
+  fig.innerHTML=soundcheckArt(card);
+  const earned=checkBeats.slice(0,checkRound).map((_,i)=>soundcheckMotion(card,i));
+  fig.setAttribute('aria-label','Soundcheck strip. '+(earned.length?'Stamped: '+earned.join(', ')+'. ':'')+status);
+}
+
+function printFolio() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial?.printable) return;
+  const previous=state.folio;
+  state.folio=dial.printable;
+  if (save()) {
+    dial.printable=null;
+    folioBeat=-1;
+    folioMessage='Folio printed.';
+    clearSoundcheck();
+  } else {
+    if (previous) state.folio=previous;
+    else delete state.folio;
+    folioMessage='Could not save the folio. Print again to retry.';
+  }
+  FFK.forEach(renderFolio);
+}
+
+function playFolio() {
+  const card=state.folio;
+  if (!card) return;
+  folioBeat=(folioBeat+1)%rondoSteps.length;
+  const motion=rondoMotion(card.refrain,folioBeat), pair=card.pairs[motion];
+  folioMessage=soundDialPair(card.fold,pair)+'Beat '+(folioBeat+1)+'/5 · '+motion+' · '+dialPairLabel(card.fold,pair)+'.';
+  FFK.forEach(renderFolio);
+}
+
+function rewindFolio() {
+  if (!state.folio) return;
+  folioBeat=-1;
+  folioMessage='Folio rewound.';
+  FFK.forEach(renderFolio);
+}
+
+function folioArt(card) {
+  const ink='#283e49', accent='#9e493d', paper='#f5e5bf';
+  const marks=[
+    '<circle r="7" fill="currentColor"/>',
+    '<path d="m-7 -5 14 10m-14 0 14 -10" stroke="currentColor" stroke-width="3.4"/>',
+    '<path d="M-6 0a7 7 0 1 1 2 5m-6 -10 4 5 5 -4" fill="none" stroke="currentColor" stroke-width="2.5"/>'
+  ];
+  const beats=rondoSteps.map((_,i)=>{
+    const motion=rondoMotion(card.refrain,i), pair=card.pairs[motion];
+    const x=35+i*62, y=[82,72,82,91,82][i], active=i===folioBeat;
+    return '<g data-folio-beat="'+(i+1)+'" data-motion="'+motion+'" data-lead="'+pair[0]+'" data-answer="'+pair[1]+'" data-played="'+active+'">'+
+      (active?'<rect x="'+(x-24)+'" y="45" width="48" height="100" rx="3" fill="#fcf3da" stroke="'+accent+'" stroke-width="1.8"/><path d="m'+(x-4)+' 47h8l-4 5Z" fill="'+accent+'"/>':'')+
+      '<path d="M'+(x+7)+' '+y+'v-19l10 2v5l-10-2" fill="'+ink+'" stroke="'+ink+'" stroke-width="1.4"/>'+
+      '<g transform="translate('+x+' '+y+')" color="'+(active?accent:ink)+'">'+marks[dialMotions.indexOf(motion)]+'</g>'+
+      '<text x="'+x+'" y="110" font-size="11" font-weight="bold">'+motion+'</text>'+
+      '<text x="'+x+'" y="127" font-size="12">'+(pair[0]+1)+' + '+(pair[1]+1)+'</text>'+
+      '<text x="'+x+'" y="141" font-size="8">'+(i+1)+'</text></g>';
+  }).join('');
+  const instrument=card.fold.strip.swatch.mark.score.role;
+  return '<svg viewBox="0 0 320 164" aria-hidden="true" font-family="sans-serif"><rect width="320" height="164" rx="6" fill="#28464d"/>'+
+    '<path d="m4 12 62-6 61 6 63-6 61 6 64-6v143l-64 8-61-7-63 7-61-7-62 7Z" fill="'+paper+'" stroke="#b79d76" stroke-width="2"/>'+
+    '<path d="m66 7 61 5v145l-61-7Zm124 0 61 5v145l-61-7Z" fill="#e6d2aa"/>'+
+    '<g stroke="#bca57c" stroke-width=".8"><path d="M66 8v140m61-135v142m63-146v140m61-135v142" stroke-dasharray="3 2"/>'+
+    '<path d="M12 62h295M12 72h295M12 82h295M12 92h295"/></g>'+
+    '<text x="16" y="37" fill="'+ink+'" font-family="Georgia,serif" font-size="22">Rondo Folio</text>'+
+    '<text x="301" y="34" text-anchor="end" fill="'+accent+'" font-size="11">'+instrument[0].toUpperCase()+instrument.slice(1)+' · '+(folioBeat<0?'Ready':'Beat '+(folioBeat+1)+'/5')+'</text>'+
+    '<g fill="'+ink+'" text-anchor="middle">'+beats+'</g></svg>';
+}
+
+function renderFolio(panel) {
+  renderSoundcheck(panel);
+  const dial=musicBox?.dial, pending=dial?.printable, card=state.folio;
+  const board=$('folioBoard_'+panel);
+  board.hidden=!pending && !card;
+  if (board.hidden) return;
+  const print=$('folioPrint_'+panel);
+  print.disabled=!pending || !musicBox?.duet;
+  print.textContent=card?'Replace kept folio':'Print folio';
+  $('folioPlay_'+panel).disabled=!card;
+  $('folioRewind_'+panel).disabled=!card || folioBeat<0;
+  const fig=$('folioFig_'+panel);
+  fig.hidden=!card;
+  let kept='';
+  if (card) {
+    const next=rondoMotion(card.refrain,(folioBeat+1)%rondoSteps.length);
+    kept='Kept folio: '+dialMotions[card.refrain]+' refrain. Next: '+next+'.';
+    fig.innerHTML=folioArt(card);
+    fig.setAttribute('aria-label',rondoSteps.map((_,i)=>{
+      const motion=rondoMotion(card.refrain,i);
+      return (i+1)+'. '+motion+', '+dialPairLabel(card.fold,card.pairs[motion]);
+    }).join('. ')+'. '+kept+' '+folioMessage);
+  }
+  const ready=pending?'Ready to print: '+dialMotions[pending.refrain]+' refrain.'+
+    (musicBox.duet?'':' Engage the second comb to print.'):'';
+  $('folioStatus_'+panel).textContent=[folioMessage,kept,ready].filter(Boolean).join(' ');
+}
+
+function playRondo() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial || !dialMotions.every(m=>dial.pairs[m])) return;
+  if (!dial.rondo || dial.rondo.beat===rondoSteps.length-1) {
+    dial.rondo={refrain:Math.max(0,dial.played),beat:-1,message:''};
+  }
+  const round=dial.rondo;
+  round.beat++;
+  const motion=rondoMotion(round.refrain,round.beat);
+  const pair=dial.pairs[motion];
+  round.message=soundDialPair(state.fold,pair)+'Beat '+(round.beat+1)+'/5 · '+motion+' · '+dialPairLabel(state.fold,pair)+'.';
+  if (round.beat===rondoSteps.length-1) {
+    dial.printable=JSON.parse(JSON.stringify({ver:1,fold:state.fold,refrain:round.refrain,pairs:dial.pairs}));
+  }
+  FFK.forEach(renderRondo);
+}
+
+function rewindRondo() {
+  const dial=musicBox?.dial;
+  if (!musicBox?.duet || !dial?.rondo) return;
+  dial.rondo=null;
+  FFK.forEach(renderRondo);
+}
+
+function rondoArt(refrain,beat) {
+  const y=[83,59,83,105,83];
+  const colors=['#ffdb87','#b5e1de','#f0afd2'];
+  const beads=rondoSteps.map((step,i)=>{
+    const x=40+60*i, motion=rondoMotion(refrain,i);
+    const letter='ABC'[step], active=i===beat, sounded=i<=beat;
+    const outline=step===0 ? '<circle r="14"/>' :
+      step===1 ? '<path d="M0 -17 15 0 0 17 -15 0Z"/>' : '<rect x="-14" y="-14" width="28" height="28" rx="4"/>';
+    return '<g data-rondo-beat="'+(i+1)+'" data-motion="'+motion+'" data-played="'+active+'">'+
+      '<g transform="translate('+x+' '+y[i]+')">'+
+      (active?'<circle r="21" fill="none" stroke="#fff2d2" stroke-width="2"/><path d="m-4 -26 4 4 4 -4Z" fill="#fff2d2"/>':'')+
+      '<g fill="'+(sounded?colors[step]:'#322c48')+'" stroke="'+colors[step]+'" stroke-width="2">'+outline+'</g>'+
+      '<text y="4.5" fill="'+(sounded?'#231e37':colors[step])+'" font-size="13" font-weight="bold">'+letter+'</text></g>'+
+      '<text x="'+x+'" y="135" fill="#ffedcf" font-size="11">'+motion+'</text>'+
+      '<text x="'+x+'" y="150" fill="#d3c4df" font-size="10">'+(i+1)+'</text></g>';
+  }).join('');
+  return '<svg viewBox="0 0 320 166" aria-hidden="true" font-family="sans-serif"><rect width="320" height="166" fill="#242035" rx="7"/>'+
+    '<rect x="5" y="5" width="310" height="156" rx="5" fill="none" stroke="#8d7796"/>'+
+    '<text x="17" y="28" fill="#ffedcf" font-size="19" font-family="Georgia,serif">Dial Rondo</text>'+
+    '<text x="302" y="26" text-anchor="end" fill="#e6d8e9" font-size="11">'+(beat<0?'Ready':beat===4?'Phrase complete':'Beat '+(beat+1)+'/5')+'</text>'+
+    '<path d="M17 84 Q28 72 40 83 C62 98 78 45 100 59 S139 101 160 83 S201 98 220 105 S255 66 280 83 Q292 93 303 81" fill="none" stroke="#c6a5bc" stroke-width="3"/>'+
+    '<g text-anchor="middle">'+beads+'</g></svg>';
+}
+
+function renderRondo(panel) {
+  renderFolio(panel);
+  const box=musicBox, dial=box?.dial;
+  const board=$('rondoBoard_'+panel);
+  board.hidden=!dial || !dialMotions.every(m=>dial.pairs[m]);
+  if (board.hidden) return;
+  const round=dial.rondo, selected=Math.max(0,dial.played);
+  const refrain=round?.refrain ?? selected, beat=round?.beat ?? -1;
+  const complete=beat===rondoSteps.length-1;
+  const status=[round?.message || 'Refrain: '+dialMotions[refrain]+'.',
+    complete?'Phrase complete. Next refrain: '+dialMotions[selected]+'.':'Next: '+rondoMotion(refrain,beat+1)+'.',
+    box.duet?'':'Engage the second comb to continue.'].filter(Boolean).join(' ');
+  $('rondoStatus_'+panel).textContent=status;
+  $('rondoPlay_'+panel).disabled=!box.duet;
+  $('rondoRewind_'+panel).disabled=!box.duet || !round;
+  const fig=$('rondoFig_'+panel);
+  fig.innerHTML=rondoArt(refrain,beat);
+  fig.setAttribute('aria-label','Five beats: '+rondoSteps.map((_,i)=>rondoMotion(refrain,i)).join(', ')+'. '+status);
+}
+
+function soundDialPair(card,pair) {
+  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
+  return soundSwatchPin(card.strip.swatch,{tones:[...new Set(notes.flat())]});
+}
+
 function replayDial() {
   const dial=musicBox?.dial;
   if (!musicBox?.duet || !dial || !dialMotions.every(m=>dial.pairs[m])) return;
-  const card=state.fold;
-  const motion=dialMotions[dial.next];
-  const pair=dial.pairs[motion];
-  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
-  const tones=[...new Set(notes.flat())];
-  dial.message=soundSwatchPin(card.strip.swatch,{tones})+'Played '+motion+' · '+dialPairLabel(card,pair)+'.';
+  const motion=dialMotions[dial.next], pair=dial.pairs[motion];
+  dial.message=soundDialPair(state.fold,pair)+'Played '+motion+' · '+dialPairLabel(state.fold,pair)+'.';
   dial.played=dial.next;
   dial.next=(dial.next+1)%dialMotions.length;
   FFK.forEach(renderEscapementDial);
@@ -3792,6 +5048,7 @@ function escapementArt(dial,panel) {
 }
 
 function renderEscapementDial(panel) {
+  renderRondo(panel);
   const box=musicBox,dial=box?.dial;
   const board=$('dialBoard_'+panel);
   board.hidden=!box?.duet && !dial;
@@ -5267,6 +6524,40 @@ for (const panel of FFK) {
   $('dialStart_'+panel).addEventListener('click',()=>{if (!musicBox?.dial) armDial();});
   $('dialReset_'+panel).addEventListener('click',armDial);
   $('dialReplay_'+panel).addEventListener('click',replayDial);
+  $('rondoPlay_'+panel).addEventListener('click',playRondo);
+  $('rondoRewind_'+panel).addEventListener('click',rewindRondo);
+  $('folioPrint_'+panel).addEventListener('click',printFolio);
+  $('folioPlay_'+panel).addEventListener('click',playFolio);
+  $('folioRewind_'+panel).addEventListener('click',rewindFolio);
+  $('soundcheckListen_'+panel).addEventListener('click',listenSoundcheck);
+  $('repriseStart_'+panel).addEventListener('click', startReprise);
+  $('rdCall_' + panel).addEventListener('click', () => hearDuetCall(false));
+  $('diCall_' + panel).addEventListener('click', () => hearDuetCall(true));
+  $('ccLead_' + panel).addEventListener('click', () => chooseCurtainCaller('Lead'));
+  $('ccAnswer_' + panel).addEventListener('click', () => chooseCurtainCaller('Answer'));
+  $('ccReply_' + panel).addEventListener('click', playCurtainReply);
+  $('rwPlay_' + panel).addEventListener('click', playRewindNote);
+  $('pbKeep_' + panel).addEventListener('click', keepPlaybill);
+  $('pbPlay_' + panel).addEventListener('click', playPlaybillNote);
+  $('pbReset_' + panel).addEventListener('click', rewindPlaybill);
+  $('spotStart_' + panel).addEventListener('click', checkSpotlightCue);
+  $('spotLead_' + panel).addEventListener('click', () => chooseSpotlight('Lead'));
+  $('spotAnswer_' + panel).addEventListener('click', () => chooseSpotlight('Answer'));
+  $('marqueeNext_' + panel).addEventListener('click', () => stepMarquee(1));
+  $('marqueePrev_' + panel).addEventListener('click', () => stepMarquee(-1));
+  $('medleyPin_' + panel).addEventListener('click', pinMedleyStamp);
+  $('medleyPlay_' + panel).addEventListener('click', playMedleySlot);
+  $('encoreStart_' + panel).addEventListener('click', startEncore);
+  $('encoreSubmit_' + panel).addEventListener('click', submitEncoreStamp);
+  $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
+  for (const choice of duetChoices) {
+    $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
+    $('di' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, true));
+  }
+  for (const motion of dialMotions) $('reprise'+motion+'_'+panel).addEventListener('click', () => answerReprise(motion));
+  $('repriseReset_'+panel).addEventListener('click', () => { clearReprise(); FFK.forEach(renderReprise); });
+  for (const motion of dialMotions) $('soundcheck'+motion+'_'+panel).addEventListener('click',()=>answerSoundcheck(motion));
+  $('soundcheckReset_'+panel).addEventListener('click',()=>{clearSoundcheck(); FFK.forEach(renderSoundcheck);});
   $('boxCrank_'+panel).addEventListener('click',crankBox);
   $('boxReset_'+panel).addEventListener('click',()=>{if (musicBox) setBoxRange(0,pendulumPhrase.length-1);});
   $('foldKeep_'+panel).addEventListener('click',keepFold);

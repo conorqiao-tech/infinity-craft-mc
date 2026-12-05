@@ -22,6 +22,7 @@ async function play(browser, url, touch) {
   const key = url.startsWith('file:') ? 'icfg' : 'infinitycraft.field-guide.v1';
   const sharedStrip = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').strip,key);
   const tones = () => page.evaluate(()=>window.notes.splice(0));
+  const savedFolio = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '{}').folio, key);
   const savedFold = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '{}').fold, key);
   const frequencies = notes => notes.map(note => note.hz).sort((a,b)=>a-b);
   const cornerNames = ['Northwest','Northeast','Southwest','Southeast'];
@@ -180,7 +181,983 @@ async function play(browser, url, touch) {
     }
   }
 
+  const phrases = {
+    Meet: ['Meet','Cross','Meet','Return','Meet'],
+    Cross: ['Cross','Return','Cross','Meet','Cross'],
+    Return: ['Return','Meet','Return','Cross','Return']
+  };
+
+  async function playFolio(refrain, beat, swing, expected, side) {
+    await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+    const parked = await id('rondoStatus_'+side).textContent();
+    const motion=phrases[refrain][beat-1];
+    const [lead,answer]=completedDial[motion];
+    const button=id('folioPlay_'+side);
+    if (touch) await tap(button);
+    else await button.press('Enter');
+    const heard=await tones();
+    const chord=[...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+    assert.deepEqual(frequencies(heard),chord,'Printed original chord on beat '+beat);
+    if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1,'Folio notes sound together');
+    const cue='Beat '+beat+'/5 · '+motion+' · lead '+(lead+1)+'/7 · '+cornerNames[swing[lead]]+
+      ' + answer '+(answer+1)+'/7 · '+cornerNames[swing[answer]];
+    for (const panel of ['p','g']) {
+      const fig=id('folioFig_'+panel);
+      assert((await id('folioStatus_'+panel).textContent()).includes(cue));
+      assert((await fig.getAttribute('aria-label')).includes(cue));
+      const marks=await fig.locator('[data-folio-beat]').evaluateAll(nodes=>nodes.map(n=>
+        [Number(n.dataset.folioBeat),n.dataset.motion,Number(n.dataset.lead),Number(n.dataset.answer),n.dataset.played==='true']));
+      assert.deepEqual(marks,phrases[refrain].map((m,i)=>[i+1,m,...completedDial[m],i+1===beat]));
+      assert.equal(await id('rondoStatus_'+panel).textContent(),parked,'Folio playback leaves the conductor parked');
+    }
+  }
+
+  async function checkProof(earned, canAnswer) {
+    for (const panel of ['p','g']) {
+      const stamps=id('soundcheckFig_'+panel).locator('[data-soundcheck-stamp]');
+      const cells=await stamps.evaluateAll(nodes=>nodes.map(node=>[
+        Number(node.dataset.soundcheckStamp),node.dataset.earned,node.dataset.motion || null
+      ]));
+      assert.deepEqual(cells,[0,1,2].map(i=>[i+1,String(i<earned.length),earned[i] || null]));
+      for (const motion of dialMotions)
+        assert.equal(await id('soundcheck'+motion+'_'+panel).isEnabled(),canAnswer);
+    }
+  }
+
+  async function musicInput(prefix, name, side) {
+    await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+    const control=id(prefix+name+'_'+side);
+    if (touch) await tap(control);
+    else await control.press('Enter');
+    return tones();
+  }
+
+  const repriseInput = (name, side) => musicInput('reprise',name,side);
+  const duetInput = (name, side) => musicInput('rd',name,side);
+  const inversionInput = (name, side) => musicInput('di',name,side);
+  const curtainInput = (name, side) => musicInput('cc',name,side);
+  const directions = ['Lower','Same','Higher'];
+  let checkedArrangements = false;
+  let keptSequence;
+  let keptSnapshot;
+  const savedPlaybill = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').playbill,key);
+
+  async function checkPlaybillReader(sequence,played) {
+    for (const panel of ['g','p']) {
+      const board=id('pbBoard_'+panel);
+      assert.equal(await board.getAttribute('hidden'),null,'Kept playbill remains available independently');
+      const fig=id('pbFig_'+panel);
+      const live=id('pbStatus_'+panel);
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await live.getAttribute('role'),'status');
+      const cells=await fig.locator('[data-playbill-beat]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.playbillBeat),Number(n.dataset.stamp),n.dataset.voice,n.dataset.part,Number(n.dataset.panel),n.dataset.phase]));
+      assert.deepEqual(cells,sequence.map((note,i)=>[i+1,note.stamp,note.voice,note.part,note.panel,
+        i<played?'played':i===played?'next':'waiting']));
+      const status=await live.textContent();
+      const label=await fig.getAttribute('aria-label');
+      for (const note of sequence) {
+        const cue='Stamp '+note.stamp+' · '+note.voice+' '+note.part.toLowerCase()+' · panel '+note.panel;
+        assert(label.includes(cue),label);
+      }
+      if (played===sequence.length) {
+        assert.match(status,/playbill complete/i);
+      } else {
+        const next=sequence[played];
+        assert(status.includes('Next: beat '+(played+1)+'/6. Stamp '+next.stamp+' · '+next.voice+' '+
+          next.part.toLowerCase()+' · panel '+next.panel),status);
+      }
+    }
+    assert.equal(await id('pbStatus_g').textContent(),await id('pbStatus_p').textContent());
+  }
+
+  async function playPrintedNote(sequence,index,side) {
+    const notes=await musicInput('pb','Play',side);
+    assert.deepEqual(frequencies(notes),sequence[index].pitches,'The playbill sounds only the recorded panel');
+    if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'Printed chord pitches share one onset');
+    await checkPlaybillReader(sequence,index+1);
+  }
+
+  async function checkSpotlight(sequence,lit,selected = -1) {
+    const cues=[sequence[1],sequence[2],sequence[5]];
+    for (const side of ['g','p']) {
+      const fig=id('spotFig_'+side);
+      const live=id('spotStatus_'+side);
+      const active=lit>=0 && lit<cues.length;
+      const unlocked=lit===cues.length;
+      assert.equal((await id('marqueeControls_'+side).getAttribute('hidden'))===null,unlocked);
+      for (const action of ['Next','Prev']) assert.equal(await id('marquee'+action+'_'+side).isEnabled(),unlocked);
+      assert.equal(await id('spotBoard_'+side).getAttribute('hidden'),null);
+      assert.equal(await id('spotStart_'+side).textContent(),lit<0?'Start spotlight':active?'Check cue':'Play again');
+      for (const voice of ['Lead','Answer']) assert.equal(await id('spot'+voice+'_'+side).isEnabled(),active);
+      assert.equal(await live.getAttribute('role'),'status');
+      assert.equal(await fig.getAttribute('role'),'img');
+      const lamps=await fig.locator('[data-spotlight-cue]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.spotlightCue),Number(n.dataset.stamp),n.dataset.part,n.dataset.phase,
+        n.dataset.voice||null,n.hasAttribute('data-panel')?Number(n.dataset.panel):null]));
+      assert.deepEqual(lamps,cues.map((note,i)=>[
+        i+1,note.stamp,note.part,i<lit?'lit':i===lit?'current':'upcoming',
+        i<lit?note.voice:null,i<lit?note.panel:null
+      ]),'Only earned lamps reveal which printed panel was played');
+      const accessible=await fig.getAttribute('aria-label');
+      for (const cue of cues) assert.match(accessible,new RegExp('Stamp '+cue.stamp,'i'));
+      if (active) assert.match(await live.textContent(),new RegExp('Stamp '+cues[lit].stamp+'.*'+
+        (cues[lit].part==='Call'?'caller':'reply'),'i'));
+      const medleyOpen = selected >= 0;
+      assert.equal((await id('medleyBoard_'+side).getAttribute('hidden'))===null,medleyOpen);
+      if (!medleyOpen) assert.notEqual(await id('encoreBoard_'+side).getAttribute('hidden'),null);
+      if (!medleyOpen) {
+        assert(await id('medleyPin_'+side).isDisabled());
+        assert(await id('medleyPlay_'+side).isDisabled());
+      }
+      const framed=fig.locator('[data-spotlight-cue][data-marquee="selected"]');
+      if (selected<0) {
+        assert.equal(await framed.count(),0,'No lamp is framed before a marquee step');
+        if (unlocked) assert.match(await live.textContent(),/spotlight complete/i);
+      } else {
+        assert.equal(await framed.count(),1,'Only the chosen lamp is framed');
+        assert.equal(await framed.getAttribute('data-spotlight-cue'),String(selected+1));
+        const note=cues[selected];
+        const role=note.part==='Call'?'call(?:er)?':'reply';
+        assert.match(await live.textContent(),new RegExp('Marquee.*Stamp '+note.stamp+'.*'+note.voice+' '+role+'.*panel '+note.panel,'i'));
+        assert.match(accessible,/on the marquee/i);
+      }
+    }
+    assert.equal(await id('spotStatus_g').textContent(),await id('spotStatus_p').textContent());
+    assert.equal(await id('spotFig_g').getAttribute('aria-label'),await id('spotFig_p').getAttribute('aria-label'));
+  }
+
+  async function checkMedley(slots, playing = -1) {
+    for (const side of ['p','g']) {
+      assert.equal(await id('medleyBoard_'+side).getAttribute('hidden'),null);
+      assert.equal(await id('medleyPin_'+side).isEnabled(),slots.length < 3);
+      assert.equal(await id('medleyPlay_'+side).isEnabled(),slots.length === 3);
+      const fig = id('medleyFig_'+side);
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await id('medleyStatus_'+side).getAttribute('role'),'status');
+      const cells = await fig.locator('[data-medley-slot]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.medleySlot),n.dataset.stamp||null,n.dataset.voice||null,n.dataset.part||null,
+        n.dataset.panel||null,n.dataset.nowPlaying==='true'
+      ]));
+      assert.deepEqual(cells,[0,1,2].map(i=>{
+        const n=slots[i];
+        return [i+1,n?String(n.stamp):null,n?n.voice:null,n?n.part:null,n?String(n.panel):null,i===playing];
+      }),'The setlist preserves order and repeat stamps; exactly the last played slot is marked');
+      if (playing >= 0) {
+        const n=slots[playing];
+        assert.match(await id('medleyStatus_'+side).textContent(),
+          new RegExp('slot '+(playing+1)+'/3.*stamp '+n.stamp+'.*'+n.voice+' '+(n.part==='Call'?'caller':'reply')+'.*panel '+n.panel,'i'));
+      }
+    }
+    assert.equal(await id('medleyStatus_p').textContent(),await id('medleyStatus_g').textContent());
+    assert.equal(await id('medleyFig_p').getAttribute('aria-label'),await id('medleyFig_g').getAttribute('aria-label'));
+  }
+
+  async function checkEncore(pins, completed) {
+    const order=[3,2,1];
+    for (const side of ['g','p']) {
+      const figure=id('encoreFig_'+side);
+      const status=id('encoreStatus_'+side);
+      assert.equal(await figure.getAttribute('role'),'img');
+      assert.equal(await status.getAttribute('role'),'status');
+      assert(await id('encoreStart_'+side).isEnabled());
+      assert.equal(await id('encoreSubmit_'+side).isEnabled(),completed<3);
+      const cells=await figure.locator('[data-encore-slot]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.encoreSlot),n.dataset.phase,n.dataset.stamp || null
+      ]));
+      assert.deepEqual(cells,order.map((slot,i)=>[
+        slot,i<completed?'earned':i===completed?'current':'waiting',
+        i<completed?String(pins[slot-1].stamp):null
+      ]));
+      assert.match(await status.textContent(),completed===3?/encore complete/i:new RegExp('Find slot '+order[completed],'i'));
+    }
+    assert.equal(await id('encoreStatus_g').textContent(),await id('encoreStatus_p').textContent());
+    assert.equal(await id('encoreFig_g').getAttribute('aria-label'),await id('encoreFig_p').getAttribute('aria-label'));
+  }
+
+  async function exerciseEncore(pins) {
+    assert.deepEqual(await musicInput('encore','Start','g'),[]);
+    await checkEncore(pins,0);
+    // The browsed third stamp differs from the second stamp pinned in slot three.
+    assert.deepEqual(await musicInput('encore','Submit','p'),[],'An incorrect stamp is silent');
+    assert.match(await id('encoreStatus_p').textContent(),/try again/i);
+    await checkEncore(pins,0);
+    await musicInput('marquee','Prev','g'); // Select stamp two, the last pin.
+    for (const [step,slot] of [2,1,0].entries()) {
+      if (step===1) await musicInput('marquee','Prev','p'); // Slots two and one both hold stamp one.
+      const heard=await musicInput('encore','Submit',step===1?'g':'p');
+      assert.deepEqual(frequencies(heard),pins[slot].pitches,'Reverse encore plays the original pinned chord');
+      if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1);
+      await checkEncore(pins,step+1);
+      if (step===0) {
+        const forward=await musicInput('medley','Play','g');
+        assert.deepEqual(frequencies(forward),pins[1].pitches,'Regular playback keeps its forward position');
+        await checkEncore(pins,1);
+      }
+    }
+    await checkMedley(pins,1);
+    assert.deepEqual(await musicInput('encore','Start','g'),[]);
+    await checkEncore(pins,0);
+    await checkMedley(pins,1);
+  }
+
+  async function exerciseMedley(sequence,cues) {
+    // Both Marquee routes above finish at the first stamp. Build a 1–1–2 setlist, then browse to 3.
+    const pins=[];
+    await checkMedley(pins);
+    for (const [i,index] of [0,0,1].entries()) {
+      if (i===2) await musicInput('marquee','Next','p');
+      assert.deepEqual(await musicInput('medley','Pin',i===1?'g':'p'),[],'Pinning a stamp is silent');
+      pins.push(cues[index]);
+      await checkMedley(pins);
+    }
+    await musicInput('marquee','Next','g');
+    await checkMedley(pins);
+    assert(await id('encoreStart_p').isDisabled(),'Pinning three stamps alone cannot unlock encore');
+    for (const index of [0,1,2,0]) {
+      const notes=await musicInput('medley','Play',index===1?'g':'p');
+      assert.deepEqual(frequencies(notes),pins[index].pitches,'Medley sounds the chord from the pinned print');
+      if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'All chord pitches share one onset');
+      await checkMedley(pins,index);
+      await checkSpotlight(sequence,3,2);
+      if (index===1) assert(await id('encoreStart_g').isDisabled(),'Two played slots cannot unlock encore');
+    }
+    await exerciseEncore(pins);
+  }
+
+  async function exerciseSpotlight(sequence) {
+    const cues=[sequence[1],sequence[2],sequence[5]];
+    const reader=await id('pbStatus_g').textContent();
+    const copy=await savedPlaybill();
+    await checkSpotlight(sequence,-1);
+    assert.deepEqual(await musicInput('spot','Start','p'),[]);
+    for (const [i,note] of cues.entries()) {
+      await checkSpotlight(sequence,i);
+      const side=i===1?'g':'p';
+      const other=side==='g'?'p':'g';
+      const miss=note.voice==='Lead'?'Answer':'Lead';
+      assert.deepEqual(await musicInput('spot',miss,side),[],'A missed spotlight stays silent');
+      assert.match(await id('spotStatus_'+side).textContent(),/try again/i);
+      await checkSpotlight(sequence,i);
+      assert.deepEqual(await musicInput('spot','Start',other),[],'Checking the cue must preserve the lit lamps');
+      await checkSpotlight(sequence,i);
+      const sounds=await musicInput('spot',note.voice,side);
+      assert.deepEqual(frequencies(sounds),note.pitches,'A correct spotlight plays its original printed panel');
+      if (!touch) assert.equal(new Set(sounds.map(n=>n.time)).size,1,'The spotlight chord sounds at one onset');
+    }
+    await checkSpotlight(sequence,3);
+    // Reverse-first also runs on muted touch, where the lamp frame and text are the playable cues.
+    const steps=touch ? [['Prev',2],['Next',0],['Next',1],['Prev',0]] :
+      [['Next',0],['Prev',2],['Prev',1],['Next',2],['Next',0]];
+    for (const [step,[action,index]] of steps.entries()) {
+      const sounds=await musicInput('marquee',action,step%2?'g':'p');
+      assert.deepEqual(frequencies(sounds),cues[index].pitches,'A marquee step sounds the original printed chord');
+      if (!touch) assert.equal(new Set(sounds.map(n=>n.time)).size,1,'Chord pitches share a single onset');
+      await checkSpotlight(sequence,3,index);
+      assert.equal(await id('pbStatus_g').textContent(),reader,'Marquee leaves the six-panel reader parked');
+    }
+    await exerciseMedley(sequence,cues);
+    assert.equal(await id('pbStatus_p').textContent(),reader,'Spotlight and medley leave the playbill reader parked');
+    assert.deepEqual(await savedPlaybill(),copy);
+    assert.deepEqual(await musicInput('spot','Start','g'),[],'After three lamps a check starts a new performance');
+    await checkSpotlight(sequence,0);
+  }
+
+  async function keepAfterRewind(performance) {
+    const side='p';
+    const previous=await savedPlaybill();
+    const oldRewind=await id('rwStatus_'+side).textContent();
+    assert.equal(await id('pbKeep_'+side).textContent(),keptSequence?'Replace playbill':'Keep playbill');
+    if (keptSequence) {
+      assert.deepEqual(previous,keptSnapshot,'Finishing a new arrangement leaves the earlier print intact');
+      assert.deepEqual(await musicInput('spot','Start',side),[]);
+      assert(await id('spotLead_'+side).isEnabled(),'The previous print owns an active spotlight');
+      const previousCues=[keptSequence[1],keptSequence[2],keptSequence[5]];
+      for (const note of previousCues) await musicInput('spot',note.voice,side);
+      await musicInput('marquee','Prev',side);
+      await checkSpotlight(keptSequence,3,2);
+      const oldPins=Array(3).fill(previousCues[2]);
+      for (const pin of oldPins) assert.deepEqual(await musicInput('medley','Pin',side),[]);
+      for (const pin of oldPins) assert.deepEqual(frequencies(await musicInput('medley','Play',side)),pin.pitches);
+      await checkMedley(oldPins,2);
+      await musicInput('encore','Start',side);
+      assert.deepEqual(frequencies(await musicInput('encore','Submit',side)),oldPins[2].pitches);
+      await checkEncore(oldPins,1);
+      const previousLamps=await id('spotFig_'+side).getAttribute('aria-label');
+      // Tab navigation also saves preferences. Install the failure on the keep action itself.
+      await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+      await page.evaluate(()=>{
+        const save=Storage.prototype.setItem;
+        Storage.prototype.setItem=function() {
+          Storage.prototype.setItem=save;
+          throw new DOMException('Full storage','QuotaExceededError');
+        };
+      });
+      await tap(id('pbKeep_'+side));
+      assert.deepEqual(await tones(),[]);
+      assert.match(await id('pbStatus_'+side).textContent(),/could not save/i);
+      assert.deepEqual(await savedPlaybill(),previous);
+      assert.equal(await id('spotFig_'+side).getAttribute('aria-label'),previousLamps);
+      await checkSpotlight(keptSequence,3,2);
+      await checkMedley(oldPins,2);
+      await checkEncore(oldPins,1);
+      assert(await id('marqueeNext_'+side).isEnabled(),'A failed replacement preserves the earned marquee');
+      assert(await id('pbKeep_'+side).isEnabled());
+    }
+    assert.deepEqual(await musicInput('pb','Keep',side),[]);
+    assert(await id('encoreStart_p').isDisabled(),'Saving a replacement print clears its predecessor’s earned encore');
+    const saved=await savedPlaybill();
+    assert.deepEqual(saved.folio,await savedFolio());
+    assert.deepEqual(saved.callers,performance.filter(note=>note.part==='Call').map(note=>note.voice));
+    for (const panel of ['g','p']) assert(await id('pbKeep_'+panel).isDisabled(),'One print per arrangement');
+    keptSnapshot=saved;
+    keptSequence=[...performance].reverse();
+    await checkPlaybillReader(keptSequence,0);
+    for (let i=0;i<keptSequence.length;i++) await playPrintedNote(keptSequence,i,i%2?'p':'g');
+    await playPrintedNote(keptSequence,0,'g');
+    await exerciseSpotlight(keptSequence);
+    assert.deepEqual(await musicInput('pb','Reset','p'),[],'Quiet rewinding issues no notes');
+    await checkPlaybillReader(keptSequence,0);
+    await checkSpotlight(keptSequence,0);
+    assert.equal(await id('rwStatus_'+side).textContent(),oldRewind,'Reading the print leaves desk progress alone');
+    assert.deepEqual(await savedPlaybill(),saved);
+  }
+
+  async function checkRewindLocked() {
+    for (const side of ['g','p']) {
+      assert(await id('rwBoard_'+side).isHidden(),'Rewind needs three completed Curtain Call exchanges');
+      assert(await id('rwPlay_'+side).isDisabled());
+      assert.equal(await id('rwFig_'+side).locator('[data-rewind-beat]').count(),0);
+    }
+  }
+
+  async function checkRewind(performance, played) {
+    const sequence = [...performance].reverse();
+    const cues = sequence.map(note=>'Stamp '+note.stamp+' · '+note.voice+' '+note.part.toLowerCase()+' · panel '+note.panel);
+    for (const side of ['g','p']) {
+      assert.equal(await id('rwBoard_'+side).getAttribute('hidden'),null);
+      assert.equal(await id('rwPlay_'+side).textContent(),'Play rewind note');
+      assert(await id('rwPlay_'+side).isEnabled());
+      const fig=id('rwFig_'+side);
+      const live=id('rwStatus_'+side);
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await live.getAttribute('role'),'status');
+      const cells=await fig.locator('[data-rewind-beat]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.rewindBeat), Number(n.dataset.stamp), n.dataset.voice, n.dataset.part,
+        Number(n.dataset.panel), n.dataset.phase
+      ]));
+      assert.deepEqual(cells,sequence.map((note,i)=>[i+1,note.stamp,note.voice,note.part,note.panel,
+        i<played?'played':i===played?'next':'waiting']),'The six rewind beats follow the performed panels backwards');
+      const label=await fig.getAttribute('aria-label');
+      for (const [i,cue] of cues.entries()) {
+        const phase=i<played?'Played':i===played?'Next':'Waiting';
+        assert(label.includes('Beat '+(i+1)+'. '+cue+'. '+phase+'.'),label);
+      }
+      const status=await live.textContent();
+      if (played) {
+        assert(status.toLowerCase().includes('played beat '+played+'/6'),status);
+        assert(status.includes(cues[played-1]),status);
+      }
+      if (played<sequence.length) {
+        assert(status.toLowerCase().includes('next: beat '+(played+1)+'/6'),status);
+        assert(status.includes(cues[played]),status);
+      } else {
+        assert.match(status,/rewind complete/i);
+      }
+    }
+    assert.equal(await id('rwStatus_g').textContent(),await id('rwStatus_p').textContent());
+    assert.equal(await id('rwFig_g').getAttribute('aria-label'),await id('rwFig_p').getAttribute('aria-label'));
+  }
+
+  async function exerciseAllRewindArrangements(order) {
+    // A completed inversion supports repeated arrangements without replaying the earlier games.
+    await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+    const roles=['Lead','Answer'];
+    for (const first of roles) for (const second of roles) for (const third of roles) {
+      const forward=[];
+      for (const [i,voice] of [first,second,third].entries()) {
+        const pair=completedDial[order[2-i]];
+        const leadCalls=voice==='Lead';
+        for (const [part,actor,panel] of [['Call',voice,pair[leadCalls?0:1]],
+          ['Reply',leadCalls?'Answer':'Lead',pair[leadCalls?1:0]]]) {
+          await id('cc'+(part==='Call'?voice:'Reply')+'_p').press('Enter');
+          forward.push({stamp:3-i,voice:actor,part,panel:panel+1,pitches:frequencies(await tones())});
+        }
+      }
+      await checkRewind(forward,0);
+      for (const note of [...forward].reverse()) {
+        await id('rwPlay_p').press('Enter');
+        assert.deepEqual(frequencies(await tones()),note.pitches,[first,second,third].join(' → '));
+      }
+      await checkRewind(forward,6);
+    }
+  }
+
+  async function exerciseRewind(performance,parked) {
+    const reversed=[...performance].reverse();
+    await checkRewind(performance,0);
+    assert(await id('pbKeep_p').isDisabled());
+    for (let i=0;i<=reversed.length;i++) {
+      const index=i%reversed.length;
+      const side=i%2?'g':'p';
+      const notes=await musicInput('rw','Play',side);
+      assert.deepEqual(frequencies(notes),reversed[index].pitches,'Rewind reproduces only the recorded panel at beat '+(index+1));
+      if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'All pitches on a panel share their onset');
+      await checkRewind(performance,index+1);
+      for (const panel of ['g','p']) assert.equal(await id('pbKeep_'+panel).isEnabled(),i>=5,
+        'Only a full rewind earns the print; the seventh tap retains it');
+      if (i===2) {
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked);
+        parked=advanced;
+        await checkRewind(performance,index+1);
+      }
+      assert.equal(await id('folioStatus_'+side).textContent(),parked);
+    }
+    return parked;
+  }
+
+  async function checkCurtainLocked() {
+    await checkRewindLocked();
+    for (const side of ['g','p']) {
+      assert(await id('ccBoard_'+side).isHidden(),'Curtain Call unlocks after the third inversion reply');
+      for (const action of ['Lead','Answer','Reply']) assert(await id('cc'+action+'_'+side).isDisabled());
+      assert.equal(await id('ccFig_'+side).locator('[data-curtain-stamp]').count(),0);
+    }
+  }
+
+  async function checkCurtain(order,history,pending=null) {
+    if (history.length<3) await checkRewindLocked();
+    for (const side of ['p','g']) {
+      const board=id('ccBoard_'+side);
+      assert.equal(await board.getAttribute('hidden'),null);
+      for (const [action,text] of [['Lead','Lead calls'],['Answer','Answer calls'],['Reply','Play reply']]) {
+        const button=id('cc'+action+'_'+side);
+        assert.equal(await button.textContent(),text);
+        assert.equal(await button.isEnabled(),action==='Reply'?Boolean(pending):!pending);
+      }
+      const fig=id('ccFig_'+side);
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await id('ccStatus_'+side).getAttribute('role'),'status');
+      const cells=await fig.locator('[data-curtain-stamp]').evaluateAll(nodes=>nodes.map(n=>({
+        stamp:Number(n.dataset.curtainStamp),phase:n.dataset.phase,caller:n.dataset.caller||null,
+        lead:Number(n.dataset.lead),answer:Number(n.dataset.answer)
+      })));
+      assert.deepEqual(cells.map(c=>c.stamp),[3,2,1]);
+      const label=await fig.getAttribute('aria-label');
+      for (const [i,cell] of cells.entries()) {
+        const called=i===history.length && pending!==null;
+        assert.equal(cell.phase,i<history.length?'answered':called?'called':'waiting');
+        const caller=history[i] || (called?pending:null);
+        assert.equal(cell.caller,caller,'Each earned caller stays on its stamp');
+        if (!caller) continue;
+        const [lead,answer]=completedDial[order[2-i]];
+        assert.deepEqual([cell.lead,cell.answer],[lead+1,answer+1],'Both original panel numbers stay readable');
+        const [from,to,reply]=caller==='Lead'?[lead,answer,'Answer']:[answer,lead,'Lead'];
+        const cue='Stamp '+(3-i)+'. '+caller+' calls on panel '+(from+1)+'. '+reply+' replies on panel '+(to+1)+'.';
+        assert(label.includes(cue),label);
+        const status=await id('ccStatus_'+side).textContent();
+        if (called) {
+          assert(status.includes('Stamp '+(3-i)+'. '+caller+' calls on panel '+(from+1)),status);
+          assert(status.includes(reply.toLowerCase()+' reply on panel '+(to+1)),status);
+        } else if (history.length===3) {
+          assert(status.includes(history.join(' → ')),status);
+        }
+      }
+    }
+    assert.equal(await id('ccStatus_g').textContent(),await id('ccStatus_p').textContent());
+  }
+
+  async function exerciseCurtain(order,swing,expected,parked) {
+    const performance=[];
+    const arrangement=touch?['Answer','Answer','Lead']:['Lead','Answer','Answer'];
+    const history=[];
+    const saved=await savedFolio();
+    await checkCurtain(order,history);
+    for (const [i,caller] of arrangement.entries()) {
+      const side=i===1?'g':'p';
+      const other=side==='g'?'p':'g';
+      const [lead,answer]=completedDial[order[2-i]];
+      const [from,to]=caller==='Lead'?[lead,answer]:[answer,lead];
+      await id('ccReply_'+side).evaluate(button=>button.click());
+      assert.deepEqual(await tones(),[],'A premature reply stays silent');
+      await checkCurtain(order,history);
+      const call=await curtainInput(caller,side);
+      assert.deepEqual(frequencies(call),expected(swing[from]),'The chosen caller plays its entire original panel alone');
+      if (!touch) assert.equal(new Set(call.map(n=>n.time)).size,1);
+      await checkCurtain(order,history,caller);
+      for (const attempted of ['Lead','Answer']) {
+        await id('cc'+attempted+'_'+other).evaluate(button=>button.click());
+        assert.deepEqual(await tones(),[],'Pending caller choices cannot be replaced or retriggered');
+      }
+      await checkCurtain(order,history,caller);
+      if (i===1) {
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked);
+        parked=advanced;
+        await checkCurtain(order,history,caller);
+      }
+      const reply=await curtainInput('Reply',other);
+      assert.deepEqual(frequencies(reply),expected(swing[to]),'Only the other original panel plays on reply');
+      if (!touch) assert.equal(new Set(reply.map(n=>n.time)).size,1);
+      performance.push({stamp:3-i, voice:caller, part:'Call', panel:from+1, pitches:frequencies(call)},
+        {stamp:3-i, voice:caller==='Lead'?'Answer':'Lead', part:'Reply', panel:to+1, pitches:frequencies(reply)});
+      history.push(caller);
+      await checkCurtain(order,history);
+      assert.equal(await id('folioStatus_'+other).textContent(),parked);
+    }
+    parked=await exerciseRewind(performance,parked);
+    await keepAfterRewind(performance);
+    await checkCurtain(order,history);
+    if (!touch && !checkedArrangements) {
+      await exerciseAllRewindArrangements(order);
+      checkedArrangements=true;
+    }
+    assert.deepEqual(await savedFolio(),saved);
+    const fresh=arrangement[0]==='Lead'?'Answer':'Lead';
+    const pair=completedDial[order[2]];
+    assert.deepEqual(frequencies(await curtainInput(fresh,'g')),expected(swing[pair[fresh==='Lead'?0:1]]));
+    await checkCurtain(order,[],fresh);
+    await checkSpotlight(keptSequence,0);
+    assert(await id('pbKeep_g').isDisabled());
+    await playPrintedNote(keptSequence,0,'g');
+    return parked;
+  }
+
+  async function checkInversionLocked() {
+    await checkCurtainLocked();
+    for (const side of ['p','g']) {
+      assert(await id('diBoard_'+side).isHidden(),'Inversion requires a completed forward duet');
+      for (const action of ['Call',...directions]) assert(await id('di'+action+'_'+side).isDisabled());
+      assert.equal(await id('diFig_'+side).locator('[data-inversion-stamp]').count(),0);
+    }
+  }
+
+  async function checkDuetLocked() {
+    await checkInversionLocked();
+    for (const side of ['p','g']) {
+      assert(await id('rdBoard_'+side).isHidden());
+      for (const action of ['Call','Reset',...directions]) assert(await id('rd'+action+'_'+side).isDisabled());
+      assert.equal(await id('rdFig_'+side).locator('[data-duet-stamp]').count(),0);
+    }
+  }
+
+  async function checkDuetStamps(order, answered, called, inverted = false) {
+    if (!inverted && answered < 3) await checkInversionLocked();
+    if (inverted && answered < 3) await checkCurtainLocked();
+    const prefix = inverted ? 'di' : 'rd';
+    const stampKey = inverted ? 'inversionStamp' : 'duetStamp';
+    const stampSelector = inverted ? '[data-inversion-stamp]' : '[data-duet-stamp]';
+    const expected=[...order].reverse().map((motion,i)=>{
+      const phase=i<answered?'answered':i===answered && called?'called':'waiting';
+      const [lead,answer]=completedDial[motion];
+      return [String(3-i),phase,String(i===answered),
+        phase==='waiting'?null:String(lead+1),phase==='waiting'?null:String(answer+1)];
+    });
+    for (const side of ['p','g']) {
+      const board = id(prefix+'Board_'+side);
+      assert.equal(await board.getAttribute('hidden'),null);
+      const fig=id(prefix+'Fig_'+side);
+      const states=await fig.locator(stampSelector).evaluateAll((nodes,key)=>nodes.map(n=>
+        [n.dataset[key],n.dataset.phase,n.dataset.current,n.dataset.lead ?? null,n.dataset.answer ?? null]),stampKey);
+      assert.deepEqual(states,expected,'The two voices belong to their original numbered stamp');
+      assert(await id(prefix+'Call_'+side).isEnabled());
+      for (const dir of directions) {
+        assert.equal(await id(prefix+dir+'_'+side).isEnabled(),called);
+        if (inverted) assert.equal(await board.getByRole('button',{name:dir+' lead number',exact:true,includeHidden:true}).count(),1);
+      }
+      assert.equal(await fig.getAttribute('role'),'img');
+      const label=await fig.getAttribute('aria-label');
+      if (inverted) assert.match(label,/Answer calls.*Lead replies/i);
+      for (const [,phase,,lead,answer] of expected) {
+        if (phase!=='waiting') {
+          const cues = inverted ? ['Answer panel '+answer, 'Lead panel '+lead] : ['Call panel '+lead, 'Answer panel '+answer];
+          assert(cues.every(cue=>label.includes(cue)),label);
+        }
+      }
+      assert.equal(await id(prefix+'Status_'+side).getAttribute('role'),'status');
+    }
+    assert.equal(await id(prefix+'Status_g').textContent(),await id(prefix+'Status_p').textContent());
+  }
+
+  async function exerciseInversion(order,swing,expected,parked) {
+    for (const [beat,motion] of [...order].reverse().entries()) {
+      const side=beat===1?'g':'p';
+      const [lead,answer]=completedDial[motion];
+      const relation=directions[Math.sign(lead-answer)+1];
+      await checkDuetStamps(order,beat,false,true);
+      await id('di'+relation+'_'+side).evaluate(button=>button.click());
+      assert.deepEqual(await tones(),[],'The lead cannot reply until the desk plays the answer');
+      await checkDuetStamps(order,beat,false,true);
+      for (let play=0;play<2;play++) {
+        const sounded=await inversionInput('Call',side);
+        assert.deepEqual(frequencies(sounded),expected(swing[answer]),'The original answer panel calls alone');
+        if (!touch) assert.equal(new Set(sounded.map(n=>n.time)).size,1,'All tones of the calling panel share an onset');
+        await checkDuetStamps(order,beat,true,true);
+      }
+      const cue=await id('diStatus_'+side).textContent();
+      assert(cue.includes('Answer panel '+(answer+1)) && cue.includes('lead panel '+(lead+1)),cue);
+      assert(cue.indexOf('Answer panel')<cue.indexOf('lead panel'),cue);
+      const wrong=directions[(directions.indexOf(relation)+1)%directions.length];
+      assert.deepEqual(await inversionInput(wrong,side),[],'An incorrect lead number must hold the call silently');
+      assert.match(await id('diStatus_'+side).textContent(),/Try again/i);
+      await checkDuetStamps(order,beat,true,true);
+      if (beat===1) {
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked);
+        parked=advanced;
+        await checkDuetStamps(order,beat,true,true);
+      }
+      const sounded=await inversionInput(relation,side);
+      assert.deepEqual(frequencies(sounded),expected(swing[lead]),'The reply sounds only the original lead panel');
+      if (!touch) assert.equal(new Set(sounded.map(n=>n.time)).size,1,'All reply tones share an onset');
+      const result=await id('diStatus_'+side).textContent();
+      assert(result.includes('lead panel '+(lead+1)) && result.includes(relation),result);
+      assert.equal(await id('folioStatus_'+side).textContent(),parked);
+      await checkDuetStamps(order,beat+1,false,true);
+      await checkDuetStamps(order,3,false);
+    }
+    assert.match(await id('diStatus_p').textContent(),/Inversion complete/i);
+    parked=await exerciseCurtain(order,swing,expected,parked);
+    const [,answer]=completedDial[order[2]];
+    assert.deepEqual(frequencies(await inversionInput('Call','g')),expected(swing[answer]),'Replaying returns to stamp three');
+    await checkDuetStamps(order,0,true,true);
+    return parked;
+  }
+
+  async function openCurtain(order,side) {
+    for (const motion of [...order].reverse()) {
+      const [lead,answer]=completedDial[motion];
+      await duetInput('Call',side);
+      await duetInput(directions[Math.sign(answer-lead)+1],side);
+    }
+    for (const motion of [...order].reverse()) {
+      const [lead,answer]=completedDial[motion];
+      await inversionInput('Call',side);
+      await inversionInput(directions[Math.sign(lead-answer)+1],side);
+    }
+    for (const role of ['Answer','Lead','Answer']) {
+      await curtainInput(role,side);
+      await curtainInput('Reply',side);
+    }
+    await musicInput('rw','Play',side);
+    assert.equal(await id('rwFig_'+side).locator('[data-phase="played"]').count(),1);
+  }
+
+  async function exerciseRepriseDuet(order,swing,expected) {
+    const stored=await savedFolio();
+    let parked=await id('folioStatus_p').textContent();
+    const reverse=[...order].reverse();
+    for (const [beat,motion] of reverse.entries()) {
+      const side=beat===1?'g':'p';
+      const [lead,answer]=completedDial[motion];
+      const direction=directions[Math.sign(answer-lead)+1];
+      await checkDuetStamps(order,beat,false);
+      await id('rd'+direction+'_'+side).evaluate(button=>button.click());
+      assert.deepEqual(await tones(),[],'An answer before a call produces no sound');
+      await checkDuetStamps(order,beat,false);
+      for (let listen=0;listen<2;listen++) {
+        const heard=await duetInput('Call',side);
+        assert.deepEqual(frequencies(heard),expected(swing[lead]),'The call sounds only the printed lead panel');
+        await checkDuetStamps(order,beat,true);
+      }
+      const status=await id('rdStatus_'+side).textContent();
+      for (const cue of ['Stamp '+(3-beat),'Lead panel '+(lead+1),'answer panel '+(answer+1)]) assert(status.includes(cue),status);
+      const wrong=directions[(directions.indexOf(direction)+1)%directions.length];
+      assert.deepEqual(await duetInput(wrong,side),[],'An incorrect answer remains silent');
+      await checkDuetStamps(order,beat,true);
+      if (beat===1) {
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked,'Paper can still be read while an answer is pending');
+        parked=advanced;
+        await checkDuetStamps(order,beat,true);
+      }
+      assert.deepEqual(frequencies(await duetInput(direction,side)),expected(swing[answer]),
+        'The correct reply sounds only the printed answer panel');
+      await checkDuetStamps(order,beat+1,false);
+      const result=await id('rdStatus_'+side).textContent();
+      assert(result.includes(direction) && result.includes('Panel '+(answer+1)),result);
+      assert.equal(await id('folioStatus_'+side).textContent(),parked,'The duet cannot advance the paper reader');
+    }
+    assert.match(await id('rdStatus_p').textContent(),/Duet complete/i);
+    parked=await exerciseInversion(order,swing,expected,parked);
+    const [lead]=completedDial[reverse[0]];
+    assert.deepEqual(frequencies(await duetInput('Call','g')),expected(swing[lead]),'Replay calls from stamp three');
+    await checkDuetStamps(order,0,true);
+    assert.deepEqual(await duetInput('Reset','g'),[],'Clearing only the duet is silent');
+    await checkDuetStamps(order,0,false);
+    await checkReprise(order,3,false);
+    await checkProof(order,false);
+    assert.deepEqual(await savedFolio(),stored);
+    assert.equal(await id('folioStatus_g').textContent(),parked);
+    await duetInput('Call','g');
+    return parked;
+  }
+
+  async function checkReprise(order, played, active) {
+    if (played!==3) await checkDuetLocked();
+    const reverse=[...order].reverse();
+    for (const side of ['p','g']) {
+      assert.equal(await id('repriseBoard_'+side).getAttribute('hidden'),null);
+      const fig=id('repriseFig_'+side);
+      const source=await fig.locator('[data-reprise-source]').evaluateAll(nodes=>nodes.map(n=>
+        [Number(n.dataset.repriseSource),n.dataset.motion]));
+      assert.deepEqual(source,order.map((motion,i)=>[i+1,motion]),'Source stamps retain proof order');
+      const beats=await fig.locator('[data-reprise-beat]').evaluateAll(nodes=>nodes.map(n=>
+        [Number(n.dataset.repriseBeat),n.dataset.played,n.dataset.current,n.dataset.motion || null]));
+      assert.deepEqual(beats,reverse.map((motion,i)=>[i+1,String(i<played),String(active && i===played),
+        i<played?motion:null]),'Both printed lanes show the same reverse-order performance');
+      for (const motion of order)
+        assert.equal(await id('reprise'+motion+'_'+side).isEnabled(),active);
+      assert.equal(await id('repriseStatus_'+side).getAttribute('role'),'status');
+      assert.equal(await fig.getAttribute('role'),'img');
+      const message=await id('repriseStatus_'+side).textContent();
+      const label=await fig.getAttribute('aria-label');
+      assert(label.includes(order.join(', ')) && /right to left/i.test(label),label);
+      for (const [i,motion] of reverse.slice(0,played).entries()) {
+        const [lead,answer]=completedDial[motion];
+        assert(label.includes('Chord '+(i+1)+' played '+motion+'. Lead '+(lead+1)+'/7 → answer '+(answer+1)+'/7'),label);
+      }
+      if (active) assert(label.includes('Chord '+(played+1)+' is next'),label);
+      assert.equal(await id('repriseReset_'+side).isEnabled(),active || played===3);
+      if (active) {
+        assert(message.includes('Beat '+(played+1)+'/3'),message);
+        assert(message.includes('stamp '+(3-played)),message);
+      }
+      if (played && !active) assert.match(message,/Reprise complete/i);
+    }
+  }
+
+  async function exerciseReprise(order,swing,expected) {
+    const reverse=[...order].reverse();
+    const stored=await savedFolio();
+    let parked=await id('folioStatus_p').textContent();
+    await checkReprise(order,0,false);
+    assert.deepEqual(await repriseInput('Start','g'),[],'Starting is silent');
+    for (const [beat,motion] of reverse.entries()) {
+      const side=beat%2?'p':'g';
+      await checkReprise(order,beat,true);
+      if (beat===1) {
+        assert.deepEqual(await repriseInput('Start',side),[],'Checking the active beat is silent');
+        await checkReprise(order,beat,true);
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked,'Ordinary reading advances its own cursor during a reprise');
+        parked=advanced;
+        await checkReprise(order,beat,true);
+      }
+      const wrong=reverse[(beat+1)%3];
+      assert.deepEqual(await repriseInput(wrong,side),[],'A wrong motion plays no pitches');
+      await checkReprise(order,beat,true);
+      assert.match(await id('repriseStatus_'+side).textContent(),/Try again/i);
+      const [lead,answer]=completedDial[motion];
+      const chord=[...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+      const heard=await repriseInput(motion,side);
+      assert.deepEqual(frequencies(heard),chord,'Original folio pitches for '+motion);
+      if (!touch) assert.equal(new Set(heard.map(note=>note.time)).size,1,'The chord shares one onset');
+      await checkReprise(order,beat+1,beat<2);
+      for (const panel of ['p','g']) {
+        const status=await id('repriseStatus_'+panel).textContent();
+        assert(status.includes(motion),status);
+        assert(status.includes('Lead '+(lead+1)+'/7 → answer '+(answer+1)+'/7'),status);
+        assert.equal(await id('folioStatus_'+panel).textContent(),parked,'Reprise leaves the folio cursor parked');
+      }
+      await checkProof(order,false);
+    }
+    parked=await exerciseRepriseDuet(order,swing,expected);
+    assert.deepEqual(await repriseInput('Start','p'),[],'Replay starts silently');
+    await checkReprise(order,0,true);
+    await repriseInput(reverse[0],'p');
+    assert.deepEqual(await repriseInput('Reset','p'),[],'Resetting the reprise is silent');
+    await checkReprise(order,0,false);
+    await checkProof(order,false);
+    assert.deepEqual(await savedFolio(),stored,'The saved folio survives reprise replay and reset');
+    assert.equal(await id('folioStatus_p').textContent(),parked);
+  }
+
+  async function checkRepriseLocked() {
+    await checkDuetLocked();
+    for (const side of ['p','g']) {
+      assert(await id('repriseBoard_'+side).isHidden(),'Reprise requires a sealed soundcheck');
+      for (const action of ['Start','Reset',...dialMotions]) assert(await id('reprise'+action+'_'+side).isDisabled());
+      assert.equal(await id('repriseFig_'+side).locator('[data-reprise-beat]').count(),0);
+    }
+  }
+
+  async function exerciseSoundcheck(swing,expected) {
+    const earned=[];
+    const order=['Cross','Return','Meet']; // Printed beats 1, 2 and 4 of the Cross refrain.
+    const parked=await id('folioStatus_p').textContent();
+    await checkProof([],false);
+    await checkRepriseLocked();
+    for (const [round,motion] of order.entries()) {
+      const side=round===1?'g':'p';
+      await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+      const listen=id('soundcheckListen_'+side);
+      const [lead,answer]=completedDial[motion];
+      const chord=[...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+      for (let attempt=0;attempt<(round===0?2:1);attempt++) {
+        if (touch) await tap(listen);
+        else await listen.press('Enter');
+        const notes=await tones();
+        assert.deepEqual(frequencies(notes),chord,'Listen uses the original printed pair');
+        if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1);
+        for (const panel of ['p','g']) {
+          const cue=await id('soundcheckStatus_'+panel).textContent();
+          assert(cue.includes('Round '+(round+1)+'/3'),cue);
+          assert(cue.includes('Lead '+(lead+1)+'/7 → answer '+(answer+1)+'/7'),cue);
+          assert(!cue.includes(motion),'The clue must not give away '+motion+': '+cue);
+          assert(!(await id('soundcheckFig_'+panel).getAttribute('aria-label')).includes(motion),
+            'The accessible clue must not reveal the unanswered motion');
+        }
+      }
+      await checkProof(earned,true);
+      const wrong=order[(round+1)%3];
+      await tap(id('soundcheck'+wrong+'_'+side));
+      assert.deepEqual(await tones(),[],'Wrong answers are silent');
+      await checkProof(earned,true);
+      const pick=id('soundcheck'+motion+'_'+side);
+      if (touch) await tap(pick);
+      else await pick.press('Enter');
+      assert.deepEqual(await tones(),[],'Stamping is silent');
+      earned.push(motion);
+      await checkProof(earned,false);
+      if (earned.length<3) await checkRepriseLocked();
+    }
+    assert(await id('soundcheckListen_p').isDisabled(),'A completed soundcheck stops cue playback');
+    assert.deepEqual(await tones(),[],'The finished strip is silent');
+    assert.match(await id('soundcheckStatus_p').textContent(),/Soundcheck complete/i);
+    assert.equal(await id('folioStatus_p').textContent(),parked,'Soundcheck preserves the paper reading cursor');
+    await exerciseReprise(order,swing,expected);
+    await repriseInput('Start','p');
+    await repriseInput('Meet','p');
+    await tap(id('soundcheckReset_p'));
+    assert.deepEqual(await tones(),[]);
+    await checkProof([],false);
+    await checkRepriseLocked();
+    // The replacement print must clear the partial rewind as well as its parent games.
+    await tap(id('soundcheckListen_p'));
+    await tones();
+    await tap(id('soundcheckCross_p'));
+    await checkProof(['Cross'],false);
+    for (const motion of order.slice(1)) {
+      await tap(id('soundcheckListen_p'));
+      await tones();
+      await tap(id('soundcheck'+motion+'_p'));
+    }
+    await repriseInput('Start','p');
+    for (const motion of [...order].reverse()) await repriseInput(motion,'p');
+    await openCurtain(order,'p');
+  }
+
+  async function exerciseRondo(swing, expected) {
+    async function conduct(refrain, beat) {
+      const side = beat % 2 ? 'p' : 'g';
+      await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+      const parkedDial = await id('dialStatus_'+side).textContent();
+      const parkedBox = await id('boxStatus_'+side).textContent();
+      const button = id('rondoPlay_'+side);
+      if (touch) await tap(button);
+      else await button.press('Enter');
+      const motion = phrases[refrain][beat-1];
+      const [lead,answer] = completedDial[motion];
+      const heard = await tones();
+      const chord = [...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+      assert.deepEqual(frequencies(heard),chord,'Recorded pitches on beat '+beat);
+      if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1);
+      for (const panel of ['g','p']) {
+        const status = await id('rondoStatus_'+panel).textContent();
+        const fig = id('rondoFig_'+panel);
+        const cue = 'Beat '+beat+'/5 · '+motion+' · lead '+(lead+1)+'/7 · '+cornerNames[swing[lead]]+
+          ' + answer '+(answer+1)+'/7 · '+cornerNames[swing[answer]];
+        assert(status.includes(cue),status);
+        assert((await fig.getAttribute('aria-label')).includes(cue));
+        assert(status.includes(beat<5?'Next: '+phrases[refrain][beat]+'.':'Phrase complete.'));
+        const beads = await fig.locator('[data-rondo-beat]').evaluateAll(nodes =>
+          nodes.map(n=>[Number(n.dataset.rondoBeat),n.dataset.motion,n.dataset.played==='true']));
+        assert.deepEqual(beads,phrases[refrain].map((m,i)=>[i+1,m,i+1===beat]));
+        assert.equal(await id('boxStatus_'+panel).textContent(),parkedBox,'Conducting preserves the crank');
+        assert.equal(await id('dialStatus_'+panel).textContent(),parkedDial,'Conducting preserves the recital');
+      }
+    }
+
+    assert.match(await id('rondoStatus_p').textContent(),/Refrain: Meet\. Next: Meet\./);
+    assert(await id('folioPrint_p').isDisabled(),'Capturing the dial alone earns no print');
+    await conduct('Meet',1);
+    // Audition Cross for the next phrase while Meet remains the current refrain.
+    await tap(id('dialReplay_p'));
+    await tap(id('dialReplay_p'));
+    await tones();
+    await tap(id('boxTrimEnd_p'));
+    await tap(id('boxDuet_p'));
+    assert(await id('rondoPlay_p').isDisabled());
+    assert(await id('rondoRewind_p').isDisabled());
+    await tap(id('boxDuet_p'));
+    assert.deepEqual(await tones(),[]);
+    for (const beat of [2,3,4]) await conduct('Meet',beat);
+    assert(await id('folioPrint_g').isDisabled(),'Four beats still earn no print');
+    await conduct('Meet',5);
+    assert(await id('folioPrint_p').isEnabled());
+    assert.match(await id('rondoStatus_p').textContent(),/Next refrain: Cross/);
+    for (const beat of [1,2,3,4,5]) await conduct('Cross',beat);
+    await conduct('Cross',1);
+    await tap(id('dialReplay_p')); // Return becomes the most recent audition.
+    await tones();
+    // A full Cross supersedes the unprinted Meet. A partial next phrase and a new audition must not replace it.
+    await tap(id('boxDuet_p'));
+    assert(await id('folioPrint_p').isDisabled(),'Printing pauses in solo');
+    await tap(id('boxDuet_p'));
+    const beforePrint=await savedFolio();
+    await page.evaluate(()=>{
+      const original=Storage.prototype.setItem;
+      Storage.prototype.setItem=function() {
+        Storage.prototype.setItem=original;
+        throw new DOMException('Full storage','QuotaExceededError');
+      };
+    });
+    await tap(id('folioPrint_p'));
+    assert.deepEqual(await savedFolio(),beforePrint);
+    assert(await id('folioPrint_p').isEnabled(),'A failed save can retry the same claim');
+    await tap(id('folioPrint_p'));
+    assert.deepEqual(await tones(),[],'Printing is silent');
+    const kept=await savedFolio();
+    assert.deepEqual(kept,{ver:1,fold:await savedFold(),refrain:1,pairs:completedDial});
+    for (const panel of ['p','g']) assert(await id('folioPrint_'+panel).isDisabled(),'A completion grants only one print');
+    for (let beat=1;beat<=5;beat++) await playFolio('Cross',beat,swing,expected,beat%2?'p':'g');
+    await playFolio('Cross',1,swing,expected,'g');
+    await tap(id('folioRewind_g'));
+    assert.deepEqual(await tones(),[],'Rewinding the folio is silent');
+    await playFolio('Cross',1,swing,expected,'p');
+    await exerciseSoundcheck(swing,expected);
+    const recital = await id('dialStatus_p').textContent();
+    await tap(id('rondoRewind_p'));
+    assert.deepEqual(await tones(),[]);
+    assert.equal(await id('dialStatus_p').textContent(),recital);
+    assert.equal(await id('rondoFig_p').locator('[data-played="true"]').count(),0);
+    assert.match(await id('rondoStatus_p').textContent(),/Refrain: Return\. Next: Return\./);
+    for (const beat of [1,2,3,4]) await conduct('Return',beat);
+    assert(await id('folioPrint_g').isDisabled());
+    await conduct('Return',5);
+    assert.deepEqual(await savedFolio(),kept,'A new completion leaves the printed folio alone');
+    await tap(id('folioPrint_p'));
+    assert.deepEqual(await tones(),[]);
+    assert.equal((await savedFolio()).refrain,2);
+    await checkProof([],false);
+    await checkRepriseLocked();
+    assert(await id('folioPrint_p').isDisabled());
+  }
+
   async function exerciseDial(swing, expected) {
+    assert.equal(await id('rondoPlay_p').count(),1,'The Field Guide offers Dial Rondo');
     const control = name => id(name+'_p');
     const press = async name => tap(control(name));
     const crank = (first,last,step) => crankDuet(swing,expected,first,last,step,'p');
@@ -193,6 +1170,7 @@ async function play(browser, url, touch) {
     assert.deepEqual(errors,[],'Arming the dial must render without a page error: '+errors.join(', '));
     assert.deepEqual(await tones(),[]);
     await checkDial({});
+    assert(await control('rondoBoard').isHidden(),'A fresh dial must earn all three pairs');
 
     // A stationary pair in a singleton cannot earn any of the three motions.
     for (let i=0;i<6;i++) await press('boxTrimStart');
@@ -254,6 +1232,7 @@ async function play(browser, url, touch) {
     await crank(0,2,0);
     await crank(0,2,1);
     await checkDial(completedDial);
+    await exerciseRondo(swing,expected);
     const parked = await control('boxStatus').textContent();
     for (const [index,motion] of [...dialMotions,'Meet'].entries()) {
       const side = index%2===0 ? 'g':'p';
@@ -339,6 +1318,32 @@ async function play(browser, url, touch) {
       assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
     }
   };
+  assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
+  assert.equal(await id('encoreStart_p').count(),1,'The Field Guide offers Medley Encore');
+  assert(await id('encoreBoard_p').isHidden());
+  assert(await id('encoreStart_p').isDisabled());
+  assert(await id('encoreSubmit_p').isDisabled());
+  assert.equal(await id('medleyPin_p').count(),1,'The Field Guide offers Marquee Medley');
+  assert(await id('medleyBoard_p').isHidden());
+  assert(await id('medleyPin_p').isDisabled());
+  assert(await id('medleyPlay_p').isDisabled());
+  assert.equal(await id('marqueeNext_p').count(),1,'The Field Guide offers Spotlight Marquee');
+  assert(await id('marqueeNext_p').isDisabled());
+  assert(await id('marqueePrev_p').isDisabled());
+  assert(await id('spotBoard_p').isHidden());
+  assert(await id('spotLead_p').isDisabled());
+  assert.equal(await id('pbKeep_p').count(),1,'The Field Guide offers Rewind Playbill');
+  assert(await id('pbPlay_p').isDisabled());
+  assert(await id('pbKeep_p').isDisabled());
+  assert.equal(await id('rwPlay_p').count(),1,'The Field Guide offers Curtain Rewind');
+  assert.equal(await id('ccLead_p').count(),1,'The Field Guide offers Duet Curtain Call');
+  assert.equal(await id('diCall_p').count(),1,'The Field Guide offers Duet Inversion');
+  assert.equal(await id('rdCall_p').count(),1,'The Field Guide offers Reprise Duet');
+  assert.equal(await id('repriseStart_p').count(),1,'The Field Guide offers Soundcheck Reprise');
+  await checkRepriseLocked();
+  assert.equal(await id('soundcheckListen_p').count(),1,'The Field Guide offers Folio Soundcheck');
+  assert(await id('soundcheckBoard_p').isHidden());
+  assert.equal(await id('folioPrint_p').count(),1,'The Field Guide offers Rondo Folio');
   assert(await id('lcBoard_p').isHidden());
   assert(await id('cnBoard_p').isHidden());
   assert(await id('hearthBoard_p').isHidden());
@@ -592,6 +1597,11 @@ async function play(browser, url, touch) {
     assert.deepEqual(await tones(),[]);
     const card=await savedFold();
     assert(await id('dialBoard_p').isHidden(),'Keeping a replacement unloads the old dial');
+    assert(await id('rondoBoard_p').isHidden(),'Replacing the fold clears its rondo');
+    if (previousFold) {
+      assert.deepEqual((await savedFolio()).fold,previousFold,'A new score leaves the old printed copy intact');
+      await playFolio('Return',1,previousSwing,previousExpected,'p');
+    }
     assert.deepEqual(card,{ver:1,strip:firstCard,light,tiles:phrase});
     for (const side of ['p','g']) {
       assert(await id('foldKeep_'+side).isDisabled());
@@ -669,6 +1679,8 @@ async function play(browser, url, touch) {
   assert.deepEqual(await savedFold(),previousFold);
   assert(await id('boxLoad_g').isEnabled());
   assert(await id('dialBoard_g').isHidden(),'Reload clears the in-session dial');
+  assert(await id('rondoBoard_g').isHidden(),'Reload clears the in-session rondo');
+  await playFolio('Return',1,previousSwing,previousExpected,'g');
   assert(await id('boxCrank_g').isDisabled());
   await tap(id('boxLoad_g'));
   assert.deepEqual(await tones(),[]);
@@ -799,6 +1811,65 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('foldBoard_g').isHidden());
   assert(await id('boxBoard_g').isHidden());
+  // A new folio and an invalid live fold cannot change the stored playbill.
+  await checkPlaybillReader(keptSequence,0);
+  await playPrintedNote(keptSequence,0,'g');
+  await playFolio('Return',1,previousSwing,previousExpected,'g');
+  await checkProof([],false);
+  await tap(id('soundcheckListen_g'));
+  assert.deepEqual(frequencies(await tones()),
+    [...new Set(completedDial.Return.flatMap(i=>previousExpected(previousSwing[i])))].sort((a,b)=>a-b));
+  await tap(id('soundcheckReturn_g'));
+  await checkProof(['Return'],false);
+  // A valid stored all-unison score has identical audio for all three clues.
+  // Distinct original panel positions must still let a muted reader solve it.
+  await page.evaluate(k=>{
+    const state=JSON.parse(localStorage.getItem(k));
+    state.folio.fold.tiles=[0,0,0,0];
+    localStorage.setItem(k,JSON.stringify(state));
+  },key);
+  await page.reload();
+  for (const motion of ['Return','Meet','Cross']) {
+    await tap(id('soundcheckListen_g'));
+    assert.deepEqual(frequencies(await tones()),previousExpected(0));
+    const [lead,answer]=completedDial[motion];
+    const cue=await id('soundcheckStatus_g').textContent();
+    assert(cue.includes('Lead '+(lead+1)+'/7 → answer '+(answer+1)+'/7'),cue);
+    await tap(id('soundcheck'+motion+'_g'));
+    assert.deepEqual(await tones(),[]);
+  }
+  const unisonProof=['Return','Meet','Cross'];
+  await checkProof(unisonProof,false);
+  await exerciseReprise(unisonProof,Array(7).fill(0),previousExpected);
+  await repriseInput('Start','g');
+  for (const motion of [...unisonProof].reverse()) await repriseInput(motion,'g');
+  await openCurtain(unisonProof,'g');
+  const unisonFolio=await savedFolio();
+  await page.reload();
+  await checkRepriseLocked();
+  await checkProof([],false);
+  assert.deepEqual(await savedFolio(),unisonFolio,'Reload keeps the paper and clears the practice');
+  await page.evaluate(k=>{
+    const state=JSON.parse(localStorage.getItem(k));
+    state.folio.pairs.Cross[0]=7;
+    localStorage.setItem(k,JSON.stringify(state));
+  },key);
+  await page.reload();
+  assert(await id('folioPlay_g').isDisabled() || await id('folioBoard_g').isHidden(),'Invalid saved panel cannot play');
+  assert(await id('soundcheckBoard_g').isHidden(),'An invalid folio cannot start a soundcheck');
+  await checkPlaybillReader(keptSequence,0);
+  for (let i=0;i<keptSequence.length;i++) await playPrintedNote(keptSequence,i,'g');
+  await exerciseSpotlight(keptSequence);
+  await page.evaluate(k=>{
+    const state=JSON.parse(localStorage.getItem(k));
+    state.playbill.callers[1]='unexpected';
+    localStorage.setItem(k,JSON.stringify(state));
+  },key);
+  await page.reload();
+  assert(await id('pbPlay_g').isDisabled(),'An invalid stored role cannot sound a panel');
+  assert.equal(await id('pbFig_g').locator('[data-playbill-beat]').count(),0);
+  assert(await id('spotBoard_g').isHidden(),'Malformed playbills cannot open a spotlight');
+  await checkRepriseLocked();
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -815,11 +1886,14 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Escapement Dial'});
+    const button = page.getByRole('link',{name:'Play Medley Encore'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
+    const drawing = await offline.goto(new URL('/assets/medley-encore.png',origin).href);
+    assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
+    assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
     assert(response.ok() && response.fromServiceWorker());
     await offline.locator('#scmSample_p').click();
@@ -874,6 +1948,113 @@ async function offlineShortcut(browser, origin) {
     for (let i=0;i<4;i++) await offline.locator('#boxCrank_p').click();
     await offline.locator('#dialReplay_p').click();
     assert.match(await offline.locator('#dialStatus_p').innerText(),/Played Meet.*lead 4\/7.*answer 4\/7.*Next Cross/);
+    await offline.locator('#dialReplay_p').click(); // Select Cross as the refrain.
+    const phrase = ['Cross','Return','Cross','Meet','Cross'];
+    for (const [i,motion] of phrase.entries()) {
+      await offline.locator('#rondoPlay_p').click();
+      assert((await offline.locator('#rondoStatus_p').innerText()).includes('Beat '+(i+1)+'/5 · '+motion+' ·'));
+    }
+    assert.match(await offline.locator('#rondoStatus_p').innerText(),/Phrase complete/);
+    await offline.locator('#folioPrint_p').click();
+    assert(await offline.locator('#folioPrint_p').isDisabled());
+    for (let i=0;i<5;i++) await offline.locator('#rondoPlay_p').click();
+    assert(await offline.locator('#folioPrint_p').isEnabled());
+    await offline.locator('#dialReset_p').click();
+    assert(await offline.locator('#folioPrint_p').isDisabled(),'Rearming clears the outstanding print');
+    await offline.reload();
+    for (const [i,motion] of phrase.entries()) {
+      await offline.locator('#folioPlay_p').click();
+      assert((await offline.locator('#folioStatus_p').innerText()).includes('Beat '+(i+1)+'/5 · '+motion+' ·'));
+    }
+    for (const motion of ['Cross','Return','Meet']) {
+      await offline.locator('#soundcheckListen_p').click();
+      await offline.locator('#soundcheck'+motion+'_p').click();
+    }
+    assert.match(await offline.locator('#soundcheckStatus_p').innerText(),/Soundcheck complete/i);
+    await offline.locator('#repriseStart_p').click();
+    for (const motion of ['Meet','Return','Cross']) await offline.locator('#reprise'+motion+'_p').click();
+    assert.match(await offline.locator('#repriseStatus_p').innerText(),/Reprise complete/i);
+    assert.equal(await offline.locator('#repriseFig_p [data-played="true"]').count(),3);
+    for (const dir of ['Same','Higher','Lower']) {
+      await offline.locator('#rdCall_p').click();
+      await offline.locator('#rd'+dir+'_p').click();
+    }
+    assert.match(await offline.locator('#rdStatus_p').textContent(),/Duet complete/i);
+    assert.equal(await offline.locator('#rdFig_p [data-phase="answered"]').count(),3);
+    for (const dir of ['Same','Lower','Higher']) {
+      await offline.locator('#diCall_p').click();
+      await offline.locator('#di'+dir+'_p').click();
+    }
+    assert.match(await offline.locator('#diStatus_p').textContent(),/Inversion complete/i);
+    assert.equal(await offline.locator('#diFig_p [data-phase="answered"]').count(),3);
+    for (const role of ['Answer','Lead','Lead']) {
+      await offline.locator('#cc'+role+'_p').click();
+      await offline.locator('#ccReply_p').click();
+    }
+    assert.deepEqual(await offline.locator('#ccFig_p [data-phase="answered"]').evaluateAll(
+      nodes=>nodes.map(n=>[n.dataset.curtainStamp,n.dataset.caller])),[['3','Answer'],['2','Lead'],['1','Lead']]);
+    for (let beat=1; beat<=6; beat++) {
+      await offline.locator('#rwPlay_p').click();
+      assert.equal(await offline.locator('#rwFig_p [data-phase="played"]').count(),beat);
+    }
+    assert.match(await offline.locator('#rwStatus_p').textContent(),/rewind complete/i);
+    await offline.locator('#pbKeep_p').click();
+    assert(await offline.locator('#pbKeep_p').isDisabled());
+    await offline.reload();
+    for (let i=0;i<6;i++) {
+      await offline.locator('#pbPlay_p').click();
+      assert.equal(await offline.locator('#pbFig_p [data-phase=played]').count(),i+1);
+    }
+    assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
+    await offline.locator('#spotStart_p').click();
+    await offline.locator('#spotAnswer_p').click();
+    assert.match(await offline.locator('#spotStatus_p').textContent(),/try again/i);
+    for (const voice of ['Lead','Answer','Answer']) await offline.locator('#spot'+voice+'_p').click();
+    assert.match(await offline.locator('#spotStatus_p').textContent(),/spotlight complete/i);
+    assert.equal(await offline.locator('#spotFig_p [data-phase=lit]').count(),3);
+    assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
+    for (const [action,cue] of [['Prev',3],['Next',1],['Next',2]]) {
+      await offline.locator('#marquee'+action+'_p').click();
+      assert.equal(await offline.locator('#spotFig_p [data-marquee=selected]').getAttribute('data-spotlight-cue'),String(cue));
+      assert.match(await offline.locator('#spotStatus_p').textContent(),new RegExp('Marquee.*Stamp '+cue,'i'));
+    }
+    assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
+    for (const action of ['medleyPin','medleyPin','marqueeNext','medleyPin']) await offline.locator('#'+action+'_p').click();
+    assert(await offline.locator('#medleyPin_p').isDisabled());
+    for (const [i,stamp] of [2,2,3,2].entries()) {
+      await offline.locator('#medleyPlay_p').click();
+      const playing=offline.locator('#medleyFig_p [data-now-playing=true]');
+      assert.equal(await playing.getAttribute('data-medley-slot'),String(i%3+1));
+      assert.equal(await playing.getAttribute('data-stamp'),String(stamp));
+    }
+    await offline.locator('#encoreStart_p').click();
+    for (const [i,slot] of [3,2,1].entries()) {
+      if (slot===2) await offline.locator('#marqueePrev_p').click();
+      await offline.locator('#encoreSubmit_p').click();
+      assert.equal(await offline.locator('#encoreFig_p [data-encore-slot="'+slot+'"]').getAttribute('data-phase'),'earned');
+      assert.equal(await offline.locator('#encoreFig_p [data-phase=earned]').count(),i+1);
+    }
+    assert.match(await offline.locator('#encoreStatus_p').textContent(),/encore complete/i);
+    console.log('PASS offline Medley Encore: submitted three stamps in reverse slot order including a repeated stamp.');
+    console.log('PASS offline Marquee Medley: pin repeated stamps, loop a three-slot medley and identify the played slot without a network.');
+    console.log('PASS offline Spotlight Marquee: cached the new artwork and browsed the three lamps in both directions from the saved print.');
+    console.log('PASS offline Playbill Spotlight: lit all three cues from the saved print after reloading.');
+    console.log('PASS offline Rewind Playbill: kept the score, reloaded and played all six printed panels.');
+    console.log('PASS offline Curtain Rewind: all six recorded panels played backwards one tap at a time.');
+    console.log('PASS offline Duet Curtain Call: performed Answer, Lead, Lead across stamps 3, 2, 1 while disconnected.');
+    console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
+    console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
+    await offline.reload();
+    assert(await offline.locator('#encoreBoard_p').isHidden(),'Reload clears the encore performance');
+    assert(await offline.locator('#medleyBoard_p').isHidden(),'Reload requires a fresh stage before playing the medley');
+    assert(await offline.locator('#repriseBoard_p').isHidden());
+    console.log('PASS offline Soundcheck Reprise: earned the three proof stamps and performed Meet, Return, Cross without networking.');
+    assert(await offline.locator('#soundcheckCross_p').isDisabled());
+    assert.equal(await offline.locator('#soundcheckFig_p [data-earned="true"]').count(),0);
+    console.log('PASS offline Folio Soundcheck: listened to all three printed pairs and earned the proof offline; reload reopened the saved folio with a fresh soundcheck.');
+    console.log('PASS offline Rondo Folio: printed a finished Cross, discarded the next claim on rearm, reloaded and played five stored beats with networking disabled.');
+    assert(await offline.locator('#rondoBoard_p').isHidden(),'Rearming discards the recital and the rondo');
+    console.log('PASS offline Dial Rondo: auditioned Cross, conducted five captured pairs through the installed shortcut and rearmed the dial with networking disabled.');
     console.log('PASS offline Escapement Dial: captured Return, Cross and Meet, then replayed the stored Meet from the installed shortcut with networking disabled.');
     console.log('PASS offline Clockwork Duet: two distinct combs wrapped a repeated-corner range with networking disabled.');
     console.log('PASS offline Scorefold Music Box: loaded the saved fold and cranked the trimmed loop through wraparound with networking disabled.');
@@ -902,6 +2083,19 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Medley Encore: late unlock, reverse slots, repeated stamps, silent retry, original chords, independent forward playback and browsing, restart, saved-print replacement, shared keyboard and muted touch.');
+    console.log('PASS Marquee Medley: earned pins, original polyphonic chords, repeated slots and loop, shared panels, reader and browsing independence, failed and successful replacement, restart, muted touch and keyboard.');
+    console.log('PASS Spotlight Marquee: wraps both ways across the three winning stamps, plays the original chord at one onset, parks the reader, frames one lamp, and resets on replacement or restart. Tested mirrored keyboard, muted touch and reload.');
+    console.log('PASS Playbill Spotlight: exact printed chords and roles, silent retry and cue check, three distinct lamps, mirrored keyboard and muted touch, replay, reader independence, replacement and reload.');
+    console.log('PASS Rewind Playbill: six recorded pitch groups, seventh-tap print entitlement, independent reader, silent rewind, replacement, failed save, reload, invalid source/print, keyboard and muted touch.');
+    console.log('PASS Curtain Rewind: all eight three-stamp arrangements reproduce their six recorded panels in reverse, separate audio onsets, repeated voices and unison, seventh-tap replay, mirrored keyboard/muted touch cues, folio independence and resets.');
+    console.log('PASS Duet Curtain Call: chosen role and reply play separate original panels, repeated roles, silence while waiting, keyboard, muted unison, mirrored arrangements, paper playback, replay and parent resets.');
+    console.log('PASS Duet Inversion: two refrains, original answer calls and lead replies, panel comparisons, separate pitch sets, silent retry, reader independence, replay, reset, reload and muted touch.');
+    console.log('PASS Reprise Duet: isolated lead and answer pitch sets, panel-number comparisons, silent misses, repeat calls, replay, saved reader, reset and reload, muted unison, keyboard and touch.');
+    console.log('PASS Soundcheck Reprise: performed two printed refrains in reverse proof order, traced original numbered chords and shared onsets, silent misses and resets, independent paper cursor, new print, reload, all-unison, keyboard and muted touch.');
+    console.log('PASS Folio Soundcheck: original pitches at one onset, numbered all-unison clues and blind stamps, silent retry and reset, separate folio cursor, replacement and reload, keyboard and muted touch.');
+    console.log('PASS Rondo Folio: one print per completed phrase, latest complete snapshot, retry after failed save, original captured pitches at one onset, shared keyboard and muted touch play, silent rewind, replacement, reload and malformed stored data.');
+    console.log('PASS Dial Rondo: all three five-beat refrains, original pitches at one onset, default and latched auditions, independent cursors, solo pause, silent rewind, shared panels, keyboard and muted touch.');
     console.log('PASS Escapement Dial: numbered first captures, continuity guards, singleton, measured original-pitch replay at one onset, independent wrapping, two synchronized panels, replacement, reload, keyboard and muted touch.');
     console.log('PASS Clockwork Duet: silent coupling, asymmetric mirrored panels, one-onset harmony, repeated-corner deduplication, numbered Meet, singleton, trim, restore, rollback, reload, keyboard and muted touch.');
     console.log('PASS Scorefold Music Box: silent load, trims, original pitches, repeated numbered corners, shared controls, trimmed and single-panel loops, reset, recomposition, failed replacement, reload, keyboard and muted touch.');
