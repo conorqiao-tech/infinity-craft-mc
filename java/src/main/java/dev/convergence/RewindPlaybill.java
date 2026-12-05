@@ -28,7 +28,8 @@ record RewindPlaybill(RondoFolio folio, List<Voice> callers) {
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Rewind Playbill", folio.score().strip().swatch().mark().score().caption(),
-            "Stamps 1 · 2 · 3 • Reply before call", "Use in air for one panel. Sneak-use to rewind silently.");
+            "Stamps 1 · 2 · 3 • Reply before call", "Use in air for one panel. Sneak-use to rewind silently.",
+            "Tap the top of an empty lectern for Playbill Spotlight.");
         int answerMask = 0;
         for (int stamp = 0; stamp < callers.size(); stamp++) {
             if (callers.get(stamp) == Voice.ANSWER) answerMask |= 1 << stamp;
@@ -57,7 +58,7 @@ record RewindPlaybill(RondoFolio folio, List<Voice> callers) {
         return new RewindPlaybill(folio, callers);
     }
 
-    private RewindNote note(int beat) {
+    RewindNote note(int beat) {
         int index = DuetCurtainCall.stampAt(beat) - 1;
         var pair = folio.pairs().get(FolioSoundcheck.stampMotion(folio, index));
         return RewindNote.of(beat, callers.get(index), pair);

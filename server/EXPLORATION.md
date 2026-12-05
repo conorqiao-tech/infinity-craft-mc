@@ -308,3 +308,9 @@ You can still tap west or east to arrange new callers. The new arrangement gets 
 Once you hear all six rewind beats, tap the **north face** of that same note block with one plain sheet of paper. You can print one playbill per arrangement, even after starting another listen. With a stack of paper, leave one inventory slot free for the spare sheets.
 
 Take the playbill away or give it to a friend. Use it in the air to play the six saved panels at your own pace, starting with stamp one’s reply and call. Each beat names the voice and panel and brackets its mark on your score. Sneak-use the playbill in the air to rewind silently. Each reader starts at beat one.
+
+### Playbill Spotlight
+
+Hold a Rewind Playbill and tap the **top of an empty lectern**. Read the printed roles to light three lamps in order. Find stamp one's **caller**, stamp two's **reply**, then stamp three's **caller**. Tap the **west face for Lead** or the **east face for Answer**. A correct choice plays that voice's printed panel, including its chord. A miss leaves the same lamp waiting.
+
+Tap the top to repeat your current cue or to start a fresh round once all three lamps are lit. The holder of a gifted playbill can start their own show. Reading the paper in the air keeps its own place.

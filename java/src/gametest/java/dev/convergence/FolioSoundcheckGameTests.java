@@ -17,7 +17,9 @@ import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NoteBlock;
+import net.minecraft.world.level.block.LecternBlock;
 
+import dev.convergence.DuetCurtainCall.Voice;
 import dev.convergence.EscapementDial.Motion;
 import dev.convergence.EscapementDial.Pair;
 import static dev.convergence.EchoChallengeGameTests.overlays;
@@ -812,6 +814,91 @@ public class FolioSoundcheckGameTests {
             p.setItemInHand(InteractionHand.MAIN_HAND, differentBill);
             check(c, air(g, 1), "Answer reply • Panel 4", hi);
             c.assertTrue(!ItemStack.matches(originalBill, differentBill), "Later choices produce a different printed score");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void spotlightSoundsThePrintedCallerReplyCallerAndKeepsReaderPlace(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "SpotCue")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 2, 0));
+            var folio = new RondoFolio(score, Motion.CROSS, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER)).paper();
+            var original = paper.copy();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            float lo = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float hi = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+
+            check(c, air(g, 1), "Rewind Playbill 1/6 • Stamp 1 • Answer reply • Panel 4", hi);
+            check(c, tap(g, 1, desk, Direction.WEST), "Tap the top to start");
+            var start = tap(g, 1, desk, Direction.UP);
+            check(c, start, "Stamp 1 caller • West: Lead • East: Answer");
+            c.assertValueEqual(particles(start, ParticleTypes.WAX_ON).size(), 3, "Three unlit lamp bases");
+            c.assertValueEqual(particles(start, ParticleTypes.ELECTRIC_SPARK).size(), 1, "Spark over the waiting lamp");
+            check(c, tap(g, 1, desk, Direction.EAST), "Try again • Stamp 1 caller");
+            var first = tap(g, 1, desk, Direction.WEST);
+            check(c, first, "Lit 1/3 • Stamp 1 • Lead call • Panel 5", lo, hi);
+            c.assertValueEqual(particles(first, ParticleTypes.FLAME).size(), 1, "The first lamp lights");
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 2 reply • West: Lead • East: Answer");
+            check(c, tap(g, 1, desk, Direction.EAST), "Try again • Stamp 2 reply");
+            check(c, air(g, 1), "Rewind Playbill 2/6 • Stamp 1 • Lead call • Panel 5", lo, hi);
+            check(c, tap(g, 1, desk, Direction.WEST), "Lit 2/3 • Stamp 2 • Lead reply • Panel 1", lo);
+            check(c, tap(g, 1, desk, Direction.WEST), "Try again • Stamp 3 caller");
+            var finale = tap(g, 1, desk, Direction.EAST);
+            check(c, finale, "Lit 3/3 • Stamp 3 • Answer call • Panel 4 • Spotlight complete", hi);
+            c.assertValueEqual(particles(finale, ParticleTypes.FLAME).size(), 3, "All three lamps light");
+            c.assertValueEqual(particles(finale, ParticleTypes.END_ROD).size(), 4, "One mark for each Lead, two for Answer");
+            c.assertTrue(particles(finale, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "No waiting lamp after the last cue");
+            check(c, tap(g, 1, desk, Direction.EAST), "Spotlight complete");
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && particles(bystander, ParticleTypes.FLAME).isEmpty(),
+                "Only the performer receives sounds and stage lights");
+            c.assertTrue(ItemStack.matches(original, paper)
+                && !p.level().getBlockState(desk).getValue(LecternBlock.HAS_BOOK), "The print and lectern stay intact");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void spotlightScopesUnisonShowsToTheirPrintLecternAndPerformer(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "SpotScope")) {
+            var p = g.players.get(1);
+            var other = g.players.get(2);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            var stand = Blocks.LECTERN.defaultBlockState();
+            for (var pos : List.of(desk, spare)) p.level().setBlockAndUpdate(pos, stand);
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 3, 3, 3)), Motion.MEET, PAIRS);
+            var answers = new RewindPlaybill(folio, List.of(Voice.ANSWER, Voice.ANSWER, Voice.LEAD)).paper();
+            var leads = new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.LEAD, Voice.LEAD)).paper();
+            float unison = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            p.setItemInHand(InteractionHand.MAIN_HAND, answers);
+            other.setItemInHand(InteractionHand.MAIN_HAND, answers.copy());
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            check(c, tap(g, 1, desk, Direction.WEST), "Try again • Stamp 1 caller");
+            check(c, tap(g, 1, desk, Direction.EAST), "Stamp 1 • Answer call • Panel 4", unison);
+            check(c, tap(g, 2, desk, Direction.WEST), "Tap the top to start");
+            check(c, tap(g, 2, desk, Direction.UP), "Stamp 1 caller");
+            check(c, tap(g, 1, spare, Direction.WEST), "Tap the top to start");
+            check(c, tap(g, 1, desk, Direction.WEST), "Stamp 2 • Lead reply • Panel 5", unison);
+            p.setItemInHand(InteractionHand.MAIN_HAND, leads);
+            check(c, tap(g, 1, desk, Direction.EAST), "Tap the top to start");
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            check(c, tap(g, 1, desk, Direction.WEST), "Stamp 1 • Lead call • Panel 4", unison);
+            check(c, tap(g, 1, spare, Direction.UP), "Stamp 1 caller");
+            check(c, tap(g, 1, desk, Direction.EAST), "Tap the top to start");
+            check(c, tap(g, 2, desk, Direction.EAST), "Stamp 1 • Answer call • Panel 4", unison);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WRITABLE_BOOK));
+            tap(g, 1, spare, Direction.UP);
+            c.assertTrue(p.level().getBlockState(spare).getValue(LecternBlock.HAS_BOOK), "Ordinary book still mounts");
+            p.setItemInHand(InteractionHand.MAIN_HAND, leads);
+            var occupied = tap(g, 1, spare, Direction.WEST);
+            c.assertTrue(p.level().getBlockState(spare).getValue(LecternBlock.HAS_BOOK)
+                && notes(occupied).isEmpty() && overlays(occupied).isEmpty(), "Occupied lecterns keep vanilla book interaction");
         }
         c.succeed();
     }
