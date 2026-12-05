@@ -5,6 +5,7 @@ import java.util.Map;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
@@ -12,6 +13,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NoteBlock;
@@ -672,6 +674,144 @@ public class FolioSoundcheckGameTests {
             chime(c, tap(g, 1, desk, Direction.UP), "Curtain Rewind 1/6 • Stamp 1 • Lead reply • Panel 4", pitch);
             check(c, sneak(g, desk, Direction.UP), "Reset • Tap the top");
             check(c, tap(g, 1, desk, Direction.WEST), "Round 1/3 • Tap the top");
+        }
+        c.succeed();
+    }
+
+    private static ItemStack preparePlaybill(EncoreDuetGameTests.Gallery g, BlockPos desk) {
+        var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+        var score = new CodaScorefold(strip, true, List.of(3, 0, 2, 0));
+        var folio = new RondoFolio(score, Motion.CROSS, PAIRS).paper();
+        g.players.get(1).setItemInHand(InteractionHand.MAIN_HAND, folio);
+        reprise(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+        finishDuet(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+        finishInversion(g, desk, Direction.NORTH, Direction.WEST, Direction.EAST);
+        arrange(g, desk, Direction.WEST, Direction.EAST, Direction.EAST);
+        return folio;
+    }
+
+    @GameTest public void playbillTransfersRecordedPanelsAndPrivateReaderToAnotherPlayer(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "BillGift")) {
+            var author = g.players.get(1);
+            var friend = g.players.get(2);
+            var desk = author.blockPosition().above();
+            author.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState().setValue(NoteBlock.NOTE, 17));
+            var folio = preparePlaybill(g, desk);
+            for (int i = 0; i < 7; i++) tap(g, 1, desk, Direction.UP);
+            author.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.NORTH), "Rewind Playbill printed");
+            var gift = author.getMainHandItem().copy();
+            c.assertValueEqual(gift.getHoverName().getString(), "Rewind Playbill", "Named paper survives item copying");
+            c.assertTrue(RondoFolio.read(gift) == null && CodaScorefold.read(gift) == null, "Playbill is a distinct keepsake");
+
+            author.setItemInHand(InteractionHand.MAIN_HAND, folio);
+            sneak(g, desk, Direction.UP);
+            friend.setItemInHand(InteractionHand.MAIN_HAND, gift);
+            var source = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float low = NoteBlock.getPitchFromNote(source.pitch().note);
+            float high = NoteBlock.getPitchFromNote(source.chart().note);
+            var roles = List.of("Lead reply", "Answer call", "Lead reply", "Answer call", "Answer reply", "Lead call");
+            var panels = List.of(5, 4, 1, 7, 4, 4);
+            var pitches = List.of(List.of(low, high), List.of(high), List.of(low), List.of(low), List.of(high), List.of(high));
+            for (int i = 0; i < 6; i++) {
+                var played = air(g, 2);
+                check(c, played, "Rewind Playbill " + (i + 1) + "/6 • Stamp " + (1 + i / 2) + " • "
+                    + roles.get(i) + " • Panel " + panels.get(i), pitches.get(i).toArray(Float[]::new));
+                c.assertValueEqual(particles(played, ParticleTypes.END_ROD).size(), 9, "All six voice marks preserve their shapes");
+                c.assertValueEqual(particles(played, ParticleTypes.ELECTRIC_SPARK).size(), 2, "Only the played mark is bracketed");
+                if (i == 2) {
+                    var bystander = g.drain(1);
+                    c.assertTrue(notes(bystander).isEmpty() && particles(bystander, ParticleTypes.ELECTRIC_SPARK).isEmpty(),
+                        "Only the holder receives the playback");
+                    author.setItemInHand(InteractionHand.MAIN_HAND, gift.copy());
+                    check(c, air(g, 1), "Rewind Playbill 1/6", low, high);
+                }
+            }
+            check(c, air(g, 2), "Rewind Playbill 1/6", low, high);
+            friend.setShiftKeyDown(true);
+            var quiet = air(g, 2);
+            check(c, quiet, "Rewound • Next 1/6 • Stamp 1 • Lead reply");
+            c.assertTrue(particles(quiet, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "A rewound page highlights no played note");
+            friend.setShiftKeyDown(false);
+            check(c, air(g, 2), "Rewind Playbill 1/6", low, high);
+            c.assertValueEqual(author.level().getBlockState(desk).getValue(NoteBlock.NOTE), 17, "Printing preserves note tuning");
+
+            for (int bad : List.of(-1, 8)) {
+                var invalid = gift.copy();
+                var data = invalid.get(DataComponents.CUSTOM_DATA).copyTag();
+                data.getCompoundOrEmpty("infinity_rewind_playbill_v1").putInt("answerCallers", bad);
+                invalid.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                friend.setItemInHand(InteractionHand.MAIN_HAND, invalid);
+                c.assertTrue(notes(air(g, 2)).isEmpty(), "Invalid caller masks cannot be played");
+            }
+            var invalid = gift.copy();
+            var data = invalid.get(DataComponents.CUSTOM_DATA).copyTag();
+            data.getCompoundOrEmpty("infinity_rewind_playbill_v1").getCompoundOrEmpty("folio").remove("refrain");
+            invalid.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+            friend.setItemInHand(InteractionHand.MAIN_HAND, invalid);
+            c.assertTrue(notes(air(g, 2)).isEmpty(), "An invalid source folio cannot be played");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void playbillEarnsOnePrintPerArrangementAndRetriesWithSpace(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "BillStock")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState());
+            var folio = preparePlaybill(g, desk);
+            for (int i = 0; i < 5; i++) tap(g, 1, desk, Direction.UP);
+            var blanks = new ItemStack(Items.PAPER, 3);
+            p.setItemInHand(InteractionHand.MAIN_HAND, blanks);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Finish all six rewind beats");
+            c.assertValueEqual(blanks.getCount(), 3, "No sheet spent early");
+            p.setItemInHand(InteractionHand.MAIN_HAND, folio);
+            tap(g, 1, desk, Direction.UP);
+
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(spare, Blocks.NOTE_BLOCK.defaultBlockState());
+            p.setItemInHand(InteractionHand.MAIN_HAND, blanks);
+            tap(g, 1, spare, Direction.NORTH);
+            tap(g, 1, desk, Direction.UP);
+            var guest = g.players.get(2);
+            guest.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            tap(g, 2, desk, Direction.NORTH);
+            c.assertTrue(p.getMainHandItem() == blanks && guest.getMainHandItem().getComponentsPatch().isEmpty()
+                && p.level().getBlockState(spare).getValue(NoteBlock.NOTE) == 1 && p.level().getBlockState(desk).getValue(NoteBlock.NOTE) == 2,
+                "Other desks, other players and the original top gesture pass through");
+
+            var inventory = p.getInventory();
+            while (inventory.getFreeSlot() >= 0) inventory.setItem(inventory.getFreeSlot(), new ItemStack(Items.DIRT));
+            check(c, tap(g, 1, desk, Direction.NORTH), "Make room");
+            c.assertTrue(p.getMainHandItem() == blanks && blanks.getCount() == 3, "Failed printing preserves the blank stack");
+            int free = (inventory.getSelectedSlot() + 1) % 9;
+            inventory.setItem(free, ItemStack.EMPTY);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Rewind Playbill printed");
+            c.assertValueEqual(inventory.getItem(free).getCount(), 2, "Only one sheet was inked");
+            var originalBill = p.getMainHandItem().copy();
+            p.setItemInHand(InteractionHand.MAIN_HAND, folio);
+            for (int i = 0; i < 6; i++) tap(g, 1, desk, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.NORTH), "Playbill already printed");
+            c.assertTrue(p.getMainHandItem().getComponentsPatch().isEmpty(), "Replaying cannot duplicate an arrangement");
+            p.setItemInHand(InteractionHand.MAIN_HAND, folio);
+            arrange(g, desk, Direction.WEST, Direction.WEST, Direction.WEST);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.NORTH), "Finish all six rewind beats");
+            p.setItemInHand(InteractionHand.MAIN_HAND, folio);
+            for (int i = 0; i < 6; i++) tap(g, 1, desk, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.NORTH), "Rewind Playbill printed");
+            var differentBill = p.getMainHandItem().copy();
+            tap(g, 1, desk, Direction.NORTH);
+            var source = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(source.pitch().note);
+            float hi = NoteBlock.getPitchFromNote(source.chart().note);
+            p.setItemInHand(InteractionHand.MAIN_HAND, originalBill);
+            check(c, air(g, 1), "Lead reply • Panel 5", lo, hi);
+            p.setItemInHand(InteractionHand.MAIN_HAND, differentBill);
+            check(c, air(g, 1), "Answer reply • Panel 4", hi);
+            c.assertTrue(!ItemStack.matches(originalBill, differentBill), "Later choices produce a different printed score");
         }
         c.succeed();
     }

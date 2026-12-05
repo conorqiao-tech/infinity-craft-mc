@@ -13,6 +13,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -45,12 +46,18 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND || p.isSpectator()
                 || !level.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
-            var folio = RondoFolio.read(p.getMainHandItem());
-            if (folio == null) return InteractionResult.PASS;
-            if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
             var pos = hit.getBlockPos();
             var face = hit.getDirection();
             var current = p.getAttached(ACTIVE);
+            var held = p.getMainHandItem();
+            if (face == Direction.NORTH && !p.isShiftKeyDown() && held.is(Items.PAPER) && held.getComponentsPatch().isEmpty()
+                && current != null && current.dimension.equals(level.dimension()) && current.desk.equals(pos) && current.curtain.complete()) {
+                if (CodaPostcard.canListen(p)) current.printPlaybill(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            var folio = RondoFolio.read(held);
+            if (folio == null) return InteractionResult.PASS;
+            if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
             if (current == null || !current.desk.equals(pos) || !current.dimension.equals(level.dimension())
                 || !current.folio.equals(folio)) {
                 if (face != Direction.UP) {
@@ -64,7 +71,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
         });
     }
 
-    private Motion motion(int round) {
+    static Motion stampMotion(RondoFolio folio, int round) {
         return EscapementDial.rondoMotion(folio.refrain(), BEATS.get(round));
     }
 
@@ -88,8 +95,8 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
             tapSealed(player, face);
             return;
         }
-        var pair = folio.pairs().get(motion(proved));
-        String panelCue = panels(motion(proved));
+        var pair = folio.pairs().get(stampMotion(folio, proved));
+        String panelCue = panels(stampMotion(folio, proved));
         String round = "Round " + (proved + 1) + "/3";
         if (face == Direction.UP) {
             folio.score().playDuet(player, pair.lead(), pair.answer());
@@ -102,7 +109,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
             return;
         }
         var choice = faceMotion(face);
-        if (choice != motion(proved)) {
+        if (choice != stampMotion(folio, proved)) {
             ConcertStage.overlay(player, (choice == null ? "" : "Try again • ") + panelCue + " • " + FACES);
             return;
         }
@@ -123,7 +130,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
     }
 
     private Motion repriseMotion(int slot) {
-        return motion(BEATS.size() - 1 - slot);
+        return stampMotion(folio, BEATS.size() - 1 - slot);
     }
 
     private String panels(Motion voice) {
@@ -134,7 +141,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
     private String progressCue() {
         int source = BEATS.size() - 1 - played;
         return "Step " + (played + 1) + "/3 • Stamp " + (source + 1) + " (beat " + (BEATS.get(source) + 1)
-            + ") • " + panels(motion(source)) + " • " + FACES;
+            + ") • " + panels(stampMotion(folio, source)) + " • " + FACES;
     }
 
     private void tapSealed(ServerPlayer player, Direction face) {
@@ -191,9 +198,30 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
             draw(player);
             return;
         }
+        withCurtain(player, next).draw(player);
+    }
+
+    private FolioSoundcheck withCurtain(ServerPlayer player, DuetCurtainCall next) {
         var updated = new FolioSoundcheck(dimension, desk, folio, proved, heard, played, duet, next);
         player.setAttached(ACTIVE, updated);
-        updated.draw(player);
+        return updated;
+    }
+
+    private void printPlaybill(ServerPlayer player) {
+        switch (curtain.print()) {
+            case LOCKED -> ConcertStage.overlay(player, "Finish all six rewind beats to print");
+            case PRINTED -> ConcertStage.overlay(player, "Playbill already printed • Arrange a new curtain call for another");
+            case READY -> {
+                var bill = new RewindPlaybill(folio, curtain.finished().reversed());
+                if (!StarPrint.inkSheet(player, bill.paper())) {
+                    ConcertStage.overlay(player, "Make room for the spare paper, then print again");
+                    return;
+                }
+                withCurtain(player, new DuetCurtainCall(curtain.finished(), null, curtain.rewindPlayed(), DuetCurtainCall.Print.PRINTED));
+                bill.draw(player, 0);
+                ConcertStage.overlay(player, "Rewind Playbill printed • Use in air to play");
+            }
+        }
     }
 
     private void callDuet(ServerPlayer player, boolean inverted) {
@@ -258,7 +286,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
             var slot = rail.add(right.scale((index - 1) * .31));
             GalleryTrail.spark(player, ParticleTypes.WAX_ON, slot.add(0, -.14, 0));
             if (index < proved) {
-                stamp(player, motion(index), ink, slot, right);
+                stamp(player, stampMotion(folio, index), ink, slot, right);
             } else if (index == proved) {
                 GalleryTrail.spark(player, ParticleTypes.END_ROD, slot);
             }

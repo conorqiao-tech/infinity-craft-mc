@@ -154,6 +154,11 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 seal.play(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
+            var bill = RewindPlaybill.read(p.getMainHandItem());
+            if (bill != null) {
+                bill.play(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
             var folio = RondoFolio.read(p.getMainHandItem());
             if (folio != null) {
                 folio.play(p);

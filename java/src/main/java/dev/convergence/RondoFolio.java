@@ -31,6 +31,13 @@ record RondoFolio(CodaScorefold score, Motion refrain, Map<Motion, Pair> pairs) 
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Rondo Folio", score.strip().swatch().mark().score().caption(),
             refrain.label + " refrain • A B A C A", "Use in air to play a beat. Sneak-use to rewind silently.",
             "Tap the top of a note block for Folio Soundcheck.");
+        var root = new CompoundTag();
+        root.put(KEY, payload());
+        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+        return sheet;
+    }
+
+    CompoundTag payload() {
         var print = new CompoundTag();
         print.put("score", score.payload());
         print.putString("refrain", refrain.label);
@@ -38,17 +45,17 @@ record RondoFolio(CodaScorefold score, Motion refrain, Map<Motion, Pair> pairs) 
             var pair = pairs.get(motion);
             print.putIntArray(motion.label, new int[]{pair.lead(), pair.answer()});
         }
-        var root = new CompoundTag();
-        root.put(KEY, print);
-        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
-        return sheet;
+        return print;
     }
 
     static RondoFolio read(ItemStack sheet) {
         if (!sheet.is(Items.PAPER)) return null;
         var data = sheet.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var print = data.copyTag().getCompound(KEY).orElse(null);
+        return fromPayload(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static RondoFolio fromPayload(CompoundTag print) {
         if (print == null) return null;
         var score = CodaScorefold.fromPayload(print.getCompound("score").orElse(null));
         if (score == null) return null;

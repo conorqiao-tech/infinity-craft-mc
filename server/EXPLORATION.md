@@ -302,3 +302,9 @@ Look at the higher row to see who called. Lead leaves one light on the left and 
 Once the last reply lands, tap the **top** of the same note block with your printed folio to play your curtain call backwards. Each tap plays one original panel at your pace. Start with stamp one's reply and caller, then play the same two parts on stamps two and three. The seventh tap starts again. At each step two sparks bracket the voice you just played. The on-screen cue gives the beat, stamp, role and panel number, including when the two parts sound alike.
 
 You can still tap west or east to arrange new callers. The new arrangement gets its own rewind after all three replies. Sneak-tapping the top resets the desk.
+
+### Rewind Playbill
+
+Once you hear all six rewind beats, tap the **north face** of that same note block with one plain sheet of paper. You can print one playbill per arrangement, even after starting another listen. With a stack of paper, leave one inventory slot free for the spare sheets.
+
+Take the playbill away or give it to a friend. Use it in the air to play the six saved panels at your own pace, starting with stamp one’s reply and call. Each beat names the voice and panel and brackets its mark on your score. Sneak-use the playbill in the air to rewind silently. Each reader starts at beat one.
