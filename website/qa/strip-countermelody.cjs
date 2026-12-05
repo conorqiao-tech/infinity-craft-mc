@@ -238,6 +238,83 @@ async function play(browser, url, touch) {
   const curtainInput = (name, side) => musicInput('cc',name,side);
   const directions = ['Lower','Same','Higher'];
   let checkedArrangements = false;
+  let keptSequence;
+  let keptSnapshot;
+  const savedPlaybill = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').playbill,key);
+
+  async function checkPlaybillReader(sequence,played) {
+    for (const panel of ['g','p']) {
+      const board=id('pbBoard_'+panel);
+      assert.equal(await board.getAttribute('hidden'),null,'Kept playbill remains available independently');
+      const fig=id('pbFig_'+panel);
+      const live=id('pbStatus_'+panel);
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await live.getAttribute('role'),'status');
+      const cells=await fig.locator('[data-playbill-beat]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.playbillBeat),Number(n.dataset.stamp),n.dataset.voice,n.dataset.part,Number(n.dataset.panel),n.dataset.phase]));
+      assert.deepEqual(cells,sequence.map((note,i)=>[i+1,note.stamp,note.voice,note.part,note.panel,
+        i<played?'played':i===played?'next':'waiting']));
+      const status=await live.textContent();
+      const label=await fig.getAttribute('aria-label');
+      for (const note of sequence) {
+        const cue='Stamp '+note.stamp+' · '+note.voice+' '+note.part.toLowerCase()+' · panel '+note.panel;
+        assert(label.includes(cue),label);
+      }
+      if (played===sequence.length) {
+        assert.match(status,/playbill complete/i);
+      } else {
+        const next=sequence[played];
+        assert(status.includes('Next: beat '+(played+1)+'/6. Stamp '+next.stamp+' · '+next.voice+' '+
+          next.part.toLowerCase()+' · panel '+next.panel),status);
+      }
+    }
+    assert.equal(await id('pbStatus_g').textContent(),await id('pbStatus_p').textContent());
+  }
+
+  async function playPrintedNote(sequence,index,side) {
+    const notes=await musicInput('pb','Play',side);
+    assert.deepEqual(frequencies(notes),sequence[index].pitches,'The playbill sounds only the recorded panel');
+    if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'Printed chord pitches share one onset');
+    await checkPlaybillReader(sequence,index+1);
+  }
+
+  async function keepAfterRewind(performance) {
+    const side='p';
+    const previous=await savedPlaybill();
+    const oldRewind=await id('rwStatus_'+side).textContent();
+    assert.equal(await id('pbKeep_'+side).textContent(),keptSequence?'Replace playbill':'Keep playbill');
+    if (keptSequence) {
+      assert.deepEqual(previous,keptSnapshot,'Finishing a new arrangement leaves the earlier print intact');
+      // Tab navigation also saves preferences. Install the failure on the keep action itself.
+      await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+      await page.evaluate(()=>{
+        const save=Storage.prototype.setItem;
+        Storage.prototype.setItem=function() {
+          Storage.prototype.setItem=save;
+          throw new DOMException('Full storage','QuotaExceededError');
+        };
+      });
+      await tap(id('pbKeep_'+side));
+      assert.deepEqual(await tones(),[]);
+      assert.match(await id('pbStatus_'+side).textContent(),/could not save/i);
+      assert.deepEqual(await savedPlaybill(),previous);
+      assert(await id('pbKeep_'+side).isEnabled());
+    }
+    assert.deepEqual(await musicInput('pb','Keep',side),[]);
+    const saved=await savedPlaybill();
+    assert.deepEqual(saved.folio,await savedFolio());
+    assert.deepEqual(saved.callers,performance.filter(note=>note.part==='Call').map(note=>note.voice));
+    for (const panel of ['g','p']) assert(await id('pbKeep_'+panel).isDisabled(),'One print per arrangement');
+    keptSnapshot=saved;
+    keptSequence=[...performance].reverse();
+    await checkPlaybillReader(keptSequence,0);
+    for (let i=0;i<keptSequence.length;i++) await playPrintedNote(keptSequence,i,i%2?'p':'g');
+    await playPrintedNote(keptSequence,0,'g');
+    assert.deepEqual(await musicInput('pb','Reset','p'),[],'Quiet rewinding issues no notes');
+    await checkPlaybillReader(keptSequence,0);
+    assert.equal(await id('rwStatus_'+side).textContent(),oldRewind,'Reading the print leaves desk progress alone');
+    assert.deepEqual(await savedPlaybill(),saved);
+  }
 
   async function checkRewindLocked() {
     for (const side of ['g','p']) {
@@ -312,6 +389,7 @@ async function play(browser, url, touch) {
   async function exerciseRewind(performance,parked) {
     const reversed=[...performance].reverse();
     await checkRewind(performance,0);
+    assert(await id('pbKeep_p').isDisabled());
     for (let i=0;i<=reversed.length;i++) {
       const index=i%reversed.length;
       const side=i%2?'g':'p';
@@ -319,6 +397,8 @@ async function play(browser, url, touch) {
       assert.deepEqual(frequencies(notes),reversed[index].pitches,'Rewind reproduces only the recorded panel at beat '+(index+1));
       if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'All pitches on a panel share their onset');
       await checkRewind(performance,index+1);
+      for (const panel of ['g','p']) assert.equal(await id('pbKeep_'+panel).isEnabled(),i>=5,
+        'Only a full rewind earns the print; the seventh tap retains it');
       if (i===2) {
         await tap(id('folioPlay_'+side));
         await tones();
@@ -424,6 +504,7 @@ async function play(browser, url, touch) {
       assert.equal(await id('folioStatus_'+other).textContent(),parked);
     }
     parked=await exerciseRewind(performance,parked);
+    await keepAfterRewind(performance);
     await checkCurtain(order,history);
     if (!touch && !checkedArrangements) {
       await exerciseAllRewindArrangements(order);
@@ -434,6 +515,8 @@ async function play(browser, url, touch) {
     const pair=completedDial[order[2]];
     assert.deepEqual(frequencies(await curtainInput(fresh,'g')),expected(swing[pair[fresh==='Lead'?0:1]]));
     await checkCurtain(order,[],fresh);
+    assert(await id('pbKeep_g').isDisabled());
+    await playPrintedNote(keptSequence,0,'g');
     return parked;
   }
 
@@ -1027,6 +1110,9 @@ async function play(browser, url, touch) {
       assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
     }
   };
+  assert.equal(await id('pbKeep_p').count(),1,'The Field Guide offers Rewind Playbill');
+  assert(await id('pbPlay_p').isDisabled());
+  assert(await id('pbKeep_p').isDisabled());
   assert.equal(await id('rwPlay_p').count(),1,'The Field Guide offers Curtain Rewind');
   assert.equal(await id('ccLead_p').count(),1,'The Field Guide offers Duet Curtain Call');
   assert.equal(await id('diCall_p').count(),1,'The Field Guide offers Duet Inversion');
@@ -1503,6 +1589,9 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('foldBoard_g').isHidden());
   assert(await id('boxBoard_g').isHidden());
+  // A new folio and an invalid live fold cannot change the stored playbill.
+  await checkPlaybillReader(keptSequence,0);
+  await playPrintedNote(keptSequence,0,'g');
   await playFolio('Return',1,previousSwing,previousExpected,'g');
   await checkProof([],false);
   await tap(id('soundcheckListen_g'));
@@ -1546,6 +1635,16 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('folioPlay_g').isDisabled() || await id('folioBoard_g').isHidden(),'Invalid saved panel cannot play');
   assert(await id('soundcheckBoard_g').isHidden(),'An invalid folio cannot start a soundcheck');
+  await checkPlaybillReader(keptSequence,0);
+  for (let i=0;i<keptSequence.length;i++) await playPrintedNote(keptSequence,i,'g');
+  await page.evaluate(k=>{
+    const state=JSON.parse(localStorage.getItem(k));
+    state.playbill.callers[1]='unexpected';
+    localStorage.setItem(k,JSON.stringify(state));
+  },key);
+  await page.reload();
+  assert(await id('pbPlay_g').isDisabled(),'An invalid stored role cannot sound a panel');
+  assert.equal(await id('pbFig_g').locator('[data-playbill-beat]').count(),0);
   await checkRepriseLocked();
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
@@ -1563,12 +1662,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Curtain Rewind'});
+    const button = page.getByRole('link',{name:'Play Rewind Playbill'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/curtain-rewind.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/rewind-playbill.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -1675,7 +1774,16 @@ async function offlineShortcut(browser, origin) {
       assert.equal(await offline.locator('#rwFig_p [data-phase="played"]').count(),beat);
     }
     assert.match(await offline.locator('#rwStatus_p').textContent(),/rewind complete/i);
-    console.log('PASS offline Curtain Rewind: all six recorded panels played backwards one tap at a time; the rewind artwork was cached.');
+    await offline.locator('#pbKeep_p').click();
+    assert(await offline.locator('#pbKeep_p').isDisabled());
+    await offline.reload();
+    for (let i=0;i<6;i++) {
+      await offline.locator('#pbPlay_p').click();
+      assert.equal(await offline.locator('#pbFig_p [data-phase=played]').count(),i+1);
+    }
+    assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
+    console.log('PASS offline Rewind Playbill: kept the score, reloaded and played all six printed panels with the new artwork cached.');
+    console.log('PASS offline Curtain Rewind: all six recorded panels played backwards one tap at a time.');
     console.log('PASS offline Duet Curtain Call: performed Answer, Lead, Lead across stamps 3, 2, 1 while disconnected.');
     console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
@@ -1716,6 +1824,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Rewind Playbill: six recorded pitch groups, seventh-tap print entitlement, independent reader, silent rewind, replacement, failed save, reload, invalid source/print, keyboard and muted touch.');
     console.log('PASS Curtain Rewind: all eight three-stamp arrangements reproduce their six recorded panels in reverse, separate audio onsets, repeated voices and unison, seventh-tap replay, mirrored keyboard/muted touch cues, folio independence and resets.');
     console.log('PASS Duet Curtain Call: chosen role and reply play separate original panels, repeated roles, silence while waiting, keyboard, muted unison, mirrored arrangements, paper playback, replay and parent resets.');
     console.log('PASS Duet Inversion: two refrains, original answer calls and lead replies, panel comparisons, separate pitch sets, silent retry, reader independence, replay, reset, reload and muted touch.');

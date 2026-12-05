@@ -549,6 +549,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="rwFig_g" role="img"></div>
 <div class="row"><button class="btn" type="button" id="rwPlay_g" disabled>Play rewind note</button></div>
 <p class="status" id="rwStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="pbBoard_g" aria-labelledby="pbTitle_g" hidden>
+<div><h2 id="pbTitle_g">Rewind Playbill</h2><p>Keep the six notes from this performance. Your playbill has its own place in the score and stays on this device when you start a new arrangement.</p>
+<p>In Minecraft, press plain paper against the north face of the same note block after a full rewind. Give the playbill to a friend, or use it in the air to play each note. Sneak-use it to return silently to the beginning.</p>
+<div class="row"><button type="button" class="btn" id="pbKeep_g" disabled>Keep playbill</button></div></div>
+<div><div class="orbit-map" id="pbFig_g" role="img" hidden></div>
+<div class="row"><button type="button" class="btn" id="pbPlay_g" disabled>Play playbill note</button><button type="button" class="btn" id="pbReset_g" disabled>Rewind playbill</button></div>
+<p class="status" role="status" id="pbStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1000,6 +1007,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Duet Inversion: after all three duet replies, sneak-tap east with the folio to hear a stamp’s answer panel. Compare the lead number with this answer. Tap west for lower, north for the same or east for higher to play the lead. Sneak-tap east for the next call or to replay the inversion after the third reply. Sneak-tapping north begins the original duet again.</li>
 <li>Duet Curtain Call: after the last inversion reply, tap west for the lead to call or east for the answer to call. Tap north to play the other panel. Choose who calls each of the three stamps. After the last reply, tap west or east to begin a new arrangement.</li>
 <li>After three curtain call replies, tap the top of the desk with your folio to play Curtain Rewind. Each tap sounds one original panel, tracing stamps 1, 2 and 3 from reply back to caller. Tap again after the sixth note to hear your arrangement from the beginning of the rewind.</li>
+<li>Rewind Playbill: after a full six-note rewind, press plain paper against the north face of the same note block to print your arrangement. Pass the playbill to another player. Use it in the air to play one note, or sneak-use it to rewind silently.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1182,6 +1190,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="rwFig_p" role="img"></div>
 <div class="row"><button class="btn" type="button" id="rwPlay_p" disabled>Play rewind note</button></div>
 <p class="status" id="rwStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="pbBoard_p" aria-labelledby="pbTitle_p" hidden>
+<div><h2 id="pbTitle_p">Rewind Playbill</h2><p>Keep the six notes from this performance. Your playbill has its own place in the score and stays on this device when you start a new arrangement.</p>
+<p>In Minecraft, press plain paper against the north face of the same note block after a full rewind. Give the playbill to a friend, or use it in the air to play each note. Sneak-use it to return silently to the beginning.</p>
+<div class="row"><button type="button" class="btn" id="pbKeep_p" disabled>Keep playbill</button></div></div>
+<div><div class="orbit-map" id="pbFig_p" role="img" hidden></div>
+<div class="row"><button type="button" class="btn" id="pbPlay_p" disabled>Play playbill note</button><button type="button" class="btn" id="pbReset_p" disabled>Rewind playbill</button></div>
+<p class="status" role="status" id="pbStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3906,6 +3921,7 @@ function clearCurtainCall() {
   curtainMessage = '';
   rewindPlayed = 0;
   rewindSound = '';
+  playbillEdition = 'locked';
 }
 
 function curtainPair(card, step, caller) {
@@ -3989,9 +4005,9 @@ function curtainScore(card, fig) {
   fig.setAttribute('aria-label', description.join(' '));
 }
 
-function rewindBeats() {
-  return curtainCallers.flatMap((caller, step) => {
-    const [call, reply] = curtainPair(state.folio, step, caller);
+function rewindBeats(folio, callers) {
+  return callers.flatMap((caller, step) => {
+    const [call, reply] = curtainPair(folio, step, caller);
     const stamp = checkBeats.length - step;
     return [
       {stamp, voice: caller, part: 'Call', panel: call},
@@ -4006,10 +4022,11 @@ function rewindBeatLabel(beat) {
 
 function playRewindNote() {
   if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || curtainCallers.length !== checkBeats.length) return;
-  const beats = rewindBeats();
+  const beats = rewindBeats(state.folio, curtainCallers);
   const index = rewindPlayed % beats.length;
   rewindSound = soundDialPair(state.folio.fold, [beats[index].panel]);
   rewindPlayed = index + 1;
+  if (rewindPlayed === beats.length && playbillEdition === 'locked') playbillEdition = 'earned';
   FFK.forEach(renderCurtainCall);
 }
 
@@ -4025,7 +4042,7 @@ function renderCurtainRewind(panel, locked) {
     return;
   }
 
-  const beats = rewindBeats();
+  const beats = rewindBeats(state.folio, curtainCallers);
   const last = rewindPlayed ? rewindSound + 'Played beat ' + rewindPlayed + '/' + beats.length + '. '
     + rewindBeatLabel(beats[rewindPlayed - 1]) + '. ' : '';
   const complete = rewindPlayed === beats.length;
@@ -4060,7 +4077,109 @@ function renderCurtainRewind(panel, locked) {
   fig.setAttribute('aria-label', descriptions.join(' '));
 }
 
+function validPlaybill(print) {
+  return print && print.ver === 1 && validFolio(print.folio) && Array.isArray(print.callers)
+    && print.callers.length === checkBeats.length
+    && print.callers.every(voice => voice === 'Lead' || voice === 'Answer');
+}
+
+if (validPlaybill(store.playbill)) state.playbill = store.playbill;
+let playbillEdition = 'locked';
+let playbillPlayed = 0;
+let playbillMessage = '';
+
+function keepPlaybill() {
+  if (playbillEdition !== 'earned' || !state.folio) return;
+  const previous = state.playbill;
+  state.playbill = {ver: 1, folio: JSON.parse(JSON.stringify(state.folio)), callers: curtainCallers.slice()};
+  if (save()) {
+    playbillEdition = 'kept';
+    playbillPlayed = 0;
+    playbillMessage = 'Playbill kept on this device. ';
+  } else {
+    if (previous) state.playbill = previous;
+    else delete state.playbill;
+    playbillMessage = 'Could not save this playbill. Please try again. ';
+  }
+  FFK.forEach(renderPlaybill);
+}
+
+function playPlaybillNote() {
+  const print = state.playbill;
+  if (!print) return;
+  const beats = rewindBeats(print.folio, print.callers);
+  const index = playbillPlayed % beats.length;
+  playbillPlayed = index + 1;
+  playbillMessage = soundDialPair(print.folio.fold, [beats[index].panel]) + 'Played beat '
+    + playbillPlayed + '/' + beats.length + '. ' + rewindBeatLabel(beats[index]) + '. ';
+  FFK.forEach(renderPlaybill);
+}
+
+function rewindPlaybill() {
+  if (!state.playbill) return;
+  playbillPlayed = 0;
+  playbillMessage = 'Playbill rewound. ';
+  FFK.forEach(renderPlaybill);
+}
+
+function playbillArt(beats) {
+  const ink = '#322a2f';
+  const rows = beats.map((beat, index) => {
+    const number = index + 1;
+    const phase = index < playbillPlayed ? 'played' : index === playbillPlayed ? 'next' : 'waiting';
+    const cue = {played: 'Played', next: 'Next', waiting: 'Waiting'}[phase];
+    const lead = beat.voice === 'Lead';
+    const y = 73 + index * 22;
+    return `<g transform="translate(0,${y})" data-playbill-beat="${number}" data-phase="${phase}"
+      data-stamp="${beat.stamp}" data-part="${beat.part}" data-voice="${beat.voice}" data-panel="${beat.panel + 1}">
+      ${phase === 'next' ? '<rect x="11" y="-13" width="298" height="20" rx="2" fill="#ffe5a1" stroke="#855021"/>' : ''}
+      <text x="19" font-weight="bold">${number}</text><text x="57">${beat.stamp}</text><text x="91">${beat.part}</text>
+      ${lead ? '<circle cx="146" cy="-4" r="4" fill="#16635c"/>' : '<path d="m146 -9 5 5-5 5-5-5Z" fill="#86324a"/>'}
+      <text x="157">${beat.voice}</text><text x="223">${beat.panel + 1}</text>
+      <text x="300" text-anchor="end" font-weight="${phase === 'next' ? 'bold' : 'normal'}">${cue}</text></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 320 207" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="207" rx="6" fill="#5b2839"/>
+    <path d="M5 5h310v197H5v-60a4 4 0 0 0 0-8v-22a4 4 0 0 0 0-8Z" fill="#f8edd4"/>
+    <path d="M12 38h296M12 193h296" stroke="#9b6b55"/>
+    <text x="15" y="29" fill="${ink}" font-family="Georgia,serif" font-size="22">Rewind Playbill</text>
+    <text x="303" y="26" text-anchor="end" fill="#753548" font-size="11">${playbillPlayed}/6 played</text>
+    <g fill="#664a44" font-size="8.5" font-weight="bold"><text x="16" y="53">BEAT</text><text x="45" y="53">STAMP</text>
+    <text x="91" y="53">PART</text><text x="144" y="53">VOICE</text><text x="211" y="53">PANEL</text>
+    <text x="300" y="53" text-anchor="end">READER</text></g><g fill="${ink}" font-size="12">${rows}</g></svg>`;
+}
+
+function renderPlaybill(panel) {
+  const print = state.playbill;
+  const earned = playbillEdition === 'earned';
+  $('pbBoard_' + panel).hidden = !print && !earned;
+  const keep = $('pbKeep_' + panel);
+  keep.disabled = !earned;
+  keep.textContent = print ? 'Replace playbill' : 'Keep playbill';
+  $('pbPlay_' + panel).disabled = !print;
+  $('pbReset_' + panel).disabled = !print || playbillPlayed === 0;
+  const fig = $('pbFig_' + panel);
+  const status = $('pbStatus_' + panel);
+  fig.hidden = !print;
+  if (!print) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = earned ? playbillMessage || 'Your six notes are ready to keep.' : '';
+    return;
+  }
+  const beats = rewindBeats(print.folio, print.callers);
+  fig.innerHTML = playbillArt(beats);
+  fig.setAttribute('aria-label', beats.map((beat, i) => {
+    const cue = i < playbillPlayed ? 'Played' : i === playbillPlayed ? 'Next' : 'Waiting';
+    return 'Beat ' + (i + 1) + '. ' + rewindBeatLabel(beat) + '. ' + cue + '.';
+  }).join(' '));
+  const next = playbillPlayed === beats.length ? 'Playbill complete. Play again from beat 1.'
+    : 'Next: beat ' + (playbillPlayed + 1) + '/' + beats.length + '. ' + rewindBeatLabel(beats[playbillPlayed]) + '.';
+  status.textContent = playbillMessage + next + (earned ? ' Replace playbill saves your new rehearsal over this print.' : '');
+}
+
 function renderCurtainCall(panel) {
+  renderPlaybill(panel);
   const locked = !duetAvailable(true) || invertedDuet.step !== checkBeats.length;
   renderCurtainRewind(panel, locked || curtainCallers.length !== checkBeats.length);
   $('ccBoard_' + panel).hidden = locked;
@@ -6082,6 +6201,9 @@ for (const panel of FFK) {
   $('ccAnswer_' + panel).addEventListener('click', () => chooseCurtainCaller('Answer'));
   $('ccReply_' + panel).addEventListener('click', playCurtainReply);
   $('rwPlay_' + panel).addEventListener('click', playRewindNote);
+  $('pbKeep_' + panel).addEventListener('click', keepPlaybill);
+  $('pbPlay_' + panel).addEventListener('click', playPlaybillNote);
+  $('pbReset_' + panel).addEventListener('click', rewindPlaybill);
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
