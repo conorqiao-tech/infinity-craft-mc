@@ -589,6 +589,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p class="status" id="encoreStatus_g" role="status"></p>
 </section>
 </section></div></section>
+<section class="scm-board" id="roseBoard_g" aria-labelledby="roseTitle_g" hidden>
+<div><h2 id="roseTitle_g">Encore Rosette</h2>
+<p>Keep your encore as a three-petal rosette. Each petal holds a stamp and its chord, in the order you answered.</p>
+<p>In Minecraft, press plain paper onto the top of the finished lectern to claim a rosette. Give it to a friend or use it in the air to play each petal. Sneak-use it to rewind silently.</p>
+<button type="button" class="btn" id="roseKeep_g" disabled>Keep rosette</button></div>
+<div><div class="orbit-map" id="roseFig_g" role="img" hidden></div>
+<div class="row" role="group" aria-label="Rosette controls">
+<button type="button" class="btn" id="rosePlay_g" disabled>Play petal</button>
+<button type="button" class="btn" id="roseRewind_g" disabled>Rewind rosette</button>
+</div><p class="status" id="roseStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1045,6 +1055,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>After the third lamp lights, Spotlight Marquee lets you revisit any winning cue. Tap the lectern’s north face to move forward or its south face to move back. The framed lamp plays its printed chord. Tap the top to start another show.</li>
 <li>Marquee Medley: after selecting a lit stamp, tap west on the lectern to pin that stamp. Once you have three pins, tap east to play one slot at a time. The order loops, and repeated stamps keep their own slots.</li>
 <li>Medley Encore: after playing all three pinned slots, sneak-tap the top of the lectern to start. Answer slots three, two and one. Browse to each pinned stamp with north or south, then tap west to submit it. A match plays the saved chord and lights a pennant.</li>
+<li>Encore Rosette: after matching all three encore slots, tap the top of the same empty lectern with plain paper. Carry or gift the rosette, use it in the air to play the three petals, or sneak-use it for a quiet rewind.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1267,6 +1278,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p class="status" id="encoreStatus_p" role="status"></p>
 </section>
 </section></div></section>
+<section class="scm-board" id="roseBoard_p" aria-labelledby="roseTitle_p" hidden>
+<div><h2 id="roseTitle_p">Encore Rosette</h2>
+<p>Keep your encore as a three-petal rosette. Each petal holds a stamp and its chord, in the order you answered.</p>
+<p>In Minecraft, press plain paper onto the top of the finished lectern to claim a rosette. Give it to a friend or use it in the air to play each petal. Sneak-use it to rewind silently.</p>
+<button type="button" class="btn" id="roseKeep_p" disabled>Keep rosette</button></div>
+<div><div class="orbit-map" id="roseFig_p" role="img" hidden></div>
+<div class="row" role="group" aria-label="Rosette controls">
+<button type="button" class="btn" id="rosePlay_p" disabled>Play petal</button>
+<button type="button" class="btn" id="roseRewind_p" disabled>Rewind rosette</button>
+</div><p class="status" id="roseStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4154,6 +4175,15 @@ function validPlaybill(print) {
 }
 
 if (validPlaybill(store.playbill)) state.playbill = store.playbill;
+const storedRosette = store.rosette;
+if (storedRosette && storedRosette.ver === 1 && validPlaybill(storedRosette.playbill)
+    && Array.isArray(storedRosette.pins) && storedRosette.pins.length === 3
+    && storedRosette.pins.every(stamp => Number.isInteger(stamp) && stamp >= 1 && stamp <= 3)) {
+  state.rosette = storedRosette;
+}
+let rosettePlayed = 0;
+let rosetteClaimed = false;
+let rosetteMessage = '';
 let playbillEdition = 'locked';
 let playbillPlayed = 0;
 let playbillMessage = '';
@@ -4280,6 +4310,8 @@ function stepMarquee(direction) {
 }
 
 function clearMedley() {
+  rosetteClaimed = false;
+  if (!state.rosette) rosetteMessage = '';
   encoreUnlocked = false;
   encoreStep = -1;
   encoreMessage = '';
@@ -4315,6 +4347,8 @@ function playMedleySlot() {
 
 function startEncore() {
   if (!encoreUnlocked) return;
+  rosetteClaimed = false;
+  if (!state.rosette) rosetteMessage = '';
   encoreStep = 0;
   encoreMessage = '';
   FFK.forEach(renderEncore);
@@ -4335,7 +4369,104 @@ function submitEncoreStamp() {
   FFK.forEach(renderEncore);
 }
 
+function rosetteNotes(card) {
+  const beats = rewindBeats(card.playbill.folio, card.playbill.callers);
+  return card.pins.slice().reverse().map(stamp => beats[spotlightBeats[stamp - 1]]);
+}
+
+function keepRosette() {
+  if (encoreStep !== 3 || rosetteClaimed || !state.playbill) return;
+  const previous = state.rosette;
+  state.rosette = {ver: 1, playbill: JSON.parse(JSON.stringify(state.playbill)),
+    pins: medleyPins.map(note => note.stamp)};
+  if (save()) {
+    rosetteClaimed = true;
+    rosettePlayed = 0;
+    rosetteMessage = 'Rosette kept on this device. ';
+  } else {
+    if (previous) state.rosette = previous;
+    else delete state.rosette;
+    rosetteMessage = 'Could not save this rosette. Please try again. ';
+  }
+  FFK.forEach(renderRosette);
+}
+
+function playRosettePetal() {
+  const card = state.rosette;
+  if (!card) return;
+  const index = rosettePlayed % 3;
+  const note = rosetteNotes(card)[index];
+  rosettePlayed = index + 1;
+  rosetteMessage = soundDialPair(card.playbill.folio.fold, [note.panel]) + 'Played petal '
+    + rosettePlayed + '/3 · Slot ' + (3 - index) + ' · ' + medleyLabel(note) + '. ';
+  FFK.forEach(renderRosette);
+}
+
+function rewindRosette() {
+  if (!state.rosette) return;
+  rosettePlayed = 0;
+  rosetteMessage = 'Rosette rewound. ';
+  FFK.forEach(renderRosette);
+}
+
+function renderRosette(panel) {
+  const card = state.rosette;
+  const earned = encoreStep === 3 && !rosetteClaimed;
+  $('roseBoard_' + panel).hidden = !card && !earned;
+  const keep = $('roseKeep_' + panel);
+  keep.textContent = card ? 'Replace rosette' : 'Keep rosette';
+  keep.disabled = !earned;
+  $('rosePlay_' + panel).disabled = !card;
+  $('roseRewind_' + panel).disabled = !card;
+  const fig = $('roseFig_' + panel);
+  const status = $('roseStatus_' + panel);
+  fig.hidden = !card;
+  if (!card) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = earned ? rosetteMessage || 'Your encore is ready to keep.' : '';
+    return;
+  }
+  const notes = rosetteNotes(card);
+  const next = rosettePlayed % notes.length;
+  const labels = [];
+  const petals = notes.map((note, index) => {
+    const playing = index + 1 === rosettePlayed;
+    const phase = index < rosettePlayed ? 'played' : index === next ? 'next' : 'waiting';
+    const ink = playing ? '#ffe5a0' : ['#f0abb0','#afd8cd','#d6c5f2'][index];
+    const fill = ['#934555','#37645e','#615073'][index];
+    const y = 53 + index * 39;
+    const cue = playing ? 'Just played' : index === next ? 'Next' : phase === 'played' ? 'Played' : 'Waiting';
+    const part = note.part === 'Call' ? 'caller' : 'reply';
+    labels.push('Petal ' + (index + 1) + ', slot ' + (3 - index) + ', ' + medleyLabel(note) + ', ' + cue);
+    return `<g data-petal="${index + 1}" data-slot="${3 - index}" data-stamp="${note.stamp}" data-panel="${note.panel + 1}"
+      data-voice="${note.voice}" data-part="${note.part}" data-phase="${phase}" ${playing ? 'data-playing="true"' : ''}>
+      <g transform="translate(66 100) rotate(${index * 120})">
+        <path d="M0 1C-13-7-29-22-23-39Q-18-55 0-57Q18-55 23-39C29-22 13-7 0 1Z" fill="${fill}" stroke="${ink}" stroke-width="${playing ? 3.5 : 1.6}"/>
+        <path d="M-17-37Q-10-47 0-48Q10-47 17-37M-14-26Q-7-31 0-43Q7-31 14-26" fill="none" stroke="${ink}" opacity=".67"/>
+        <text transform="translate(0 -23) rotate(${-index * 120})" text-anchor="middle" y="4" font-size="13" font-weight="bold" fill="#fff8d9">${note.stamp}</text>
+      </g>
+      <path d="M136 ${y-10}h170" stroke="${ink}" opacity=".6"/>
+      <text x="137" y="${y+2}" font-size="9" letter-spacing=".6" fill="${ink}">SLOT ${3-index} · PANEL ${note.panel+1} · ${cue.toUpperCase()}</text>
+      <text x="137" y="${y+18}" fill="#fff1dc" font-size="12">Stamp ${note.stamp} · ${note.voice} ${part}</text>
+    </g>`;
+  });
+  fig.setAttribute('aria-label', 'Encore Rosette. ' + labels.join('. ') + '.');
+  fig.innerHTML = `<svg viewBox="0 0 320 165" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="165" rx="8" fill="#231d2b"/>
+    <text x="12" y="25" font-family="Georgia,serif" fill="#ffe9c7" font-size="22">Encore Rosette</text>
+    <text x="306" y="24" text-anchor="end" font-size="10" fill="#e5c9c2">PETALS · 3–2–1</text>
+    <path d="m61 101-17 50 12-6 7 9 9-48m-2-3 6 52 8-9 10 5-18-49" fill="#a85565" stroke="#e6b785"/>
+    ${petals.join('')}
+    <circle cx="66" cy="100" r="8" fill="#e7bd78" stroke="#593d48" stroke-width="2"/>
+    <path d="m66 96 3 4-3 4-3-4Z" fill="#5d3d4b"/>
+  </svg>`;
+  status.textContent = rosetteMessage + 'Next: petal ' + (next + 1) + '/3 · Slot ' + (3 - next) + ' · ' + medleyLabel(notes[next]) + '.'
+    + (earned ? ' Replace rosette keeps the new encore over this one.' : '');
+}
+
 function renderEncore(panel) {
+  renderRosette(panel);
   const board = $('encoreBoard_' + panel);
   const start = $('encoreStart_' + panel);
   const submit = $('encoreSubmit_' + panel);
@@ -6549,6 +6680,9 @@ for (const panel of FFK) {
   $('medleyPlay_' + panel).addEventListener('click', playMedleySlot);
   $('encoreStart_' + panel).addEventListener('click', startEncore);
   $('encoreSubmit_' + panel).addEventListener('click', submitEncoreStamp);
+  $('roseKeep_' + panel).addEventListener('click', keepRosette);
+  $('rosePlay_' + panel).addEventListener('click', playRosettePetal);
+  $('roseRewind_' + panel).addEventListener('click', rewindRosette);
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
