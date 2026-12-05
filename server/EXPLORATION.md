@@ -278,3 +278,9 @@ Each top tap replays the current clue. A wrong guess lets you try again silently
 With the three-stamp seal complete, keep the same printed folio in hand and tap the south face of that note block. Read the seal's upper row **right to left** for printed beats **4, 2, 1**. Perform their motions in that order: tap west for the Meet diamond, north for the Cross strokes, or east for the Return arrow. Each correct tap plays the saved panel pair on the folio's instrument. Its gold shape appears directly below the matching stamp. The lower row fills **right to left**. Step one uses stamp three, step two uses stamp two, and step three uses stamp one. The third pair completes the reprise.
 
 A wrong guess is silent and holds your place. Tap south during a run to see the next lead and answer panel numbers silently, even when two pairs sound alike. Tap the top to inspect the seal. South after the last chord starts a fresh reprise. Sneak-tap south to clear only the gold row, then tap south to start again. Sneak-tapping the top clears both rows. Reading in the air keeps its own place.
+
+### Reprise Duet
+
+After the third reprise chord, keep your folio at the same desk. Sneak-tap north to hear the **lead panel** of the rightmost stamp. Compare the two printed panel numbers. If the answer number is lower than the lead, tap west. For the same number tap north, and for a higher number tap east. A correct tap plays just that answer panel. One light marks the call, and two lights beside it mark your reply. Each source panel keeps all its original notes, even if the whole duet shares a pitch.
+
+Sneak-tap north to repeat the call or hear the next one. The three calls follow stamps three, two and one. A wrong tap is silent and holds the same call. Sneak-tapping west clears only the duet. Sneak-tapping north after all three replies starts another duet; tapping south starts another reprise.
