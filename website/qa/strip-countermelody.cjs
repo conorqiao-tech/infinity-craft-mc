@@ -375,10 +375,82 @@ async function play(browser, url, touch) {
     assert.equal(await id('encoreFig_g').getAttribute('aria-label'),await id('encoreFig_p').getAttribute('aria-label'));
   }
 
+  let rosetteSequence;
+  const savedRosette = () => page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}').rosette,key);
+
+  async function checkPetals(sequence, lastPlayed) {
+    for (const side of ['g','p']) {
+      const fig=id('roseFig_'+side);
+      assert.equal(await id('roseBoard_'+side).getAttribute('hidden'),null,'The portable rosette is available');
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await id('roseStatus_'+side).getAttribute('role'),'status');
+      const petals=await fig.locator('[data-petal]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.petal),Number(n.dataset.slot),Number(n.dataset.stamp),n.dataset.voice,n.dataset.part,
+        Number(n.dataset.panel),n.dataset.playing==='true'
+      ]));
+      assert.deepEqual(petals,sequence.map((note,i)=>[i+1,3-i,note.stamp,note.voice,note.part,note.panel,i===lastPlayed]));
+      assert(await fig.getAttribute('aria-label'));
+    }
+    assert.equal(await id('roseFig_g').getAttribute('aria-label'),await id('roseFig_p').getAttribute('aria-label'));
+    assert.equal(await id('roseStatus_g').textContent(),await id('roseStatus_p').textContent());
+  }
+
+  async function playPetal(sequence, index, side) {
+    const notes=await musicInput('rose','Play',side);
+    assert.deepEqual(frequencies(notes),sequence[index].pitches,'The petal sounds its stored chord');
+    if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'The whole chord sounds at one onset');
+    assert.match(await id('roseStatus_'+side).textContent(),new RegExp('Played petal '+(index+1)+'/3.*Slot '+(3-index)+'.*Stamp '+sequence[index].stamp,'i'));
+    await checkPetals(sequence,index);
+  }
+
+  async function keepRosette(pins) {
+    const previous=await savedRosette();
+    const print=await savedPlaybill();
+    const reader=await id('pbStatus_p').textContent();
+    const forward=await id('medleyStatus_p').textContent();
+    const encore=await id('encoreStatus_p').textContent();
+    assert.equal(await id('roseKeep_p').textContent(),previous?'Replace rosette':'Keep rosette');
+    if (previous) {
+      await tap(page.getByRole('tab',{name:'Guide',exact:true}));
+      const oldDrawing=await id('roseFig_g').getAttribute('aria-label');
+      await page.evaluate(()=>{
+        const original=Storage.prototype.setItem;
+        Storage.prototype.setItem=function() {
+          Storage.prototype.setItem=original;
+          throw new DOMException('Full storage','QuotaExceededError');
+        };
+      });
+      await tap(id('roseKeep_g'));
+      assert.deepEqual(await tones(),[]);
+      assert.match(await id('roseStatus_g').textContent(),/could not save/i);
+      assert.deepEqual(await savedRosette(),previous);
+      assert.equal(await id('roseFig_g').getAttribute('aria-label'),oldDrawing);
+      assert(await id('roseKeep_p').isEnabled(),'The failed save preserves the claim');
+    }
+    assert.deepEqual(await musicInput('rose','Keep','p'),[]);
+    const snapshot=await savedRosette();
+    assert.deepEqual(snapshot.playbill,print);
+    assert.deepEqual(snapshot.pins,pins.map(n=>n.stamp),'Save forward pin order including repeated stamps');
+    assert.equal(snapshot.ver,1);
+    rosetteSequence=pins.slice().reverse();
+    assert(await id('roseKeep_p').isDisabled());
+    assert(await id('roseKeep_g').isDisabled(),'The completion earns a single claim across both panels');
+    await checkPetals(rosetteSequence,-1);
+    for (const i of [0,1,2,0]) await playPetal(rosetteSequence,i,i===1?'g':'p');
+    assert.deepEqual(await musicInput('rose','Rewind','g'),[]);
+    await checkPetals(rosetteSequence,-1);
+    await playPetal(rosetteSequence,0,'p');
+    assert.equal(await id('pbStatus_p').textContent(),reader);
+    assert.equal(await id('medleyStatus_p').textContent(),forward);
+    assert.equal(await id('encoreStatus_p').textContent(),encore);
+    assert.deepEqual(await savedRosette(),snapshot);
+  }
+
   async function exerciseEncore(pins) {
     assert.deepEqual(await musicInput('encore','Start','g'),[]);
     await checkEncore(pins,0);
     // The browsed third stamp differs from the second stamp pinned in slot three.
+    assert(await id('roseKeep_p').isDisabled(),'Starting the encore cannot earn a rosette');
     assert.deepEqual(await musicInput('encore','Submit','p'),[],'An incorrect stamp is silent');
     assert.match(await id('encoreStatus_p').textContent(),/try again/i);
     await checkEncore(pins,0);
@@ -396,7 +468,10 @@ async function play(browser, url, touch) {
       }
     }
     await checkMedley(pins,1);
+    await keepRosette(pins);
     assert.deepEqual(await musicInput('encore','Start','g'),[]);
+    await checkPetals(rosetteSequence,0);
+    assert(await id('roseKeep_p').isDisabled());
     await checkEncore(pins,0);
     await checkMedley(pins,1);
   }
@@ -1319,6 +1394,10 @@ async function play(browser, url, touch) {
     }
   };
   assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
+  assert.equal(await id('roseKeep_p').count(),1,'The Field Guide offers Encore Rosette');
+  assert(await id('roseBoard_p').isHidden());
+  assert(await id('roseKeep_p').isDisabled());
+  assert(await id('rosePlay_p').isDisabled());
   assert.equal(await id('encoreStart_p').count(),1,'The Field Guide offers Medley Encore');
   assert(await id('encoreBoard_p').isHidden());
   assert(await id('encoreStart_p').isDisabled());
@@ -1871,6 +1950,25 @@ async function play(browser, url, touch) {
   assert(await id('spotBoard_g').isHidden(),'Malformed playbills cannot open a spotlight');
   await checkRepriseLocked();
   assert.deepEqual(await hearth(),kept);
+  const beforePortableTest=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
+  // The earned copy can survive with every rehearsal and paper removed.
+  const portable=await savedRosette();
+  await page.evaluate(({key,portable,touch})=>{
+    localStorage.setItem(key,JSON.stringify({rosette:portable,sound:!touch}));
+  },{key,portable,touch});
+  await page.reload();
+  await checkPetals(rosetteSequence,-1);
+  for (const i of [0,1,2,0]) await playPetal(rosetteSequence,i,i===2?'p':'g');
+  assert(await id('spotBoard_g').isHidden());
+  await page.evaluate(({key,portable,print,previous})=>{
+    localStorage.setItem(key,JSON.stringify({...previous,rosette:{...portable,pins:[1,4,1]},playbill:print}));
+  },{key,portable,print:keptSnapshot,previous:beforePortableTest});
+  await page.reload();
+  assert(await id('roseBoard_g').isHidden(),'An invalid saved stamp cannot form a rosette');
+  assert(await id('rosePlay_g').isDisabled());
+  await checkPlaybillReader(keptSequence,0);
+  await checkRepriseLocked();
+  assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
 }
@@ -1886,12 +1984,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Medley Encore'});
+    const button = page.getByRole('link',{name:'Play Encore Rosette'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/medley-encore.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/encore-rosette.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2035,6 +2133,14 @@ async function offlineShortcut(browser, origin) {
       assert.equal(await offline.locator('#encoreFig_p [data-phase=earned]').count(),i+1);
     }
     assert.match(await offline.locator('#encoreStatus_p').textContent(),/encore complete/i);
+    await offline.locator('#roseKeep_p').click();
+    for (const petal of [1,2,3,1]) {
+      await offline.locator('#rosePlay_p').click();
+      assert.equal(await offline.locator('#roseFig_p [data-playing=true]').getAttribute('data-petal'),String(petal));
+    }
+    await offline.locator('#roseRewind_p').click();
+    assert.equal(await offline.locator('#roseFig_p [data-playing=true]').count(),0);
+    console.log('PASS offline Encore Rosette: kept a complete encore and played its three petals in reverse slot order.');
     console.log('PASS offline Medley Encore: submitted three stamps in reverse slot order including a repeated stamp.');
     console.log('PASS offline Marquee Medley: pin repeated stamps, loop a three-slot medley and identify the played slot without a network.');
     console.log('PASS offline Spotlight Marquee: cached the new artwork and browsed the three lamps in both directions from the saved print.');
@@ -2046,6 +2152,8 @@ async function offlineShortcut(browser, origin) {
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
     await offline.reload();
     assert(await offline.locator('#encoreBoard_p').isHidden(),'Reload clears the encore performance');
+    await offline.locator('#rosePlay_p').click();
+    assert.match(await offline.locator('#roseStatus_p').textContent(),/Played petal 1\/3.*Slot 3/i);
     assert(await offline.locator('#medleyBoard_p').isHidden(),'Reload requires a fresh stage before playing the medley');
     assert(await offline.locator('#repriseBoard_p').isHidden());
     console.log('PASS offline Soundcheck Reprise: earned the three proof stamps and performed Meet, Return, Cross without networking.');
@@ -2083,6 +2191,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Encore Rosette: earned and replaced repeated stamps, original reverse chords, portable wraps and silent rewind, failed-save rollback, independent storage, reload, malformed pin isolation and mirrored keyboard/muted touch.');
     console.log('PASS Medley Encore: late unlock, reverse slots, repeated stamps, silent retry, original chords, independent forward playback and browsing, restart, saved-print replacement, shared keyboard and muted touch.');
     console.log('PASS Marquee Medley: earned pins, original polyphonic chords, repeated slots and loop, shared panels, reader and browsing independence, failed and successful replacement, restart, muted touch and keyboard.');
     console.log('PASS Spotlight Marquee: wraps both ways across the three winning stamps, plays the original chord at one onset, parks the reader, frames one lamp, and resets on replacement or restart. Tested mirrored keyboard, muted touch and reload.');
