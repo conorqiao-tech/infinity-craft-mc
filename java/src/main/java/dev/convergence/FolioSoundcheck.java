@@ -20,8 +20,10 @@ import net.minecraft.world.phys.Vec3;
 import dev.convergence.EscapementDial.Motion;
 
 /** The first occurrence of each voice in a printed A–B–A–C–A phrase. */
-record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio folio, int proved, boolean heard) {
+record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio folio, int proved, boolean heard, int played) {
     private static final List<Integer> BEATS = List.of(0, 1, 3);
+    private static final int REPRISE_IDLE = -1;
+    private static final String SEALED = "Soundcheck sealed • 3/3";
     private static final String FACES = "West Meet • North Cross • East Return";
     private static final AttachmentType<FolioSoundcheck> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "folio_soundcheck"));
@@ -42,7 +44,7 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
                     ConcertStage.overlay(p, "Folio Soundcheck • Tap the top to start");
                     return InteractionResult.SUCCESS_SERVER;
                 }
-                current = new FolioSoundcheck(level.dimension(), pos.immutable(), folio, 0, false);
+                current = new FolioSoundcheck(level.dimension(), pos.immutable(), folio, 0, false, REPRISE_IDLE);
             }
             current.tap(p, face);
             return InteractionResult.SUCCESS_SERVER;
@@ -53,29 +55,28 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
         return EscapementDial.rondoMotion(folio.refrain(), BEATS.get(round));
     }
 
-    private FolioSoundcheck progress(ServerPlayer player, int count, boolean listen) {
-        var next = new FolioSoundcheck(dimension, desk, folio, count, listen);
+    private FolioSoundcheck progress(ServerPlayer player, int count, boolean listen, int reprise) {
+        var next = new FolioSoundcheck(dimension, desk, folio, count, listen, reprise);
         player.setAttached(ACTIVE, next);
         return next;
     }
 
     private void tap(ServerPlayer player, Direction face) {
         if (face == Direction.UP && player.isShiftKeyDown()) {
-            progress(player, 0, false).draw(player);
+            progress(player, 0, false, REPRISE_IDLE).draw(player);
             ConcertStage.overlay(player, "Folio Soundcheck • Reset • Tap the top for round 1");
             return;
         }
         if (proved == BEATS.size()) {
-            draw(player);
-            ConcertStage.overlay(player, "Soundcheck sealed • 3/3 • Sneak-tap top to restart");
+            tapSealed(player, face);
             return;
         }
         var pair = folio.pairs().get(motion(proved));
-        String panelCue = "Lead " + (pair.lead() + 1) + " → answer " + (pair.answer() + 1);
+        String panelCue = panels(motion(proved));
         String round = "Round " + (proved + 1) + "/3";
         if (face == Direction.UP) {
             folio.score().playDuet(player, pair.lead(), pair.answer());
-            progress(player, proved, true).draw(player);
+            progress(player, proved, true, REPRISE_IDLE).draw(player);
             ConcertStage.overlay(player, round + " • " + panelCue + " • " + FACES);
             return;
         }
@@ -83,40 +84,85 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
             ConcertStage.overlay(player, round + " • Tap the top to hear the pair");
             return;
         }
-        var choice = switch (face) {
+        var choice = faceMotion(face);
+        if (choice != motion(proved)) {
+            ConcertStage.overlay(player, (choice == null ? "" : "Try again • ") + panelCue + " • " + FACES);
+            return;
+        }
+        var next = progress(player, proved + 1, false, REPRISE_IDLE);
+        next.draw(player);
+        String result = next.proved == BEATS.size() ? SEALED + " • South starts Reprise" :
+            choice.label + " stamped • " + next.proved + "/3 • Tap top for round " + (next.proved + 1);
+        ConcertStage.overlay(player, result);
+    }
+
+    private static Motion faceMotion(Direction face) {
+        return switch (face) {
             case WEST -> Motion.MEET;
             case NORTH -> Motion.CROSS;
             case EAST -> Motion.RETURN;
             default -> null;
         };
-        if (choice != motion(proved)) {
-            ConcertStage.overlay(player, (choice == null ? "" : "Try again • ") + panelCue + " • " + FACES);
+    }
+
+    private Motion repriseMotion(int slot) {
+        return motion(BEATS.size() - 1 - slot);
+    }
+
+    private String panels(Motion voice) {
+        var pair = folio.pairs().get(voice);
+        return "Lead " + (pair.lead() + 1) + " → answer " + (pair.answer() + 1);
+    }
+
+    private String progressCue() {
+        int source = BEATS.size() - 1 - played;
+        return "Step " + (played + 1) + "/3 • Stamp " + (source + 1) + " (beat " + (BEATS.get(source) + 1)
+            + ") • " + panels(motion(source)) + " • " + FACES;
+    }
+
+    private void tapSealed(ServerPlayer player, Direction face) {
+        if (face == Direction.SOUTH) {
+            if (player.isShiftKeyDown()) {
+                progress(player, proved, false, REPRISE_IDLE).draw(player);
+                ConcertStage.overlay(player, "Reprise cleared • Seal kept • South starts Reprise");
+            } else {
+                var next = played == REPRISE_IDLE || played == BEATS.size() ? progress(player, proved, false, 0) : this;
+                next.draw(player);
+                ConcertStage.overlay(player, next.progressCue());
+            }
             return;
         }
-        var next = progress(player, proved + 1, false);
+
+        var choice = faceMotion(face);
+        if (choice == null || played == REPRISE_IDLE || played == BEATS.size()) {
+            draw(player);
+            ConcertStage.overlay(player, SEALED + " • Read stamps right to left • South for Reprise");
+            return;
+        }
+        if (choice != repriseMotion(played)) {
+            draw(player);
+            ConcertStage.overlay(player, "Try again • " + progressCue());
+            return;
+        }
+        var pair = folio.pairs().get(choice);
+        folio.score().playDuet(player, pair.lead(), pair.answer());
+        var next = progress(player, proved, false, played + 1);
         next.draw(player);
-        String result = next.proved == BEATS.size() ? "Soundcheck sealed • 3/3" :
-            choice.label + " stamped • " + next.proved + "/3 • Tap top for round " + (next.proved + 1);
-        ConcertStage.overlay(player, result);
+        String result = next.played == BEATS.size() ? "Reprise complete • 3/3" : "Reprise " + next.played + "/3";
+        ConcertStage.overlay(player, result + " • " + choice.label + " • " + panels(choice)
+            + (next.played == BEATS.size() ? " • South to repeat" : " • South for next clue"));
     }
 
     private void draw(ServerPlayer player) {
         double yaw = Math.toRadians(player.getYRot());
         var right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));
-        var rail = Vec3.atBottomCenterOf(desk).add(0, 1.24, 0);
+        var rail = Vec3.atBottomCenterOf(desk).add(0, played == REPRISE_IDLE ? 1.24 : 1.72, 0);
         var ink = new DustParticleOptions(0x75d7cf, .63f);
         for (int index = 0; index < BEATS.size(); index++) {
             var slot = rail.add(right.scale((index - 1) * .31));
             GalleryTrail.spark(player, ParticleTypes.WAX_ON, slot.add(0, -.14, 0));
             if (index < proved) {
-                // A lozenge, crossing strokes and a returning arrow match the printed motion symbols.
-                int[][] points = switch (motion(index)) {
-                    case MEET -> MEET_STAMP;
-                    case CROSS -> CROSS_STAMP;
-                    case RETURN -> RETURN_STAMP;
-                };
-                for (int[] point : points)
-                    GalleryTrail.spark(player, ink, slot.add(right.scale(point[0] * .045)).add(0, point[1] * .045, 0));
+                stamp(player, motion(index), ink, slot, right);
             } else if (index == proved) {
                 GalleryTrail.spark(player, ParticleTypes.END_ROD, slot);
             }
@@ -128,6 +174,25 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
                     .add(0, .21 * Math.sin(angle), 0));
             }
         }
+        if (played != REPRISE_IDLE) {
+            var gold = new DustParticleOptions(0xfac665, .7f);
+            for (int index = 0; index < BEATS.size(); index++) {
+                var slot = rail.add(right.scale((1 - index) * .31)).add(0, -.48, 0);
+                GalleryTrail.spark(player, ParticleTypes.WAX_ON, slot.add(0, -.14, 0));
+                if (index < played) stamp(player, repriseMotion(index), gold, slot, right);
+                else if (index == played) GalleryTrail.spark(player, ParticleTypes.END_ROD, slot);
+            }
+        }
+    }
+
+    private static void stamp(ServerPlayer player, Motion motion, DustParticleOptions ink, Vec3 slot, Vec3 right) {
+        int[][] points = switch (motion) {
+            case MEET -> MEET_STAMP;
+            case CROSS -> CROSS_STAMP;
+            case RETURN -> RETURN_STAMP;
+        };
+        for (int[] point : points)
+            GalleryTrail.spark(player, ink, slot.add(right.scale(point[0] * .045)).add(0, point[1] * .045, 0));
     }
 
     private static final int[][] MEET_STAMP = {{0,2},{1,1},{2,0},{1,-1},{0,-2},{-1,-1},{-2,0},{-1,1}};

@@ -12,6 +12,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NoteBlock;
 
@@ -121,6 +122,127 @@ public class FolioSoundcheckGameTests {
             p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
             tap(g, 1, first, Direction.UP);
             c.assertTrue(p.level().getBlockState(first).getValue(NoteBlock.NOTE) == 1, "Plain paper passes to vanilla tuning");
+        }
+        c.succeed();
+    }
+
+    private static void seal(EncoreDuetGameTests.Gallery g, BlockPos desk, Direction... proof) {
+        for (var face : proof) {
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, face);
+        }
+    }
+
+    @GameTest public void reprisePlaysPrintedPairsBackwardsAndKeepsPrivateProgress(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Reprise")) {
+            var p = g.players.get(1);
+            var friend = g.players.get(2);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState().setValue(NoteBlock.NOTE, 17));
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 3, 0));
+            var paper = new RondoFolio(score, Motion.CROSS, PAIRS).paper();
+            var print = paper.copy();
+            p.setYRot(0); // With the reader facing south, screen-right is west.
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            friend.setItemInHand(InteractionHand.MAIN_HAND, print.copy());
+            float lead = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float answer = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+
+            check(c, air(g, 1), "1/5 Cross", lead, answer);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Tap the top to start");
+            seal(g, desk, Direction.NORTH, Direction.EAST);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Round 3/3 • Tap the top");
+            check(c, tap(g, 1, desk, Direction.UP), "Round 3/3", answer);
+            check(c, tap(g, 1, desk, Direction.WEST), "Soundcheck sealed");
+            check(c, tap(g, 1, desk, Direction.WEST), "Soundcheck sealed");
+            var start = tap(g, 1, desk, Direction.SOUTH);
+            check(c, start, "Step 1/3 • Stamp 3 (beat 4) • Lead 4 → answer 4");
+            c.assertValueEqual(particles(start, ParticleTypes.END_ROD).size(), 1, "First reprise position lit");
+            double centerX = desk.getX() + .5;
+            c.assertTrue(particles(start, ParticleTypes.END_ROD).getFirst().x < centerX - .30, "Reprise starts below the right stamp");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Try again • Step 1/3");
+            var one = tap(g, 1, desk, Direction.WEST);
+            check(c, one, "Reprise 1/3 • Meet • Lead 4 → answer 4", answer);
+            c.assertValueEqual(particles(one, ParticleTypes.DUST).size(), 27 + 8, "Meet diamond joins sealed proof");
+            var gold = particles(one, ParticleTypes.DUST).stream().filter(v -> v.y < desk.getY() + 1.40).toList();
+            c.assertTrue(gold.size() == 8 && gold.stream().allMatch(v -> v.x < centerX - .20),
+                "Gold diamond directly below the rightmost proof stamp");
+            c.assertTrue(Math.abs(particles(one, ParticleTypes.END_ROD).getFirst().x - centerX) < .01,
+                "Cursor moved to the center stamp");
+            check(c, tap(g, 1, desk, Direction.UP), "Read stamps right to left");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Step 2/3 • Stamp 2 (beat 2) • Lead 1 → answer 7");
+            var two = tap(g, 1, desk, Direction.EAST);
+            check(c, two, "Reprise 2/3 • Return • Lead 1 → answer 7", lead);
+            c.assertValueEqual(particles(two, ParticleTypes.DUST).size(), 27 + 8 + 10, "Returning arrow in second position");
+            c.assertTrue(particles(two, ParticleTypes.END_ROD).getFirst().x > centerX + .30, "Last cursor is under the left stamp");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Step 3/3 • Stamp 1 (beat 1) • Lead 5 → answer 4");
+            var three = tap(g, 1, desk, Direction.NORTH);
+            check(c, three, "Reprise complete • 3/3 • Cross • Lead 5 → answer 4", lead, answer);
+            c.assertValueEqual(particles(three, ParticleTypes.DUST).size(), 54, "All three proof and reprise symbols");
+            c.assertTrue(particles(three, ParticleTypes.END_ROD).isEmpty(), "No cursor beyond the last chord");
+            var other = g.drain(2);
+            c.assertTrue(notes(other).isEmpty() && overlays(other).isEmpty() && particles(other, ParticleTypes.DUST).isEmpty(),
+                "No private performance sent to bystander");
+            check(c, tap(g, 2, desk, Direction.SOUTH), "Tap the top to start");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Step 1/3");
+            check(c, tap(g, 1, desk, Direction.WEST), "Reprise 1/3", answer);
+            p.setShiftKeyDown(true);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Reprise cleared • Seal kept");
+            p.setShiftKeyDown(false);
+            check(c, tap(g, 1, desk, Direction.WEST), "Soundcheck sealed");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Step 1/3");
+            p.setShiftKeyDown(true);
+            check(c, tap(g, 1, desk, Direction.UP), "Reset • Tap the top for round 1");
+            p.setShiftKeyDown(false);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Round 1/3 • Tap the top");
+            check(c, air(g, 1), "2/5 Return", lead);
+            c.assertTrue(p.getMainHandItem() == paper && ItemStack.matches(paper, print)
+                && p.level().getBlockState(desk).getValue(NoteBlock.NOTE) == 17, "Folio stack, components and tuning retained");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void repriseDistinguishesUnisonAndRequiresMatchingSealedDeskAndFolio(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RepriseScope")) {
+            var p = g.players.get(1);
+            var first = p.blockPosition().atY(100);
+            var second = first.east(2);
+            for (var desk : List.of(first, second)) p.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState());
+            var original = CodaScorefoldGameTests.strip().swatch().mark().score();
+            var chime = new Skyprint(original.chart(), original.column(), 0, original.pitch());
+            var strip = new ReelStrip(new WovenSwatch(new DriftPostmark(chime, 1), false), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 3, 3, 3));
+            var paper = new RondoFolio(score, Motion.MEET, PAIRS).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            seal(g, first, Direction.WEST, Direction.NORTH, Direction.EAST);
+            check(c, tap(g, 1, first, Direction.SOUTH), "Step 1/3 • Stamp 3 (beat 4) • Lead 1 → answer 7");
+            check(c, tap(g, 1, second, Direction.SOUTH), "Tap the top to start");
+            var savedWorld = p.level();
+            var nether = savedWorld.getServer().getLevel(Level.NETHER);
+            var previous = nether.getBlockState(first);
+            try {
+                nether.setBlockAndUpdate(first, Blocks.NOTE_BLOCK.defaultBlockState());
+                p.setServerLevel(nether);
+                check(c, tap(g, 1, first, Direction.EAST), "Tap the top to start");
+            } finally {
+                p.setServerLevel(savedWorld);
+                nether.setBlockAndUpdate(first, previous);
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, new RondoFolio(score, Motion.CROSS, PAIRS).paper());
+            check(c, tap(g, 1, first, Direction.EAST), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            var directions = List.of(Direction.EAST, Direction.NORTH, Direction.WEST);
+            var labels = List.of("Return • Lead 1 → answer 7", "Cross • Lead 5 → answer 4", "Meet • Lead 4 → answer 4");
+            for (int i = 0; i < directions.size(); i++) {
+                check(c, tap(g, 1, first, directions.get((i + 1) % 3)), "Try again • Step " + (i + 1) + "/3");
+                var packets = tap(g, 1, first, directions.get(i));
+                var sounds = notes(packets);
+                c.assertTrue(sounds.size() == 1 && sounds.getFirst().getPitch() == NoteBlock.getPitchFromNote(chime.pitch().note)
+                    && sounds.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_CHIME), "Shared pitch uses printed chime voice");
+                String label = labels.get(i);
+                c.assertTrue(overlays(packets).stream().anyMatch(s -> s.contains(label)), "Distinct motion and panels: " + label);
+            }
         }
         c.succeed();
     }
