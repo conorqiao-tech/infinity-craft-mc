@@ -530,6 +530,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="rdFig_g"></div>
 <div class="row" role="group" aria-label="Choose the answer panel"><button type="button" class="btn" id="rdLower_g" disabled>Lower number</button><button type="button" class="btn" id="rdSame_g" disabled>Same number</button><button type="button" class="btn" id="rdHigher_g" disabled>Higher number</button></div>
 <p class="status" role="status" id="rdStatus_g"></p></div></section>
+<section class="scm-board" id="diBoard_g" aria-labelledby="diTitle_g" hidden>
+<div><h2 id="diTitle_g">Duet Inversion</h2><p>The answer calls first. Read its panel number, then choose whether the printed lead number is lower, the same, or higher to play the lead back.</p>
+<p>At the note block, sneak-tap east for the answer call. Tap west for a lower lead number, north for the same number, or east for a higher number.</p>
+<div class="row"><button type="button" class="btn" id="diCall_g" disabled>Hear answer call</button></div></div>
+<div><div class="orbit-map" role="img" id="diFig_g"></div>
+<div class="row" role="group" aria-label="Compare the lead number with the answer number"><button type="button" class="btn" id="diLower_g" disabled>Lower lead number</button><button type="button" class="btn" id="diSame_g" disabled>Same lead number</button><button type="button" class="btn" id="diHigher_g" disabled>Higher lead number</button></div>
+<p class="status" role="status" id="diStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -978,6 +985,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Folio Soundcheck: tap the top of a note block with your printed folio to hear a pair of panels. Answer on the west face for Meet, north for Cross or east for Return. Listen again at the top before each new round. Three correct answers stamp the strip. Sneak-tap the top to restart.</li>
 <li>Soundcheck Reprise: after stamping all three pairs, use the south face with the folio. Play the proof stamps from right to left on the same three answer faces. South shows your place during a run and starts a fresh run after the last chord. Sneak-use south to clear only the reprise.</li>
 <li>Reprise Duet: finish the three reprise chords and sneak-tap north with the folio to play the first lead. Compare the printed panel numbers. Tap west if the answer number is lower, north if it is the same, or east if it is higher. Sneak-tap north for the next call. Sneak-tap west clears the duet.</li>
+<li>Duet Inversion: after all three duet replies, sneak-tap east with the folio to hear a stamp’s answer panel. Compare the lead number with this answer. Tap west for lower, north for the same or east for higher to play the lead. Sneak-tap east for the next call or to replay the inversion after the third reply. Sneak-tapping north begins the original duet again.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1141,6 +1149,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="rdFig_p"></div>
 <div class="row" role="group" aria-label="Choose the answer panel"><button type="button" class="btn" id="rdLower_p" disabled>Lower number</button><button type="button" class="btn" id="rdSame_p" disabled>Same number</button><button type="button" class="btn" id="rdHigher_p" disabled>Higher number</button></div>
 <p class="status" role="status" id="rdStatus_p"></p></div></section>
+<section class="scm-board" id="diBoard_p" aria-labelledby="diTitle_p" hidden>
+<div><h2 id="diTitle_p">Duet Inversion</h2><p>The answer calls first. Read its panel number, then choose whether the printed lead number is lower, the same, or higher to play the lead back.</p>
+<p>At the note block, sneak-tap east for the answer call. Tap west for a lower lead number, north for the same number, or east for a higher number.</p>
+<div class="row"><button type="button" class="btn" id="diCall_p" disabled>Hear answer call</button></div></div>
+<div><div class="orbit-map" role="img" id="diFig_p"></div>
+<div class="row" role="group" aria-label="Compare the lead number with the answer number"><button type="button" class="btn" id="diLower_p" disabled>Lower lead number</button><button type="button" class="btn" id="diSame_p" disabled>Same lead number</button><button type="button" class="btn" id="diHigher_p" disabled>Higher lead number</button></div>
+<p class="status" role="status" id="diStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3847,14 +3862,15 @@ let reprisePlayed = -1;
 let repriseMessage = '';
 
 const duetChoices = ['Lower', 'Same', 'Higher'];
-let duetStep = 0;
-let duetHeard = false;
-let duetMessage = '';
+function newDuet() {
+  return {step: 0, heard: false, message: ''};
+}
+let forwardDuet = newDuet();
+let invertedDuet = newDuet();
 
 function clearRepriseDuet() {
-  duetStep = 0;
-  duetHeard = false;
-  duetMessage = '';
+  forwardDuet = newDuet();
+  invertedDuet = newDuet();
 }
 
 function duetPair(card, step) {
@@ -3862,90 +3878,113 @@ function duetPair(card, step) {
   return card.pairs[soundcheckMotion(card, stamp)];
 }
 
-function duetCallCue(lead, answer) {
-  return 'Call ' + (duetStep + 1) + '/3 · Stamp ' + (checkBeats.length - duetStep)
-    + ' · Lead panel ' + (lead + 1) + ' → answer panel ' + (answer + 1) + '.';
+function duetAvailable(inverted) {
+  return state.folio && reprisePlayed === checkBeats.length && (!inverted || forwardDuet.step === checkBeats.length);
 }
 
-function hearDuetCall() {
-  const card = state.folio;
-  if (!card || reprisePlayed !== checkBeats.length) return;
-  if (duetStep === checkBeats.length) clearRepriseDuet();
-  const [lead, answer] = duetPair(card, duetStep);
-  duetHeard = true;
-  duetMessage = soundDialPair(card.fold, [lead]) + duetCallCue(lead, answer);
+function duetCallCue(step, lead, answer, inverted) {
+  const cue = inverted ? 'Answer panel ' + (answer + 1) + ' → lead panel ' + (lead + 1)
+    : 'Lead panel ' + (lead + 1) + ' → answer panel ' + (answer + 1);
+  return 'Call ' + (step + 1) + '/3 · Stamp ' + (checkBeats.length - step) + ' · ' + cue + '.';
+}
+
+function hearDuetCall(inverted) {
+  if (!duetAvailable(inverted)) return;
+  if (inverted && invertedDuet.step === checkBeats.length) invertedDuet = newDuet();
+  if (!inverted && forwardDuet.step === checkBeats.length) clearRepriseDuet();
+  const run = inverted ? invertedDuet : forwardDuet;
+  const [lead, answer] = duetPair(state.folio, run.step);
+  run.heard = true;
+  run.message = soundDialPair(state.folio.fold, [inverted ? answer : lead]) + duetCallCue(run.step, lead, answer, inverted);
   FFK.forEach(renderRepriseDuet);
 }
 
-function answerDuet(choice) {
-  const card = state.folio;
-  if (!card || reprisePlayed !== checkBeats.length || !duetHeard) return;
-  const [lead, answer] = duetPair(card, duetStep);
-  const relation = duetChoices[1 + Math.sign(answer - lead)];
+function answerDuet(choice, inverted) {
+  const run = inverted ? invertedDuet : forwardDuet;
+  if (!duetAvailable(inverted) || !run.heard) return;
+  const [lead, answer] = duetPair(state.folio, run.step);
+  const call = inverted ? answer : lead;
+  const reply = inverted ? lead : answer;
+  const relation = duetChoices[1 + Math.sign(reply - call)];
   if (choice !== relation) {
-    duetMessage = 'Try again. ' + duetCallCue(lead, answer);
+    run.message = 'Try again. ' + duetCallCue(run.step, lead, answer, inverted);
   } else {
-    duetStep++;
-    duetHeard = false;
-    duetMessage = soundDialPair(card.fold, [answer]) + 'Answered ' + relation + ' · Panel ' + (answer + 1) + '. '
-      + (duetStep === checkBeats.length ? 'Duet complete.' : 'Hear call ' + (duetStep + 1) + '/3.');
+    run.step++;
+    run.heard = false;
+    const result = inverted ? 'Played lead panel ' + (lead + 1) + ' · ' + relation : 'Answered ' + relation + ' · Panel ' + (answer + 1);
+    const next = run.step === checkBeats.length ? (inverted ? 'Inversion complete.' : 'Duet complete.') : 'Hear call ' + (run.step + 1) + '/3.';
+    run.message = soundDialPair(state.folio.fold, [reply]) + result + '. ' + next;
   }
   FFK.forEach(renderRepriseDuet);
 }
 
-function duetScore(card, fig) {
-  const description = [];
+function duetScore(card, fig, run, inverted) {
+  const description = inverted ? ['Answer calls. Lead replies.'] : [];
   const columns = checkBeats.map((_, i) => {
     const stamp = checkBeats.length - i;
     const [lead, answer] = duetPair(card, i);
-    const answered = i < duetStep;
-    const called = answered || (i === duetStep && duetHeard);
+    const answered = i < run.step;
+    const called = answered || (i === run.step && run.heard);
     const phase = answered ? 'answered' : called ? 'called' : 'waiting';
     const x = 12 + (stamp - 1) * 100;
     const leadY = 109 - lead * 5;
     const answerY = 109 - answer * 5;
-    const caption = answered ? duetChoices[1 + Math.sign(answer - lead)] : called ? 'Your answer' : 'Await call';
-    description.push('Stamp ' + stamp + ', ' + phase + '. ' + (called ? 'Call panel ' + (lead + 1) + '. Answer panel ' + (answer + 1) + '.' : ''));
-    return `<g transform="translate(${x},0)" data-duet-stamp="${stamp}" data-current="${i === duetStep}" data-phase="${phase}"${called ? ' data-lead="' + (lead + 1) + '" data-answer="' + (answer + 1) + '"' : ''}>
-      <rect y="54" width="96" height="124" rx="6" fill="#283534" stroke="${i === duetStep ? '#ffe5af' : '#6d8374'}"/>
+    const relation = duetChoices[1 + Math.sign(inverted ? lead - answer : answer - lead)];
+    const caption = answered ? relation : called ? (inverted ? 'Your lead' : 'Your answer') : 'Await call';
+    const labels = inverted ? 'Answer panel ' + (answer + 1) + '. Lead panel ' + (lead + 1)
+      : 'Call panel ' + (lead + 1) + '. Answer panel ' + (answer + 1);
+    description.push('Stamp ' + stamp + ', ' + phase + '. ' + (called ? labels + '.' : ''));
+    return `<g transform="translate(${x},0)" data-${inverted ? 'inversion' : 'duet'}-stamp="${stamp}" data-current="${i === run.step}" data-phase="${phase}"${called ? ' data-lead="' + (lead + 1) + '" data-answer="' + (answer + 1) + '"' : ''}>
+      <rect y="54" width="96" height="124" rx="6" fill="${inverted ? '#393146' : '#283534'}" stroke="${i === run.step ? '#ffe5af' : '#6d8374'}"/>
       <text x="48" y="70" text-anchor="middle" font-size="10" letter-spacing=".7" fill="#e9dcc4">STAMP ${stamp}</text>
       <path d="M12 79h72m-72 10h72m-72 10h72m-72 10h72" fill="none" stroke="#53695e"/>
       ${answered ? `<path d="M27 ${leadY}L69 ${answerY}" fill="none" stroke="#d0c399" stroke-width="2"/>` : ''}
-      ${called ? `<circle cx="27" cy="${leadY}" r="5" fill="#a7d9c5" stroke="#142925"/>` : ''}
-      ${answered ? `<path d="M69 ${answerY - 6}l6 6-6 6-6-6z" fill="#ffcf7c" stroke="#382e1b"/>` : ''}
-      <text x="48" y="132" text-anchor="middle" font-size="12" fill="#e7e5d7">${called ? 'Call ' + (lead + 1) + ' · Reply ' + (answer + 1) : 'Call · Reply'}</text>
+      ${(inverted ? answered : called) ? `<circle cx="27" cy="${leadY}" r="5" fill="#a7d9c5" stroke="#142925"/>` : ''}
+      ${(inverted ? called : answered) ? `<path d="M69 ${answerY - 6}l6 6-6 6-6-6z" fill="#ffcf7c" stroke="#382e1b"/>` : ''}
+      <text x="48" y="132" text-anchor="middle" font-size="12" fill="#e7e5d7">${called ? (inverted ? 'Lead ' : 'Call ') + (lead + 1) + (inverted ? ' · Ans ' : ' · Reply ') + (answer + 1) : (inverted ? 'Lead · Answer' : 'Call · Reply')}</text>
       <text x="48" y="157" text-anchor="middle" font-size="14" font-weight="bold" fill="${answered ? '#ffcf7c' : '#e4efdf'}">${caption}</text>
     </g>`;
   }).join('');
   fig.innerHTML = `<svg viewBox="0 0 320 190" aria-hidden="true" font-family="sans-serif">
-    <rect width="320" height="190" rx="8" fill="#182a28"/><text x="14" y="27" font-family="Georgia,serif" fill="#fff1d2" font-size="22">Reprise Duet</text>
-    <text x="305" y="24" text-anchor="end" fill="#ffcf7c" font-size="11">${duetStep}/3 answered</text>
-    <circle cx="19" cy="42" r="4" fill="#a7d9c5"/><text x="28" y="46" font-size="11" fill="#dedfd3">Call</text>
-    <path d="m60 37 5 5-5 5-5-5z" fill="#ffcf7c"/><text x="70" y="46" font-size="11" fill="#dedfd3">Answer</text>
+    <rect width="320" height="190" rx="8" fill="${inverted ? '#2a2038' : '#182a28'}"/><text x="14" y="27" font-family="Georgia,serif" fill="#fff1d2" font-size="22">${inverted ? 'Duet Inversion' : 'Reprise Duet'}</text>
+    <text x="305" y="24" text-anchor="end" fill="#ffcf7c" font-size="11">${run.step}/3 answered</text>
+    <circle cx="19" cy="42" r="4" fill="#a7d9c5"/><text x="28" y="46" font-size="11" fill="#dedfd3">${inverted ? 'Lead reply' : 'Call'}</text>
+    <path d="m${inverted ? 94 : 60} 37 5 5-5 5-5-5z" fill="#ffcf7c"/><text x="${inverted ? 104 : 70}" y="46" font-size="11" fill="#dedfd3">${inverted ? 'Answer call' : 'Answer'}</text>
     <text x="305" y="46" text-anchor="end" font-size="11" fill="#dedfd3">← Read stamps 3, 2, 1</text>${columns}</svg>`;
   fig.setAttribute('aria-label', description.join(' '));
 }
 
-function renderRepriseDuet(panel) {
-  const board = $('rdBoard_' + panel);
-  const locked = !state.folio || reprisePlayed !== checkBeats.length;
-  const finished = duetStep === checkBeats.length;
+function renderDuetBoard(panel, inverted) {
+  const run = inverted ? invertedDuet : forwardDuet;
+  const prefix = inverted ? 'di' : 'rd';
+  const board = $(prefix + 'Board_' + panel);
+  const locked = !duetAvailable(inverted);
+  const finished = run.step === checkBeats.length;
   board.hidden = locked;
-  const call = $('rdCall_' + panel);
+  const call = $(prefix + 'Call_' + panel);
   call.disabled = locked;
-  call.textContent = finished ? 'Play duet again' : duetHeard ? 'Hear call again' : 'Hear call';
-  $('rdReset_' + panel).disabled = locked || (duetStep === 0 && !duetHeard);
-  for (const choice of duetChoices) $('rd' + choice + '_' + panel).disabled = locked || !duetHeard;
-  const status = $('rdStatus_' + panel);
-  const fig = $('rdFig_' + panel);
+  if (inverted) {
+    call.textContent = finished ? 'Play inversion again' : run.heard ? 'Hear answer again' : 'Hear answer call';
+  } else {
+    call.textContent = finished ? 'Play duet again' : run.heard ? 'Hear call again' : 'Hear call';
+    $('rdReset_' + panel).disabled = locked || (run.step === 0 && !run.heard);
+  }
+  for (const choice of duetChoices) $(prefix + choice + '_' + panel).disabled = locked || !run.heard;
+  const status = $(prefix + 'Status_' + panel);
+  const fig = $(prefix + 'Fig_' + panel);
   if (locked) {
     fig.replaceChildren();
     fig.removeAttribute('aria-label');
     status.textContent = '';
     return;
   }
-  duetScore(state.folio, fig);
-  status.textContent = duetMessage || 'Ready. Hear the first call from stamp 3.';
+  duetScore(state.folio, fig, run, inverted);
+  status.textContent = run.message || (inverted ? 'Ready. Hear the answer panel from stamp 3.' : 'Ready. Hear the first call from stamp 3.');
+}
+
+function renderRepriseDuet(panel) {
+  renderDuetBoard(panel, false);
+  renderDuetBoard(panel, true);
 }
 
 function clearReprise() {
@@ -5823,9 +5862,13 @@ for (const panel of FFK) {
   $('folioRewind_'+panel).addEventListener('click',rewindFolio);
   $('soundcheckListen_'+panel).addEventListener('click',listenSoundcheck);
   $('repriseStart_'+panel).addEventListener('click', startReprise);
-  $('rdCall_' + panel).addEventListener('click', hearDuetCall);
+  $('rdCall_' + panel).addEventListener('click', () => hearDuetCall(false));
+  $('diCall_' + panel).addEventListener('click', () => hearDuetCall(true));
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
-  for (const choice of duetChoices) $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice));
+  for (const choice of duetChoices) {
+    $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
+    $('di' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, true));
+  }
   for (const motion of dialMotions) $('reprise'+motion+'_'+panel).addEventListener('click', () => answerReprise(motion));
   $('repriseReset_'+panel).addEventListener('click', () => { clearReprise(); FFK.forEach(renderReprise); });
   for (const motion of dialMotions) $('soundcheck'+motion+'_'+panel).addEventListener('click',()=>answerSoundcheck(motion));

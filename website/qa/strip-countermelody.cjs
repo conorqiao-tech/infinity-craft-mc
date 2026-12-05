@@ -234,9 +234,19 @@ async function play(browser, url, touch) {
 
   const repriseInput = (name, side) => musicInput('reprise',name,side);
   const duetInput = (name, side) => musicInput('rd',name,side);
+  const inversionInput = (name, side) => musicInput('di',name,side);
   const directions = ['Lower','Same','Higher'];
 
+  async function checkInversionLocked() {
+    for (const side of ['p','g']) {
+      assert(await id('diBoard_'+side).isHidden(),'Inversion requires a completed forward duet');
+      for (const action of ['Call',...directions]) assert(await id('di'+action+'_'+side).isDisabled());
+      assert.equal(await id('diFig_'+side).locator('[data-inversion-stamp]').count(),0);
+    }
+  }
+
   async function checkDuetLocked() {
+    await checkInversionLocked();
     for (const side of ['p','g']) {
       assert(await id('rdBoard_'+side).isHidden());
       for (const action of ['Call','Reset',...directions]) assert(await id('rd'+action+'_'+side).isDisabled());
@@ -244,7 +254,11 @@ async function play(browser, url, touch) {
     }
   }
 
-  async function checkDuetStamps(order, answered, called) {
+  async function checkDuetStamps(order, answered, called, inverted = false) {
+    if (!inverted && answered < 3) await checkInversionLocked();
+    const prefix = inverted ? 'di' : 'rd';
+    const stampKey = inverted ? 'inversionStamp' : 'duetStamp';
+    const stampSelector = inverted ? '[data-inversion-stamp]' : '[data-duet-stamp]';
     const expected=[...order].reverse().map((motion,i)=>{
       const phase=i<answered?'answered':i===answered && called?'called':'waiting';
       const [lead,answer]=completedDial[motion];
@@ -252,23 +266,85 @@ async function play(browser, url, touch) {
         phase==='waiting'?null:String(lead+1),phase==='waiting'?null:String(answer+1)];
     });
     for (const side of ['p','g']) {
-      assert.equal(await id('rdBoard_'+side).getAttribute('hidden'),null);
-      const fig=id('rdFig_'+side);
-      const states=await fig.locator('[data-duet-stamp]').evaluateAll(nodes=>nodes.map(n=>
-        [n.dataset.duetStamp,n.dataset.phase,n.dataset.current,n.dataset.lead ?? null,n.dataset.answer ?? null]));
+      const board = id(prefix+'Board_'+side);
+      assert.equal(await board.getAttribute('hidden'),null);
+      const fig=id(prefix+'Fig_'+side);
+      const states=await fig.locator(stampSelector).evaluateAll((nodes,key)=>nodes.map(n=>
+        [n.dataset[key],n.dataset.phase,n.dataset.current,n.dataset.lead ?? null,n.dataset.answer ?? null]),stampKey);
       assert.deepEqual(states,expected,'The two voices belong to their original numbered stamp');
-      assert(await id('rdCall_'+side).isEnabled());
-      for (const dir of directions) assert.equal(await id('rd'+dir+'_'+side).isEnabled(),called);
+      assert(await id(prefix+'Call_'+side).isEnabled());
+      for (const dir of directions) {
+        assert.equal(await id(prefix+dir+'_'+side).isEnabled(),called);
+        if (inverted) assert.equal(await board.getByRole('button',{name:dir+' lead number',exact:true,includeHidden:true}).count(),1);
+      }
       assert.equal(await fig.getAttribute('role'),'img');
       const label=await fig.getAttribute('aria-label');
+      if (inverted) assert.match(label,/Answer calls.*Lead replies/i);
       for (const [,phase,,lead,answer] of expected) {
         if (phase!=='waiting') {
-          assert(label.includes('Call panel '+lead) && label.includes('Answer panel '+answer),label);
+          const cues = inverted ? ['Answer panel '+answer, 'Lead panel '+lead] : ['Call panel '+lead, 'Answer panel '+answer];
+          assert(cues.every(cue=>label.includes(cue)),label);
         }
       }
-      assert.equal(await id('rdStatus_'+side).getAttribute('role'),'status');
+      assert.equal(await id(prefix+'Status_'+side).getAttribute('role'),'status');
     }
-    assert.equal(await id('rdStatus_g').textContent(),await id('rdStatus_p').textContent());
+    assert.equal(await id(prefix+'Status_g').textContent(),await id(prefix+'Status_p').textContent());
+  }
+
+  async function exerciseInversion(order,swing,expected,parked) {
+    for (const [beat,motion] of [...order].reverse().entries()) {
+      const side=beat===1?'g':'p';
+      const [lead,answer]=completedDial[motion];
+      const relation=directions[Math.sign(lead-answer)+1];
+      await checkDuetStamps(order,beat,false,true);
+      await id('di'+relation+'_'+side).evaluate(button=>button.click());
+      assert.deepEqual(await tones(),[],'The lead cannot reply until the desk plays the answer');
+      await checkDuetStamps(order,beat,false,true);
+      for (let play=0;play<2;play++) {
+        const sounded=await inversionInput('Call',side);
+        assert.deepEqual(frequencies(sounded),expected(swing[answer]),'The original answer panel calls alone');
+        if (!touch) assert.equal(new Set(sounded.map(n=>n.time)).size,1,'All tones of the calling panel share an onset');
+        await checkDuetStamps(order,beat,true,true);
+      }
+      const cue=await id('diStatus_'+side).textContent();
+      assert(cue.includes('Answer panel '+(answer+1)) && cue.includes('lead panel '+(lead+1)),cue);
+      assert(cue.indexOf('Answer panel')<cue.indexOf('lead panel'),cue);
+      const wrong=directions[(directions.indexOf(relation)+1)%directions.length];
+      assert.deepEqual(await inversionInput(wrong,side),[],'An incorrect lead number must hold the call silently');
+      assert.match(await id('diStatus_'+side).textContent(),/Try again/i);
+      await checkDuetStamps(order,beat,true,true);
+      if (beat===1) {
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked);
+        parked=advanced;
+        await checkDuetStamps(order,beat,true,true);
+      }
+      const sounded=await inversionInput(relation,side);
+      assert.deepEqual(frequencies(sounded),expected(swing[lead]),'The reply sounds only the original lead panel');
+      if (!touch) assert.equal(new Set(sounded.map(n=>n.time)).size,1,'All reply tones share an onset');
+      const result=await id('diStatus_'+side).textContent();
+      assert(result.includes('lead panel '+(lead+1)) && result.includes(relation),result);
+      assert.equal(await id('folioStatus_'+side).textContent(),parked);
+      await checkDuetStamps(order,beat+1,false,true);
+      await checkDuetStamps(order,3,false);
+    }
+    assert.match(await id('diStatus_p').textContent(),/Inversion complete/i);
+    const [,answer]=completedDial[order[2]];
+    assert.deepEqual(frequencies(await inversionInput('Call','g')),expected(swing[answer]),'Replaying returns to stamp three');
+    await checkDuetStamps(order,0,true,true);
+    return parked;
+  }
+
+  async function openInversion(order,side) {
+    for (const motion of [...order].reverse()) {
+      const [lead,answer]=completedDial[motion];
+      await duetInput('Call',side);
+      await duetInput(directions[Math.sign(answer-lead)+1],side);
+    }
+    await inversionInput('Call',side);
+    await checkDuetStamps(order,0,true,true);
   }
 
   async function exerciseRepriseDuet(order,swing,expected) {
@@ -309,6 +385,7 @@ async function play(browser, url, touch) {
       assert.equal(await id('folioStatus_'+side).textContent(),parked,'The duet cannot advance the paper reader');
     }
     assert.match(await id('rdStatus_p').textContent(),/Duet complete/i);
+    parked=await exerciseInversion(order,swing,expected,parked);
     const [lead]=completedDial[reverse[0]];
     assert.deepEqual(frequencies(await duetInput('Call','g')),expected(swing[lead]),'Replay calls from stamp three');
     await checkDuetStamps(order,0,true);
@@ -464,7 +541,7 @@ async function play(browser, url, touch) {
     assert.deepEqual(await tones(),[]);
     await checkProof([],false);
     await checkRepriseLocked();
-    // Leave a called duet beat for the replacement print to clear.
+    // The replacement print must clear a pending inversion call.
     await tap(id('soundcheckListen_p'));
     await tones();
     await tap(id('soundcheckCross_p'));
@@ -476,8 +553,7 @@ async function play(browser, url, touch) {
     }
     await repriseInput('Start','p');
     for (const motion of [...order].reverse()) await repriseInput(motion,'p');
-    await duetInput('Call','p');
-    await checkDuetStamps(order,0,true);
+    await openInversion(order,'p');
   }
 
   async function exerciseRondo(swing, expected) {
@@ -739,6 +815,7 @@ async function play(browser, url, touch) {
       assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
     }
   };
+  assert.equal(await id('diCall_p').count(),1,'The Field Guide offers Duet Inversion');
   assert.equal(await id('rdCall_p').count(),1,'The Field Guide offers Reprise Duet');
   assert.equal(await id('repriseStart_p').count(),1,'The Field Guide offers Soundcheck Reprise');
   await checkRepriseLocked();
@@ -1241,8 +1318,7 @@ async function play(browser, url, touch) {
   await exerciseReprise(unisonProof,Array(7).fill(0),previousExpected);
   await repriseInput('Start','g');
   for (const motion of [...unisonProof].reverse()) await repriseInput(motion,'g');
-  await duetInput('Call','g');
-  await checkDuetStamps(unisonProof,0,true);
+  await openInversion(unisonProof,'g');
   const unisonFolio=await savedFolio();
   await page.reload();
   await checkRepriseLocked();
@@ -1273,11 +1349,14 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Reprise Duet'});
+    const button = page.getByRole('link',{name:'Play Duet Inversion'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
+    const drawing = await offline.goto(new URL('/assets/duet-inversion.png',origin).href);
+    assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
+    assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
     assert(response.ok() && response.fromServiceWorker());
     await offline.locator('#scmSample_p').click();
@@ -1365,6 +1444,13 @@ async function offlineShortcut(browser, origin) {
     }
     assert.match(await offline.locator('#rdStatus_p').textContent(),/Duet complete/i);
     assert.equal(await offline.locator('#rdFig_p [data-phase="answered"]').count(),3);
+    for (const dir of ['Same','Lower','Higher']) {
+      await offline.locator('#diCall_p').click();
+      await offline.locator('#di'+dir+'_p').click();
+    }
+    assert.match(await offline.locator('#diStatus_p').textContent(),/Inversion complete/i);
+    assert.equal(await offline.locator('#diFig_p [data-phase="answered"]').count(),3);
+    console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
     await offline.reload();
     assert(await offline.locator('#repriseBoard_p').isHidden());
@@ -1403,6 +1489,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Duet Inversion: two refrains, original answer calls and lead replies, panel comparisons, separate pitch sets, silent retry, reader independence, replay, reset, reload and muted touch.');
     console.log('PASS Reprise Duet: isolated lead and answer pitch sets, panel-number comparisons, silent misses, repeat calls, replay, saved reader, reset and reload, muted unison, keyboard and touch.');
     console.log('PASS Soundcheck Reprise: performed two printed refrains in reverse proof order, traced original numbered chords and shared onsets, silent misses and resets, independent paper cursor, new print, reload, all-unison, keyboard and muted touch.');
     console.log('PASS Folio Soundcheck: original pitches at one onset, numbered all-unison clues and blind stamps, silent retry and reset, separate folio cursor, replacement and reload, keyboard and muted touch.');
