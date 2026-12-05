@@ -20,6 +20,7 @@ import dev.convergence.DuetCurtainCall.Voice;
 
 /** Callers are stored in printed stamp order (1, 2, 3). The folio supplies their original panels. */
 record RewindPlaybill(RondoFolio folio, List<Voice> callers) {
+    static final List<Integer> SPOTLIGHT_BEATS = List.of(2, 3, 6);
     private static final String KEY = "infinity_rewind_playbill_v1";
     private record Reading(RewindPlaybill bill, int beat) {}
     private static final Map<ServerPlayer, Reading> readers = new WeakHashMap<>();
@@ -30,6 +31,13 @@ record RewindPlaybill(RondoFolio folio, List<Voice> callers) {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Rewind Playbill", folio.score().strip().swatch().mark().score().caption(),
             "Stamps 1 · 2 · 3 • Reply before call", "Use in air for one panel. Sneak-use to rewind silently.",
             "Tap the top of an empty lectern for Playbill Spotlight.");
+        var root = new CompoundTag();
+        root.put(KEY, payload());
+        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+        return sheet;
+    }
+
+    CompoundTag payload() {
         int answerMask = 0;
         for (int stamp = 0; stamp < callers.size(); stamp++) {
             if (callers.get(stamp) == Voice.ANSWER) answerMask |= 1 << stamp;
@@ -37,17 +45,17 @@ record RewindPlaybill(RondoFolio folio, List<Voice> callers) {
         var print = new CompoundTag();
         print.put("folio", folio.payload());
         print.putInt("answerCallers", answerMask);
-        var root = new CompoundTag();
-        root.put(KEY, print);
-        sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
-        return sheet;
+        return print;
     }
 
     static RewindPlaybill read(ItemStack sheet) {
         if (!sheet.is(Items.PAPER)) return null;
         var data = sheet.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        var print = data.copyTag().getCompound(KEY).orElse(null);
+        return fromPayload(data.copyTag().getCompound(KEY).orElse(null));
+    }
+
+    static RewindPlaybill fromPayload(CompoundTag print) {
         if (print == null || !(print.get("answerCallers") instanceof IntTag tag)) return null;
         int mask = tag.intValue();
         if (mask < 0 || mask > 7) return null;

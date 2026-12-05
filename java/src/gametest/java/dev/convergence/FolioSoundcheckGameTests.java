@@ -1154,6 +1154,135 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    /** Pin stamps 3, 3, 1 and play the medley. Stop one answer short if requested. */
+    private static ItemStack rosetteStage(EncoreDuetGameTests.Gallery g, BlockPos desk, boolean finish) {
+        var p = g.players.get(1);
+        p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+        var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+        var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 0, 2, 0)), Motion.CROSS, PAIRS);
+        var bill = new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER)).paper();
+        p.setItemInHand(InteractionHand.MAIN_HAND, bill);
+        tap(g, 1, desk, Direction.UP);
+        tap(g, 1, desk, Direction.WEST);
+        tap(g, 1, desk, Direction.WEST);
+        tap(g, 1, desk, Direction.EAST);
+        tap(g, 1, desk, Direction.SOUTH);
+        tap(g, 1, desk, Direction.WEST);
+        tap(g, 1, desk, Direction.WEST);
+        tap(g, 1, desk, Direction.NORTH);
+        tap(g, 1, desk, Direction.WEST);
+        for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+        sneak(g, desk, Direction.UP);
+        tap(g, 1, desk, Direction.WEST);
+        tap(g, 1, desk, Direction.SOUTH);
+        tap(g, 1, desk, Direction.WEST);
+        if (finish) tap(g, 1, desk, Direction.WEST);
+        return bill;
+    }
+
+    @GameTest public void encoreRosetteGiftReadsThreePetalsFromThePrintAfterStageReset(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "PetalGift")) {
+            var p = g.players.get(1);
+            var friend = g.players.get(2);
+            var desk = p.blockPosition().above();
+            var bill = rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            var gift = p.getMainHandItem().copy();
+            c.assertValueEqual(gift.getHoverName().getString(), "Encore Rosette", "Physical named paper");
+            c.assertTrue(RewindPlaybill.read(gift) == null, "Distinct from its source playbill");
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(score.pitch().note), hi = NoteBlock.getPitchFromNote(score.chart().note);
+            p.setItemInHand(InteractionHand.MAIN_HAND, bill);
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            friend.setItemInHand(InteractionHand.MAIN_HAND, gift);
+            var first = air(g, 2);
+            check(c, first, "Petal 1/3 • Slot 3 • Stamp 1 • Lead call • Panel 5", lo, hi);
+            c.assertValueEqual(particles(first, ParticleTypes.CHERRY_LEAVES).size(), 24, "Eight points on each of three petals");
+            var marks = particles(first, ParticleTypes.ELECTRIC_SPARK);
+            c.assertValueEqual(marks.size(), 2, "Playing petal has a pair of sparks");
+            var second = air(g, 2);
+            check(c, second, "Petal 2/3 • Slot 2 • Stamp 3 • Answer call • Panel 4", hi);
+            var third = air(g, 2);
+            check(c, third, "Petal 3/3 • Slot 1 • Stamp 3 • Answer call • Panel 4", hi);
+            c.assertTrue(!particles(second, ParticleTypes.ELECTRIC_SPARK).equals(particles(third, ParticleTypes.ELECTRIC_SPARK)),
+                "The repeated stamp still occupies two distinct petals");
+            check(c, air(g, 2), "Petal 1/3", lo, hi);
+            friend.setShiftKeyDown(true);
+            var quiet = air(g, 2);
+            check(c, quiet, "Rewound • Next: slot 3");
+            c.assertTrue(particles(quiet, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "Quiet flower has no playing marker");
+            friend.setShiftKeyDown(false);
+            check(c, air(g, 2), "Petal 1/3", lo, hi);
+            c.assertTrue(particles(g.drain(1), ParticleTypes.CHERRY_LEAVES).isEmpty(), "Portable petals stay private");
+            for (var field : List.of("pins", "playbill")) {
+                var damaged = gift.copy();
+                var root = damaged.get(DataComponents.CUSTOM_DATA).copyTag();
+                var print = root.getCompoundOrEmpty("infinity_encore_rosette_v1");
+                if (field.equals("pins")) print.putIntArray(field, new int[]{2, 4, 0});
+                else print.getCompoundOrEmpty(field).remove("answerCallers");
+                damaged.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+                friend.setItemInHand(InteractionHand.MAIN_HAND, damaged);
+                var ignored = air(g, 2);
+                c.assertTrue(notes(ignored).isEmpty() && particles(ignored, ParticleTypes.CHERRY_LEAVES).isEmpty(),
+                    "Invalid " + field + " cannot play");
+            }
+        }
+        c.succeed();
+    }
+
+    @GameTest public void encoreRosetteCanRetryOnceWithPlainPaperAtItsOwnFinishedLectern(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "PetalPress")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            var bill = rosetteStage(g, desk, false);
+            var blanks = new ItemStack(Items.PAPER, 3);
+            p.setItemInHand(InteractionHand.MAIN_HAND, blanks);
+            tap(g, 1, desk, Direction.UP);
+            c.assertTrue(p.getMainHandItem() == blanks, "Two answers cannot earn a rosette");
+            p.setItemInHand(InteractionHand.MAIN_HAND, bill);
+            tap(g, 1, desk, Direction.WEST);
+            var renamed = new ItemStack(Items.PAPER);
+            renamed.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Sketch"));
+            p.setItemInHand(InteractionHand.MAIN_HAND, renamed);
+            tap(g, 1, desk, Direction.UP);
+            c.assertTrue(p.getMainHandItem() == renamed, "Personalized paper is preserved");
+            p.setItemInHand(InteractionHand.MAIN_HAND, blanks);
+            tap(g, 1, spare, Direction.UP);
+            tap(g, 1, desk, Direction.SOUTH);
+            var guest = g.players.get(2);
+            guest.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            tap(g, 2, desk, Direction.UP);
+            c.assertTrue(p.getMainHandItem() == blanks && guest.getMainHandItem().getComponentsPatch().isEmpty(),
+                "Other lecterns, faces and players cannot claim it");
+            var inventory = p.getInventory();
+            while (inventory.getFreeSlot() >= 0) inventory.setItem(inventory.getFreeSlot(), new ItemStack(Items.DIRT));
+            check(c, tap(g, 1, desk, Direction.UP), "Make room for the spare paper");
+            c.assertTrue(p.getMainHandItem() == blanks && blanks.getCount() == 3, "Failed claim keeps all sheets");
+            int free = (inventory.getSelectedSlot() + 1) % 9;
+            inventory.setItem(free, ItemStack.EMPTY);
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            c.assertValueEqual(inventory.getItem(free).getCount(), 2, "One sheet exchanged");
+            p.setItemInHand(InteractionHand.MAIN_HAND, bill);
+            tap(g, 1, desk, Direction.NORTH);
+            tap(g, 1, desk, Direction.EAST);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette already kept");
+            c.assertTrue(p.getMainHandItem().getComponentsPatch().isEmpty(), "Browsing and replay cannot reprint");
+            p.setItemInHand(InteractionHand.MAIN_HAND, bill);
+            sneak(g, desk, Direction.UP);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.SOUTH);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
