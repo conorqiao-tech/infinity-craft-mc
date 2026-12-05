@@ -18,10 +18,21 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import dev.convergence.EscapementDial.Motion;
+import dev.convergence.EscapementDial.Pair;
 
 /** The first occurrence of each voice in a printed A–B–A–C–A phrase. */
 record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio folio, int proved, boolean heard, int played, Duet duet) {
-    record Duet(int answered, boolean called) {}
+    record Duet(int answered, boolean called, boolean inverted) {
+        int callPanel(Pair pair) { return inverted ? pair.answer() : pair.lead(); }
+        int replyPanel(Pair pair) { return inverted ? pair.lead() : pair.answer(); }
+        String cue() {
+            return (inverted ? "Inversion " : "Duet ") + (answered + 1) + "/3 • Stamp " + (BEATS.size() - answered);
+        }
+        String panelCue(Pair pair) {
+            return (inverted ? "Hear answer " : "Lead ") + (callPanel(pair) + 1) + (inverted ? " → Play lead " : " → answer ")
+                + (replyPanel(pair) + 1);
+        }
+    }
     private static final List<Integer> BEATS = List.of(0, 1, 3);
     private static final int REPRISE_IDLE = -1;
     private static final String SEALED = "Soundcheck sealed • 3/3";
@@ -140,7 +151,9 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
 
         var choice = faceMotion(face);
         if (played == BEATS.size() && choice != null) {
-            if (face == Direction.NORTH && player.isShiftKeyDown()) callDuet(player);
+            if (player.isShiftKeyDown() && face == Direction.NORTH) callDuet(player, false);
+            else if (player.isShiftKeyDown() && face == Direction.EAST && duet != null
+                && (duet.inverted || duet.answered == BEATS.size())) callDuet(player, true);
             else answerDuet(player, face);
             return;
         }
@@ -164,17 +177,13 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
             + (next.played == BEATS.size() ? " • Sneak-north for Reprise Duet" : " • South for next clue"));
     }
 
-    private void callDuet(ServerPlayer player) {
-        int step = duet == null || duet.answered == BEATS.size() ? 0 : duet.answered;
-        var motion = repriseMotion(step);
-        var pair = folio.pairs().get(motion);
-        folio.score().soundPanel(player, pair.lead());
-        save(player, proved, heard, played, new Duet(step, true)).draw(player);
-        ConcertStage.overlay(player, duetCue(step) + " • " + panels(motion) + " • Panel #: W lower · N same · E higher");
-    }
-
-    private String duetCue(int step) {
-        return "Duet " + (step + 1) + "/3 • Stamp " + (BEATS.size() - step);
+    private void callDuet(ServerPlayer player, boolean inverted) {
+        int step = duet == null || duet.inverted != inverted || duet.answered == BEATS.size() ? 0 : duet.answered;
+        var call = new Duet(step, true, inverted);
+        var pair = folio.pairs().get(repriseMotion(step));
+        folio.score().soundPanel(player, call.callPanel(pair));
+        save(player, proved, heard, played, call).draw(player);
+        ConcertStage.overlay(player, call.cue() + " • " + call.panelCue(pair) + " • Panel #: W lower · N same · E higher");
     }
 
     private void answerDuet(ServerPlayer player, Direction face) {
@@ -185,30 +194,40 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
         }
         if (duet == null || !duet.called) {
             draw(player);
-            String cue = duet != null && duet.answered == BEATS.size() ? "Duet complete • 3/3" :
-                duetCue(duet == null ? 0 : duet.answered);
-            ConcertStage.overlay(player, cue + " • Sneak-north to hear the call");
+            if (duet != null && duet.answered == BEATS.size()) {
+                String cue = duet.inverted ? "Inversion complete" : "Duet complete";
+                ConcertStage.overlay(player, cue + " • 3/3 • Sneak-east for inversion • Sneak-north for duet");
+            } else {
+                String cue = duet == null ? "Duet 1/3 • Stamp 3" : duet.cue();
+                String side = duet != null && duet.inverted ? "east" : "north";
+                ConcertStage.overlay(player, cue + " • Sneak-" + side + " to hear the call");
+            }
             return;
         }
 
-        int step = duet.answered;
-        var motion = repriseMotion(step);
-        var pair = folio.pairs().get(motion);
-        Direction answer = switch (Integer.compare(pair.answer(), pair.lead())) {
+        var pair = folio.pairs().get(repriseMotion(duet.answered));
+        int replyPanel = duet.replyPanel(pair);
+        Direction answer = switch (Integer.compare(replyPanel, duet.callPanel(pair))) {
             case -1 -> Direction.WEST;
             case 0 -> Direction.NORTH;
             default -> Direction.EAST;
         };
         if (face != answer) {
             draw(player);
-            ConcertStage.overlay(player, "Try again • " + duetCue(step) + " • " + panels(motion));
+            ConcertStage.overlay(player, "Try again • " + duet.cue() + " • " + duet.panelCue(pair));
             return;
         }
-        folio.score().soundPanel(player, pair.answer());
-        int count = step + 1;
-        save(player, proved, heard, played, new Duet(count, false)).draw(player);
-        String next = count == BEATS.size() ? "Duet complete • Sneak-north to repeat" : "Sneak-north for next call";
-        ConcertStage.overlay(player, "Answered " + count + "/3 • Panel " + (pair.answer() + 1) + " • " + next);
+        folio.score().soundPanel(player, replyPanel);
+        int count = duet.answered + 1;
+        save(player, proved, heard, played, new Duet(count, false, duet.inverted)).draw(player);
+        String next;
+        if (count == BEATS.size()) {
+            next = duet.inverted ? "Inversion complete • Sneak-east to repeat" : "Duet complete • Sneak-east to invert • Sneak-north to repeat";
+        } else {
+            next = duet.inverted ? "Sneak-east for next call" : "Sneak-north for next call";
+        }
+        String role = duet.inverted ? "Lead " : "Panel ";
+        ConcertStage.overlay(player, "Answered " + count + "/3 • " + role + (replyPanel + 1) + " • " + next);
     }
 
     private void draw(ServerPlayer player) {
@@ -240,11 +259,12 @@ record FolioSoundcheck(ResourceKey<Level> dimension, BlockPos desk, RondoFolio f
                 if (index < played) stamp(player, repriseMotion(index), gold, slot, right);
                 else if (index == played) GalleryTrail.spark(player, ParticleTypes.END_ROD, slot);
                 if (duet != null) {
-                    // One left light for the call; two right lights add a reply under the same source stamp.
+                    // One left light belongs to the printed lead; two right lights belong to the printed answer.
                     var voices = slot.add(0, .22, 0);
-                    if (index < duet.answered || (index == duet.answered && duet.called))
+                    boolean pending = index == duet.answered && duet.called;
+                    if (index < duet.answered || (pending && !duet.inverted))
                         GalleryTrail.spark(player, ParticleTypes.END_ROD, voices.add(right.scale(-.08)));
-                    if (index < duet.answered) {
+                    if (index < duet.answered || (pending && duet.inverted)) {
                         var reply = voices.add(right.scale(.08));
                         GalleryTrail.spark(player, ParticleTypes.END_ROD, reply);
                         GalleryTrail.spark(player, ParticleTypes.END_ROD, reply.add(0, .07, 0));

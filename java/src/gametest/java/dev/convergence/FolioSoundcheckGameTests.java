@@ -357,4 +357,102 @@ public class FolioSoundcheckGameTests {
         }
         c.succeed();
     }
+
+    private static void finishDuet(EncoreDuetGameTests.Gallery g, BlockPos desk, Direction... replies) {
+        for (Direction face : replies) {
+            sneak(g, desk, Direction.NORTH);
+            tap(g, 1, desk, face);
+        }
+    }
+
+    @GameTest public void inversionExchangesCapturedPanelsAndLightsWithoutAdvancingReader(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Inversion")) {
+            var player = g.players.get(1);
+            var desk = player.blockPosition().above();
+            player.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState().setValue(NoteBlock.NOTE, 17));
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 2, 0));
+            var paper = new RondoFolio(score, Motion.CROSS, PAIRS).paper();
+            var original = paper.copy();
+            player.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            player.setYRot(0);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            float low = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float high = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            check(c, air(g, 1), "1/5 Cross", low, high);
+            reprise(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+            check(c, sneak(g, desk, Direction.EAST), "Duet 1/3 • Stamp 3 • Sneak-north");
+            finishDuet(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+
+            var first = sneak(g, desk, Direction.EAST);
+            check(c, first, "Inversion 1/3 • Stamp 3 • Hear answer 4 → Play lead 4", high);
+            var lights = particles(first, ParticleTypes.END_ROD);
+            c.assertTrue(lights.size() == 2 && lights.stream().allMatch(v -> v.x < desk.getX() + .5 - .31),
+                "The printed answer's two lights appear first on the right of stamp three");
+            check(c, tap(g, 1, desk, Direction.WEST), "Try again • Inversion 1/3");
+            check(c, sneak(g, desk, Direction.EAST), "Hear answer 4 → Play lead 4", high);
+            var reply = tap(g, 1, desk, Direction.NORTH);
+            check(c, reply, "Lead 4", high);
+            c.assertValueEqual(particles(reply, ParticleTypes.END_ROD).size(), 3, "Single lead light joins the answer pair");
+            check(c, tap(g, 1, desk, Direction.WEST), "Inversion 2/3 • Stamp 2 • Sneak-east");
+            check(c, sneak(g, desk, Direction.EAST), "Inversion 2/3 • Stamp 2 • Hear answer 7 → Play lead 1", low);
+            check(c, tap(g, 1, desk, Direction.EAST), "Try again • Inversion 2/3");
+            check(c, tap(g, 1, desk, Direction.WEST), "Lead 1", low);
+            check(c, sneak(g, desk, Direction.EAST), "Inversion 3/3 • Stamp 1 • Hear answer 4 → Play lead 5", high);
+            check(c, tap(g, 1, desk, Direction.EAST), "Inversion complete", low, high);
+            check(c, tap(g, 1, desk, Direction.EAST), "Inversion complete");
+            check(c, sneak(g, desk, Direction.EAST), "Inversion 1/3", high);
+            check(c, sneak(g, desk, Direction.NORTH), "Duet 1/3 • Stamp 3 • Lead 4 → answer 4", high);
+            check(c, sneak(g, desk, Direction.EAST), "Try again • Duet 1/3");
+            check(c, air(g, 1), "2/5 Return", low);
+            c.assertTrue(ItemStack.matches(original, paper) && player.level().getBlockState(desk).getValue(NoteBlock.NOTE) == 17,
+                "Exchanging roles preserves the paper and desk tuning");
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && overlays(bystander).isEmpty()
+                && particles(bystander, ParticleTypes.END_ROD).isEmpty(), "Calls, lights and cues are private");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void inversionUsesPanelNumbersOnUnisonScoreAndIsBoundToEarnedDuet(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "InversionScope")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            for (var pos : List.of(desk, spare)) p.level().setBlockAndUpdate(pos, Blocks.NOTE_BLOCK.defaultBlockState());
+            var old = CodaScorefoldGameTests.strip().swatch().mark().score();
+            var chime = new Skyprint(old.chart(), old.column(), 0, old.pitch());
+            var strip = new ReelStrip(new WovenSwatch(new DriftPostmark(chime, 1), false), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 3, 3, 3));
+            var paper = new RondoFolio(score, Motion.MEET, PAIRS).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            reprise(g, desk, Direction.WEST, Direction.NORTH, Direction.EAST);
+            finishDuet(g, desk, Direction.EAST, Direction.WEST, Direction.NORTH);
+            var replies = List.of(Direction.WEST, Direction.EAST, Direction.NORTH);
+            var clues = List.of("Hear answer 7 → Play lead 1", "Hear answer 4 → Play lead 5", "Hear answer 4 → Play lead 4");
+            for (int i = 0; i < replies.size(); i++) {
+                var call = sneak(g, desk, Direction.EAST);
+                String clue = clues.get(i);
+                c.assertTrue(overlays(call).stream().anyMatch(v -> v.contains(clue)), "Printed order: " + clue);
+                check(c, sneak(g, spare, Direction.EAST), "Tap the top to start");
+                p.setItemInHand(InteractionHand.MAIN_HAND, new RondoFolio(score, Motion.CROSS, PAIRS).paper());
+                check(c, tap(g, 1, desk, replies.get(i)), "Tap the top to start");
+                p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+                check(c, tap(g, 1, desk, replies.get((i + 1) % 3)), "Try again • Inversion");
+                var reply = tap(g, 1, desk, replies.get(i));
+                for (var packets : List.of(call, reply)) {
+                    var sounds = notes(packets);
+                    c.assertTrue(sounds.size() == 1 && sounds.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_CHIME)
+                        && sounds.getFirst().getPitch() == NoteBlock.getPitchFromNote(chime.pitch().note),
+                        "Same-pitch panels keep their printed instrument for all three comparisons");
+                }
+            }
+            check(c, sneak(g, desk, Direction.WEST), "Duet cleared");
+            check(c, sneak(g, desk, Direction.EAST), "Duet 1/3 • Stamp 3 • Sneak-north");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Step 1/3");
+            check(c, sneak(g, desk, Direction.UP), "Reset • Tap the top");
+            check(c, sneak(g, desk, Direction.EAST), "Round 1/3 • Tap the top");
+        }
+        c.succeed();
+    }
 }

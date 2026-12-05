@@ -284,3 +284,9 @@ A wrong guess is silent and holds your place. Tap south during a run to see the 
 After the third reprise chord, keep your folio at the same desk. Sneak-tap north to hear the **lead panel** of the rightmost stamp. Compare the two printed panel numbers. If the answer number is lower than the lead, tap west. For the same number tap north, and for a higher number tap east. A correct tap plays just that answer panel. One light marks the call, and two lights beside it mark your reply. Each source panel keeps all its original notes, even if the whole duet shares a pitch.
 
 Sneak-tap north to repeat the call or hear the next one. The three calls follow stamps three, two and one. A wrong tap is silent and holds the same call. Sneak-tapping west clears only the duet. Sneak-tapping north after all three replies starts another duet; tapping south starts another reprise.
+
+### Duet Inversion
+
+After all three Reprise Duet replies, sneak-tap **east** at the same note block to exchange parts. The desk plays the printed **answer** panel. Compare the original **lead** panel number to the answer number. Tap west if the lead is lower, north for the same number, or east if the lead is higher. For a call from answer 4 and a lead on 5, tap east. A correct reply plays every note on that lead panel. The two lights on the right mark the answer's call, and one light on the left marks your lead's reply.
+
+The calls still follow stamps three, two and one. A wrong reply stays silent and holds the step. Sneak-tap east to rehear the waiting call, hear the next one after a reply, or play another inversion after the third. Sneak-tap north to return to the forward duet from its first call. Sneak-tapping west clears the duet and its inversion while keeping the completed reprise.
