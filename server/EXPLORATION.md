@@ -290,3 +290,9 @@ Sneak-tap north to repeat the call or hear the next one. The three calls follow 
 After all three Reprise Duet replies, sneak-tap **east** at the same note block to exchange parts. The desk plays the printed **answer** panel. Compare the original **lead** panel number to the answer number. Tap west if the lead is lower, north for the same number, or east if the lead is higher. For a call from answer 4 and a lead on 5, tap east. A correct reply plays every note on that lead panel. The two lights on the right mark the answer's call, and one light on the left marks your lead's reply.
 
 The calls still follow stamps three, two and one. A wrong reply stays silent and holds the step. Sneak-tap east to rehear the waiting call, hear the next one after a reply, or play another inversion after the third. Sneak-tap north to return to the forward duet from its first call. Sneak-tapping west clears the duet and its inversion while keeping the completed reprise.
+
+### Duet Curtain Call
+
+Finish Duet Inversion, then arrange the same three stamps in performance order **3, 2, 1**. At each stamp, tap west for the original lead to call or east for the original answer to call. The chosen panel sounds immediately. Tap north to play the other panel as its reply. You can give the same voice all three calls or trade parts at each stamp.
+
+Look at the higher row to see who called. Lead leaves one light on the left and Answer leaves two on the right. The reply adds its lights below. The panel names and numbers also appear on screen. Tapping either choice while a reply is pending keeps that call in place silently. At the end, read your three callers in order, then tap west or east to begin a new arrangement. Sneak-north restarts the forward duet, sneak-east restarts inversion, and sneak-west clears both.

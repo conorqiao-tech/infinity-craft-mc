@@ -400,7 +400,7 @@ public class FolioSoundcheckGameTests {
             check(c, tap(g, 1, desk, Direction.WEST), "Lead 1", low);
             check(c, sneak(g, desk, Direction.EAST), "Inversion 3/3 • Stamp 1 • Hear answer 4 → Play lead 5", high);
             check(c, tap(g, 1, desk, Direction.EAST), "Inversion complete", low, high);
-            check(c, tap(g, 1, desk, Direction.EAST), "Inversion complete");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Inversion complete");
             check(c, sneak(g, desk, Direction.EAST), "Inversion 1/3", high);
             check(c, sneak(g, desk, Direction.NORTH), "Duet 1/3 • Stamp 3 • Lead 4 → answer 4", high);
             check(c, sneak(g, desk, Direction.EAST), "Try again • Duet 1/3");
@@ -452,6 +452,128 @@ public class FolioSoundcheckGameTests {
             check(c, tap(g, 1, desk, Direction.SOUTH), "Step 1/3");
             check(c, sneak(g, desk, Direction.UP), "Reset • Tap the top");
             check(c, sneak(g, desk, Direction.EAST), "Round 1/3 • Tap the top");
+        }
+        c.succeed();
+    }
+
+    private static void finishInversion(EncoreDuetGameTests.Gallery g, BlockPos desk, Direction... replies) {
+        for (Direction reply : replies) {
+            sneak(g, desk, Direction.EAST);
+            tap(g, 1, desk, reply);
+        }
+    }
+
+    @GameTest public void curtainCallSeparatesChosenPanelsAndRemembersEachCaller(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CurtainOrder")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.NOTE_BLOCK.defaultBlockState().setValue(NoteBlock.NOTE, 17));
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 0, 2, 0));
+            var paper = new RondoFolio(score, Motion.CROSS, PAIRS).paper();
+            var original = paper.copy();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, original.copy());
+            float low = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float high = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            p.setYRot(0);
+            check(c, air(g, 1), "1/5 Cross", low, high);
+            reprise(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+            finishDuet(g, desk, Direction.NORTH, Direction.EAST, Direction.WEST);
+            finishInversion(g, desk, Direction.NORTH, Direction.WEST, Direction.EAST);
+
+            var call = tap(g, 1, desk, Direction.WEST);
+            check(c, call, "Stamp 3 • Lead 4 calls • North: Answer 4 replies", high);
+            var lights = particles(call, ParticleTypes.END_ROD);
+            c.assertTrue(lights.size() == 1 && Math.abs(lights.getFirst().y - desk.getY() - 1.57) < .001,
+                "A pending stamp shows just its chosen caller on the upper row");
+            check(c, tap(g, 1, desk, Direction.EAST), "Lead called • North: Answer 4 replies");
+            check(c, tap(g, 1, desk, Direction.WEST), "Lead called • North: Answer 4 replies");
+            check(c, tap(g, 2, desk, Direction.NORTH), "Tap the top to start");
+            var reply = tap(g, 1, desk, Direction.NORTH);
+            check(c, reply, "Answer 4 replied • Stamp 2", high);
+            c.assertValueEqual(particles(reply, ParticleTypes.END_ROD).size(), 3, "A reply joins the lower row");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 2 • West: Lead calls");
+            check(c, tap(g, 1, desk, Direction.EAST), "Stamp 2 • Answer 7 calls • North: Lead 1 replies", low);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Lead 1 replied • Stamp 1", low);
+            check(c, tap(g, 1, desk, Direction.EAST), "Stamp 1 • Answer 4 calls • North: Lead 5 replies", high);
+            var finalBeat = tap(g, 1, desk, Direction.NORTH);
+            check(c, finalBeat, "Lead 5 replied • Curtain Call complete • Callers: Lead → Answer → Answer", low, high);
+            var finalLights = particles(finalBeat, ParticleTypes.END_ROD);
+            c.assertValueEqual(finalLights.size(), 9, "Three complete call and reply marks");
+            double middle = desk.getX() + .5;
+            for (int i = 0; i < 3; i++) {
+                double center = middle + (i - 1) * .31;
+                var callers = finalLights.stream().filter(v -> Math.abs(v.x - center) < .15 && v.y > desk.getY() + 1.54).toList();
+                c.assertValueEqual(callers.size(), i == 0 ? 1 : 2, "Chosen caller remains legible on stamp " + (3 - i));
+                boolean lead = i == 0;
+                c.assertTrue(callers.stream().allMatch(v -> lead ? v.x > center : v.x < center), "Original role's side");
+            }
+            check(c, tap(g, 1, desk, Direction.NORTH), "Callers: Lead → Answer → Answer");
+            check(c, tap(g, 1, desk, Direction.EAST), "Stamp 3 • Answer 4 calls", high);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Lead 4 replied", high);
+            check(c, tap(g, 1, desk, Direction.WEST), "Stamp 2 • Lead 1 calls", low);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Answer 7 replied", low);
+            check(c, tap(g, 1, desk, Direction.WEST), "Stamp 1 • Lead 5 calls", low, high);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Callers: Answer → Lead → Lead", high);
+            check(c, air(g, 1), "2/5 Return", low);
+            c.assertTrue(p.getMainHandItem() == paper && ItemStack.matches(original, paper)
+                && p.level().getBlockState(desk).getValue(NoteBlock.NOTE) == 17, "Reader, paper and tuning retained");
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && overlays(bystander).isEmpty() && particles(bystander, ParticleTypes.END_ROD).isEmpty(),
+                "Chords, stamps and cues go only to the performer");
+        }
+        c.succeed();
+    }
+
+    private static void chime(GameTestHelper c, List<Packet<?>> packets, String cue, float pitch) {
+        var sound = notes(packets);
+        c.assertTrue(overlays(packets).stream().anyMatch(s -> s.contains(cue)), "Expected " + cue + " got " + overlays(packets));
+        c.assertTrue(sound.size() == 1 && sound.getFirst().getSound().equals(SoundEvents.NOTE_BLOCK_CHIME)
+            && sound.getFirst().getPitch() == pitch, "Recorded chime on " + cue);
+    }
+
+    @GameTest public void curtainCallKeepsUnisonRolesDeskAndEarlierRestarts(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CurtainScope")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            for (var pos : List.of(desk, spare)) p.level().setBlockAndUpdate(pos, Blocks.NOTE_BLOCK.defaultBlockState());
+            var old = CodaScorefoldGameTests.strip().swatch().mark().score();
+            var print = new Skyprint(old.chart(), old.column(), 0, old.pitch());
+            var strip = new ReelStrip(new WovenSwatch(new DriftPostmark(print, 1), false), List.of(1, 1, 1));
+            var score = new CodaScorefold(strip, true, List.of(3, 3, 3, 3));
+            var paper = new RondoFolio(score, Motion.MEET, PAIRS).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            float pitch = NoteBlock.getPitchFromNote(print.pitch().note);
+            reprise(g, desk, Direction.WEST, Direction.NORTH, Direction.EAST);
+            finishDuet(g, desk, Direction.EAST, Direction.WEST, Direction.NORTH);
+            finishInversion(g, desk, Direction.WEST, Direction.EAST, Direction.NORTH);
+
+            chime(c, tap(g, 1, desk, Direction.EAST), "Stamp 3 • Answer 7 calls • North: Lead 1 replies", pitch);
+            check(c, tap(g, 1, spare, Direction.NORTH), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND, new RondoFolio(score, Motion.RETURN, PAIRS).paper());
+            check(c, tap(g, 1, desk, Direction.NORTH), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            check(c, tap(g, 1, desk, Direction.WEST), "Answer called");
+            chime(c, tap(g, 1, desk, Direction.NORTH), "Lead 1 replied • Stamp 2", pitch);
+            chime(c, tap(g, 1, desk, Direction.WEST), "Stamp 2 • Lead 5 calls", pitch);
+            chime(c, sneak(g, desk, Direction.EAST), "Inversion 1/3 • Stamp 3 • Hear answer 7", pitch);
+            chime(c, tap(g, 1, desk, Direction.WEST), "Answered 1/3 • Lead 1", pitch);
+            finishInversion(g, desk, Direction.EAST, Direction.NORTH);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 3 • West: Lead calls");
+            chime(c, tap(g, 1, desk, Direction.WEST), "Stamp 3 • Lead 1 calls", pitch);
+            chime(c, sneak(g, desk, Direction.NORTH), "Duet 1/3 • Stamp 3 • Lead 1", pitch);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Try again • Duet 1/3");
+            chime(c, tap(g, 1, desk, Direction.EAST), "Answered 1/3 • Panel 7", pitch);
+            finishDuet(g, desk, Direction.WEST, Direction.NORTH);
+            finishInversion(g, desk, Direction.WEST, Direction.EAST, Direction.NORTH);
+            chime(c, tap(g, 1, desk, Direction.EAST), "Stamp 3 • Answer 7 calls", pitch);
+            check(c, sneak(g, desk, Direction.WEST), "Duet cleared • Reprise kept");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Duet 1/3 • Stamp 3 • Sneak-north");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Step 1/3 • Stamp 3");
+            check(c, sneak(g, desk, Direction.UP), "Reset • Tap the top");
+            check(c, tap(g, 1, desk, Direction.WEST), "Round 1/3 • Tap the top");
         }
         c.succeed();
     }
