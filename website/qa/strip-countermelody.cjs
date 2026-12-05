@@ -224,11 +224,108 @@ async function play(browser, url, touch) {
     }
   }
 
+  async function repriseInput(name, side) {
+    await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
+    const control=id('reprise'+name+'_'+side);
+    if (touch) await tap(control);
+    else await control.press('Enter');
+    return tones();
+  }
+
+  async function checkReprise(order, played, active) {
+    const reverse=[...order].reverse();
+    for (const side of ['p','g']) {
+      assert.equal(await id('repriseBoard_'+side).getAttribute('hidden'),null);
+      const fig=id('repriseFig_'+side);
+      const source=await fig.locator('[data-reprise-source]').evaluateAll(nodes=>nodes.map(n=>
+        [Number(n.dataset.repriseSource),n.dataset.motion]));
+      assert.deepEqual(source,order.map((motion,i)=>[i+1,motion]),'Source stamps retain proof order');
+      const beats=await fig.locator('[data-reprise-beat]').evaluateAll(nodes=>nodes.map(n=>
+        [Number(n.dataset.repriseBeat),n.dataset.played,n.dataset.current,n.dataset.motion || null]));
+      assert.deepEqual(beats,reverse.map((motion,i)=>[i+1,String(i<played),String(active && i===played),
+        i<played?motion:null]),'Both printed lanes show the same reverse-order performance');
+      for (const motion of order)
+        assert.equal(await id('reprise'+motion+'_'+side).isEnabled(),active);
+      assert.equal(await id('repriseStatus_'+side).getAttribute('role'),'status');
+      assert.equal(await fig.getAttribute('role'),'img');
+      const message=await id('repriseStatus_'+side).textContent();
+      const label=await fig.getAttribute('aria-label');
+      assert(label.includes(order.join(', ')) && /right to left/i.test(label),label);
+      for (const [i,motion] of reverse.slice(0,played).entries()) {
+        const [lead,answer]=completedDial[motion];
+        assert(label.includes('Chord '+(i+1)+' played '+motion+'. Lead '+(lead+1)+'/7 → answer '+(answer+1)+'/7'),label);
+      }
+      if (active) assert(label.includes('Chord '+(played+1)+' is next'),label);
+      assert.equal(await id('repriseReset_'+side).isEnabled(),active || played===3);
+      if (active) {
+        assert(message.includes('Beat '+(played+1)+'/3'),message);
+        assert(message.includes('stamp '+(3-played)),message);
+      }
+      if (played && !active) assert.match(message,/Reprise complete/i);
+    }
+  }
+
+  async function exerciseReprise(order,swing,expected) {
+    const reverse=[...order].reverse();
+    const stored=await savedFolio();
+    let parked=await id('folioStatus_p').textContent();
+    await checkReprise(order,0,false);
+    assert.deepEqual(await repriseInput('Start','g'),[],'Starting is silent');
+    for (const [beat,motion] of reverse.entries()) {
+      const side=beat%2?'p':'g';
+      await checkReprise(order,beat,true);
+      if (beat===1) {
+        assert.deepEqual(await repriseInput('Start',side),[],'Checking the active beat is silent');
+        await checkReprise(order,beat,true);
+        await tap(id('folioPlay_'+side));
+        await tones();
+        const advanced=await id('folioStatus_'+side).textContent();
+        assert.notEqual(advanced,parked,'Ordinary reading advances its own cursor during a reprise');
+        parked=advanced;
+        await checkReprise(order,beat,true);
+      }
+      const wrong=reverse[(beat+1)%3];
+      assert.deepEqual(await repriseInput(wrong,side),[],'A wrong motion plays no pitches');
+      await checkReprise(order,beat,true);
+      assert.match(await id('repriseStatus_'+side).textContent(),/Try again/i);
+      const [lead,answer]=completedDial[motion];
+      const chord=[...new Set([...expected(swing[lead]),...expected(swing[answer])])].sort((a,b)=>a-b);
+      const heard=await repriseInput(motion,side);
+      assert.deepEqual(frequencies(heard),chord,'Original folio pitches for '+motion);
+      if (!touch) assert.equal(new Set(heard.map(note=>note.time)).size,1,'The chord shares one onset');
+      await checkReprise(order,beat+1,beat<2);
+      for (const panel of ['p','g']) {
+        const status=await id('repriseStatus_'+panel).textContent();
+        assert(status.includes(motion),status);
+        assert(status.includes('Lead '+(lead+1)+'/7 → answer '+(answer+1)+'/7'),status);
+        assert.equal(await id('folioStatus_'+panel).textContent(),parked,'Reprise leaves the folio cursor parked');
+      }
+      await checkProof(order,false);
+    }
+    assert.deepEqual(await repriseInput('Start','p'),[],'Replay starts silently');
+    await checkReprise(order,0,true);
+    await repriseInput(reverse[0],'p');
+    assert.deepEqual(await repriseInput('Reset','p'),[],'Resetting the reprise is silent');
+    await checkReprise(order,0,false);
+    await checkProof(order,false);
+    assert.deepEqual(await savedFolio(),stored,'The saved folio survives reprise replay and reset');
+    assert.equal(await id('folioStatus_p').textContent(),parked);
+  }
+
+  async function checkRepriseLocked() {
+    for (const side of ['p','g']) {
+      assert(await id('repriseBoard_'+side).isHidden(),'Reprise requires a sealed soundcheck');
+      for (const action of ['Start','Reset',...dialMotions]) assert(await id('reprise'+action+'_'+side).isDisabled());
+      assert.equal(await id('repriseFig_'+side).locator('[data-reprise-beat]').count(),0);
+    }
+  }
+
   async function exerciseSoundcheck(swing,expected) {
     const earned=[];
     const order=['Cross','Return','Meet']; // Printed beats 1, 2 and 4 of the Cross refrain.
     const parked=await id('folioStatus_p').textContent();
     await checkProof([],false);
+    await checkRepriseLocked();
     for (const [round,motion] of order.entries()) {
       const side=round===1?'g':'p';
       await tap(page.getByRole('tab',{name:side==='p'?'Postcard Pairs':'Guide',exact:true}));
@@ -261,19 +358,32 @@ async function play(browser, url, touch) {
       assert.deepEqual(await tones(),[],'Stamping is silent');
       earned.push(motion);
       await checkProof(earned,false);
+      if (earned.length<3) await checkRepriseLocked();
     }
     assert(await id('soundcheckListen_p').isDisabled(),'A completed soundcheck stops cue playback');
     assert.deepEqual(await tones(),[],'The finished strip is silent');
     assert.match(await id('soundcheckStatus_p').textContent(),/Soundcheck complete/i);
     assert.equal(await id('folioStatus_p').textContent(),parked,'Soundcheck preserves the paper reading cursor');
+    await exerciseReprise(order,swing,expected);
+    await repriseInput('Start','p');
+    await repriseInput('Meet','p');
     await tap(id('soundcheckReset_p'));
     assert.deepEqual(await tones(),[]);
     await checkProof([],false);
-    // Leave an answered round in progress so replacing the print has progress to clear.
+    await checkRepriseLocked();
+    // Leave both a sealed proof and a partly played reprise for the replacement print to clear.
     await tap(id('soundcheckListen_p'));
     await tones();
     await tap(id('soundcheckCross_p'));
     await checkProof(['Cross'],false);
+    for (const motion of order.slice(1)) {
+      await tap(id('soundcheckListen_p'));
+      await tones();
+      await tap(id('soundcheck'+motion+'_p'));
+    }
+    await repriseInput('Start','p');
+    await repriseInput('Meet','p');
+    await checkReprise(order,1,true);
   }
 
   async function exerciseRondo(swing, expected) {
@@ -369,6 +479,7 @@ async function play(browser, url, touch) {
     assert.deepEqual(await tones(),[]);
     assert.equal((await savedFolio()).refrain,2);
     await checkProof([],false);
+    await checkRepriseLocked();
     assert(await id('folioPrint_p').isDisabled());
   }
 
@@ -534,6 +645,8 @@ async function play(browser, url, touch) {
       assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
     }
   };
+  assert.equal(await id('repriseStart_p').count(),1,'The Field Guide offers Soundcheck Reprise');
+  await checkRepriseLocked();
   assert.equal(await id('soundcheckListen_p').count(),1,'The Field Guide offers Folio Soundcheck');
   assert(await id('soundcheckBoard_p').isHidden());
   assert.equal(await id('folioPrint_p').count(),1,'The Field Guide offers Rondo Folio');
@@ -1028,7 +1141,17 @@ async function play(browser, url, touch) {
     await tap(id('soundcheck'+motion+'_g'));
     assert.deepEqual(await tones(),[]);
   }
-  await checkProof(['Return','Meet','Cross'],false);
+  const unisonProof=['Return','Meet','Cross'];
+  await checkProof(unisonProof,false);
+  await exerciseReprise(unisonProof,Array(7).fill(0),previousExpected);
+  await repriseInput('Start','g');
+  await repriseInput('Cross','g');
+  await checkReprise(unisonProof,1,true);
+  const unisonFolio=await savedFolio();
+  await page.reload();
+  await checkRepriseLocked();
+  await checkProof([],false);
+  assert.deepEqual(await savedFolio(),unisonFolio,'Reload keeps the paper and clears the practice');
   await page.evaluate(k=>{
     const state=JSON.parse(localStorage.getItem(k));
     state.folio.pairs.Cross[0]=7;
@@ -1037,6 +1160,7 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('folioPlay_g').isDisabled() || await id('folioBoard_g').isHidden(),'Invalid saved panel cannot play');
   assert(await id('soundcheckBoard_g').isHidden(),'An invalid folio cannot start a soundcheck');
+  await checkRepriseLocked();
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -1053,7 +1177,7 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Folio Soundcheck'});
+    const button = page.getByRole('link',{name:'Play Soundcheck Reprise'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
@@ -1135,7 +1259,13 @@ async function offlineShortcut(browser, origin) {
       await offline.locator('#soundcheck'+motion+'_p').click();
     }
     assert.match(await offline.locator('#soundcheckStatus_p').innerText(),/Soundcheck complete/i);
+    await offline.locator('#repriseStart_p').click();
+    for (const motion of ['Meet','Return','Cross']) await offline.locator('#reprise'+motion+'_p').click();
+    assert.match(await offline.locator('#repriseStatus_p').innerText(),/Reprise complete/i);
+    assert.equal(await offline.locator('#repriseFig_p [data-played="true"]').count(),3);
     await offline.reload();
+    assert(await offline.locator('#repriseBoard_p').isHidden());
+    console.log('PASS offline Soundcheck Reprise: earned the three proof stamps and performed Meet, Return, Cross without networking.');
     assert(await offline.locator('#soundcheckCross_p').isDisabled());
     assert.equal(await offline.locator('#soundcheckFig_p [data-earned="true"]').count(),0);
     console.log('PASS offline Folio Soundcheck: listened to all three printed pairs and earned the proof offline; reload reopened the saved folio with a fresh soundcheck.');
@@ -1170,6 +1300,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Soundcheck Reprise: performed two printed refrains in reverse proof order, traced original numbered chords and shared onsets, silent misses and resets, independent paper cursor, new print, reload, all-unison, keyboard and muted touch.');
     console.log('PASS Folio Soundcheck: original pitches at one onset, numbered all-unison clues and blind stamps, silent retry and reset, separate folio cursor, replacement and reload, keyboard and muted touch.');
     console.log('PASS Rondo Folio: one print per completed phrase, latest complete snapshot, retry after failed save, original captured pitches at one onset, shared keyboard and muted touch play, silent rewind, replacement, reload and malformed stored data.');
     console.log('PASS Dial Rondo: all three five-beat refrains, original pitches at one onset, default and latched auditions, independent cursors, solo pause, silent rewind, shared panels, keyboard and muted touch.');

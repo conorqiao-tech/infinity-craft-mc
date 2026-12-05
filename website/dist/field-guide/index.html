@@ -516,6 +516,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="soundcheckFig_g"></div>
 <div class="row" role="group" aria-label="Identify the motion"><button type="button" class="btn" id="soundcheckMeet_g" disabled>Meet</button><button type="button" class="btn" id="soundcheckCross_g" disabled>Cross</button><button type="button" class="btn" id="soundcheckReturn_g" disabled>Return</button></div>
 <p class="status" role="status" id="soundcheckStatus_g"></p></div></section>
+<section class="scm-board" id="repriseBoard_g" aria-labelledby="repriseTitle_g" hidden>
+<div><h2 id="repriseTitle_g">Soundcheck Reprise</h2><p>Read your proof stamps from right to left. Choose each stamped motion to play its original chord and fill the three spaces below.</p>
+<p>With your folio on a note block, use south to start or check your place. Answer on west for Meet, north for Cross or east for Return. Sneak-use south to clear the reprise.</p>
+<div class="row"><button type="button" class="btn" id="repriseStart_g">Start reprise</button><button type="button" class="btn" id="repriseReset_g" disabled>Clear reprise</button></div></div>
+<div><div class="orbit-map" role="img" id="repriseFig_g"></div>
+<div class="row" role="group" aria-label="Play a reprise chord"><button type="button" class="btn" id="repriseMeet_g" disabled>Meet</button><button type="button" class="btn" id="repriseCross_g" disabled>Cross</button><button type="button" class="btn" id="repriseReturn_g" disabled>Return</button></div>
+<p class="status" role="status" id="repriseStatus_g"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -962,6 +969,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Dial Rondo: once the three windows fill, audition a motion on the south face to choose a refrain. Tap the underside with the score to conduct five beats, returning to your refrain on beats three and five. Sneak-tap the underside to rewind the rondo.</li>
 <li>Rondo Folio: finish the fifth beat, then tap the underside of the duet jukebox with plain paper to print your phrase. Hand the folio to a friend or use it in the air to play one saved beat. Sneak-use to rewind silently.</li>
 <li>Folio Soundcheck: tap the top of a note block with your printed folio to hear a pair of panels. Answer on the west face for Meet, north for Cross or east for Return. Listen again at the top before each new round. Three correct answers stamp the strip. Sneak-tap the top to restart.</li>
+<li>Soundcheck Reprise: after stamping all three pairs, use the south face with the folio. Play the proof stamps from right to left on the same three answer faces. South shows your place during a run and starts a fresh run after the last chord. Sneak-use south to clear only the reprise.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1111,6 +1119,13 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" role="img" id="soundcheckFig_p"></div>
 <div class="row" role="group" aria-label="Identify the motion"><button type="button" class="btn" id="soundcheckMeet_p" disabled>Meet</button><button type="button" class="btn" id="soundcheckCross_p" disabled>Cross</button><button type="button" class="btn" id="soundcheckReturn_p" disabled>Return</button></div>
 <p class="status" role="status" id="soundcheckStatus_p"></p></div></section>
+<section class="scm-board" id="repriseBoard_p" aria-labelledby="repriseTitle_p" hidden>
+<div><h2 id="repriseTitle_p">Soundcheck Reprise</h2><p>Read your proof stamps from right to left. Choose each stamped motion to play its original chord and fill the three spaces below.</p>
+<p>With your folio on a note block, use south to start or check your place. Answer on west for Meet, north for Cross or east for Return. Sneak-use south to clear the reprise.</p>
+<div class="row"><button type="button" class="btn" id="repriseStart_p">Start reprise</button><button type="button" class="btn" id="repriseReset_p" disabled>Clear reprise</button></div></div>
+<div><div class="orbit-map" role="img" id="repriseFig_p"></div>
+<div class="row" role="group" aria-label="Play a reprise chord"><button type="button" class="btn" id="repriseMeet_p" disabled>Meet</button><button type="button" class="btn" id="repriseCross_p" disabled>Cross</button><button type="button" class="btn" id="repriseReturn_p" disabled>Return</button></div>
+<p class="status" role="status" id="repriseStatus_p"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3813,7 +3828,111 @@ const checkBeats=[0,1,3];
 let checkRound=0, checkHeard=false;
 let checkMessage='';
 
+let reprisePlayed = -1;
+let repriseMessage = '';
+
+function clearReprise() {
+  reprisePlayed = -1;
+  repriseMessage = '';
+}
+
+function nextRepriseCue(card) {
+  const stamp = checkBeats.length - reprisePlayed;
+  const motion = soundcheckMotion(card, stamp - 1);
+  return 'Beat ' + (reprisePlayed + 1) + '/3. Read stamp ' + stamp + '. ' + soundcheckPanels(card.pairs[motion]);
+}
+
+function startReprise() {
+  const card = state.folio;
+  if (!card || checkRound !== checkBeats.length) return;
+  if (reprisePlayed < 0 || reprisePlayed === checkBeats.length) reprisePlayed = 0;
+  repriseMessage = nextRepriseCue(card);
+  FFK.forEach(renderReprise);
+}
+
+function answerReprise(motion) {
+  const card = state.folio;
+  if (!card || checkRound !== checkBeats.length || reprisePlayed < 0 || reprisePlayed >= checkBeats.length) return;
+  const expected = soundcheckMotion(card, checkBeats.length - 1 - reprisePlayed);
+  if (motion !== expected) {
+    repriseMessage = 'Try again. ' + nextRepriseCue(card);
+  } else {
+    const pair = card.pairs[motion];
+    const played = soundDialPair(card.fold, pair) + 'Played ' + motion + ' · ' + soundcheckPanels(pair);
+    reprisePlayed++;
+    repriseMessage = played + ' ' + (reprisePlayed === checkBeats.length ? 'Reprise complete.' : nextRepriseCue(card));
+  }
+  FFK.forEach(renderReprise);
+}
+
+function repriseArt(card) {
+  const stamps = checkBeats.map((_, index) => {
+    const x = 62 + index * 98;
+    const motion = soundcheckMotion(card, index);
+    return `<g data-reprise-source="${index + 1}" data-motion="${motion}" transform="translate(${x},0)">
+      <rect x="-43" y="59" width="86" height="27" rx="13.5" fill="#eee0c6"/>
+      <text y="77" text-anchor="middle" font-size="13" font-weight="bold" fill="#392e4a">${index + 1} · ${motion}</text>
+      </g>`;
+  }).join('');
+  const beats = checkBeats.map((_, index) => {
+    const stamp = checkBeats.length - 1 - index;
+    const x = 62 + stamp * 98;
+    const motion = soundcheckMotion(card, stamp);
+    const pair = card.pairs[motion];
+    const played = index < reprisePlayed;
+    const current = index === reprisePlayed;
+    const ink = played ? '#29263c' : '#f8eeda';
+    const fill = played ? '#f7c875' : current ? '#645076' : '#302c43';
+    return `<g data-reprise-beat="${index + 1}" data-played="${played}" data-current="${current}"${played ? ' data-motion="' + motion + '"' : ''} transform="translate(${x},0)">
+      <rect x="-43" y="116" width="86" height="65" rx="5" fill="${fill}" stroke="${current ? '#fff1ce' : '#b99b86'}" ${played || current ? '' : 'stroke-dasharray="3 4"'}/>
+      <g text-anchor="middle" fill="${ink}"><text y="133" font-size="10" letter-spacing="1">CHORD ${index + 1}</text>
+      <text y="152" font-size="15" font-weight="bold">${played ? motion : current ? 'Your turn' : 'Open'}</text>
+      <text y="170" font-size="12">${played ? (pair[0] + 1) + ' → ' + (pair[1] + 1) : 'Stamp ' + (stamp + 1)}</text></g></g>`;
+  }).join('');
+  const count = Math.max(0, reprisePlayed);
+  return `<svg viewBox="0 0 320 199" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="199" rx="8" fill="#242135"/>
+    <path d="M6 7h308v185H6z" fill="#3c354c" stroke="#b39885"/>
+    <text x="18" y="33" font-family="Georgia,serif" font-size="22" fill="#fff1d3">Soundcheck Reprise</text>
+    <text x="301" y="31" text-anchor="end" font-size="11" fill="#ffdc97">${count}/3 played</text>
+    <text x="20" y="52" font-size="11" fill="#f8e9da">Proof stamps →</text>${stamps}
+    <path d="M290 93v8H156m0 0 6-4m-6 4 6 4" fill="none" stroke="#e6c39b" stroke-width="1.7"/>
+    <text x="20" y="105" font-size="12" fill="#ffe3a9">← Play right to left</text>${beats}</svg>`;
+}
+
+function renderReprise(panel) {
+  const card = state.folio;
+  const board = $('repriseBoard_' + panel);
+  const locked = !card || checkRound !== checkBeats.length;
+  const started = reprisePlayed >= 0;
+  const done = reprisePlayed === checkBeats.length;
+  board.hidden = locked;
+  const start = $('repriseStart_' + panel);
+  start.disabled = locked;
+  start.textContent = done ? 'Play reprise again' : started ? 'Show next stamp' : 'Start reprise';
+  $('repriseReset_' + panel).disabled = locked || !started;
+  for (const motion of dialMotions) $('reprise' + motion + '_' + panel).disabled = locked || !started || done;
+  const fig = $('repriseFig_' + panel);
+  const status = $('repriseStatus_' + panel);
+  if (locked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  status.textContent = repriseMessage || 'Ready. Read the three proof stamps from right to left.';
+  const source = checkBeats.map((_, index) => soundcheckMotion(card, index));
+  const chords = source.slice().reverse().map((motion, i) => {
+    if (i >= reprisePlayed) return 'Chord ' + (i + 1) + (i === reprisePlayed ? ' is next.' : ' open.');
+    return 'Chord ' + (i + 1) + ' played ' + motion + '. ' + soundcheckPanels(card.pairs[motion]);
+  });
+  fig.innerHTML = repriseArt(card);
+  fig.setAttribute('aria-label', 'Proof stamps from left to right: ' + source.join(', ') +
+    '. Return from right to left. ' + chords.join(' '));
+}
+
 function clearSoundcheck() {
+  clearReprise();
   checkRound=0;
   checkHeard=false;
   checkMessage='';
@@ -3878,6 +3997,7 @@ function soundcheckArt(card) {
 }
 
 function renderSoundcheck(panel) {
+  renderReprise(panel);
   const card=state.folio;
   const board=$('soundcheckBoard_'+panel);
   board.hidden=!card;
@@ -5580,6 +5700,9 @@ for (const panel of FFK) {
   $('folioPlay_'+panel).addEventListener('click',playFolio);
   $('folioRewind_'+panel).addEventListener('click',rewindFolio);
   $('soundcheckListen_'+panel).addEventListener('click',listenSoundcheck);
+  $('repriseStart_'+panel).addEventListener('click', startReprise);
+  for (const motion of dialMotions) $('reprise'+motion+'_'+panel).addEventListener('click', () => answerReprise(motion));
+  $('repriseReset_'+panel).addEventListener('click', () => { clearReprise(); FFK.forEach(renderReprise); });
   for (const motion of dialMotions) $('soundcheck'+motion+'_'+panel).addEventListener('click',()=>answerSoundcheck(motion));
   $('soundcheckReset_'+panel).addEventListener('click',()=>{clearSoundcheck(); FFK.forEach(renderSoundcheck);});
   $('boxCrank_'+panel).addEventListener('click',crankBox);
