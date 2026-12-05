@@ -20,7 +20,7 @@ import net.minecraft.world.phys.Vec3;
 import dev.convergence.DuetCurtainCall.Voice;
 
 /** At an empty lectern, identify three voices using the holder's printed playbill. */
-record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybill bill, int lit) {
+record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybill bill, int lit, int marquee) {
     private static final List<Integer> CUES = List.of(2, 3, 6);
     private static final String FACES = "West: Lead • East: Answer";
     private static final AttachmentType<PlaybillSpotlight> ACTIVE =
@@ -31,23 +31,28 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND
                 || p.isSpectator() || p.isShiftKeyDown()) return InteractionResult.PASS;
             var face = hit.getDirection();
-            if (face != Direction.UP && face != Direction.WEST && face != Direction.EAST) return InteractionResult.PASS;
+            if (face == Direction.DOWN) return InteractionResult.PASS;
             var pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
             if (!state.is(Blocks.LECTERN) || state.getValue(LecternBlock.HAS_BOOK)
                 || !(level.getBlockEntity(pos) instanceof LecternBlockEntity stand)) return InteractionResult.PASS;
             var held = RewindPlaybill.read(p.getMainHandItem());
             if (held == null) return InteractionResult.PASS;
-            if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
-
             var show = p.getAttached(ACTIVE);
             boolean sameStage = show != null && show.lectern.refersTo(stand) && held.equals(show.bill);
+            boolean browse = face == Direction.NORTH || face == Direction.SOUTH;
+            if (browse && (!sameStage || !show.complete())) return InteractionResult.PASS;
+            if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
+            if (browse) {
+                show.turnMarquee(p, pos, face == Direction.NORTH);
+                return InteractionResult.SUCCESS_SERVER;
+            }
             if (!sameStage || (face == Direction.UP && show.complete())) {
                 if (face != Direction.UP) {
                     ConcertStage.overlay(p, "Playbill Spotlight • Tap the top to start");
                     return InteractionResult.SUCCESS_SERVER;
                 }
-                show = new PlaybillSpotlight(new WeakReference<>(stand), held, 0);
+                show = new PlaybillSpotlight(new WeakReference<>(stand), held, 0, -1);
                 p.setAttached(ACTIVE, show);
             }
             show.tap(p, pos, face);
@@ -58,7 +63,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
     private boolean complete() { return lit == CUES.size(); }
 
     private String cue() {
-        if (complete()) return "Spotlight complete • 3/3 • Top to replay";
+        if (complete()) return "Spotlight complete • 3/3 • Marquee: north next, south back • Top to replay";
         var note = bill.note(CUES.get(lit));
         return "Stamp " + note.stamp() + (note.reply() ? " reply" : " caller") + " • " + FACES;
     }
@@ -71,7 +76,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             Voice choice = face == Direction.WEST ? Voice.LEAD : Voice.ANSWER;
             if (choice == note.voice()) {
                 bill.folio().score().soundPanel(p, note.panel());
-                next = new PlaybillSpotlight(lectern, bill, lit + 1);
+                next = new PlaybillSpotlight(lectern, bill, lit + 1, -1);
                 p.setAttached(ACTIVE, next);
                 result = "Lit " + next.lit + "/3 • " + note.label();
             } else {
@@ -80,6 +85,18 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
         }
         next.draw(p, pos);
         ConcertStage.overlay(p, result + " • " + next.cue());
+    }
+
+    private void turnMarquee(ServerPlayer p, BlockPos pos, boolean forward) {
+        // Before the first turn, enter the circle at the end appropriate to the direction.
+        int previous = marquee == -1 && !forward ? 0 : marquee;
+        int index = Math.floorMod(previous + (forward ? 1 : -1), CUES.size());
+        var note = bill.note(CUES.get(index));
+        bill.folio().score().soundPanel(p, note.panel());
+        var next = new PlaybillSpotlight(lectern, bill, lit, index);
+        p.setAttached(ACTIVE, next);
+        next.draw(p, pos);
+        ConcertStage.overlay(p, "Spotlight Marquee • " + note.label() + " • North next, south back");
     }
 
     private void draw(ServerPlayer p, BlockPos pos) {
@@ -92,6 +109,13 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             if (i < lit) {
                 GalleryTrail.spark(p, ParticleTypes.FLAME, lamp);
                 bill.note(CUES.get(i)).voice().light(p, lamp.add(0, .12, 0), right, false);
+                if (i == marquee) {
+                    for (double side : new double[]{-.13, .13}) {
+                        var edge = lamp.add(right.scale(side));
+                        GalleryTrail.spark(p, ParticleTypes.GLOW, edge.add(0, -.08, 0));
+                        GalleryTrail.spark(p, ParticleTypes.GLOW, edge.add(0, .20, 0));
+                    }
+                }
             } else if (i == lit) {
                 GalleryTrail.spark(p, ParticleTypes.ELECTRIC_SPARK, lamp);
             }

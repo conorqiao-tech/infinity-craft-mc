@@ -314,3 +314,9 @@ Take the playbill away or give it to a friend. Use it in the air to play the six
 Hold a Rewind Playbill and tap the **top of an empty lectern**. Read the printed roles to light three lamps in order. Find stamp one's **caller**, stamp two's **reply**, then stamp three's **caller**. Tap the **west face for Lead** or the **east face for Answer**. A correct choice plays that voice's printed panel, including its chord. A miss leaves the same lamp waiting.
 
 Tap the top to repeat your current cue or to start a fresh round once all three lamps are lit. The holder of a gifted playbill can start their own show. Reading the paper in the air keeps its own place.
+
+### Spotlight Marquee
+
+After lighting all three lamps, keep your playbill in hand at the same lectern. Tap the **north face** to play the first winning cue, or the **south face** to play the last. Four sparks frame the chosen lamp as its original chord sounds. The caption names its stamp, voice, part and panel.
+
+Keep tapping north to advance, south to go back, or change direction to revisit a cue. The three lamps wrap around. Tap the top when you want to start a new Spotlight round.

@@ -2,6 +2,7 @@ package dev.convergence;
 
 import java.util.List;
 import java.util.Map;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -9,8 +10,10 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -18,6 +21,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NoteBlock;
 import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import dev.convergence.DuetCurtainCall.Voice;
 import dev.convergence.EscapementDial.Motion;
@@ -861,6 +866,107 @@ public class FolioSoundcheckGameTests {
                 && !p.level().getBlockState(desk).getValue(LecternBlock.HAS_BOOK), "The print and lectern stay intact");
         }
         c.succeed();
+    }
+
+    @GameTest public void marqueePlaysTheStampedPanelsInEitherDirectionAndFramesOneLamp(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "MarqTurn")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 0, 2, 0)), Motion.CROSS, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER)).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            float lo = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float hi = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            check(c, air(g, 1), "Rewind Playbill 1/6", hi);
+
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            var finale = tap(g, 1, desk, Direction.EAST);
+            check(c, finale, "Marquee: north next, south back", hi);
+            var first = tap(g, 1, desk, Direction.NORTH);
+            check(c, first, "Spotlight Marquee • Stamp 1 • Lead call • Panel 5", lo, hi);
+            var second = tap(g, 1, desk, Direction.NORTH);
+            check(c, second, "Stamp 2 • Lead reply • Panel 1", lo);
+            var third = tap(g, 1, desk, Direction.NORTH);
+            check(c, third, "Stamp 3 • Answer call • Panel 4", hi);
+            var panels = List.of(first, second, third);
+            for (int i = 0; i < panels.size(); i++) {
+                var lamps = particles(panels.get(i), ParticleTypes.FLAME);
+                var frame = particles(panels.get(i), ParticleTypes.GLOW);
+                c.assertValueEqual(lamps.size(), 3, "The completed row remains lit");
+                c.assertValueEqual(frame.stream().distinct().count(), 4L, "Four distinct Marquee corners");
+                var selected = lamps.get(i);
+                c.assertTrue(frame.stream().allMatch(corner -> corner.distanceTo(selected) < .25
+                    && lamps.stream().noneMatch(lamp -> corner.distanceTo(lamp) < corner.distanceTo(selected))),
+                    "Only the selected lamp is framed");
+            }
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 1 • Lead call • Panel 5", lo, hi);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Stamp 3 • Answer call • Panel 4", hi);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Stamp 2 • Lead reply • Panel 1", lo);
+            check(c, air(g, 1), "Rewind Playbill 2/6 • Stamp 1 • Lead call", lo, hi);
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && particles(bystander, ParticleTypes.GLOW).isEmpty(),
+                "The Marquee performs only for its player");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void marqueeStartsAtTheLastStampBackwardsAndRequiresItsOwnFinishedStage(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "MarqGate")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            var stand = Blocks.LECTERN.defaultBlockState();
+            for (var pos : List.of(desk, spare)) p.level().setBlockAndUpdate(pos, stand);
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 3, 3, 3)), Motion.MEET, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.ANSWER, Voice.ANSWER, Voice.LEAD)).paper();
+            float pitch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            marqueePasses(c, p, desk);
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.WEST);
+            marqueePasses(c, p, desk);
+            tap(g, 1, desk, Direction.WEST);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Spotlight Marquee • Stamp 3 • Lead call", pitch);
+            marqueePasses(c, g.players.get(2), desk);
+            marqueePasses(c, p, spare);
+            p.setItemInHand(InteractionHand.MAIN_HAND,
+                new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.LEAD, Voice.LEAD)).paper());
+            marqueePasses(c, p, desk);
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 1 • Answer call", pitch);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WRITABLE_BOOK));
+            tap(g, 1, desk, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            c.assertTrue(p.level().getBlockState(desk).getValue(LecternBlock.HAS_BOOK), "Book mounted normally");
+            marqueePasses(c, p, desk);
+            p.level().setBlockAndUpdate(desk, Blocks.AIR.defaultBlockState());
+            p.level().setBlockAndUpdate(desk, stand);
+            marqueePasses(c, p, desk);
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 1 • Answer call", pitch);
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            marqueePasses(c, p, desk);
+        }
+        c.succeed();
+    }
+
+    private static void marqueePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
+        for (var face : List.of(Direction.NORTH, Direction.SOUTH)) {
+            var hit = new BlockHitResult(Vec3.atCenterOf(pos), face, pos, false);
+            var result = UseBlockCallback.EVENT.invoker()
+                .interact(player, player.level(), InteractionHand.MAIN_HAND, hit);
+            c.assertTrue(result == InteractionResult.PASS, "Locked Marquee passes " + face);
+        }
     }
 
     @GameTest public void spotlightScopesUnisonShowsToTheirPrintLecternAndPerformer(GameTestHelper c) {
