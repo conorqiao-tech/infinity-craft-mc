@@ -543,6 +543,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="ccFig_g" role="img"></div>
 <div class="row" role="group" aria-label="Arrange this stamp"><button class="btn" type="button" id="ccLead_g" disabled>Lead calls</button><button class="btn" type="button" id="ccAnswer_g" disabled>Answer calls</button><button class="btn" type="button" id="ccReply_g" disabled>Play reply</button></div>
 <p class="status" id="ccStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="rwBoard_g" aria-labelledby="rwTitle_g" hidden>
+<div><h2 id="rwTitle_g">Curtain Rewind</h2><p>Play your six panels backwards, one tap at a time. Start with the last reply from stamp 1. Follow each reply with the caller who preceded it.</p>
+<p>In Minecraft, tap the top of the desk with the printed folio for each note.</p></div>
+<div><div class="orbit-map" id="rwFig_g" role="img"></div>
+<div class="row"><button class="btn" type="button" id="rwPlay_g" disabled>Play rewind note</button></div>
+<p class="status" id="rwStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -993,6 +999,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Reprise Duet: finish the three reprise chords and sneak-tap north with the folio to play the first lead. Compare the printed panel numbers. Tap west if the answer number is lower, north if it is the same, or east if it is higher. Sneak-tap north for the next call. Sneak-tap west clears the duet.</li>
 <li>Duet Inversion: after all three duet replies, sneak-tap east with the folio to hear a stamp’s answer panel. Compare the lead number with this answer. Tap west for lower, north for the same or east for higher to play the lead. Sneak-tap east for the next call or to replay the inversion after the third reply. Sneak-tapping north begins the original duet again.</li>
 <li>Duet Curtain Call: after the last inversion reply, tap west for the lead to call or east for the answer to call. Tap north to play the other panel. Choose who calls each of the three stamps. After the last reply, tap west or east to begin a new arrangement.</li>
+<li>After three curtain call replies, tap the top of the desk with your folio to play Curtain Rewind. Each tap sounds one original panel, tracing stamps 1, 2 and 3 from reply back to caller. Tap again after the sixth note to hear your arrangement from the beginning of the rewind.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1169,6 +1176,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="ccFig_p" role="img"></div>
 <div class="row" role="group" aria-label="Arrange this stamp"><button class="btn" type="button" id="ccLead_p" disabled>Lead calls</button><button class="btn" type="button" id="ccAnswer_p" disabled>Answer calls</button><button class="btn" type="button" id="ccReply_p" disabled>Play reply</button></div>
 <p class="status" id="ccStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="rwBoard_p" aria-labelledby="rwTitle_p" hidden>
+<div><h2 id="rwTitle_p">Curtain Rewind</h2><p>Play your six panels backwards, one tap at a time. Start with the last reply from stamp 1. Follow each reply with the caller who preceded it.</p>
+<p>In Minecraft, tap the top of the desk with the printed folio for each note.</p></div>
+<div><div class="orbit-map" id="rwFig_p" role="img"></div>
+<div class="row"><button class="btn" type="button" id="rwPlay_p" disabled>Play rewind note</button></div>
+<p class="status" id="rwStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -3884,11 +3897,15 @@ let invertedDuet = newDuet();
 let curtainCallers = [];
 let curtainPending = '';
 let curtainMessage = '';
+let rewindPlayed = 0;
+let rewindSound = '';
 
 function clearCurtainCall() {
   curtainCallers = [];
   curtainPending = '';
   curtainMessage = '';
+  rewindPlayed = 0;
+  rewindSound = '';
 }
 
 function curtainPair(card, step, caller) {
@@ -3972,8 +3989,80 @@ function curtainScore(card, fig) {
   fig.setAttribute('aria-label', description.join(' '));
 }
 
+function rewindBeats() {
+  return curtainCallers.flatMap((caller, step) => {
+    const [call, reply] = curtainPair(state.folio, step, caller);
+    const stamp = checkBeats.length - step;
+    return [
+      {stamp, voice: caller, part: 'Call', panel: call},
+      {stamp, voice: otherVoice(caller), part: 'Reply', panel: reply}
+    ];
+  }).reverse();
+}
+
+function rewindBeatLabel(beat) {
+  return 'Stamp ' + beat.stamp + ' · ' + beat.voice + ' ' + beat.part.toLowerCase() + ' · panel ' + (beat.panel + 1);
+}
+
+function playRewindNote() {
+  if (!duetAvailable(true) || invertedDuet.step !== checkBeats.length || curtainCallers.length !== checkBeats.length) return;
+  const beats = rewindBeats();
+  const index = rewindPlayed % beats.length;
+  rewindSound = soundDialPair(state.folio.fold, [beats[index].panel]);
+  rewindPlayed = index + 1;
+  FFK.forEach(renderCurtainCall);
+}
+
+function renderCurtainRewind(panel, locked) {
+  $('rwBoard_' + panel).hidden = locked;
+  $('rwPlay_' + panel).disabled = locked;
+  const fig = $('rwFig_' + panel);
+  const status = $('rwStatus_' + panel);
+  if (locked) {
+    status.textContent = '';
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    return;
+  }
+
+  const beats = rewindBeats();
+  const last = rewindPlayed ? rewindSound + 'Played beat ' + rewindPlayed + '/' + beats.length + '. '
+    + rewindBeatLabel(beats[rewindPlayed - 1]) + '. ' : '';
+  const complete = rewindPlayed === beats.length;
+  status.textContent = last + (complete ? 'Rewind complete. Play again from beat 1.'
+    : 'Next: beat ' + (rewindPlayed + 1) + '/' + beats.length + '. ' + rewindBeatLabel(beats[rewindPlayed]) + '.');
+
+  const descriptions = [];
+  const marks = beats.map((beat, index) => {
+    const number = index + 1;
+    const phase = index < rewindPlayed ? 'played' : index === rewindPlayed ? 'next' : 'waiting';
+    const cue = {played: 'Played', next: 'Next', waiting: 'Waiting'}[phase];
+    const x = 45 + (index % 2) * 133;
+    const y = 41 + (beat.stamp - 1) * 56;
+    descriptions.push('Beat ' + number + '. ' + rewindBeatLabel(beat) + '. ' + cue + '.');
+    const stamp = index % 2 ? '' : `<text x="14" y="${y + 13}" fill="#bcc7d9" font-size="8">STAMP</text>
+      <text x="26" y="${y + 37}" fill="#ffe6b5" text-anchor="middle" font-size="22" font-family="Georgia,serif">${beat.stamp}</text>`;
+    return `${stamp}<g transform="translate(${x},${y})" data-rewind-beat="${number}" data-stamp="${beat.stamp}"
+      data-voice="${beat.voice}" data-part="${beat.part}" data-panel="${beat.panel + 1}" data-phase="${phase}">
+      <rect x="0" y="0" width="127" height="48" rx="5" fill="${phase === 'next' ? '#3d414a' : '#242c3b'}"
+        stroke="${phase === 'next' ? '#ffda87' : '#667286'}" stroke-width="${phase === 'next' ? 2 : 1}"/>
+      <text x="9" y="14" fill="#d6dde8" font-size="10">Beat ${number} · ${beat.part}</text>
+      <text x="118" y="14" text-anchor="end" fill="${phase === 'next' ? '#ffda87' : '#d6dde8'}" font-size="9">${cue}</text>
+      ${curtainVoiceMark(beat.voice, 33, phase === 'played')}
+      <text x="30" y="38" fill="#fff3db" font-size="14">${beat.voice} ${beat.panel + 1}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 215" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="215" rx="8" fill="#171e2c"/>
+    <text x="12" y="28" fill="#ffe6b5" font-family="Georgia,serif" font-size="22">Curtain Rewind</text>
+    <text x="306" y="27" text-anchor="end" fill="#ffda87" font-size="11">${rewindPlayed}/${beats.length} played</text>
+    ${marks}</svg>`;
+  fig.setAttribute('aria-label', descriptions.join(' '));
+}
+
 function renderCurtainCall(panel) {
   const locked = !duetAvailable(true) || invertedDuet.step !== checkBeats.length;
+  renderCurtainRewind(panel, locked || curtainCallers.length !== checkBeats.length);
   $('ccBoard_' + panel).hidden = locked;
   $('ccLead_' + panel).disabled = locked || Boolean(curtainPending);
   $('ccAnswer_' + panel).disabled = locked || Boolean(curtainPending);
@@ -5992,6 +6081,7 @@ for (const panel of FFK) {
   $('ccLead_' + panel).addEventListener('click', () => chooseCurtainCaller('Lead'));
   $('ccAnswer_' + panel).addEventListener('click', () => chooseCurtainCaller('Answer'));
   $('ccReply_' + panel).addEventListener('click', playCurtainReply);
+  $('rwPlay_' + panel).addEventListener('click', playRewindNote);
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
