@@ -278,6 +278,61 @@ async function play(browser, url, touch) {
     await checkPlaybillReader(sequence,index+1);
   }
 
+  async function checkSpotlight(sequence,lit) {
+    const cues=[sequence[1],sequence[2],sequence[5]];
+    for (const side of ['g','p']) {
+      const fig=id('spotFig_'+side);
+      const live=id('spotStatus_'+side);
+      const active=lit>=0 && lit<cues.length;
+      assert.equal(await id('spotBoard_'+side).getAttribute('hidden'),null);
+      assert.equal(await id('spotStart_'+side).textContent(),lit<0?'Start spotlight':active?'Check cue':'Play again');
+      for (const voice of ['Lead','Answer']) assert.equal(await id('spot'+voice+'_'+side).isEnabled(),active);
+      assert.equal(await live.getAttribute('role'),'status');
+      assert.equal(await fig.getAttribute('role'),'img');
+      const lamps=await fig.locator('[data-spotlight-cue]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.spotlightCue),Number(n.dataset.stamp),n.dataset.part,n.dataset.phase,
+        n.dataset.voice||null,n.hasAttribute('data-panel')?Number(n.dataset.panel):null]));
+      assert.deepEqual(lamps,cues.map((note,i)=>[
+        i+1,note.stamp,note.part,i<lit?'lit':i===lit?'current':'upcoming',
+        i<lit?note.voice:null,i<lit?note.panel:null
+      ]),'Only earned lamps reveal which printed panel was played');
+      const accessible=await fig.getAttribute('aria-label');
+      for (const cue of cues) assert.match(accessible,new RegExp('Stamp '+cue.stamp,'i'));
+      if (active) assert.match(await live.textContent(),new RegExp('Stamp '+cues[lit].stamp+'.*'+
+        (cues[lit].part==='Call'?'caller':'reply'),'i'));
+      if (lit===cues.length) assert.match(await live.textContent(),/spotlight complete/i);
+    }
+    assert.equal(await id('spotStatus_g').textContent(),await id('spotStatus_p').textContent());
+    assert.equal(await id('spotFig_g').getAttribute('aria-label'),await id('spotFig_p').getAttribute('aria-label'));
+  }
+
+  async function exerciseSpotlight(sequence) {
+    const cues=[sequence[1],sequence[2],sequence[5]];
+    const reader=await id('pbStatus_g').textContent();
+    const copy=await savedPlaybill();
+    await checkSpotlight(sequence,-1);
+    assert.deepEqual(await musicInput('spot','Start','p'),[]);
+    for (const [i,note] of cues.entries()) {
+      await checkSpotlight(sequence,i);
+      const side=i===1?'g':'p';
+      const other=side==='g'?'p':'g';
+      const miss=note.voice==='Lead'?'Answer':'Lead';
+      assert.deepEqual(await musicInput('spot',miss,side),[],'A missed spotlight stays silent');
+      assert.match(await id('spotStatus_'+side).textContent(),/try again/i);
+      await checkSpotlight(sequence,i);
+      assert.deepEqual(await musicInput('spot','Start',other),[],'Checking the cue must preserve the lit lamps');
+      await checkSpotlight(sequence,i);
+      const sounds=await musicInput('spot',note.voice,side);
+      assert.deepEqual(frequencies(sounds),note.pitches,'A correct spotlight plays its original printed panel');
+      if (!touch) assert.equal(new Set(sounds.map(n=>n.time)).size,1,'The spotlight chord sounds at one onset');
+    }
+    await checkSpotlight(sequence,3);
+    assert.equal(await id('pbStatus_p').textContent(),reader,'Spotlighting leaves the playbill reader parked');
+    assert.deepEqual(await savedPlaybill(),copy);
+    assert.deepEqual(await musicInput('spot','Start','g'),[],'After three lamps a check starts a new performance');
+    await checkSpotlight(sequence,0);
+  }
+
   async function keepAfterRewind(performance) {
     const side='p';
     const previous=await savedPlaybill();
@@ -285,6 +340,9 @@ async function play(browser, url, touch) {
     assert.equal(await id('pbKeep_'+side).textContent(),keptSequence?'Replace playbill':'Keep playbill');
     if (keptSequence) {
       assert.deepEqual(previous,keptSnapshot,'Finishing a new arrangement leaves the earlier print intact');
+      assert.deepEqual(await musicInput('spot','Start',side),[]);
+      assert(await id('spotLead_'+side).isEnabled(),'The previous print owns an active spotlight');
+      const previousLamps=await id('spotFig_'+side).getAttribute('aria-label');
       // Tab navigation also saves preferences. Install the failure on the keep action itself.
       await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
       await page.evaluate(()=>{
@@ -298,6 +356,8 @@ async function play(browser, url, touch) {
       assert.deepEqual(await tones(),[]);
       assert.match(await id('pbStatus_'+side).textContent(),/could not save/i);
       assert.deepEqual(await savedPlaybill(),previous);
+      assert.equal(await id('spotFig_'+side).getAttribute('aria-label'),previousLamps);
+      assert(await id('spotAnswer_'+side).isEnabled(),'A failed replacement leaves the previous spotlight active');
       assert(await id('pbKeep_'+side).isEnabled());
     }
     assert.deepEqual(await musicInput('pb','Keep',side),[]);
@@ -310,8 +370,10 @@ async function play(browser, url, touch) {
     await checkPlaybillReader(keptSequence,0);
     for (let i=0;i<keptSequence.length;i++) await playPrintedNote(keptSequence,i,i%2?'p':'g');
     await playPrintedNote(keptSequence,0,'g');
+    await exerciseSpotlight(keptSequence);
     assert.deepEqual(await musicInput('pb','Reset','p'),[],'Quiet rewinding issues no notes');
     await checkPlaybillReader(keptSequence,0);
+    await checkSpotlight(keptSequence,0);
     assert.equal(await id('rwStatus_'+side).textContent(),oldRewind,'Reading the print leaves desk progress alone');
     assert.deepEqual(await savedPlaybill(),saved);
   }
@@ -515,6 +577,7 @@ async function play(browser, url, touch) {
     const pair=completedDial[order[2]];
     assert.deepEqual(frequencies(await curtainInput(fresh,'g')),expected(swing[pair[fresh==='Lead'?0:1]]));
     await checkCurtain(order,[],fresh);
+    await checkSpotlight(keptSequence,0);
     assert(await id('pbKeep_g').isDisabled());
     await playPrintedNote(keptSequence,0,'g');
     return parked;
@@ -1110,6 +1173,9 @@ async function play(browser, url, touch) {
       assert.equal(await dial.getAttribute('data-pendulum-steps'),String(expected));
     }
   };
+  assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
+  assert(await id('spotBoard_p').isHidden());
+  assert(await id('spotLead_p').isDisabled());
   assert.equal(await id('pbKeep_p').count(),1,'The Field Guide offers Rewind Playbill');
   assert(await id('pbPlay_p').isDisabled());
   assert(await id('pbKeep_p').isDisabled());
@@ -1637,6 +1703,7 @@ async function play(browser, url, touch) {
   assert(await id('soundcheckBoard_g').isHidden(),'An invalid folio cannot start a soundcheck');
   await checkPlaybillReader(keptSequence,0);
   for (let i=0;i<keptSequence.length;i++) await playPrintedNote(keptSequence,i,'g');
+  await exerciseSpotlight(keptSequence);
   await page.evaluate(k=>{
     const state=JSON.parse(localStorage.getItem(k));
     state.playbill.callers[1]='unexpected';
@@ -1645,6 +1712,7 @@ async function play(browser, url, touch) {
   await page.reload();
   assert(await id('pbPlay_g').isDisabled(),'An invalid stored role cannot sound a panel');
   assert.equal(await id('pbFig_g').locator('[data-playbill-beat]').count(),0);
+  assert(await id('spotBoard_g').isHidden(),'Malformed playbills cannot open a spotlight');
   await checkRepriseLocked();
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
@@ -1662,12 +1730,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Rewind Playbill'});
+    const button = page.getByRole('link',{name:'Play Playbill Spotlight'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/rewind-playbill.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/playbill-spotlight.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -1782,7 +1850,15 @@ async function offlineShortcut(browser, origin) {
       assert.equal(await offline.locator('#pbFig_p [data-phase=played]').count(),i+1);
     }
     assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
-    console.log('PASS offline Rewind Playbill: kept the score, reloaded and played all six printed panels with the new artwork cached.');
+    await offline.locator('#spotStart_p').click();
+    await offline.locator('#spotAnswer_p').click();
+    assert.match(await offline.locator('#spotStatus_p').textContent(),/try again/i);
+    for (const voice of ['Lead','Answer','Answer']) await offline.locator('#spot'+voice+'_p').click();
+    assert.match(await offline.locator('#spotStatus_p').textContent(),/spotlight complete/i);
+    assert.equal(await offline.locator('#spotFig_p [data-phase=lit]').count(),3);
+    assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
+    console.log('PASS offline Playbill Spotlight: cached the new artwork and lit all three cues from the saved print after reloading.');
+    console.log('PASS offline Rewind Playbill: kept the score, reloaded and played all six printed panels.');
     console.log('PASS offline Curtain Rewind: all six recorded panels played backwards one tap at a time.');
     console.log('PASS offline Duet Curtain Call: performed Answer, Lead, Lead across stamps 3, 2, 1 while disconnected.');
     console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
@@ -1824,6 +1900,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Playbill Spotlight: exact printed chords and roles, silent retry and cue check, three distinct lamps, mirrored keyboard and muted touch, replay, reader independence, replacement and reload.');
     console.log('PASS Rewind Playbill: six recorded pitch groups, seventh-tap print entitlement, independent reader, silent rewind, replacement, failed save, reload, invalid source/print, keyboard and muted touch.');
     console.log('PASS Curtain Rewind: all eight three-stamp arrangements reproduce their six recorded panels in reverse, separate audio onsets, repeated voices and unison, seventh-tap replay, mirrored keyboard/muted touch cues, folio independence and resets.');
     console.log('PASS Duet Curtain Call: chosen role and reply play separate original panels, repeated roles, silence while waiting, keyboard, muted unison, mirrored arrangements, paper playback, replay and parent resets.');

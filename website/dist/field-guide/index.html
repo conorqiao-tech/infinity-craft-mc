@@ -556,6 +556,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="pbFig_g" role="img" hidden></div>
 <div class="row"><button type="button" class="btn" id="pbPlay_g" disabled>Play playbill note</button><button type="button" class="btn" id="pbReset_g" disabled>Rewind playbill</button></div>
 <p class="status" role="status" id="pbStatus_g"></p></div></section>
+<section class="scm-board" id="spotBoard_g" aria-labelledby="spotTitle_g" hidden>
+<div><h2 id="spotTitle_g">Playbill Spotlight</h2><p>Run the lights for your saved playbill. Read the requested stamp and part on the print, then choose which voice to light. Each correct cue plays its printed panel.</p>
+<p>In Minecraft, tap the top of an empty lectern with the playbill. Tap its west face for Lead or its east face for Answer. Tap the top again to check the cue.</p></div>
+<div><div class="orbit-map" id="spotFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Spotlight controls"><button class="btn" type="button" id="spotStart_g" disabled>Start spotlight</button><button class="btn" type="button" id="spotLead_g" disabled>Spotlight Lead</button><button class="btn" type="button" id="spotAnswer_g" disabled>Spotlight Answer</button></div>
+<p class="status" id="spotStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1008,6 +1014,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Duet Curtain Call: after the last inversion reply, tap west for the lead to call or east for the answer to call. Tap north to play the other panel. Choose who calls each of the three stamps. After the last reply, tap west or east to begin a new arrangement.</li>
 <li>After three curtain call replies, tap the top of the desk with your folio to play Curtain Rewind. Each tap sounds one original panel, tracing stamps 1, 2 and 3 from reply back to caller. Tap again after the sixth note to hear your arrangement from the beginning of the rewind.</li>
 <li>Rewind Playbill: after a full six-note rewind, press plain paper against the north face of the same note block to print your arrangement. Pass the playbill to another player. Use it in the air to play one note, or sneak-use it to rewind silently.</li>
+<li>Playbill Spotlight runs from a printed playbill at an empty lectern. Tap the top to get the cue. Use west for Lead or east for Answer to light the caller on stamp 1, the reply on stamp 2 and the caller on stamp 3. Each correct choice sounds the original panel.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1197,6 +1204,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="pbFig_p" role="img" hidden></div>
 <div class="row"><button type="button" class="btn" id="pbPlay_p" disabled>Play playbill note</button><button type="button" class="btn" id="pbReset_p" disabled>Rewind playbill</button></div>
 <p class="status" role="status" id="pbStatus_p"></p></div></section>
+<section class="scm-board" id="spotBoard_p" aria-labelledby="spotTitle_p" hidden>
+<div><h2 id="spotTitle_p">Playbill Spotlight</h2><p>Run the lights for your saved playbill. Read the requested stamp and part on the print, then choose which voice to light. Each correct cue plays its printed panel.</p>
+<p>In Minecraft, tap the top of an empty lectern with the playbill. Tap its west face for Lead or its east face for Answer. Tap the top again to check the cue.</p></div>
+<div><div class="orbit-map" id="spotFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Spotlight controls"><button class="btn" type="button" id="spotStart_p" disabled>Start spotlight</button><button class="btn" type="button" id="spotLead_p" disabled>Spotlight Lead</button><button class="btn" type="button" id="spotAnswer_p" disabled>Spotlight Answer</button></div>
+<p class="status" id="spotStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4094,6 +4107,8 @@ function keepPlaybill() {
   state.playbill = {ver: 1, folio: JSON.parse(JSON.stringify(state.folio)), callers: curtainCallers.slice()};
   if (save()) {
     playbillEdition = 'kept';
+    spotlightStep = -1;
+    spotlightMessage = '';
     playbillPlayed = 0;
     playbillMessage = 'Playbill kept on this device. ';
   } else {
@@ -4149,7 +4164,87 @@ function playbillArt(beats) {
     <text x="300" y="53" text-anchor="end">READER</text></g><g fill="${ink}" font-size="12">${rows}</g></svg>`;
 }
 
+// Each cue uses the saved playbill, in stamp order: call, reply, call.
+const spotlightBeats = [1, 2, 5];
+let spotlightStep = -1;
+let spotlightMessage = '';
+
+function spotlightPrompt() {
+  return 'Stamp ' + (spotlightStep + 1) + ' · Find the ' + (spotlightStep === 1 ? 'reply' : 'caller') + '.';
+}
+
+function checkSpotlightCue() {
+  if (!state.playbill) return;
+  if (spotlightStep < 0 || spotlightStep === spotlightBeats.length) spotlightStep = 0;
+  spotlightMessage = '';
+  FFK.forEach(renderSpotlight);
+}
+
+function chooseSpotlight(voice) {
+  const print = state.playbill;
+  if (!print || spotlightStep < 0 || spotlightStep >= spotlightBeats.length) return;
+  const note = rewindBeats(print.folio, print.callers)[spotlightBeats[spotlightStep]];
+  if (voice === note.voice) {
+    spotlightStep++;
+    spotlightMessage = soundDialPair(print.folio.fold, [note.panel]) + 'Lit ' + rewindBeatLabel(note) + '. ';
+  } else {
+    spotlightMessage = 'Try again. ';
+  }
+  FFK.forEach(renderSpotlight);
+}
+
+function renderSpotlight(panel) {
+  const print = state.playbill;
+  $('spotBoard_' + panel).hidden = !print;
+  const active = Boolean(print) && spotlightStep >= 0 && spotlightStep < spotlightBeats.length;
+  const complete = spotlightStep === spotlightBeats.length;
+  $('spotStart_' + panel).disabled = !print;
+  $('spotStart_' + panel).textContent = active ? 'Check cue' : complete ? 'Play again' : 'Start spotlight';
+  $('spotLead_' + panel).disabled = !active;
+  $('spotAnswer_' + panel).disabled = !active;
+  const fig = $('spotFig_' + panel);
+  const status = $('spotStatus_' + panel);
+  if (!print) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  status.textContent = spotlightMessage + (active ? spotlightPrompt() : complete
+    ? 'Spotlight complete. All three lamps are lit.' : 'Ready. Start the spotlight to get the first cue.');
+  const beats = rewindBeats(print.folio, print.callers);
+  const labels = [];
+  const lamps = spotlightBeats.map((beat, i) => {
+    const note = beats[beat];
+    const lit = i < spotlightStep;
+    const phase = lit ? 'lit' : i === spotlightStep ? 'current' : 'upcoming';
+    const phaseLabel = lit ? 'Lit' : phase === 'current' ? 'Your cue' : 'Upcoming';
+    const part = note.part === 'Call' ? 'Caller' : 'Reply';
+    const ink = lit ? '#ffe4a3' : phase === 'current' ? '#a7e9e2' : '#b2b8c9';
+    const detail = lit ? note.voice + ' · panel ' + (note.panel + 1) : phaseLabel;
+    labels.push('Stamp ' + note.stamp + ', ' + part + '. ' + phaseLabel + (lit ? '. ' + detail : '') + '.');
+    return `<g transform="translate(${57 + i * 103},0)" data-spotlight-cue="${i + 1}" data-stamp="${note.stamp}"
+      data-part="${note.part}" data-phase="${phase}" ${lit ? 'data-voice="' + note.voice + '" data-panel="' + (note.panel + 1) + '"' : ''}>
+      <path d="M0 40v8m-11 0v8q11 8 22 0v-8" stroke="#9894ab" stroke-width="2" fill="none"/>
+      ${lit ? '<path d="m-8 70-23 51q31 12 62 0L8 70Z" fill="#765937"/><ellipse cy="121" rx="31" ry="6" fill="#e4b568"/>' : ''}
+      <path d="M-13 54h26l-2 16h-22Z" fill="#453f54" stroke="${ink}"/>
+      <ellipse cy="70" rx="11" ry="3" fill="${lit ? '#ffdc78' : '#272532'}" stroke="${ink}"/>
+      <rect x="-47" y="137" width="94" height="57" rx="5" fill="#262330" stroke="${ink}" stroke-width="${phase === 'current' ? 2 : 1}"/>
+      <text y="151" font-size="9" fill="${ink}">STAMP ${note.stamp}${lit ? ' · LIT' : ''}</text>
+      <text y="169" font-size="15" fill="#fff1db" font-family="Georgia,serif">${part}</text>
+      <text y="185" font-size="10" fill="${ink}">${detail}</text></g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 202" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="202" rx="8" fill="#1e1c28"/>
+    <text x="12" y="26" font-size="21" font-family="Georgia,serif" fill="#ffebc4">Playbill Spotlight</text>
+    <text x="308" y="25" text-anchor="end" font-size="11" fill="#ffe4a3">${Math.max(0, spotlightStep)}/3 lit</text>
+    <path d="M9 38h302M9 42h302M9 128q151 8 302 0" fill="none" stroke="#676277"/>
+    <g text-anchor="middle">${lamps}</g></svg>`;
+  fig.setAttribute('aria-label', labels.join(' '));
+}
+
 function renderPlaybill(panel) {
+  renderSpotlight(panel);
   const print = state.playbill;
   const earned = playbillEdition === 'earned';
   $('pbBoard_' + panel).hidden = !print && !earned;
@@ -6204,6 +6299,9 @@ for (const panel of FFK) {
   $('pbKeep_' + panel).addEventListener('click', keepPlaybill);
   $('pbPlay_' + panel).addEventListener('click', playPlaybillNote);
   $('pbReset_' + panel).addEventListener('click', rewindPlaybill);
+  $('spotStart_' + panel).addEventListener('click', checkSpotlightCue);
+  $('spotLead_' + panel).addEventListener('click', () => chooseSpotlight('Lead'));
+  $('spotAnswer_' + panel).addEventListener('click', () => chooseSpotlight('Answer'));
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
