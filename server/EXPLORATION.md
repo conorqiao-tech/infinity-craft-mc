@@ -332,3 +332,9 @@ After filling all three slots, tap the **east face** once per chord. A green spa
 Play all three slots of your Marquee Medley, then **sneak-tap the lectern top** with the same playbill to start an Encore. Recall which stamp you pinned in slot **3**, then **2**, then **1**. Tap north or south to browse stamps and tap **west to submit**. Match the stamp number even if two stamps share a chord. Two sparks bracket the requested slot; each correct answer sounds the original panel and leaves a bright mark over that slot. A miss is silent.
 
 East still plays the ordinary medley at its own pace. Sneak-tap the top to start the Encore again, or tap the top normally to clear the stage and start Spotlight.
+
+### Encore Rosette
+
+After matching all three Encore slots, tap the **top of the same empty lectern with plain paper**. One sheet becomes an Encore Rosette. If you hold a stack, leave one inventory slot free for the spare sheets. Finish another encore to earn another rosette.
+
+Carry the rosette or hand it to a friend. Use it in the air to play one petal of the saved setlist, in slot order **3, 2, 1**. Repeated stamps keep their places. The spark on the flower and the caption identify the petal you just played. Sneak-use it in the air to display the flower and rewind silently.
