@@ -22,7 +22,10 @@ import dev.convergence.DuetCurtainCall.Voice;
 
 /** At an empty lectern, identify three voices using the holder's printed playbill. */
 record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybill bill, int lit, int marquee,
-                        List<Integer> pins, int playedSlot) {
+                        List<Integer> pins, int playedSlot, int encore) {
+    // Nonnegative values count correct encore answers, including a finished round.
+    private static final int ENCORE_LOCKED = -2;
+    private static final int ENCORE_READY = -1;
     private static final List<Integer> CUES = List.of(2, 3, 6);
     private static final String FACES = "West: Lead • East: Answer";
     private static final AttachmentType<PlaybillSpotlight> ACTIVE =
@@ -31,9 +34,9 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
     static void register() {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND
-                || p.isSpectator() || p.isShiftKeyDown()) return InteractionResult.PASS;
+                || p.isSpectator()) return InteractionResult.PASS;
             var face = hit.getDirection();
-            if (face == Direction.DOWN) return InteractionResult.PASS;
+            if (face == Direction.DOWN || (p.isShiftKeyDown() && face != Direction.UP)) return InteractionResult.PASS;
             var pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
             if (!state.is(Blocks.LECTERN) || state.getValue(LecternBlock.HAS_BOOK)
@@ -42,9 +45,14 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             if (held == null) return InteractionResult.PASS;
             var show = p.getAttached(ACTIVE);
             boolean sameStage = show != null && show.lectern.refersTo(stand) && held.equals(show.bill);
+            if (p.isShiftKeyDown() && (!sameStage || show.encore == ENCORE_LOCKED)) return InteractionResult.PASS;
             boolean browse = face == Direction.NORTH || face == Direction.SOUTH;
             if (browse && (!sameStage || !show.complete())) return InteractionResult.PASS;
             if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;
+            if (p.isShiftKeyDown()) {
+                show.updateEncore(p, pos, 0, "Medley Encore");
+                return InteractionResult.SUCCESS_SERVER;
+            }
             if (browse) {
                 show.turnMarquee(p, pos, face == Direction.NORTH);
                 return InteractionResult.SUCCESS_SERVER;
@@ -54,7 +62,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
                     ConcertStage.overlay(p, "Playbill Spotlight • Tap the top to start");
                     return InteractionResult.SUCCESS_SERVER;
                 }
-                show = new PlaybillSpotlight(new WeakReference<>(stand), held, 0, -1, List.of(), -1);
+                show = new PlaybillSpotlight(new WeakReference<>(stand), held, 0, -1, List.of(), -1, ENCORE_LOCKED);
                 p.setAttached(ACTIVE, show);
             }
             show.tap(p, pos, face);
@@ -82,7 +90,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             Voice choice = face == Direction.WEST ? Voice.LEAD : Voice.ANSWER;
             if (choice == note.voice()) {
                 bill.folio().score().soundPanel(p, note.panel());
-                next = new PlaybillSpotlight(lectern, bill, lit + 1, -1, List.of(), -1);
+                next = new PlaybillSpotlight(lectern, bill, lit + 1, -1, List.of(), -1, ENCORE_LOCKED);
                 p.setAttached(ACTIVE, next);
                 result = "Lit " + next.lit + "/3 • " + note.label();
             } else {
@@ -99,29 +107,48 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
         int index = Math.floorMod(previous + (forward ? 1 : -1), CUES.size());
         var note = bill.note(CUES.get(index));
         bill.folio().score().soundPanel(p, note.panel());
-        var next = new PlaybillSpotlight(lectern, bill, lit, index, pins, playedSlot);
+        var next = new PlaybillSpotlight(lectern, bill, lit, index, pins, playedSlot, encore);
         p.setAttached(ACTIVE, next);
         next.draw(p, pos);
         ConcertStage.overlay(p, "Spotlight Marquee • " + note.label() + " • North next, south back • " + next.medleyHint());
     }
 
     private String medleyHint() {
+        if (encore == ENCORE_READY) return "East: play medley • Sneak-top: start Encore";
+        if (encore == CUES.size()) return "Encore complete • 3/3 • Sneak-top to replay";
+        if (encore >= 0) return "Find slot " + (CUES.size() - encore) + " • West: submit stamp";
         return pins.size() == CUES.size() ? "East: play medley" : "West: pin stamp • " + pins.size() + "/3";
+    }
+
+    private void updateEncore(ServerPlayer player, BlockPos pos, int progress, String caption) {
+        var next = new PlaybillSpotlight(lectern, bill, lit, marquee, pins, playedSlot, progress);
+        player.setAttached(ACTIVE, next);
+        next.draw(player, pos);
+        ConcertStage.overlay(player, caption + " • " + next.medleyHint());
     }
 
     private void tapMedley(ServerPlayer player, BlockPos pos, Direction face) {
         var next = this;
         String caption = "Marquee Medley";
-        if (face == Direction.WEST && pins.size() < CUES.size()) {
+        if (face == Direction.WEST && encore >= 0 && encore < CUES.size()) {
+            if (marquee == pins.get(pins.size() - 1 - encore)) {
+                var note = bill.note(CUES.get(marquee));
+                bill.folio().score().soundPanel(player, note.panel());
+                updateEncore(player, pos, encore + 1, "Encore " + (encore + 1) + "/3 • " + note.label());
+                return;
+            }
+            caption = "Try another stamp";
+        } else if (face == Direction.WEST && pins.size() < CUES.size()) {
             var updated = new ArrayList<>(pins);
             updated.add(marquee);
-            next = new PlaybillSpotlight(lectern, bill, lit, marquee, List.copyOf(updated), -1);
+            next = new PlaybillSpotlight(lectern, bill, lit, marquee, List.copyOf(updated), -1, ENCORE_LOCKED);
             caption = "Pinned " + updated.size() + "/3 • " + bill.note(CUES.get(marquee)).label();
         } else if (face == Direction.EAST && pins.size() == CUES.size()) {
             int slot = (playedSlot + 1) % pins.size();
             var note = bill.note(CUES.get(pins.get(slot)));
             bill.folio().score().soundPanel(player, note.panel());
-            next = new PlaybillSpotlight(lectern, bill, lit, marquee, pins, slot);
+            int progress = encore == ENCORE_LOCKED && slot == pins.size() - 1 ? ENCORE_READY : encore;
+            next = new PlaybillSpotlight(lectern, bill, lit, marquee, pins, slot, progress);
             caption = "Medley " + (slot + 1) + "/3 • " + note.label();
         }
         if (next != this) player.setAttached(ACTIVE, next);
@@ -163,6 +190,16 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
                 for (int dot = 0; dot < stamp; dot++) {
                     GalleryTrail.spark(player, ParticleTypes.SOUL_FIRE_FLAME,
                         pin.add(right.scale((dot - (stamp - 1) / 2.0) * .09)).add(0, .08, 0));
+                }
+            }
+            if (encore >= 0) {
+                int targetSlot = pins.size() - 1 - encore;
+                var mark = pin.add(0, .38, 0);
+                if (slot > targetSlot) {
+                    GalleryTrail.spark(player, ParticleTypes.ENCHANTED_HIT, mark);
+                } else if (slot == targetSlot) {
+                    GalleryTrail.spark(player, ParticleTypes.CRIT, mark.add(right.scale(-.09)));
+                    GalleryTrail.spark(player, ParticleTypes.CRIT, mark.add(right.scale(.09)));
                 }
             }
             if (slot == playedSlot) GalleryTrail.spark(player, ParticleTypes.HAPPY_VILLAGER, pin.add(0, .22, 0));

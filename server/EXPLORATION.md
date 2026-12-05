@@ -326,3 +326,9 @@ Keep tapping north to advance, south to go back, or change direction to revisit 
 Choose a lit stamp on the Marquee, then tap the **west face** to pin it silently to your three-slot setlist. Browse north or south between pins, or pin the same stamp more than once. A row above the lamps shows your setlist. Count the turquoise sparks in a slot to read its stamp number.
 
 After filling all three slots, tap the **east face** once per chord. A green spark marks the slot you just played. The fourth tap loops to the first chord. You can keep browsing without changing your pins or playback position. Tap the top to restart Spotlight and clear the setlist.
+
+### Medley Encore
+
+Play all three slots of your Marquee Medley, then **sneak-tap the lectern top** with the same playbill to start an Encore. Recall which stamp you pinned in slot **3**, then **2**, then **1**. Tap north or south to browse stamps and tap **west to submit**. Match the stamp number even if two stamps share a chord. Two sparks bracket the requested slot; each correct answer sounds the original panel and leaves a bright mark over that slot. A miss is silent.
+
+East still plays the ordinary medley at its own pace. Sneak-tap the top to start the Encore again, or tap the top normally to clear the stage and start Spotlight.

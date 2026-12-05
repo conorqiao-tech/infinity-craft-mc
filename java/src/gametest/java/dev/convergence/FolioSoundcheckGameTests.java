@@ -1063,6 +1063,108 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void medleyEncoreRetracesPrintedSlotsAndKeepsForwardPlaybackIndependent(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "EncoreReturn")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 0, 2, 0)), Motion.CROSS, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER)).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            float lo = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            float hi = NoteBlock.getPitchFromNote(strip.swatch().mark().score().chart().note);
+            check(c, air(g, 1), "Rewind Playbill 1/6", hi);
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.SOUTH); // Pin 3, 3, 1.
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.NORTH);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.EAST);
+            encorePasses(c, p, desk);
+            check(c, tap(g, 1, desk, Direction.EAST), "Sneak-top: start Encore", lo, hi);
+            check(c, tap(g, 1, desk, Direction.EAST), "Medley 1/3", hi);
+            var start = sneak(g, desk, Direction.UP);
+            check(c, start, "Medley Encore • Find slot 3");
+            c.assertValueEqual(particles(start, ParticleTypes.CRIT).size(), 2, "Requested slot is bracketed");
+            var first = tap(g, 1, desk, Direction.WEST);
+            check(c, first, "Encore 1/3 • Stamp 1 • Lead call", lo, hi);
+            c.assertValueEqual(particles(first, ParticleTypes.ENCHANTED_HIT).size(), 1, "One correct Encore mark");
+            check(c, tap(g, 1, desk, Direction.WEST), "Try another stamp • Find slot 2");
+            check(c, tap(g, 1, desk, Direction.EAST), "Medley 2/3 • Stamp 3", hi);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Stamp 3 • Answer call", hi);
+            check(c, tap(g, 1, desk, Direction.WEST), "Encore 2/3 • Stamp 3", hi);
+            var last = tap(g, 1, desk, Direction.WEST);
+            check(c, last, "Encore complete • 3/3", hi);
+            c.assertValueEqual(particles(last, ParticleTypes.ENCHANTED_HIT).size(), 3, "Three reverse cues marked");
+            c.assertTrue(particles(last, ParticleTypes.CRIT).isEmpty(), "No slot left to request");
+            check(c, tap(g, 1, desk, Direction.WEST), "Encore complete");
+            check(c, tap(g, 1, desk, Direction.EAST), "Medley 3/3 • Stamp 1", lo, hi);
+            check(c, air(g, 1), "Rewind Playbill 2/6", lo, hi);
+            check(c, sneak(g, desk, Direction.UP), "Find slot 3");
+            check(c, tap(g, 1, desk, Direction.WEST), "Try another stamp • Find slot 3");
+            var bystander = g.drain(2);
+            c.assertTrue(notes(bystander).isEmpty() && particles(bystander, ParticleTypes.ENCHANTED_HIT).isEmpty()
+                && particles(bystander, ParticleTypes.CRIT).isEmpty(), "Encore notes and marks stay private");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void medleyEncoreRequiresTheSameFinishedStageAndDistinctStampEvenInUnison(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "EncoreGate")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            for (var pos : List.of(desk, spare)) p.level().setBlockAndUpdate(pos, Blocks.LECTERN.defaultBlockState());
+            var strip = new ReelStrip(CodaScorefoldGameTests.strip().swatch(), List.of(1, 1, 1));
+            var folio = new RondoFolio(new CodaScorefold(strip, true, List.of(3, 3, 3, 3)), Motion.MEET, PAIRS);
+            var paper = new RewindPlaybill(folio, List.of(Voice.ANSWER, Voice.ANSWER, Voice.LEAD)).paper();
+            float pitch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            encorePasses(c, p, desk);
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.SOUTH);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.WEST); // Three identical stamp 3s.
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+            encorePasses(c, g.players.get(2), desk);
+            encorePasses(c, p, spare);
+            p.setItemInHand(InteractionHand.MAIN_HAND,
+                new RewindPlaybill(folio, List.of(Voice.LEAD, Voice.LEAD, Voice.LEAD)).paper());
+            encorePasses(c, p, desk);
+            p.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            sneak(g, desk, Direction.UP);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Stamp 2 • Lead reply", pitch);
+            check(c, tap(g, 1, desk, Direction.WEST), "Try another stamp • Find slot 3");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Stamp 3 • Lead call", pitch);
+            check(c, tap(g, 1, desk, Direction.WEST), "Encore 1/3 • Stamp 3", pitch);
+            check(c, sneak(g, desk, Direction.UP), "Find slot 3");
+            check(c, tap(g, 1, desk, Direction.WEST), "Encore 1/3 • Stamp 3", pitch);
+            check(c, tap(g, 1, desk, Direction.UP), "Stamp 1 caller");
+            encorePasses(c, p, desk);
+        }
+        c.succeed();
+    }
+
+    private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        player.setShiftKeyDown(true);
+        try {
+            c.assertTrue(UseBlockCallback.EVENT.invoker().interact(player, player.level(), InteractionHand.MAIN_HAND, hit)
+                == InteractionResult.PASS, "Locked Encore passes sneak-top through to the lectern");
+        } finally {
+            player.setShiftKeyDown(false);
+        }
+    }
+
     private static void marqueePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         for (var face : List.of(Direction.NORTH, Direction.SOUTH)) {
             var hit = new BlockHitResult(Vec3.atCenterOf(pos), face, pos, false);
