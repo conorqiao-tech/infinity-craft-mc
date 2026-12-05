@@ -278,12 +278,15 @@ async function play(browser, url, touch) {
     await checkPlaybillReader(sequence,index+1);
   }
 
-  async function checkSpotlight(sequence,lit) {
+  async function checkSpotlight(sequence,lit,selected = -1) {
     const cues=[sequence[1],sequence[2],sequence[5]];
     for (const side of ['g','p']) {
       const fig=id('spotFig_'+side);
       const live=id('spotStatus_'+side);
       const active=lit>=0 && lit<cues.length;
+      const unlocked=lit===cues.length;
+      assert.equal((await id('marqueeControls_'+side).getAttribute('hidden'))===null,unlocked);
+      for (const action of ['Next','Prev']) assert.equal(await id('marquee'+action+'_'+side).isEnabled(),unlocked);
       assert.equal(await id('spotBoard_'+side).getAttribute('hidden'),null);
       assert.equal(await id('spotStart_'+side).textContent(),lit<0?'Start spotlight':active?'Check cue':'Play again');
       for (const voice of ['Lead','Answer']) assert.equal(await id('spot'+voice+'_'+side).isEnabled(),active);
@@ -300,7 +303,18 @@ async function play(browser, url, touch) {
       for (const cue of cues) assert.match(accessible,new RegExp('Stamp '+cue.stamp,'i'));
       if (active) assert.match(await live.textContent(),new RegExp('Stamp '+cues[lit].stamp+'.*'+
         (cues[lit].part==='Call'?'caller':'reply'),'i'));
-      if (lit===cues.length) assert.match(await live.textContent(),/spotlight complete/i);
+      const framed=fig.locator('[data-spotlight-cue][data-marquee="selected"]');
+      if (selected<0) {
+        assert.equal(await framed.count(),0,'No lamp is framed before a marquee step');
+        if (unlocked) assert.match(await live.textContent(),/spotlight complete/i);
+      } else {
+        assert.equal(await framed.count(),1,'Only the chosen lamp is framed');
+        assert.equal(await framed.getAttribute('data-spotlight-cue'),String(selected+1));
+        const note=cues[selected];
+        const role=note.part==='Call'?'call(?:er)?':'reply';
+        assert.match(await live.textContent(),new RegExp('Marquee.*Stamp '+note.stamp+'.*'+note.voice+' '+role+'.*panel '+note.panel,'i'));
+        assert.match(accessible,/on the marquee/i);
+      }
     }
     assert.equal(await id('spotStatus_g').textContent(),await id('spotStatus_p').textContent());
     assert.equal(await id('spotFig_g').getAttribute('aria-label'),await id('spotFig_p').getAttribute('aria-label'));
@@ -327,6 +341,16 @@ async function play(browser, url, touch) {
       if (!touch) assert.equal(new Set(sounds.map(n=>n.time)).size,1,'The spotlight chord sounds at one onset');
     }
     await checkSpotlight(sequence,3);
+    // Reverse-first also runs on muted touch, where the lamp frame and text are the playable cues.
+    const steps=touch ? [['Prev',2],['Next',0],['Next',1],['Prev',0]] :
+      [['Next',0],['Prev',2],['Prev',1],['Next',2],['Next',0]];
+    for (const [step,[action,index]] of steps.entries()) {
+      const sounds=await musicInput('marquee',action,step%2?'g':'p');
+      assert.deepEqual(frequencies(sounds),cues[index].pitches,'A marquee step sounds the original printed chord');
+      if (!touch) assert.equal(new Set(sounds.map(n=>n.time)).size,1,'Chord pitches share a single onset');
+      await checkSpotlight(sequence,3,index);
+      assert.equal(await id('pbStatus_g').textContent(),reader,'Marquee leaves the six-panel reader parked');
+    }
     assert.equal(await id('pbStatus_p').textContent(),reader,'Spotlighting leaves the playbill reader parked');
     assert.deepEqual(await savedPlaybill(),copy);
     assert.deepEqual(await musicInput('spot','Start','g'),[],'After three lamps a check starts a new performance');
@@ -342,6 +366,10 @@ async function play(browser, url, touch) {
       assert.deepEqual(previous,keptSnapshot,'Finishing a new arrangement leaves the earlier print intact');
       assert.deepEqual(await musicInput('spot','Start',side),[]);
       assert(await id('spotLead_'+side).isEnabled(),'The previous print owns an active spotlight');
+      const previousCues=[keptSequence[1],keptSequence[2],keptSequence[5]];
+      for (const note of previousCues) await musicInput('spot',note.voice,side);
+      await musicInput('marquee','Prev',side);
+      await checkSpotlight(keptSequence,3,2);
       const previousLamps=await id('spotFig_'+side).getAttribute('aria-label');
       // Tab navigation also saves preferences. Install the failure on the keep action itself.
       await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
@@ -357,7 +385,8 @@ async function play(browser, url, touch) {
       assert.match(await id('pbStatus_'+side).textContent(),/could not save/i);
       assert.deepEqual(await savedPlaybill(),previous);
       assert.equal(await id('spotFig_'+side).getAttribute('aria-label'),previousLamps);
-      assert(await id('spotAnswer_'+side).isEnabled(),'A failed replacement leaves the previous spotlight active');
+      await checkSpotlight(keptSequence,3,2);
+      assert(await id('marqueeNext_'+side).isEnabled(),'A failed replacement preserves the earned marquee');
       assert(await id('pbKeep_'+side).isEnabled());
     }
     assert.deepEqual(await musicInput('pb','Keep',side),[]);
@@ -1174,6 +1203,9 @@ async function play(browser, url, touch) {
     }
   };
   assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
+  assert.equal(await id('marqueeNext_p').count(),1,'The Field Guide offers Spotlight Marquee');
+  assert(await id('marqueeNext_p').isDisabled());
+  assert(await id('marqueePrev_p').isDisabled());
   assert(await id('spotBoard_p').isHidden());
   assert(await id('spotLead_p').isDisabled());
   assert.equal(await id('pbKeep_p').count(),1,'The Field Guide offers Rewind Playbill');
@@ -1730,12 +1762,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Playbill Spotlight'});
+    const button = page.getByRole('link',{name:'Play Spotlight Marquee'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/playbill-spotlight.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/spotlight-marquee.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -1857,7 +1889,14 @@ async function offlineShortcut(browser, origin) {
     assert.match(await offline.locator('#spotStatus_p').textContent(),/spotlight complete/i);
     assert.equal(await offline.locator('#spotFig_p [data-phase=lit]').count(),3);
     assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
-    console.log('PASS offline Playbill Spotlight: cached the new artwork and lit all three cues from the saved print after reloading.');
+    for (const [action,cue] of [['Prev',3],['Next',1],['Next',2]]) {
+      await offline.locator('#marquee'+action+'_p').click();
+      assert.equal(await offline.locator('#spotFig_p [data-marquee=selected]').getAttribute('data-spotlight-cue'),String(cue));
+      assert.match(await offline.locator('#spotStatus_p').textContent(),new RegExp('Marquee.*Stamp '+cue,'i'));
+    }
+    assert.match(await offline.locator('#pbStatus_p').textContent(),/playbill complete/i);
+    console.log('PASS offline Spotlight Marquee: cached the new artwork and browsed the three lamps in both directions from the saved print.');
+    console.log('PASS offline Playbill Spotlight: lit all three cues from the saved print after reloading.');
     console.log('PASS offline Rewind Playbill: kept the score, reloaded and played all six printed panels.');
     console.log('PASS offline Curtain Rewind: all six recorded panels played backwards one tap at a time.');
     console.log('PASS offline Duet Curtain Call: performed Answer, Lead, Lead across stamps 3, 2, 1 while disconnected.');
@@ -1900,6 +1939,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Spotlight Marquee: wraps both ways across the three winning stamps, plays the original chord at one onset, parks the reader, frames one lamp, and resets on replacement or restart. Tested mirrored keyboard, muted touch and reload.');
     console.log('PASS Playbill Spotlight: exact printed chords and roles, silent retry and cue check, three distinct lamps, mirrored keyboard and muted touch, replay, reader independence, replacement and reload.');
     console.log('PASS Rewind Playbill: six recorded pitch groups, seventh-tap print entitlement, independent reader, silent rewind, replacement, failed save, reload, invalid source/print, keyboard and muted touch.');
     console.log('PASS Curtain Rewind: all eight three-stamp arrangements reproduce their six recorded panels in reverse, separate audio onsets, repeated voices and unison, seventh-tap replay, mirrored keyboard/muted touch cues, folio independence and resets.');
