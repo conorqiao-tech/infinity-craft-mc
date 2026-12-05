@@ -305,6 +305,7 @@ async function play(browser, url, touch) {
         (cues[lit].part==='Call'?'caller':'reply'),'i'));
       const medleyOpen = selected >= 0;
       assert.equal((await id('medleyBoard_'+side).getAttribute('hidden'))===null,medleyOpen);
+      if (!medleyOpen) assert.notEqual(await id('encoreBoard_'+side).getAttribute('hidden'),null);
       if (!medleyOpen) {
         assert(await id('medleyPin_'+side).isDisabled());
         assert(await id('medleyPlay_'+side).isDisabled());
@@ -352,6 +353,54 @@ async function play(browser, url, touch) {
     assert.equal(await id('medleyFig_p').getAttribute('aria-label'),await id('medleyFig_g').getAttribute('aria-label'));
   }
 
+  async function checkEncore(pins, completed) {
+    const order=[3,2,1];
+    for (const side of ['g','p']) {
+      const figure=id('encoreFig_'+side);
+      const status=id('encoreStatus_'+side);
+      assert.equal(await figure.getAttribute('role'),'img');
+      assert.equal(await status.getAttribute('role'),'status');
+      assert(await id('encoreStart_'+side).isEnabled());
+      assert.equal(await id('encoreSubmit_'+side).isEnabled(),completed<3);
+      const cells=await figure.locator('[data-encore-slot]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.encoreSlot),n.dataset.phase,n.dataset.stamp || null
+      ]));
+      assert.deepEqual(cells,order.map((slot,i)=>[
+        slot,i<completed?'earned':i===completed?'current':'waiting',
+        i<completed?String(pins[slot-1].stamp):null
+      ]));
+      assert.match(await status.textContent(),completed===3?/encore complete/i:new RegExp('Find slot '+order[completed],'i'));
+    }
+    assert.equal(await id('encoreStatus_g').textContent(),await id('encoreStatus_p').textContent());
+    assert.equal(await id('encoreFig_g').getAttribute('aria-label'),await id('encoreFig_p').getAttribute('aria-label'));
+  }
+
+  async function exerciseEncore(pins) {
+    assert.deepEqual(await musicInput('encore','Start','g'),[]);
+    await checkEncore(pins,0);
+    // The browsed third stamp differs from the second stamp pinned in slot three.
+    assert.deepEqual(await musicInput('encore','Submit','p'),[],'An incorrect stamp is silent');
+    assert.match(await id('encoreStatus_p').textContent(),/try again/i);
+    await checkEncore(pins,0);
+    await musicInput('marquee','Prev','g'); // Select stamp two, the last pin.
+    for (const [step,slot] of [2,1,0].entries()) {
+      if (step===1) await musicInput('marquee','Prev','p'); // Slots two and one both hold stamp one.
+      const heard=await musicInput('encore','Submit',step===1?'g':'p');
+      assert.deepEqual(frequencies(heard),pins[slot].pitches,'Reverse encore plays the original pinned chord');
+      if (!touch) assert.equal(new Set(heard.map(n=>n.time)).size,1);
+      await checkEncore(pins,step+1);
+      if (step===0) {
+        const forward=await musicInput('medley','Play','g');
+        assert.deepEqual(frequencies(forward),pins[1].pitches,'Regular playback keeps its forward position');
+        await checkEncore(pins,1);
+      }
+    }
+    await checkMedley(pins,1);
+    assert.deepEqual(await musicInput('encore','Start','g'),[]);
+    await checkEncore(pins,0);
+    await checkMedley(pins,1);
+  }
+
   async function exerciseMedley(sequence,cues) {
     // Both Marquee routes above finish at the first stamp. Build a 1–1–2 setlist, then browse to 3.
     const pins=[];
@@ -364,13 +413,16 @@ async function play(browser, url, touch) {
     }
     await musicInput('marquee','Next','g');
     await checkMedley(pins);
+    assert(await id('encoreStart_p').isDisabled(),'Pinning three stamps alone cannot unlock encore');
     for (const index of [0,1,2,0]) {
       const notes=await musicInput('medley','Play',index===1?'g':'p');
       assert.deepEqual(frequencies(notes),pins[index].pitches,'Medley sounds the chord from the pinned print');
       if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'All chord pitches share one onset');
       await checkMedley(pins,index);
       await checkSpotlight(sequence,3,2);
+      if (index===1) assert(await id('encoreStart_g').isDisabled(),'Two played slots cannot unlock encore');
     }
+    await exerciseEncore(pins);
   }
 
   async function exerciseSpotlight(sequence) {
@@ -424,8 +476,13 @@ async function play(browser, url, touch) {
       for (const note of previousCues) await musicInput('spot',note.voice,side);
       await musicInput('marquee','Prev',side);
       await checkSpotlight(keptSequence,3,2);
-      assert.deepEqual(await musicInput('medley','Pin',side),[]);
-      await checkMedley([previousCues[2]]);
+      const oldPins=Array(3).fill(previousCues[2]);
+      for (const pin of oldPins) assert.deepEqual(await musicInput('medley','Pin',side),[]);
+      for (const pin of oldPins) assert.deepEqual(frequencies(await musicInput('medley','Play',side)),pin.pitches);
+      await checkMedley(oldPins,2);
+      await musicInput('encore','Start',side);
+      assert.deepEqual(frequencies(await musicInput('encore','Submit',side)),oldPins[2].pitches);
+      await checkEncore(oldPins,1);
       const previousLamps=await id('spotFig_'+side).getAttribute('aria-label');
       // Tab navigation also saves preferences. Install the failure on the keep action itself.
       await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
@@ -442,11 +499,13 @@ async function play(browser, url, touch) {
       assert.deepEqual(await savedPlaybill(),previous);
       assert.equal(await id('spotFig_'+side).getAttribute('aria-label'),previousLamps);
       await checkSpotlight(keptSequence,3,2);
-      await checkMedley([previousCues[2]]);
+      await checkMedley(oldPins,2);
+      await checkEncore(oldPins,1);
       assert(await id('marqueeNext_'+side).isEnabled(),'A failed replacement preserves the earned marquee');
       assert(await id('pbKeep_'+side).isEnabled());
     }
     assert.deepEqual(await musicInput('pb','Keep',side),[]);
+    assert(await id('encoreStart_p').isDisabled(),'Saving a replacement print clears its predecessor’s earned encore');
     const saved=await savedPlaybill();
     assert.deepEqual(saved.folio,await savedFolio());
     assert.deepEqual(saved.callers,performance.filter(note=>note.part==='Call').map(note=>note.voice));
@@ -1260,6 +1319,10 @@ async function play(browser, url, touch) {
     }
   };
   assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
+  assert.equal(await id('encoreStart_p').count(),1,'The Field Guide offers Medley Encore');
+  assert(await id('encoreBoard_p').isHidden());
+  assert(await id('encoreStart_p').isDisabled());
+  assert(await id('encoreSubmit_p').isDisabled());
   assert.equal(await id('medleyPin_p').count(),1,'The Field Guide offers Marquee Medley');
   assert(await id('medleyBoard_p').isHidden());
   assert(await id('medleyPin_p').isDisabled());
@@ -1823,12 +1886,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Marquee Medley'});
+    const button = page.getByRole('link',{name:'Play Medley Encore'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/marquee-medley.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/medley-encore.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -1964,6 +2027,15 @@ async function offlineShortcut(browser, origin) {
       assert.equal(await playing.getAttribute('data-medley-slot'),String(i%3+1));
       assert.equal(await playing.getAttribute('data-stamp'),String(stamp));
     }
+    await offline.locator('#encoreStart_p').click();
+    for (const [i,slot] of [3,2,1].entries()) {
+      if (slot===2) await offline.locator('#marqueePrev_p').click();
+      await offline.locator('#encoreSubmit_p').click();
+      assert.equal(await offline.locator('#encoreFig_p [data-encore-slot="'+slot+'"]').getAttribute('data-phase'),'earned');
+      assert.equal(await offline.locator('#encoreFig_p [data-phase=earned]').count(),i+1);
+    }
+    assert.match(await offline.locator('#encoreStatus_p').textContent(),/encore complete/i);
+    console.log('PASS offline Medley Encore: submitted three stamps in reverse slot order including a repeated stamp.');
     console.log('PASS offline Marquee Medley: pin repeated stamps, loop a three-slot medley and identify the played slot without a network.');
     console.log('PASS offline Spotlight Marquee: cached the new artwork and browsed the three lamps in both directions from the saved print.');
     console.log('PASS offline Playbill Spotlight: lit all three cues from the saved print after reloading.');
@@ -1973,6 +2045,7 @@ async function offlineShortcut(browser, origin) {
     console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
     await offline.reload();
+    assert(await offline.locator('#encoreBoard_p').isHidden(),'Reload clears the encore performance');
     assert(await offline.locator('#medleyBoard_p').isHidden(),'Reload requires a fresh stage before playing the medley');
     assert(await offline.locator('#repriseBoard_p').isHidden());
     console.log('PASS offline Soundcheck Reprise: earned the three proof stamps and performed Meet, Return, Cross without networking.');
@@ -2010,6 +2083,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Medley Encore: late unlock, reverse slots, repeated stamps, silent retry, original chords, independent forward playback and browsing, restart, saved-print replacement, shared keyboard and muted touch.');
     console.log('PASS Marquee Medley: earned pins, original polyphonic chords, repeated slots and loop, shared panels, reader and browsing independence, failed and successful replacement, restart, muted touch and keyboard.');
     console.log('PASS Spotlight Marquee: wraps both ways across the three winning stamps, plays the original chord at one onset, parks the reader, frames one lamp, and resets on replacement or restart. Tested mirrored keyboard, muted touch and reload.');
     console.log('PASS Playbill Spotlight: exact printed chords and roles, silent retry and cue check, three distinct lamps, mirrored keyboard and muted touch, replay, reader independence, replacement and reload.');

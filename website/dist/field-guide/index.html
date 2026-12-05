@@ -578,6 +578,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button class="btn" type="button" id="medleyPlay_g" disabled>Play medley · East</button>
 </div>
 <p class="status" id="medleyStatus_g" role="status"></p>
+<section id="encoreBoard_g" aria-labelledby="encoreTitle_g" hidden>
+<h3 id="encoreTitle_g">Medley Encore</h3>
+<p>Answer the setlist from slot three back to slot one. Choose each stamp on the marquee, then submit it.</p>
+<div class="orbit-map" id="encoreFig_g" role="img"></div>
+<div class="row" role="group" aria-label="Encore controls">
+<button class="btn" type="button" id="encoreStart_g" disabled>Start encore</button>
+<button class="btn" type="button" id="encoreSubmit_g" disabled>Submit stamp · West</button>
+</div>
+<p class="status" id="encoreStatus_g" role="status"></p>
+</section>
 </section></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
@@ -1034,6 +1044,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Playbill Spotlight runs from a printed playbill at an empty lectern. Tap the top to get the cue. Use west for Lead or east for Answer to light the caller on stamp 1, the reply on stamp 2 and the caller on stamp 3. Each correct choice sounds the original panel.</li>
 <li>After the third lamp lights, Spotlight Marquee lets you revisit any winning cue. Tap the lectern’s north face to move forward or its south face to move back. The framed lamp plays its printed chord. Tap the top to start another show.</li>
 <li>Marquee Medley: after selecting a lit stamp, tap west on the lectern to pin that stamp. Once you have three pins, tap east to play one slot at a time. The order loops, and repeated stamps keep their own slots.</li>
+<li>Medley Encore: after playing all three pinned slots, sneak-tap the top of the lectern to start. Answer slots three, two and one. Browse to each pinned stamp with north or south, then tap west to submit it. A match plays the saved chord and lights a pennant.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1245,6 +1256,16 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button class="btn" type="button" id="medleyPlay_p" disabled>Play medley · East</button>
 </div>
 <p class="status" id="medleyStatus_p" role="status"></p>
+<section id="encoreBoard_p" aria-labelledby="encoreTitle_p" hidden>
+<h3 id="encoreTitle_p">Medley Encore</h3>
+<p>Answer the setlist from slot three back to slot one. Choose each stamp on the marquee, then submit it.</p>
+<div class="orbit-map" id="encoreFig_p" role="img"></div>
+<div class="row" role="group" aria-label="Encore controls">
+<button class="btn" type="button" id="encoreStart_p" disabled>Start encore</button>
+<button class="btn" type="button" id="encoreSubmit_p" disabled>Submit stamp · West</button>
+</div>
+<p class="status" id="encoreStatus_p" role="status"></p>
+</section>
 </section></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
@@ -4209,6 +4230,9 @@ let marqueeIndex = -1;
 const medleyPins = [];
 let medleySlot = -1;
 let medleyMessage = '';
+let encoreUnlocked = false;
+let encoreStep = -1;
+let encoreMessage = '';
 let spotlightMessage = '';
 
 function spotlightPrompt() {
@@ -4256,6 +4280,9 @@ function stepMarquee(direction) {
 }
 
 function clearMedley() {
+  encoreUnlocked = false;
+  encoreStep = -1;
+  encoreMessage = '';
   medleyPins.length = 0;
   medleySlot = -1;
   medleyMessage = '';
@@ -4279,13 +4306,85 @@ function pinMedleyStamp() {
 function playMedleySlot() {
   if (!state.playbill || medleyPins.length !== 3) return;
   medleySlot = (medleySlot + 1) % medleyPins.length;
+  if (medleySlot === medleyPins.length - 1) encoreUnlocked = true;
   const note = medleyPins[medleySlot];
   medleyMessage = soundDialPair(state.playbill.folio.fold, [note.panel])
     + 'Playing slot ' + (medleySlot + 1) + '/3 · ' + medleyLabel(note) + '.';
   FFK.forEach(renderMedley);
 }
 
+function startEncore() {
+  if (!encoreUnlocked) return;
+  encoreStep = 0;
+  encoreMessage = '';
+  FFK.forEach(renderEncore);
+}
+
+function submitEncoreStamp() {
+  if (!encoreUnlocked || encoreStep < 0 || encoreStep >= medleyPins.length) return;
+  const print = state.playbill;
+  const selected = rewindBeats(print.folio, print.callers)[spotlightBeats[marqueeIndex]];
+  const slot = medleyPins.length - encoreStep;
+  const target = medleyPins[slot - 1];
+  if (selected.stamp === target.stamp) {
+    encoreMessage = soundDialPair(print.folio.fold, [target.panel]) + 'Matched slot ' + slot + ' · ' + medleyLabel(target) + '. ';
+    encoreStep++;
+  } else {
+    encoreMessage = 'Try again. ';
+  }
+  FFK.forEach(renderEncore);
+}
+
+function renderEncore(panel) {
+  const board = $('encoreBoard_' + panel);
+  const start = $('encoreStart_' + panel);
+  const submit = $('encoreSubmit_' + panel);
+  const fig = $('encoreFig_' + panel);
+  const status = $('encoreStatus_' + panel);
+  board.hidden = !encoreUnlocked;
+  start.disabled = !encoreUnlocked;
+  submit.disabled = !encoreUnlocked || encoreStep < 0 || encoreStep === medleyPins.length;
+  if (!encoreUnlocked) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = '';
+    return;
+  }
+  start.textContent = encoreStep < 0 ? 'Start encore' : 'Restart encore';
+  const progress = Math.max(0, encoreStep);
+  const cue = encoreStep < 0 ? 'Start the encore to take the setlist in reverse.'
+    : progress === medleyPins.length ? 'Encore complete. All three slots answered.'
+    : 'Find slot ' + (medleyPins.length - progress) + '. Browse to its stamp, then submit.';
+  status.textContent = encoreMessage + cue;
+  const labels = [];
+  const flags = [3, 2, 1].map((slot, i) => {
+    const earned = i < progress;
+    const current = i === encoreStep;
+    const stamp = medleyPins[slot - 1].stamp;
+    const phase = earned ? 'earned' : current ? 'current' : 'waiting';
+    const ink = earned ? '#f9d99c' : current ? '#b8f0e6' : '#aa9aae';
+    const label = earned ? 'Stamp ' + stamp : current ? 'Your cue' : 'Waiting';
+    labels.push('Slot ' + slot + ', ' + label);
+    return `<g transform="translate(${18 + i * 100},0)" data-encore-slot="${slot}" data-phase="${phase}" ${earned ? 'data-stamp="' + stamp + '"' : ''}>
+      <path d="M2 48h80v79l-40 20-40-20Z" fill="${earned ? '#654252' : current ? '#255156' : '#342a3e'}" stroke="${ink}" stroke-width="${current ? 3 : 1.5}"/>
+      <path d="M7 52h70M7 119l35 18 35-18" fill="none" stroke="${ink}" opacity=".55"/>
+      <text x="42" y="71" fill="${ink}" font-size="10" letter-spacing="1.3">SLOT ${slot}</text>
+      ${earned ? '<path d="m32 88 7 7 13-16" fill="none" stroke="#ffdf9f" stroke-width="4"/>'
+        : current ? '<path d="m42 78 9 10-9 10-9-10Z" fill="#a8e9dc"/>' : '<circle cx="42" cy="88" r="6" fill="none" stroke="#998c9f" stroke-width="2"/>'}
+      <text x="42" y="114" fill="${ink}" font-family="Georgia,serif" font-size="16">${label}</text>
+    </g>`;
+  });
+  fig.setAttribute('aria-label', 'Medley Encore. ' + labels.join('. ') + '.');
+  fig.innerHTML = `<svg viewBox="0 0 320 156" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="156" rx="8" fill="#221d2c"/>
+    <text x="13" y="27" fill="#ffe6c9" font-family="Georgia,serif" font-size="22">Medley Encore</text>
+    <text x="307" y="26" text-anchor="end" font-size="11" fill="#ead4c5">${progress}/3 matched</text>
+    <path d="M7 45h306M7 49h306" stroke="#aa879c"/><g text-anchor="middle">${flags.join('')}</g></svg>`;
+}
+
+
 function renderMedley(panel) {
+  renderEncore(panel);
   const open = Boolean(state.playbill) && spotlightStep === spotlightBeats.length && marqueeIndex >= 0;
   $('medleyBoard_' + panel).hidden = !open;
   $('medleyPin_' + panel).disabled = !open || medleyPins.length === 3;
@@ -6448,6 +6547,8 @@ for (const panel of FFK) {
   $('marqueePrev_' + panel).addEventListener('click', () => stepMarquee(-1));
   $('medleyPin_' + panel).addEventListener('click', pinMedleyStamp);
   $('medleyPlay_' + panel).addEventListener('click', playMedleySlot);
+  $('encoreStart_' + panel).addEventListener('click', startEncore);
+  $('encoreSubmit_' + panel).addEventListener('click', submitEncoreStamp);
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
