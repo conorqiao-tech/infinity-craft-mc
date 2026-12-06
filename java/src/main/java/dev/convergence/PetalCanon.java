@@ -18,6 +18,8 @@ record PetalCanon(int nextPulse, boolean playedThrough, CanonCutoff cutoff) {
         final int delay;
         Voice(String label, int delay) { this.label = label; this.delay = delay; }
 
+        Voice opposite() { return this == LEAD ? ECHO : LEAD; }
+
         boolean sounds(int pulse) { return pulse >= delay && pulse < PULSES - 1 + delay; }
 
         List<StarLoom.Chart> pitches(RosetteRound round, WreathTrio trio, int pulse) {
