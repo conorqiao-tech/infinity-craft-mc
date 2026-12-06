@@ -2079,7 +2079,15 @@ public class FolioSoundcheckGameTests {
             String chord = sound.chart().label + " + " + sound.pitch().label;
             var third = tap(g, 1, desk, Direction.SOUTH);
             check(c, third, "South • Source 3/4 • East • Flip • Echo beat 2 • " + chord + " • Next: north 2, south 2", hi, lo);
-            c.assertValueEqual(particles(third, ParticleTypes.GLOW).size(), 1, "Both endpoints now share one available source");
+            var remaining = particles(third, ParticleTypes.GLOW);
+            c.assertValueEqual(remaining.size(), 1, "Both endpoints now share one available source");
+            var bead = remaining.getFirst();
+            var northPin = particles(third, ParticleTypes.WAX_ON);
+            var southPin = particles(third, ParticleTypes.ELECTRIC_SPARK);
+            c.assertValueEqual(northPin.size(), 1, "One north pin remains on the singleton");
+            c.assertValueEqual(southPin.size(), 1, "One south pin remains on the singleton");
+            c.assertTrue(northPin.getFirst().distanceTo(bead.add(0, -.12, 0)) < .001, "North pin directly below the lone bead");
+            c.assertTrue(southPin.getFirst().distanceTo(bead.add(0, .12, 0)) < .001, "South pin directly above the lone bead");
             var fourth = tap(g, 1, desk, Direction.NORTH);
             check(c, fourth, "North • Source 2/4 • East • Kept • Lead beat 2 • " + chord + " • Next: north 1, south 4", hi, lo);
             c.assertTrue(particles(fourth, ParticleTypes.GLOW).size() == 4 && particles(fourth, ParticleTypes.WAX_OFF).isEmpty(),
