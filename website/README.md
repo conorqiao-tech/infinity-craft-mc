@@ -102,3 +102,5 @@ After completing Duet Inversion, choose **Lead calls** or **Answer calls** to pl
 **Encore Rosette** opens after the third encore match. Keep the rosette to preserve your playbill and pinned stamps on this device. Play its three petals to hear the chords from slots three, two and one. Rewind returns to the first petal silently. A new encore can replace the kept rosette. In Minecraft, tap the top of the finished lectern with plain paper, use the rosette in the air to play, or sneak-use it to rewind. You can give it to another player.
 
 **Rosette Round** pairs neighboring petals from a kept rosette. Start at petal one and use East or West to hear both petals together. Three consecutive steps in one direction close the wreath. Change direction to begin another lap, or reset silently at the top. The portable petal reader keeps its own place.
+
+**Wreath Cadence** follows a closed Rosette Round from its starting petal in the direction you played. Audition both ends of each edge, then mark Echo for the same pitches or Harmony for different pitches. Each correct mark plays the joined chord. Three marks complete the cadence.
