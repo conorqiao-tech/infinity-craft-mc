@@ -396,3 +396,11 @@ Play all four **Shuttle Return** steps with top taps. Keep holding the plain sti
 Read the four beads left to right in source order. Available beads glow, spent beads turn silver, and the source you just picked flashes. A gold pin below marks the next north choice. A spark above marks the next south choice. Both pins point to the same bead when only one remains. The caption names your direction, source, lane, kept or flipped voice, pitches or rest, and the next two choices.
 
 Top taps still play the return in order. Neither top taps nor the first three side taps of a new weave refill the sampler. The fourth side tap replaces the saved phrase. Play four return steps on that new phrase to unlock its sampler.
+
+### Sampler Ribbon
+
+Finish four ordinary **Shuttle Sampler** picks. The ribbon remembers the four original source numbers in the order you picked them. Keep the plain stick at the same empty lectern, then **sneak-tap north or south** to retrace the route. North offers the lowest remaining source and south offers the highest. For a route of **4, 1, 3, 2**, start south, north, south. Both faces now offer source two, so either finishes the ribbon.
+
+A match plays the saved lane and voice for that exact source, including rests. A miss is silent. Its caption gives the target number, the face to use, and the two available endpoints. Four knots read left to right in recorded order. Higher knots represent higher source numbers. Matched knots glow, unplayed knots are silver, and a white spark marks the target. A gold pin below marks north’s source and a spark above marks south’s. When only one source remains, both pins mark the same knot.
+
+After a match, read the caption for the lane, notes or rest, and next target. Finishing the ribbon starts the same trace over. Ordinary sampler picks still use their own pool: its first three picks preserve the current ribbon and the fourth replaces it. Completing another outbound weave clears the ribbon. Play the new phrase’s four return steps and finish a sampler set to earn its ribbon.

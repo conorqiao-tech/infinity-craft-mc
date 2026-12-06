@@ -40,7 +40,11 @@ record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
         return complete ? new FlipWeave(List.of(), new ShuttleReturn(phrase, 0, null)) : new FlipWeave(phrase, shuttle);
     }
 
-    boolean accepts(Direction face) {
+    boolean accepts(Direction face, boolean sneaking) {
+        if (sneaking) {
+            return (face == Direction.NORTH || face == Direction.SOUTH) && shuttle != null
+                && shuttle.sampler() != null && shuttle.sampler().ribbon() != null;
+        }
         return switch (face) {
             case WEST, EAST -> true;
             case UP -> shuttle != null;
