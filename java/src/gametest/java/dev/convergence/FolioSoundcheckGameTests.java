@@ -2044,6 +2044,100 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static void noSample(GameTestHelper c, List<Packet<?>> packets) {
+        c.assertTrue(notes(packets).isEmpty() && overlays(packets).stream().noneMatch(s -> s.contains("Shuttle Sampler"))
+            && particles(packets, ParticleTypes.ENCHANTED_HIT).isEmpty(), "No sampler sound, caption, or flash");
+    }
+
+    @GameTest public void shuttleSamplerDrawsFromEitherEndAndRearmsOnTheFourthPick(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "SamplePool")) {
+            var desk = openShuttleWeave(g, c);
+            holdStick(g, 1);
+            for (var strand : List.of(Direction.WEST, Direction.EAST, Direction.EAST, Direction.WEST)) tap(g, 1, desk, strand);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.UP);
+            noSample(c, tap(g, 1, desk, Direction.NORTH));
+            check(c, tap(g, 1, desk, Direction.UP), "North/south: Shuttle Sampler");
+            g.drain(2);
+            var first = tap(g, 1, desk, Direction.NORTH);
+            check(c, first, "Shuttle Sampler • North • Source 1/4 • West • Kept • Echo rest • Next: north 2, south 4");
+            var available = particles(first, ParticleTypes.GLOW);
+            var spent = particles(first, ParticleTypes.WAX_OFF);
+            var low = particles(first, ParticleTypes.WAX_ON);
+            var high = particles(first, ParticleTypes.ELECTRIC_SPARK);
+            c.assertTrue(available.size() == 3 && spent.size() == 1 && low.size() == 1 && high.size() == 1,
+                "Three available sources, one spent source, and both next endpoints");
+            c.assertTrue(Math.abs(available.getFirst().distanceTo(low.getFirst()) - .12) < .001
+                && Math.abs(available.getLast().distanceTo(high.getFirst()) - .12) < .001
+                && low.getFirst().y < available.getFirst().y && high.getFirst().y > available.getLast().y,
+                "North pin sits below the lowest source and south pin above the highest");
+            c.assertTrue(particles(first, ParticleTypes.ENCHANTED_HIT).getFirst().distanceTo(spent.getFirst()) < .001,
+                "A silent source still flashes and leaves the pool");
+            check(c, tap(g, 1, desk, Direction.UP), "Return 1/4 • Source 4/4 • West • Flip • Lead rest");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "South • Source 4/4 • West • Flip • Lead rest • Next: north 2, south 3");
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            String chord = sound.chart().label + " + " + sound.pitch().label;
+            var third = tap(g, 1, desk, Direction.SOUTH);
+            check(c, third, "South • Source 3/4 • East • Flip • Echo beat 2 • " + chord + " • Next: north 2, south 2", hi, lo);
+            var remaining = particles(third, ParticleTypes.GLOW);
+            c.assertValueEqual(remaining.size(), 1, "Both endpoints now share one available source");
+            var bead = remaining.getFirst();
+            var northPin = particles(third, ParticleTypes.WAX_ON);
+            var southPin = particles(third, ParticleTypes.ELECTRIC_SPARK);
+            c.assertValueEqual(northPin.size(), 1, "One north pin remains on the singleton");
+            c.assertValueEqual(southPin.size(), 1, "One south pin remains on the singleton");
+            c.assertTrue(northPin.getFirst().distanceTo(bead.add(0, -.12, 0)) < .001, "North pin directly below the lone bead");
+            c.assertTrue(southPin.getFirst().distanceTo(bead.add(0, .12, 0)) < .001, "South pin directly above the lone bead");
+            var fourth = tap(g, 1, desk, Direction.NORTH);
+            check(c, fourth, "North • Source 2/4 • East • Kept • Lead beat 2 • " + chord + " • Next: north 1, south 4", hi, lo);
+            c.assertTrue(particles(fourth, ParticleTypes.GLOW).size() == 4 && particles(fourth, ParticleTypes.WAX_OFF).isEmpty(),
+                "A completed pool rearms all four sources");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "South • Source 4/4 • West • Flip • Lead rest");
+            noSample(c, g.drain(2));
+        }
+        c.succeed();
+    }
+
+    @GameTest public void shuttleSamplerSurvivesPartialWeavesAndReearnsEachSnapshot(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "SampleSave")) {
+            var desk = openShuttleWeave(g, c);
+            var p = g.players.get(1);
+            var rosette = p.getMainHandItem();
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            holdStick(g, 1);
+            for (var strand : List.of(Direction.WEST, Direction.EAST, Direction.EAST, Direction.WEST)) tap(g, 1, desk, strand);
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.UP);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "South • Source 4/4 • West • Flip • Lead rest");
+            for (var strand : List.of(Direction.EAST, Direction.WEST, Direction.WEST)) tap(g, 1, desk, strand);
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.UP);
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            noSample(c, tap(g, 1, spare, Direction.SOUTH));
+            noSample(c, sneak(g, desk, Direction.NORTH));
+            holdStick(g, 2);
+            noSample(c, tap(g, 2, desk, Direction.SOUTH));
+            var custom = new ItemStack(Items.STICK);
+            custom.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Different sampler"));
+            p.setItemInHand(InteractionHand.MAIN_HAND, custom);
+            noSample(c, tap(g, 1, desk, Direction.NORTH));
+            holdStick(g, 1);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "South • Source 3/4 • East • Flip • Echo beat 2", hi, lo);
+            check(c, tap(g, 1, desk, Direction.EAST), "East • Pulse 4/4 • Kept • Echo beat 3", hi);
+            noSample(c, tap(g, 1, desk, Direction.SOUTH));
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.UP);
+            noSample(c, tap(g, 1, desk, Direction.NORTH));
+            check(c, tap(g, 1, desk, Direction.UP), "Return 4/4 • Source 1/4 • East • Flip • Lead beat 1", hi);
+            check(c, tap(g, 1, desk, Direction.NORTH), "North • Source 1/4 • East • Flip • Lead beat 1", hi);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "South • Source 4/4 • East • Kept • Echo beat 3", hi);
+            p.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Canon Cutoff • Pulse 1/4");
+            holdStick(g, 1);
+            noSample(c, tap(g, 1, desk, Direction.SOUTH));
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

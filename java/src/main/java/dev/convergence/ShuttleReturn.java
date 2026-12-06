@@ -8,7 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** Read the saved lanes in reverse while sounding each voice at its original source pulse. */
-record ShuttleReturn(List<Direction> lanes, int nextStep) {
+record ShuttleReturn(List<Direction> lanes, int nextStep, ShuttleSampler sampler) {
     ShuttleReturn { lanes = List.copyOf(lanes); }
 
     ShuttleReturn play(ServerPlayer player, RosetteRound round) {
@@ -16,9 +16,15 @@ record ShuttleReturn(List<Direction> lanes, int nextStep) {
         var lane = lanes.get(source);
         String part = FlipWeave.soundPulse(player, round, lane, source);
         int next = (nextStep + 1) % lanes.size();
+        boolean unlock = next == 0 && sampler == null;
         ConcertStage.overlay(player, "Shuttle Return • Return " + (nextStep + 1) + "/4 • Source " + (source + 1)
-            + "/4 • " + FlipWeave.lane(lane) + " • " + part + " • Next: " + (next + 1) + "/4");
-        return new ShuttleReturn(lanes, next);
+            + "/4 • " + FlipWeave.lane(lane) + " • " + part + " • Next: " + (next + 1) + "/4"
+            + (unlock ? " • North/south: Shuttle Sampler" : ""));
+        return new ShuttleReturn(lanes, next, unlock ? ShuttleSampler.start() : sampler);
+    }
+
+    ShuttleReturn sample(ServerPlayer player, RosetteRound round, Direction face) {
+        return new ShuttleReturn(lanes, nextStep, sampler.play(player, round, lanes, face));
     }
 
     void draw(ServerPlayer player, BlockPos desk) {
