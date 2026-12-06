@@ -650,6 +650,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="cfLead_g" disabled>Keep lead · North</button>
 <button type="button" class="btn" id="cfEcho_g" disabled>Keep echo · South</button>
 </div><p class="status" id="cfStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="flipBoard_g" aria-labelledby="flipTitle_g" hidden>
+<div><h2 id="flipTitle_g">Cutoff Flip</h2>
+<p>Play the voice you left out of each pulse. Compare the two columns as you go. A rest takes up one pulse in either part.</p></div>
+<div><div class="orbit-map" id="flipFig_g" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="flipPlay_g" disabled>Play flipped pulse · South</button></div>
+<p class="status" id="flipStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1110,6 +1116,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Wreath Trio: close a Rosette Round at the lectern and finish its Wreath Cadence. With the same rosette, sneak-tap south to arrange. For each petal pair, tap north for departure, south for arrival or sneak-east for both. Sneak-north plays the next beat of your finished score.</li>
 <li>Petal Canon: play all three beats of your arranged Wreath Trio once. Sneak-tap the west face of the lectern with that rosette for each canon pulse. Sneak-north still plays the original trio.</li>
 <li>Canon Cutoff: finish all four Petal Canon pulses at the lectern. Sneak-east opens your take. Tap north to keep the lead or south to keep the echo for each pulse, including rests. Sneak-east replays a finished take one pulse at a time. North begins a fresh take.</li>
+<li>Cutoff Flip: replay all four pulses of your finished Cutoff take. Tap south at the lectern to hear the voice you left out, one pulse at a time. North starts a fresh take.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1390,6 +1397,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="cfLead_p" disabled>Keep lead · North</button>
 <button type="button" class="btn" id="cfEcho_p" disabled>Keep echo · South</button>
 </div><p class="status" id="cfStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="flipBoard_p" aria-labelledby="flipTitle_p" hidden>
+<div><h2 id="flipTitle_p">Cutoff Flip</h2>
+<p>Play the voice you left out of each pulse. Compare the two columns as you go. A rest takes up one pulse in either part.</p></div>
+<div><div class="orbit-map" id="flipFig_p" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="flipPlay_p" disabled>Play flipped pulse · South</button></div>
+<p class="status" id="flipStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4698,6 +4711,10 @@ function openCutoff() {
       take.message = cutoffSound(trio, pulse, take.voices[pulse], 'Replayed');
       take.played = pulse + 1;
       take.message += ' Next: pulse ' + (take.played % 4 + 1) + '.';
+      if (take.played === 4 && !take.flip) {
+        take.flip = {played: 0, message: 'Ready. Play the flipped voice on pulse 1/4.'};
+        take.message += ' Cutoff Flip unlocked. Tap south to play the other voice.';
+      }
     } else {
       const pulse = take.voices.length;
       const cue = ['The echo rests.', 'Lead beat 2 or echo beat 1.', 'Lead beat 3 or echo beat 2.', 'The lead rests.'][pulse];
@@ -4707,7 +4724,7 @@ function openCutoff() {
   FFK.forEach(renderCutoff);
 }
 
-function keepCutoff(voice) {
+function keepCutoff(voice, panel) {
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
   if (!take) return;
@@ -4719,13 +4736,89 @@ function keepCutoff(voice) {
     return;
   }
   const pulse = take.voices.length;
+  const moveFocus = pulse === 3 && document.activeElement === $('cf' + voice + '_' + panel);
   take.message = cutoffSound(trio, pulse, voice, 'Kept');
   take.voices.push(voice);
   take.message += take.voices.length === 4 ? ' Take complete. Replay from pulse 1.' : ' Choose pulse ' + (pulse + 2) + '.';
   FFK.forEach(renderCutoff);
+  if (moveFocus) $('cfEast_' + panel).focus();
+}
+
+function oppositeCutoffVoice(voice) {
+  return voice === 'Lead' ? 'Echo' : 'Lead';
+}
+
+function playCutoffFlip() {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const flip = take?.flip;
+  if (!flip) return;
+  const pulse = flip.played % 4;
+  const voice = oppositeCutoffVoice(take.voices[pulse]);
+  flip.played = pulse + 1;
+  flip.message = cutoffSound(trio, pulse, voice, 'Flipped') + ' Next: pulse ' + (flip.played % 4 + 1) + '.';
+  FFK.forEach(renderCutoffFlip);
+}
+
+function renderCutoffFlip(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const flip = take?.flip;
+  const board = $('flipBoard_' + panel), fig = $('flipFig_' + panel);
+  board.hidden = !flip;
+  $('flipPlay_' + panel).disabled = !flip;
+  $('flipStatus_' + panel).textContent = flip?.message || '';
+  if (!flip) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    return;
+  }
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const description = [];
+  const rows = take.voices.map((kept, index) => {
+    const pulse = index + 1, flipped = oppositeCutoffVoice(kept);
+    const active = pulse === flip.played;
+    function lane(voice, x) {
+      const notes = cutoffPart(trio, index, voice);
+      const names = notes.map(note => note.name).join(' + ') || 'Rest';
+      const pitches = notes.map(note => chVoice(role, note.id).p).join(' · ');
+      const glyph = !notes.length ? '<path d="M0 0h10" stroke="currentColor" stroke-width="2.2"/>'
+        : voice === 'Lead' ? '<circle cx="5" r="4" fill="currentColor"/>'
+        : '<path d="m5 -5 5 5 -5 5 -5 -5Z" fill="currentColor"/>';
+      const ink = voice === 'Lead' ? '#68391e' : '#214f54';
+      const svg = `<g transform="translate(${x} 0)">
+        <g transform="translate(1 12)" color="${ink}">${glyph}</g>
+        <text x="17" y="16" font-weight="bold" font-size="12" fill="${ink}">${voice}</text>
+        <text x="0" y="30" font-size="10" fill="#243137">${names}</text>
+        <text x="0" y="42" font-size="9" fill="#465859">${pitches}</text></g>`;
+      return {names, pitches, svg};
+    }
+    const left = lane(kept, 36), right = lane(flipped, 197);
+    description.push('Pulse ' + pulse + ', kept ' + kept + ', ' + left.names + ', flipped ' +
+      flipped + ', ' + right.names + (active ? ', playing' : '') +
+      (left.pitches ? '. Kept notes: ' + left.pitches : '') +
+      (right.pitches ? '. Flipped notes: ' + right.pitches : ''));
+    return `<g transform="translate(0 ${54 + 51 * index})" data-flip-pulse="${pulse}" data-kept="${kept}"
+      data-flipped="${flipped}" data-pitches="${right.names}" data-phase="${active ? 'playing' : 'ready'}">
+      <rect x="6" y="0" width="338" height="47" rx="4" fill="${active ? '#fff0be' : '#eaf1e8'}"/>
+      <path d="M182 5v37" stroke="#9aa9a2"/>
+      ${active ? '<path d="M10 17l5 6-5 6Z" fill="#533052"/>' : ''}
+      <text x="22" y="27" text-anchor="middle" fill="#30484a" font-size="13" font-weight="bold">${pulse}</text>
+      ${left.svg}${right.svg}</g>`;
+  }).join('');
+  fig.dataset.played = flip.played;
+  fig.setAttribute('aria-label', ['Cutoff Flip', ...description].join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 350 259" font-family="sans-serif" aria-hidden="true">
+    <rect width="350" height="259" rx="8" fill="#203e43"/>
+    <text x="12" y="25" font-family="Georgia,serif" font-size="23" fill="#ffe8b0">Cutoff Flip</text>
+    <text x="337" y="22" text-anchor="end" font-size="11" fill="#f1f5e9">${flip.played ? 'Pulse ' + flip.played + ' / 4' : 'Ready'}</text>
+    <text x="36" y="46" font-size="11" font-weight="bold" fill="#f6e5c6">Kept voice</text>
+    <text x="197" y="46" font-size="11" font-weight="bold" fill="#d4eee7">Flipped voice</text>${rows}</svg>`;
 }
 
 function renderCutoff(panel) {
+  renderCutoffFlip(panel);
   const trio = wreathCadence?.trio;
   const canon = trio?.canon;
   const take = canon?.cutoff;
@@ -7307,8 +7400,9 @@ for (const panel of FFK) {
   $('wtPlay_' + panel).addEventListener('click', playTrioBeat);
   $('pcPlay_' + panel).addEventListener('click', playCanonPulse);
   $('cfEast_' + panel).addEventListener('click', openCutoff);
-  $('cfLead_' + panel).addEventListener('click', () => keepCutoff('Lead'));
-  $('cfEcho_' + panel).addEventListener('click', () => keepCutoff('Echo'));
+  $('flipPlay_' + panel).addEventListener('click', playCutoffFlip);
+  $('cfLead_' + panel).addEventListener('click', () => keepCutoff('Lead', panel));
+  $('cfEcho_' + panel).addEventListener('click', () => keepCutoff('Echo', panel));
   $('wcStart_' + panel).addEventListener('click', startCadence);
   $('wcDeparture_' + panel).addEventListener('click', () => hearCadence(0));
   $('wcArrival_' + panel).addEventListener('click', () => hearCadence(1));
