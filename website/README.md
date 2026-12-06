@@ -114,3 +114,5 @@ After completing Duet Inversion, choose **Lead calls** or **Answer calls** to pl
 **Cutoff Flip** opens after you replay every pulse of a finished Canon Cutoff take. Tap south to perform the opposite voice on the same pulse. The two-column score shows the kept voice, the flipped voice and their notes or rests. A fresh take clears the flip.
 
 For a focused WebKit check, run `GUIDE_BROWSER=webkit node website/qa/strip-countermelody.cjs <field-guide-url-or-standalone-file> --cutoff-flip` from the repository root with Playwright and its WebKit browser installed. The fixture exercises both keyboard playback and muted touch.
+
+**Flip Weave** opens once all four Cutoff Flip pulses have played. At the original empty lectern, use a plain stick on west or east. West alternates kept and flipped voices starting with kept, and east starts with flipped. Both share the next pulse. Switch sides during the phrase, or follow one through all four. A fresh take clears the weave. Run the focused guide test with `--flip-weave`.

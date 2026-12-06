@@ -590,9 +590,23 @@ async function play(browser, url, touch, flipOnly) {
       assert.match(await id('cfStatus_p').textContent(),/Replayed pulse/);
     }
     const complementary = [beats[0],beats[0],beats[2],beats[2]];
+    assert(await id('weaveWest_p').isDisabled());
+    let weaveReady=false;
     for (const pulse of [0,1,2,3,0]) {
       const notes=await musicInput('flip','Play',pulse%2?'g':'p');
       checkChord(notes,complementary[pulse].pitches);
+      weaveReady ||= pulse===3;
+      assert.equal(await id('weaveWest_p').isEnabled(),weaveReady);
+      assert.equal(await id('weaveEast_g').isEnabled(),weaveReady);
+      if (pulse===3) {
+        for (const side of ['g','p']) {
+          const fig=id('weaveFig_'+side);
+          assert.equal(await fig.locator('[data-next="true"]').getAttribute('data-weave-pulse'),'1');
+          assert.equal(await fig.locator('[data-phase="playing"]').count(),0);
+          assert((await fig.getAttribute('aria-label')).includes('Next: pulse 1/4'));
+          assert.match(await id('flipStatus_'+side).textContent(),/Choose Play west weave or Play east weave/);
+        }
+      }
       const voice=kept[pulse]==='Lead'?'Echo':'Lead';
       for (const side of ['g','p']) {
         const fig=id('flipFig_'+side);
@@ -606,15 +620,49 @@ async function play(browser, url, touch, flipOnly) {
       }
       assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
     }
+    // Two uniform passes cover both sources on all four pulses. Mixed directions must share the cursor.
+    const lanes=['West','West','West','West','East','East','East','East','West','East','East','West','East'];
+    for (const [step,lane] of lanes.entries()) {
+      const pulse=step%4;
+      const expectedKept=(pulse%2===0)===(lane==='West');
+      const selected=expectedKept?source[pulse]:complementary[pulse];
+      const expectedVoice=expectedKept?kept[pulse]:(kept[pulse]==='Lead'?'Echo':'Lead');
+      const phrase=expectedKept?'Kept':'Flip';
+      const heard=await musicInput('weave',lane,step%2?'p':'g');
+      if (selected) checkChord(heard,selected.pitches);
+      else assert.deepEqual(heard,[],'A rest advances the weave without starting an oscillator');
+      for (const side of ['p','g']) {
+        const fig=id('weaveFig_'+side);
+        assert.equal(await fig.getAttribute('data-played'),String(pulse+1));
+        assert.equal(await fig.getAttribute('data-lane'),lane);
+        const next=fig.locator('[data-next="true"]');
+        assert.equal(await next.getAttribute('data-weave-pulse'),String((pulse+1)%4+1));
+        assert((await next.textContent()).includes('NEXT'));
+        assert((await fig.getAttribute('aria-label')).includes('Next: pulse '+((pulse+1)%4+1)+'/4'));
+        const cell=fig.locator('[data-phase="playing"]');
+        assert.equal(await cell.count(),1);
+        assert.equal(await cell.getAttribute('data-weave-lane'),lane);
+        assert.equal(await cell.getAttribute('data-source'),phrase);
+        assert.equal(await cell.getAttribute('data-voice'),expectedVoice);
+        assert.equal(await cell.getAttribute('data-pitches'),selected?.label||'Rest');
+        assert.match(await id('weaveStatus_'+side).textContent(),new RegExp(lane+' · '+phrase+' pulse '+(pulse+1)+'/4'));
+      }
+      assert.equal(await id('flipFig_g').getAttribute('data-played'),'1');
+      assert.equal(await id('cfFig_p').getAttribute('data-played'),'1');
+    }
     assert.equal(await id('pcFig_g').getAttribute('data-played'),originalCanon);
     await checkScore(2);
     await musicInput('pc','Play','g');
     assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
     assert.equal(await id('flipFig_g').getAttribute('data-played'),'1','Playing the canon leaves the flip alone');
+    assert.equal(await id('weaveFig_g').getAttribute('data-played'),'1','Playing the canon leaves the weave alone');
     await cutoff('East','p');
     assert.equal(await id('flipFig_p').getAttribute('data-played'),'1','Playing the original Take leaves the flip alone');
+    await musicInput('flip','Play','p');
+    assert.equal(await id('weaveFig_p').getAttribute('data-played'),'1','Replaying either parent leaves the weave alone');
     assert.deepEqual(await cutoff('Lead','p'),[], 'Starting a fresh take is silent');
     assert(await id('flipBoard_g').isHidden());
+    assert(await id('weaveBoard_p').isHidden());
     assert.equal(await id('cfFig_g').getAttribute('data-recorded'),'0');
     assert.equal(await id('cfFig_g').getAttribute('data-played'),'0');
     for (const [pulse,voice] of ['Lead','Echo','Lead','Echo'].entries()) {
@@ -643,6 +691,7 @@ async function play(browser, url, touch, flipOnly) {
     assert(await id('pcBoard_g').isHidden(),'Restarting the trio clears its canon');
     assert(await id('cfBoard_g').isHidden(),'Restarting the trio clears the cutoff take');
     assert(await id('flipBoard_g').isHidden(),'Restarting the trio clears its flip');
+    assert(await id('weaveBoard_g').isHidden(),'Restarting the trio clears its weave');
     await checkScore();
     await act('Both','g');
   }
@@ -2428,12 +2477,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Cutoff Flip'});
+    const button = page.getByRole('link',{name:'Play Flip Weave'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/cutoff-flip.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/flip-weave.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2620,6 +2669,11 @@ async function offlineShortcut(browser, origin, width) {
       await offline.locator('#flipPlay_p').click();
       assert.equal(await offline.locator('#flipFig_g').getAttribute('data-played'),String(pulse));
     }
+    for (const [step,lane] of ['East','West','West','East','West'].entries()) {
+      await offline.locator('#weave'+lane+'_p').click();
+      assert.equal(await offline.locator('#weaveFig_g').getAttribute('data-played'),String(step%4+1));
+    }
+    console.log('PASS offline Flip Weave at '+width+'px: crossed both ways at the current pulse and wrapped.');
     console.log('PASS offline Cutoff Flip at '+width+'px: all four complementary voices and wrap.');
     console.log('PASS offline Canon Cutoff at '+width+'px: kept and replayed a mixed take with two rests and a fifth-pulse wrap.');
     console.log('PASS offline Petal Canon at '+width+'px: played all four pulses and looped to the lead.');
@@ -2676,7 +2730,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -2684,6 +2738,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Flip Weave: both four-pulse patterns, mixed west/east across wrap, both panels, real source chords and rests, independent cursors, fresh take and reset.');
     console.log('PASS Cutoff Flip: four-replay unlock, opposite original pitches, silent rests, independent wrap, reset and focused keyboard continuation; desktop and muted touch.');
     if (flipOnly) return;
     console.log('PASS Canon Cutoff: four pulse choices, original solo pitches, intentional silent rests, cue, wrap, independent cursors, fresh take and reset on keyboard and muted touch.');

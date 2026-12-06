@@ -656,6 +656,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="flipFig_g" role="img"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="flipPlay_g" disabled>Play flipped pulse · South</button></div>
 <p class="status" id="flipStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="weaveBoard_g" aria-labelledby="weaveTitle_g" hidden>
+<div><h2 id="weaveTitle_g">Flip Weave</h2>
+<p>West starts with your kept voice. East starts with its flip. Both switch voices on every pulse. Follow one side or cross mid-phrase to choose a different part.</p></div>
+<div><div class="orbit-map" id="weaveFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Play the next weave pulse">
+<button type="button" class="btn" id="weaveWest_g" disabled>Play west weave · West</button>
+<button type="button" class="btn" id="weaveEast_g" disabled>Play east weave · East</button></div>
+<p class="status" id="weaveStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1117,6 +1125,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Petal Canon: play all three beats of your arranged Wreath Trio once. Sneak-tap the west face of the lectern with that rosette for each canon pulse. Sneak-north still plays the original trio.</li>
 <li>Canon Cutoff: finish all four Petal Canon pulses at the lectern. Sneak-east opens your take. Tap north to keep the lead or south to keep the echo for each pulse, including rests. Sneak-east replays a finished take one pulse at a time. North begins a fresh take.</li>
 <li>Cutoff Flip: replay all four pulses of your finished Cutoff take. Tap south at the lectern to hear the voice you left out, one pulse at a time. North starts a fresh take.</li>
+<li>Flip Weave: play all four Cutoff Flip pulses. Tap the west or east side of the original empty lectern with a plain stick. West alternates kept, flip, kept, flip. East plays the opposite on each pulse. Switch sides to change the next note.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1403,6 +1412,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="flipFig_p" role="img"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="flipPlay_p" disabled>Play flipped pulse · South</button></div>
 <p class="status" id="flipStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="weaveBoard_p" aria-labelledby="weaveTitle_p" hidden>
+<div><h2 id="weaveTitle_p">Flip Weave</h2>
+<p>West starts with your kept voice. East starts with its flip. Both switch voices on every pulse. Follow one side or cross mid-phrase to choose a different part.</p></div>
+<div><div class="orbit-map" id="weaveFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Play the next weave pulse">
+<button type="button" class="btn" id="weaveWest_p" disabled>Play west weave · West</button>
+<button type="button" class="btn" id="weaveEast_p" disabled>Play east weave · East</button></div>
+<p class="status" id="weaveStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4757,10 +4774,95 @@ function playCutoffFlip() {
   const voice = oppositeCutoffVoice(take.voices[pulse]);
   flip.played = pulse + 1;
   flip.message = cutoffSound(trio, pulse, voice, 'Flipped') + ' Next: pulse ' + (flip.played % 4 + 1) + '.';
+  if (flip.played === 4 && !flip.weave) {
+    flip.weave = {played: 0, lane: '', message: 'Ready. Choose west or east for pulse 1/4.'};
+    flip.message += ' Flip Weave unlocked. Choose Play west weave or Play east weave for pulse 1.';
+  }
   FFK.forEach(renderCutoffFlip);
 }
 
+function weavePart(kept, pulse, lane) {
+  const useKept = (pulse % 2 === 0) === (lane === 'West');
+  return {source: useKept ? 'Kept' : 'Flip', voice: useKept ? kept : oppositeCutoffVoice(kept)};
+}
+
+function playFlipWeave(lane) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const weave = take?.flip?.weave;
+  if (!weave) return;
+  const pulse = weave.played % 4;
+  const {voice, source} = weavePart(take.voices[pulse], pulse, lane);
+  weave.played = pulse + 1;
+  weave.lane = lane;
+  weave.message = cutoffSound(trio, pulse, voice, lane + ' · ' + source) + ' Next: pulse ' + (weave.played % 4 + 1) + '.';
+  FFK.forEach(renderFlipWeave);
+}
+
+function renderFlipWeave(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const weave = take?.flip?.weave;
+  const fig = $('weaveFig_' + panel);
+  $('weaveBoard_' + panel).hidden = !weave;
+  $('weaveWest_' + panel).disabled = !weave;
+  $('weaveEast_' + panel).disabled = !weave;
+  $('weaveStatus_' + panel).textContent = weave?.message || '';
+  if (!weave) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    delete fig.dataset.lane;
+    return;
+  }
+  fig.dataset.played = weave.played;
+  fig.dataset.lane = weave.lane;
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const nextPulse = weave.played % 4 + 1;
+  const description = ['Flip Weave', 'Next: pulse ' + nextPulse + '/4'];
+  const rows = take.voices.map((kept, index) => {
+    const pulse = index + 1;
+    const y = 54 + 52 * index;
+    const cells = ['West', 'East'].map((lane, side) => {
+      const {source, voice} = weavePart(kept, index, lane);
+      const notes = cutoffPart(trio, index, voice);
+      const names = notes.map(note => note.name).join(' + ') || 'Rest';
+      const pitches = notes.map(note => chVoice(role, note.id).p).join(' · ');
+      const active = weave.played === pulse && weave.lane === lane;
+      description.push('Pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice + ', ' + names +
+        (pitches ? ', ' + pitches : '') + (active ? ', playing' : ''));
+      const tint = source === 'Kept' ? '#7c392e' : '#244e67';
+      const x = side ? 198 : 8;
+      return `<g transform="translate(${x} ${y})" data-weave-lane="${lane}" data-source="${source}" data-voice="${voice}"
+        data-pitches="${names}" data-phase="${active ? 'playing' : 'ready'}">
+        <rect width="144" height="46" rx="4" fill="${active ? '#fff0a3' : '#faf5e7'}" stroke="${active ? '#f8cf6b' : '#a8a291'}"/>
+        <text x="7" y="14" font-weight="bold" font-size="11" fill="${tint}">${source} · ${voice}</text>
+        ${active ? '<path d="M133 6l6 5-6 5Z" fill="#47364d"/>' : ''}
+        <text x="7" y="29" font-size="10" fill="#262c37">${names}</text>
+        <text x="7" y="41" font-size="9" fill="#434956">${pitches}</text></g>`;
+    }).join('');
+    const leftColor = index % 2 ? '#9fdaea' : '#f3ad83';
+    const rightColor = index % 2 ? '#f3ad83' : '#9fdaea';
+    const cross = index === 3 ? '' : `<g fill="none" stroke-linecap="round" stroke-width="3">
+      <path d="M157 ${y+24}C157 ${y+48} 193 ${y+52} 193 ${y+76}" stroke="${leftColor}"/>
+      <path d="M193 ${y+24}C193 ${y+48} 157 ${y+52} 157 ${y+76}" stroke="#263044" stroke-width="7"/>
+      <path d="M193 ${y+24}C193 ${y+48} 157 ${y+52} 157 ${y+76}" stroke="${rightColor}"/></g>`;
+    return `<g data-weave-pulse="${pulse}" data-next="${pulse === nextPulse}">${cross}${cells}
+      <circle cx="157" cy="${y+24}" r="3" fill="${leftColor}"/><circle cx="193" cy="${y+24}" r="3" fill="${rightColor}"/>
+      <text x="175" y="${y+28}" text-anchor="middle" fill="#fff3cf" font-size="12" font-weight="bold">${pulse}</text>
+      ${pulse === nextPulse ? `<text x="175" y="${y+39}" text-anchor="middle" font-weight="bold" font-size="8" fill="#fff3cf" stroke="#263044" stroke-width="3" paint-order="stroke">NEXT</text>` : ''}</g>`;
+  }).join('');
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 350 264" aria-hidden="true" font-family="sans-serif">
+    <rect width="350" height="264" rx="8" fill="#263044"/>
+    <text x="9" y="26" fill="#fff1c2" font-family="Georgia,serif" font-size="23">Flip Weave</text>
+    <text x="340" y="23" fill="#e6e9ee" text-anchor="end" font-size="11">${weave.played ? weave.lane + ' · Pulse ' + weave.played + '/4' : 'Ready'}</text>
+    <text x="13" y="47" fill="#fff3cf" font-size="11" font-weight="bold">West</text>
+    <text x="204" y="47" fill="#fff3cf" font-size="11" font-weight="bold">East</text>${rows}</svg>`;
+}
+
 function renderCutoffFlip(panel) {
+  renderFlipWeave(panel);
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
   const flip = take?.flip;
@@ -7401,6 +7503,9 @@ for (const panel of FFK) {
   $('pcPlay_' + panel).addEventListener('click', playCanonPulse);
   $('cfEast_' + panel).addEventListener('click', openCutoff);
   $('flipPlay_' + panel).addEventListener('click', playCutoffFlip);
+  for (const lane of ['West', 'East']) {
+    $('weave' + lane + '_' + panel).addEventListener('click', () => playFlipWeave(lane));
+  }
   $('cfLead_' + panel).addEventListener('click', () => keepCutoff('Lead', panel));
   $('cfEcho_' + panel).addEventListener('click', () => keepCutoff('Echo', panel));
   $('wcStart_' + panel).addEventListener('click', startCadence);
