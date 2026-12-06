@@ -110,3 +110,7 @@ After completing Duet Inversion, choose **Lead calls** or **Answer calls** to pl
 **Petal Canon** unlocks after playing through all three Wreath Trio beats. Each press plays one pulse of the round. The echo follows the lead one beat later. A fifth press loops, and playing the original trio keeps its own place.
 
 **Canon Cutoff** opens after performing all four Petal Canon pulses. Keep the lead or the echo on each pulse, with a silent rest when that voice sits out. Replay the four choices one at a time, or start a fresh take. The original trio and canon keep their own places.
+
+**Cutoff Flip** opens after you replay every pulse of a finished Canon Cutoff take. Tap south to perform the opposite voice on the same pulse. The two-column score shows the kept voice, the flipped voice and their notes or rests. A fresh take clears the flip.
+
+For a focused WebKit check, run `GUIDE_BROWSER=webkit node website/qa/strip-countermelody.cjs <field-guide-url-or-standalone-file> --cutoff-flip` from the repository root with Playwright and its WebKit browser installed. The fixture exercises both keyboard playback and muted touch.

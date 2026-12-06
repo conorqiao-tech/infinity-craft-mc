@@ -2,9 +2,9 @@
 const assert = require('node:assert/strict');
 const {resolve} = require('node:path');
 const {pathToFileURL} = require('node:url');
-const {chromium} = require('playwright');
+const {chromium, webkit} = require('playwright');
 
-async function play(browser, url, touch) {
+async function play(browser, url, touch, flipOnly) {
   const page = await browser.newPage(touch ? {viewport:{width:390,height:844}, hasTouch:true, isMobile:true} : {});
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -16,7 +16,7 @@ async function play(browser, url, touch) {
       return start.apply(this,args);
     };
   });
-  if (url.startsWith('file:')) await page.context().setOffline(true);
+  if (url.startsWith('file:')) await page.context().route(/^https?:/, route => route.abort());
   await page.goto(url);
   const tap = locator => touch ? locator.tap() : locator.click();
   const id = x => page.locator('#'+x);
@@ -575,23 +575,66 @@ async function play(browser, url, touch) {
     }
     assert(await id('cfEcho_g').isDisabled());
     assert.match(await id('cfLead_g').textContent(),/fresh take/);
+    if (!touch) {
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'cfEast_g','Completing with Lead focuses Replay in the same panel');
+    }
+    assert(await id('flipPlay_p').isDisabled());
     const originalCanon=await id('pcFig_g').getAttribute('data-played');
+    let unlocked=false;
     for (const pulse of [0,1,2,3,0]) {
       checkCut(await cutoff('East',pulse%2?'g':'p'),pulse);
       assert.equal(await id('cfFig_g').getAttribute('data-played'),String(pulse+1));
       assert.equal(await id('cfFig_p').locator('[data-phase="playing"]').getAttribute('data-cutoff-pulse'),String(pulse+1));
+      unlocked ||= pulse===3;
+      assert.equal(await id('flipPlay_p').isEnabled(),unlocked,'Four kept replays unlock the flip');
       assert.match(await id('cfStatus_p').textContent(),/Replayed pulse/);
+    }
+    const complementary = [beats[0],beats[0],beats[2],beats[2]];
+    for (const pulse of [0,1,2,3,0]) {
+      const notes=await musicInput('flip','Play',pulse%2?'g':'p');
+      checkChord(notes,complementary[pulse].pitches);
+      const voice=kept[pulse]==='Lead'?'Echo':'Lead';
+      for (const side of ['g','p']) {
+        const fig=id('flipFig_'+side);
+        const row=fig.locator('[data-phase="playing"]');
+        assert.equal(await row.getAttribute('data-flip-pulse'),String(pulse+1));
+        assert.equal(await row.getAttribute('data-kept'),kept[pulse]);
+        assert.equal(await row.getAttribute('data-flipped'),voice);
+        assert.equal(await row.getAttribute('data-pitches'),complementary[pulse].label);
+        assert((await fig.getAttribute('aria-label')).includes('flipped '+voice+', '+complementary[pulse].label+', playing'));
+        assert((await id('flipStatus_'+side).textContent()).includes('Flipped pulse '+(pulse+1)+'/4 · '+voice+' · '+complementary[pulse].label));
+      }
+      assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
     }
     assert.equal(await id('pcFig_g').getAttribute('data-played'),originalCanon);
     await checkScore(2);
     await musicInput('pc','Play','g');
     assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
+    assert.equal(await id('flipFig_g').getAttribute('data-played'),'1','Playing the canon leaves the flip alone');
+    await cutoff('East','p');
+    assert.equal(await id('flipFig_p').getAttribute('data-played'),'1','Playing the original Take leaves the flip alone');
     assert.deepEqual(await cutoff('Lead','p'),[], 'Starting a fresh take is silent');
+    assert(await id('flipBoard_g').isHidden());
     assert.equal(await id('cfFig_g').getAttribute('data-recorded'),'0');
     assert.equal(await id('cfFig_g').getAttribute('data-played'),'0');
     for (const [pulse,voice] of ['Lead','Echo','Lead','Echo'].entries()) {
       const beat = [0,0,2,2][pulse];
       checkChord(await cutoff(voice,'g'),beats[beat].pitches);
+    }
+    if (!touch) {
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'cfEast_g','Completing with Echo focuses Replay in the same panel');
+      await page.keyboard.press('Enter');
+      checkChord(await tones(),beats[0].pitches);
+      assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
+    }
+    for (let i=touch?0:1;i<4;i++) await cutoff('East','p');
+    for (const [pulse,sourceBeat] of [null,1,1,null].entries()) {
+      const sounded=await musicInput('flip','Play','g');
+      if (sourceBeat===null) {
+        assert.deepEqual(sounded,[],'The flipped voice can be a silent rest');
+        assert((await id('flipStatus_p').textContent()).includes('Rest'));
+      } else checkChord(sounded,beats[sourceBeat].pitches);
+      assert.equal(await id('flipFig_p').getAttribute('data-played'),String(pulse+1));
     }
     await checkScore(2);
     assert.equal(await id('roseStatus_p').textContent(),reader,'Arranging and playing leave the portable reader alone');
@@ -599,6 +642,7 @@ async function play(browser, url, touch) {
     beats.length=0;
     assert(await id('pcBoard_g').isHidden(),'Restarting the trio clears its canon');
     assert(await id('cfBoard_g').isHidden(),'Restarting the trio clears the cutoff take');
+    assert(await id('flipBoard_g').isHidden(),'Restarting the trio clears its flip');
     await checkScore();
     await act('Both','g');
   }
@@ -692,6 +736,40 @@ async function play(browser, url, touch) {
       assert.equal(await id('wcFig_g').getAttribute('data-solved'),'0');
       assert(await id('wcHarmony_p').isDisabled());
     }
+  }
+
+  async function exercisePitchFixture() {
+    // Two different printed panels sound Ember. A third shares Ember and also sounds Half Moon.
+    const fixture={ver:1,playbill:{ver:1}};
+    fixture.pins=[3,2,1];
+    fixture.playbill.callers=['Lead','Lead','Lead'];
+    fixture.playbill.folio={
+      ver:1,refrain:1,pairs:{Meet:[3,3],Cross:[2,1],Return:[0,1]},
+      fold:{ver:1,light:'Dusk',tiles:[1,0,0,2],strip:{ver:1,pins:[1,5,7],
+        swatch:{ver:1,flower:'Tide',mark:{ver:1,bearing:1,score:{ver:1,chart:'ember',col:0,role:'harp',note:'moon'}}}}}
+    };
+    await page.evaluate(({key,fixture,touch})=>localStorage.setItem(key,JSON.stringify({rosette:fixture,sound:!touch})),{key,fixture,touch});
+    await page.reload();
+    const fixturePanels=await id('roseFig_p').locator('[data-petal]').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.panel)));
+    assert.deepEqual(fixturePanels,[3,2,4],'Distinct printed panels can have the same chord');
+    const fixturePetals=[];
+    for (let i=0;i<3;i++) fixturePetals.push({pitches:frequencies(await musicInput('rose','Play','p'))});
+    if (!touch) {
+      const [a,b,c]=fixturePetals.map(p=>p.pitches);
+      assert.deepEqual(a,b);
+      assert.equal(a.length,4,'One harp pitch sounds four partials');
+      assert.equal(c.length,8,'The two-pitch chord sounds eight partials');
+      assert(a.every(hz=>c.includes(hz)));
+    }
+    for (const name of ['Start','East','East','East']) await musicInput('round',name,'p');
+    await exerciseCadence(fixturePetals,[1,2,3,1],'clockwise',['Ember Peaks','Ember Peaks','Half Moon + Ember Peaks']);
+  }
+
+  if (flipOnly) {
+    await exercisePitchFixture();
+    assert.deepEqual(errors,[]);
+    await page.close();
+    return;
   }
 
   async function exerciseRound(sequence) {
@@ -2324,30 +2402,7 @@ async function play(browser, url, touch) {
   for (const i of [0,1,2,0]) await playPetal(rosetteSequence,i,i===2?'p':'g');
   await checkRound(rosetteSequence,[1,3],'counterclockwise');
   assert(await id('spotBoard_g').isHidden());
-  // Two different printed panels sound Ember. A third shares Ember and also sounds Half Moon.
-  const fixture=structuredClone(portable);
-  fixture.pins=[3,2,1];
-  fixture.playbill.callers=['Lead','Lead','Lead'];
-  fixture.playbill.folio={
-    ver:1,refrain:1,pairs:{Meet:[3,3],Cross:[2,1],Return:[0,1]},
-    fold:{ver:1,light:'Dusk',tiles:[1,0,0,2],strip:{ver:1,pins:[1,5,7],
-      swatch:{ver:1,flower:'Tide',mark:{ver:1,bearing:1,score:{ver:1,chart:'ember',col:0,role:'harp',note:'moon'}}}}}
-  };
-  await page.evaluate(({key,fixture,touch})=>localStorage.setItem(key,JSON.stringify({rosette:fixture,sound:!touch})),{key,fixture,touch});
-  await page.reload();
-  const fixturePanels=await id('roseFig_p').locator('[data-petal]').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.panel)));
-  assert.deepEqual(fixturePanels,[3,2,4],'Distinct printed panels can have the same chord');
-  const fixturePetals=[];
-  for (let i=0;i<3;i++) fixturePetals.push({pitches:frequencies(await musicInput('rose','Play','p'))});
-  if (!touch) {
-    const [a,b,c]=fixturePetals.map(p=>p.pitches);
-    assert.deepEqual(a,b);
-    assert.equal(a.length,4,'One harp pitch sounds four partials');
-    assert.equal(c.length,8,'The two-pitch chord sounds eight partials');
-    assert(a.every(hz=>c.includes(hz)));
-  }
-  for (const name of ['Start','East','East','East']) await musicInput('round',name,'p');
-  await exerciseCadence(fixturePetals,[1,2,3,1],'clockwise',['Ember Peaks','Ember Peaks','Half Moon + Ember Peaks']);
+  await exercisePitchFixture();
   await page.evaluate(({key,portable,print,previous})=>{
     localStorage.setItem(key,JSON.stringify({...previous,rosette:{...portable,pins:[1,4,1]},playbill:print}));
   },{key,portable,print:keptSnapshot,previous:beforePortableTest});
@@ -2373,12 +2428,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Canon Cutoff'});
+    const button = page.getByRole('link',{name:'Play Cutoff Flip'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/canon-cutoff.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/cutoff-flip.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2561,6 +2616,11 @@ async function offlineShortcut(browser, origin, width) {
       await offline.locator('#cf'+name+'_p').click();
     assert.equal(await offline.locator('#cfFig_g').getAttribute('data-played'),'1');
     assert.match(await offline.locator('#cfStatus_p').textContent(),/Replayed pulse 1.*Echo.*Rest/);
+    for (const pulse of [1,2,3,4,1]) {
+      await offline.locator('#flipPlay_p').click();
+      assert.equal(await offline.locator('#flipFig_g').getAttribute('data-played'),String(pulse));
+    }
+    console.log('PASS offline Cutoff Flip at '+width+'px: all four complementary voices and wrap.');
     console.log('PASS offline Canon Cutoff at '+width+'px: kept and replayed a mixed take with two rests and a fifth-pulse wrap.');
     console.log('PASS offline Petal Canon at '+width+'px: played all four pulses and looped to the lead.');
     console.log('PASS offline Wreath Cadence at '+width+'px: heard and classified all three edges from the cached Field Guide.');
@@ -2616,12 +2676,16 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+  const flipOnly = process.argv.includes('--cutoff-flip');
+  const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
+    : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if (url.protocol !== 'file:') {
+    if (!flipOnly && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
-    for (const touch of [false,true]) await play(browser,url.href,touch);
+    for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Cutoff Flip: four-replay unlock, opposite original pitches, silent rests, independent wrap, reset and focused keyboard continuation; desktop and muted touch.');
+    if (flipOnly) return;
     console.log('PASS Canon Cutoff: four pulse choices, original solo pitches, intentional silent rests, cue, wrap, independent cursors, fresh take and reset on keyboard and muted touch.');
     console.log('PASS Petal Canon: gated by a complete trio replay, solo lead and echo, deduplicated two-voice chords, independent cursors, looping score and reset on keyboard and muted touch.');
     console.log('PASS Wreath Trio: three chosen beats, directed petals in both lap directions, simultaneous deduplicated union, looping playback, keyboard, muted touch, accessible score and reset boundaries.');
