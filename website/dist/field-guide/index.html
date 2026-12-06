@@ -641,6 +641,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="pcFig_g" role="img"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="pcPlay_g" disabled>Play canon pulse · Sneak-west</button></div>
 <p class="status" id="pcStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="cfBoard_g" aria-labelledby="cfTitle_g" hidden>
+<div><h2 id="cfTitle_g">Canon Cutoff</h2>
+<p>Keep one voice from each canon pulse. The echo rests on the first pulse and the lead rests on the last. Keeping either rest leaves a silent beat in your take.</p></div>
+<div><div class="orbit-map" id="cfFig_g" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Canon Cutoff controls">
+<button type="button" class="btn" id="cfEast_g" disabled>Open cutoff · Sneak-east</button>
+<button type="button" class="btn" id="cfLead_g" disabled>Keep lead · North</button>
+<button type="button" class="btn" id="cfEcho_g" disabled>Keep echo · South</button>
+</div><p class="status" id="cfStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1100,6 +1109,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Encore Rosette: after matching all three encore slots, tap the top of the same empty lectern with plain paper. Carry or gift the rosette, use it in the air to play the three petals, or sneak-use it for a quiet rewind.</li>
 <li>Wreath Trio: close a Rosette Round at the lectern and finish its Wreath Cadence. With the same rosette, sneak-tap south to arrange. For each petal pair, tap north for departure, south for arrival or sneak-east for both. Sneak-north plays the next beat of your finished score.</li>
 <li>Petal Canon: play all three beats of your arranged Wreath Trio once. Sneak-tap the west face of the lectern with that rosette for each canon pulse. Sneak-north still plays the original trio.</li>
+<li>Canon Cutoff: finish all four Petal Canon pulses at the lectern. Sneak-east opens your take. Tap north to keep the lead or south to keep the echo for each pulse, including rests. Sneak-east replays a finished take one pulse at a time. North begins a fresh take.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1371,6 +1381,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="pcFig_p" role="img"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="pcPlay_p" disabled>Play canon pulse · Sneak-west</button></div>
 <p class="status" id="pcStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="cfBoard_p" aria-labelledby="cfTitle_p" hidden>
+<div><h2 id="cfTitle_p">Canon Cutoff</h2>
+<p>Keep one voice from each canon pulse. The echo rests on the first pulse and the lead rests on the last. Keeping either rest leaves a silent beat in your take.</p></div>
+<div><div class="orbit-map" id="cfFig_p" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Canon Cutoff controls">
+<button type="button" class="btn" id="cfEast_p" disabled>Open cutoff · Sneak-east</button>
+<button type="button" class="btn" id="cfLead_p" disabled>Keep lead · North</button>
+<button type="button" class="btn" id="cfEcho_p" disabled>Keep echo · South</button>
+</div><p class="status" id="cfStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4645,10 +4664,124 @@ function playCanonPulse() {
   canon.played = index + 1;
   canon.message = sound + 'Pulse ' + canon.played + '/4 · ' + canonParts(pulse) + ' · ' +
     pulse.pitches.map(note => note.name).join(' + ') + '. Next: pulse ' + (canon.played % 4 + 1) + '.';
+  if (canon.played === 4 && !canon.cutoffReady) {
+    canon.cutoffReady = true;
+    canon.message += ' Canon Cutoff unlocked. Sneak-east opens your take.';
+  }
   FFK.forEach(renderPetalCanon);
 }
 
+function cutoffPart(trio, pulse, voice) {
+  const parts = petalCanonPulse(trio, pulse);
+  const beat = voice === 'Lead' ? parts.lead : parts.echo;
+  return beat ? trioChord(beat - 1, trio.choices[beat - 1]) : [];
+}
+
+function cutoffSound(trio, pulse, voice, action) {
+  const notes = cutoffPart(trio, pulse, voice);
+  const sound = notes.length ? soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch,
+    {tones: notes.map(note => note.id)}) : '';
+  const label = notes.length ? notes.map(note => note.name).join(' + ') : 'Rest';
+  return sound + action + ' pulse ' + (pulse + 1) + '/4 · ' + voice + ' · ' + label + '.';
+}
+
+function openCutoff() {
+  const trio = wreathCadence?.trio;
+  const canon = trio?.canon;
+  if (!canon?.cutoffReady) return;
+  if (!canon.cutoff) {
+    canon.cutoff = {voices: [], played: 0, message: 'Choose a voice for pulse 1/4. Echo rests here.'};
+  } else {
+    const take = canon.cutoff;
+    if (take.voices.length === 4) {
+      const pulse = take.played % 4;
+      take.message = cutoffSound(trio, pulse, take.voices[pulse], 'Replayed');
+      take.played = pulse + 1;
+      take.message += ' Next: pulse ' + (take.played % 4 + 1) + '.';
+    } else {
+      const pulse = take.voices.length;
+      const cue = ['The echo rests.', 'Lead beat 2 or echo beat 1.', 'Lead beat 3 or echo beat 2.', 'The lead rests.'][pulse];
+      take.message = 'Cue for pulse ' + (pulse + 1) + '/4. ' + cue;
+    }
+  }
+  FFK.forEach(renderCutoff);
+}
+
+function keepCutoff(voice) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  if (!take) return;
+  if (take.voices.length === 4) {
+    if (voice === 'Lead') {
+      trio.canon.cutoff = null;
+      openCutoff();
+    }
+    return;
+  }
+  const pulse = take.voices.length;
+  take.message = cutoffSound(trio, pulse, voice, 'Kept');
+  take.voices.push(voice);
+  take.message += take.voices.length === 4 ? ' Take complete. Replay from pulse 1.' : ' Choose pulse ' + (pulse + 2) + '.';
+  FFK.forEach(renderCutoff);
+}
+
+function renderCutoff(panel) {
+  const trio = wreathCadence?.trio;
+  const canon = trio?.canon;
+  const take = canon?.cutoff;
+  const complete = take?.voices.length === 4;
+  const board = $('cfBoard_' + panel), fig = $('cfFig_' + panel);
+  board.hidden = !canon?.cutoffReady;
+  const east = $('cfEast_' + panel);
+  east.disabled = !canon?.cutoffReady;
+  east.textContent = (complete ? 'Replay next pulse' : take ? 'Show pulse cue' : 'Open cutoff') + ' · Sneak-east';
+  const north = $('cfLead_' + panel);
+  north.disabled = !take;
+  north.textContent = (complete ? 'Start fresh take' : 'Keep lead') + ' · North';
+  $('cfEcho_' + panel).disabled = !take || complete;
+  $('cfStatus_' + panel).textContent = take?.message || '';
+  fig.hidden = !take;
+  if (!take) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    delete fig.dataset.recorded;
+    return;
+  }
+  fig.dataset.played = take.played;
+  fig.dataset.recorded = take.voices.length;
+  const description = [];
+  const rows = [0,1,2,3].map(index => {
+    const voice = take.voices[index] || '';
+    const notes = voice ? cutoffPart(trio, index, voice) : [];
+    const pitches = notes.map(note => note.name).join(' + ') || (voice ? 'Rest' : '');
+    const pulse = index + 1;
+    const active = take.played === pulse;
+    const editing = !complete && index === take.voices.length;
+    const phase = active ? 'playing' : voice ? 'kept' : 'empty';
+    const marker = active ? 'PLAYING' : editing ? 'CHOOSE' : '';
+    description.push('Pulse ' + pulse + ', ' + (voice ? voice + ', ' + pitches : 'empty') +
+      (active ? ', playing' : editing ? ', choose' : ''));
+    const mark = !voice ? '' : !notes.length
+      ? '<path d="M18 14h14" stroke="#602f54" stroke-width="3"/>'
+      : voice === 'Lead' ? '<circle cx="25" cy="14" r="5" fill="#96522e"/>'
+      : '<path d="M25 8l6 6 -6 6 -6 -6Z" fill="#317770"/>';
+    return `<g transform="translate(8 ${38 + 40 * index})" data-cutoff-pulse="${pulse}" data-voice="${voice}" data-pitches="${pitches}" data-phase="${phase}">
+      <rect x="0" y="0" width="304" height="36" rx="4" fill="${active?'#ffedb5':editing?'#fff8e9':'#ece2d4'}" stroke="${active||editing?'#b98e6c':'#685363'}"/>
+      <text x="7" y="19" font-size="13" fill="#4e3343">${pulse}</text>${mark}
+      <text x="42" y="14" font-size="12" font-weight="bold" fill="#402b38">${voice||'—'}</text>
+      <text x="42" y="29" font-size="12" fill="#403440">${pitches}</text>
+      <text x="295" y="15" text-anchor="end" font-size="9" font-weight="bold" fill="#5d3b4c">${marker}</text></g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 203" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="203" rx="8" fill="#412e40"/>
+    <text x="10" y="26" font-family="Georgia,serif" font-size="22" fill="#fff2d3">Canon Cutoff</text>
+    <text x="310" y="24" text-anchor="end" font-size="11" fill="#fce3cf">${take.voices.length}/4 kept</text>${rows}</svg>`;
+  fig.setAttribute('aria-label', ['Canon Cutoff', ...description].join('. '));
+}
+
 function renderPetalCanon(panel) {
+  renderCutoff(panel);
   const trio = wreathCadence?.trio;
   const canon = trio?.canon;
   const board = $('pcBoard_' + panel);
@@ -7173,6 +7306,9 @@ for (const panel of FFK) {
   }
   $('wtPlay_' + panel).addEventListener('click', playTrioBeat);
   $('pcPlay_' + panel).addEventListener('click', playCanonPulse);
+  $('cfEast_' + panel).addEventListener('click', openCutoff);
+  $('cfLead_' + panel).addEventListener('click', () => keepCutoff('Lead'));
+  $('cfEcho_' + panel).addEventListener('click', () => keepCutoff('Echo'));
   $('wcStart_' + panel).addEventListener('click', startCadence);
   $('wcDeparture_' + panel).addEventListener('click', () => hearCadence(0));
   $('wcArrival_' + panel).addEventListener('click', () => hearCadence(1));

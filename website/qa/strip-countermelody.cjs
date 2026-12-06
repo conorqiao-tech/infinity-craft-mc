@@ -526,6 +526,7 @@ async function play(browser, url, touch) {
       const labels=new Set(voices.flatMap(beat=>beat.label.split(' + ')));
       const label=['Kite','Half Moon','Ember Peaks'].filter(name=>labels.has(name)).join(' + ');
       checkChord(await musicInput('pc','Play',pulse%2?'p':'g'),expected);
+      if (pulse === 2) assert(await id('cfEast_g').isDisabled(),'Three canon pulses do not unlock a take');
       for (const side of ['g','p']) {
         const fig=id('pcFig_'+side);
         assert.equal(await fig.getAttribute('data-played'),String(pulse+1));
@@ -547,11 +548,57 @@ async function play(browser, url, touch) {
         assert.equal(await id('pcFig_p').getAttribute('data-played'),'2','Trio replay does not advance the canon');
       }
     }
+    const cutoff = (action, side) => musicInput('cf',action,side);
+    assert.deepEqual(await cutoff('East','g'),[], 'Opening a take is silent');
+    assert.deepEqual(await cutoff('East','p'),[], 'Counting the current pulse is silent');
+    assert.match(await id('cfStatus_p').textContent(),/Cue for pulse 1/);
+    const kept = ['Echo','Lead','Echo','Lead'];
+    // The first echo and final lead are rests. The overlapping middle pulses each retain beat two.
+    const source = [null,beats[1],beats[1],null];
+    function checkCut(notes,pulse) {
+      if (source[pulse]) checkChord(notes,source[pulse].pitches);
+      else assert.deepEqual(notes,[],'An intentional rest produces no oscillator');
+    }
+    for (const [pulse,voice] of kept.entries()) {
+      checkCut(await cutoff(voice,pulse%2?'g':'p'),pulse);
+      const label=source[pulse]?.label || 'Rest';
+      for (const side of ['g','p']) {
+        const fig=id('cfFig_'+side);
+        assert.equal(await fig.getAttribute('data-recorded'),String(pulse+1));
+        const row=fig.locator('[data-cutoff-pulse="'+(pulse+1)+'"]');
+        assert.equal(await row.getAttribute('data-voice'),voice);
+        assert.equal(await row.getAttribute('data-pitches'),label);
+        assert((await row.textContent()).includes(label));
+        assert((await fig.getAttribute('aria-label')).includes('Pulse '+(pulse+1)+', '+voice+', '+label));
+        assert((await id('cfStatus_'+side).textContent()).includes('Kept pulse '+(pulse+1)+'/4 · '+voice+' · '+label));
+      }
+    }
+    assert(await id('cfEcho_g').isDisabled());
+    assert.match(await id('cfLead_g').textContent(),/fresh take/);
+    const originalCanon=await id('pcFig_g').getAttribute('data-played');
+    for (const pulse of [0,1,2,3,0]) {
+      checkCut(await cutoff('East',pulse%2?'g':'p'),pulse);
+      assert.equal(await id('cfFig_g').getAttribute('data-played'),String(pulse+1));
+      assert.equal(await id('cfFig_p').locator('[data-phase="playing"]').getAttribute('data-cutoff-pulse'),String(pulse+1));
+      assert.match(await id('cfStatus_p').textContent(),/Replayed pulse/);
+    }
+    assert.equal(await id('pcFig_g').getAttribute('data-played'),originalCanon);
+    await checkScore(2);
+    await musicInput('pc','Play','g');
+    assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
+    assert.deepEqual(await cutoff('Lead','p'),[], 'Starting a fresh take is silent');
+    assert.equal(await id('cfFig_g').getAttribute('data-recorded'),'0');
+    assert.equal(await id('cfFig_g').getAttribute('data-played'),'0');
+    for (const [pulse,voice] of ['Lead','Echo','Lead','Echo'].entries()) {
+      const beat = [0,0,2,2][pulse];
+      checkChord(await cutoff(voice,'g'),beats[beat].pitches);
+    }
     await checkScore(2);
     assert.equal(await id('roseStatus_p').textContent(),reader,'Arranging and playing leave the portable reader alone');
     assert.deepEqual(await act('Start','p'),[],'Restart clears the score silently');
     beats.length=0;
     assert(await id('pcBoard_g').isHidden(),'Restarting the trio clears its canon');
+    assert(await id('cfBoard_g').isHidden(),'Restarting the trio clears the cutoff take');
     await checkScore();
     await act('Both','g');
   }
@@ -2326,12 +2373,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Petal Canon'});
+    const button = page.getByRole('link',{name:'Play Canon Cutoff'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/petal-canon.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/canon-cutoff.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2510,6 +2557,11 @@ async function offlineShortcut(browser, origin, width) {
       await offline.locator('#pcPlay_p').click();
       assert.equal(await offline.locator('#pcFig_g').getAttribute('data-played'),String(pulse));
     }
+    for (const name of ['East','Echo','Lead','Echo','Lead','East','East','East','East','East'])
+      await offline.locator('#cf'+name+'_p').click();
+    assert.equal(await offline.locator('#cfFig_g').getAttribute('data-played'),'1');
+    assert.match(await offline.locator('#cfStatus_p').textContent(),/Replayed pulse 1.*Echo.*Rest/);
+    console.log('PASS offline Canon Cutoff at '+width+'px: kept and replayed a mixed take with two rests and a fifth-pulse wrap.');
     console.log('PASS offline Petal Canon at '+width+'px: played all four pulses and looped to the lead.');
     console.log('PASS offline Wreath Cadence at '+width+'px: heard and classified all three edges from the cached Field Guide.');
     console.log('PASS offline Rosette Round: seated a saved rosette and closed its three-petal loop without networking.');
@@ -2570,6 +2622,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Canon Cutoff: four pulse choices, original solo pitches, intentional silent rests, cue, wrap, independent cursors, fresh take and reset on keyboard and muted touch.');
     console.log('PASS Petal Canon: gated by a complete trio replay, solo lead and echo, deduplicated two-voice chords, independent cursors, looping score and reset on keyboard and muted touch.');
     console.log('PASS Wreath Trio: three chosen beats, directed petals in both lap directions, simultaneous deduplicated union, looping playback, keyboard, muted touch, accessible score and reset boundaries.');
     console.log('PASS Wreath Cadence: closed laps both ways, separate and reversed auditions, gated guesses, silent retries, source pitch unions, visible pitch labels, replacement, reset and reload on keyboard and muted touch.');
