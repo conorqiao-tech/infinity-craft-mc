@@ -388,3 +388,11 @@ Finish four west or east **Flip Weave** taps, choosing either face at each pulse
 Four beads above the lectern follow the return order. High glows are west taps and low gold sparks are east taps. A flash marks the bead you just played and a white spark points to the next one. The caption gives the return step, original source pulse, lane, voice, pitches or rest, and the next return step.
 
 You can keep tapping the top while composing another lap. Up to three new side taps leave the previous phrase and its return position intact. The fourth side tap saves the new phrase and sends the top tap back to source four. Starting a new cutoff, trio, cadence, or lap of the Rosette Round clears the saved phrase.
+
+### Shuttle Sampler
+
+Play all four **Shuttle Return** steps with top taps. Keep holding the plain stick at the same empty lectern. Tap **north** for the lowest remaining source pulse or **south** for the highest. For example, north, south, south, north plays source pulses **1, 4, 3, 2**. Each one plays its saved lane and voice at the original pulse. A silent rest uses its place just like a chord. The fourth pick opens a fresh set of four.
+
+Read the four beads left to right in source order. Available beads glow, spent beads turn silver, and the source you just picked flashes. A gold pin below marks the next north choice. A spark above marks the next south choice. Both pins point to the same bead when only one remains. The caption names your direction, source, lane, kept or flipped voice, pitches or rest, and the next two choices.
+
+Top taps still play the return in order. Neither top taps nor the first three side taps of a new weave refill the sampler. The fourth side tap replaces the saved phrase. Play four return steps on that new phrase to unlock its sampler.

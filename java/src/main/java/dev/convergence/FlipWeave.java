@@ -37,11 +37,34 @@ record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
         int next = complete ? 0 : phrase.size();
         ConcertStage.overlay(player, "Flip Weave • " + lane(strand) + " • Pulse " + (pulse + 1) + "/4 • "
             + part + " • Next: " + (next + 1) + (complete ? " • Top: Shuttle Return" : ""));
-        return complete ? new FlipWeave(List.of(), new ShuttleReturn(phrase, 0)) : new FlipWeave(phrase, shuttle);
+        return complete ? new FlipWeave(List.of(), new ShuttleReturn(phrase, 0, null)) : new FlipWeave(phrase, shuttle);
     }
 
-    FlipWeave playReturn(ServerPlayer player, RosetteRound round) {
-        return new FlipWeave(pending, shuttle.play(player, round));
+    boolean accepts(Direction face) {
+        return switch (face) {
+            case WEST, EAST -> true;
+            case UP -> shuttle != null;
+            case NORTH, SOUTH -> shuttle != null && shuttle.sampler() != null;
+            default -> false;
+        };
+    }
+
+    FlipWeave playStick(ServerPlayer player, RosetteRound round, Direction face) {
+        return switch (face) {
+            case UP -> new FlipWeave(pending, shuttle.play(player, round));
+            case NORTH, SOUTH -> new FlipWeave(pending, shuttle.sample(player, round, face));
+            case WEST, EAST -> play(player, round, face);
+            default -> throw new IllegalArgumentException("Unexpected weave face: " + face);
+        };
+    }
+
+    void drawStick(ServerPlayer player, BlockPos desk, Direction face) {
+        switch (face) {
+            case UP -> shuttle.draw(player, desk);
+            case NORTH, SOUTH -> shuttle.sampler().draw(player, desk);
+            case WEST, EAST -> draw(player, desk);
+            default -> throw new IllegalArgumentException("Unexpected weave face: " + face);
+        }
     }
 
     private static Vec3 point(Vec3 center, Vec3 right, Direction strand, int pulse) {

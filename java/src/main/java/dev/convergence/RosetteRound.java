@@ -53,18 +53,15 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
     }
 
     static InteractionResult useWeave(ServerPlayer player, LecternBlockEntity stand, Direction face) {
-        boolean returning = face == Direction.UP;
-        if (player.isShiftKeyDown() || (!returning && face != Direction.WEST && face != Direction.EAST)) return InteractionResult.PASS;
         var round = player.getAttached(ACTIVE);
-        if (round == null || round.weave == null || !round.lectern.refersTo(stand)) return InteractionResult.PASS;
-        if (returning && round.weave.shuttle() == null) return InteractionResult.PASS;
+        if (player.isShiftKeyDown() || round == null || round.weave == null || !round.lectern.refersTo(stand)
+            || !round.weave.accepts(face)) return InteractionResult.PASS;
         if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
 
-        var next = returning ? round.weave.playReturn(player, round) : round.weave.play(player, round, face);
+        var next = round.weave.playStick(player, round, face);
         player.setAttached(ACTIVE, new RosetteRound(round.lectern, round.rosette, round.petal,
             round.direction, round.steps, round.cadence, next));
-        if (returning) next.shuttle().draw(player, stand.getBlockPos());
-        else next.draw(player, stand.getBlockPos());
+        next.drawStick(player, stand.getBlockPos(), face);
         return InteractionResult.SUCCESS_SERVER;
     }
 
