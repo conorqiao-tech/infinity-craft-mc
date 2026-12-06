@@ -37,7 +37,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND
                 || p.isSpectator()) return InteractionResult.PASS;
             var face = hit.getDirection();
-            if (face == Direction.DOWN || (p.isShiftKeyDown() && face != Direction.UP)) return InteractionResult.PASS;
+            if (face == Direction.DOWN) return InteractionResult.PASS;
             var pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
             if (!state.is(Blocks.LECTERN) || state.getValue(LecternBlock.HAS_BOOK)
@@ -55,7 +55,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
                 return rosette == null ? InteractionResult.PASS : RosetteRound.use(p, stand, rosette, face);
             }
             boolean sameStage = show != null && show.lectern.refersTo(stand) && held.equals(show.bill);
-            if (p.isShiftKeyDown() && (!sameStage || show.encore == ENCORE_LOCKED)) return InteractionResult.PASS;
+            if (p.isShiftKeyDown() && (face != Direction.UP || !sameStage || show.encore == ENCORE_LOCKED)) return InteractionResult.PASS;
             boolean browse = face == Direction.NORTH || face == Direction.SOUTH;
             if (browse && (!sameStage || !show.complete())) return InteractionResult.PASS;
             if (!CodaPostcard.canListen(p)) return InteractionResult.SUCCESS_SERVER;

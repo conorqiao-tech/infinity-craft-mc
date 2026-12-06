@@ -1360,6 +1360,96 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void wreathCadenceFollowsClosedWestLapAndComparesAuditionedPitches(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "WestCadence")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(score.pitch().note), hi = NoteBlock.getPitchFromNote(score.chart().note);
+            check(c, air(g, 1), "Petal 1/3", lo, hi);
+            tap(g, 1, desk, Direction.UP);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.WEST);
+            var locked = sneak(g, desk, Direction.UP);
+            c.assertTrue(notes(locked).isEmpty() && overlays(locked).isEmpty(), "Two arcs cannot start a cadence");
+            check(c, tap(g, 1, desk, Direction.WEST), "Wreath complete", lo, hi);
+            g.drain(2);
+            check(c, sneak(g, desk, Direction.UP), "Wreath Cadence • Edge 1/3 • Petals 3 → 2");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "From: unheard • To: Ember Peaks", hi);
+            check(c, sneak(g, desk, Direction.WEST), "Hear both petals");
+            check(c, tap(g, 1, desk, Direction.NORTH), "From: Ember Peaks • To: Ember Peaks", hi);
+            check(c, tap(g, 1, desk, Direction.NORTH), "From: Ember Peaks • To: Ember Peaks", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Try again");
+            var matched = sneak(g, desk, Direction.WEST);
+            check(c, matched, "Echo • 1/3 • Edge 2/3 • Petals 2 → 1", hi);
+            c.assertValueEqual(particles(matched, ParticleTypes.ENCHANTED_HIT).size(), 1, "First cadence mark");
+            check(c, sneak(g, desk, Direction.WEST), "Hear both petals");
+            check(c, tap(g, 1, desk, Direction.NORTH), "From: Ember Peaks • To: unheard", hi);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "To: Half Moon + Ember Peaks", lo, hi);
+            check(c, sneak(g, desk, Direction.WEST), "Try again");
+            check(c, sneak(g, desk, Direction.EAST), "Harmony • 2/3 • Edge 3/3 • Petals 1 → 3", hi, lo);
+            check(c, tap(g, 1, desk, Direction.NORTH), "From: Half Moon + Ember Peaks", lo, hi);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "To: Ember Peaks", hi);
+            var closed = sneak(g, desk, Direction.EAST);
+            check(c, closed, "Harmony • 3/3 • Wreath Cadence complete", lo, hi);
+            c.assertValueEqual(particles(closed, ParticleTypes.ENCHANTED_HIT).size(), 3, "Three finished marks");
+            check(c, sneak(g, desk, Direction.EAST), "Wreath Cadence complete");
+            check(c, air(g, 1), "Petal 2/3", hi);
+            check(c, sneak(g, desk, Direction.UP), "Edge 1/3 • Petals 3 → 2");
+            check(c, tap(g, 1, desk, Direction.WEST), "Counterclockwise 1/3", hi);
+            var ended = tap(g, 1, desk, Direction.SOUTH);
+            c.assertTrue(notes(ended).isEmpty() && overlays(ended).isEmpty(), "New lap clears the cadence");
+            var other = g.drain(2);
+            c.assertTrue(notes(other).isEmpty() && overlays(other).isEmpty() && particles(other, ParticleTypes.ENCHANTED_HIT).isEmpty(),
+                "The cadence, all auditions and the three marks belong only to the performer");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void wreathCadenceEchoUsesPitchesAcrossPanelsAtItsOwnLectern(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "EchoCadence")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            var strip = CodaScorefoldGameTests.strip();
+            var fold = new CodaScorefold(strip, false, List.of(3, 3, 3, 3));
+            var bill = new RewindPlaybill(new RondoFolio(fold, Motion.CROSS, PAIRS),
+                List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER));
+            var rosette = new EncoreRosette(bill, List.of(0, 2, 0));
+            c.assertTrue(rosette.noteAtPetal(0).panel() != rosette.noteAtPetal(1).panel(), "Different saved panel indices");
+            var first = rosette.paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, first);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, first.copy());
+            tap(g, 1, desk, Direction.UP);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+            check(c, sneak(g, desk, Direction.UP), "Wreath Cadence • Edge 1/3 • Petals 1 → 2");
+            var differentDesk = tap(g, 1, spare, Direction.NORTH);
+            var differentPlayer = tap(g, 2, desk, Direction.SOUTH);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new EncoreRosette(bill, List.of(2, 0, 0)).paper());
+            var differentRosette = tap(g, 1, desk, Direction.NORTH);
+            for (var ignored : List.of(differentDesk, differentPlayer, differentRosette)) {
+                c.assertTrue(overlays(ignored).isEmpty() && notes(ignored).isEmpty(), "Foreign cadence input passes through");
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, first);
+            float pitch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            check(c, tap(g, 1, desk, Direction.NORTH), "From: Half Moon • To: unheard", pitch);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "To: Half Moon", pitch);
+            check(c, sneak(g, desk, Direction.EAST), "Try again");
+            check(c, sneak(g, desk, Direction.WEST), "Echo • 1/3", pitch);
+            check(c, tap(g, 1, desk, Direction.UP), "Rosette Round • Petal 1");
+            var reset = tap(g, 1, desk, Direction.NORTH);
+            c.assertTrue(notes(reset).isEmpty() && overlays(reset).isEmpty(), "Plain top clears the cadence");
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

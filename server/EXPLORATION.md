@@ -344,3 +344,9 @@ Carry the rosette or hand it to a friend. Use it in the air to play one petal of
 Hold an Encore Rosette and tap the **top of an empty lectern** to start at petal 1. Tap **east** to step clockwise or **west** to step counterclockwise. Each step sounds the two neighboring petals together. Pitches shared by both petals sound once. The gold arc shows the latest pair and the sparks mark your current petal.
 
 Take three steps in one direction to close the circle and light a wreath. Reversing starts a fresh count from your current petal. Tap the top to reset silently. The lectern has its own position, so you can still play your portable rosette from where you left off.
+
+### Wreath Cadence
+
+After closing a Rosette Round, keep holding the rosette and sneak-tap the **top** of the same empty lectern. The cadence follows your completed lap from its closing petal, in the direction you played it. For each edge, tap **north** to hear its departure chord and **south** to hear its arrival chord. You can listen in either order or replay either chord. Their pitch names appear as you listen.
+
+After hearing both, sneak-tap **west for Echo** if both chords contain exactly the same pitches, or **east for Harmony** if their pitches differ. A miss is silent and lets you try again. Each match plays the joined chord and lights one mark above your wreath. Three marks finish the cadence. Sneak-top replays it; ordinary top resets the round, and ordinary east or west begins the next lap.

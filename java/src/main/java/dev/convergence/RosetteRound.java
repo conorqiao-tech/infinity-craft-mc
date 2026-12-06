@@ -13,23 +13,26 @@ import net.minecraft.world.phys.Vec3;
 
 /** A player's circle on one empty lectern. Petal positions stay distinct even when their stamps repeat. */
 record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette rosette, int petal,
-                    int direction, int steps) {
+                    int direction, int steps, WreathCadence cadence) {
     private static final int PETALS = 3;
     private static final AttachmentType<RosetteRound> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "rosette_round"));
 
     static InteractionResult use(ServerPlayer player, LecternBlockEntity stand, EncoreRosette held, Direction face) {
-        if (player.isShiftKeyDown() || (face != Direction.UP && face != Direction.EAST && face != Direction.WEST)) {
-            return InteractionResult.PASS;
-        }
-        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
         var round = player.getAttached(ACTIVE);
+        boolean ownStand = round != null && round.lectern.refersTo(stand) && round.rosette.equals(held);
+        if (player.isShiftKeyDown() || face == Direction.NORTH || face == Direction.SOUTH) {
+            if (!ownStand || round.steps != PETALS) return InteractionResult.PASS;
+            return round.useCadence(player, stand, face);
+        }
+        if (face != Direction.UP && face != Direction.EAST && face != Direction.WEST) return InteractionResult.PASS;
+        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
         String cue;
         if (face == Direction.UP) {
-            round = new RosetteRound(new WeakReference<>(stand), held, 0, 0, 0);
+            round = new RosetteRound(new WeakReference<>(stand), held, 0, 0, 0, null);
             cue = "Petal 1 • East clockwise, west counterclockwise";
         } else {
-            if (round == null || !round.lectern.refersTo(stand) || !round.rosette.equals(held)) {
+            if (!ownStand) {
                 ConcertStage.overlay(player, "Rosette Round • Tap the top to start");
                 return InteractionResult.SUCCESS_SERVER;
             }
@@ -39,13 +42,32 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
             int to = Math.floorMod(from + turn, PETALS);
             int streak = turn == round.direction && round.steps < PETALS ? round.steps + 1 : 1;
             held.bill().folio().score().playDuet(player, held.noteAtPetal(from).panel(), held.noteAtPetal(to).panel());
-            round = new RosetteRound(round.lectern, held, to, turn, streak);
+            round = new RosetteRound(round.lectern, held, to, turn, streak, null);
             cue = "Petals " + (from + 1) + " → " + (to + 1) + " • " + (turn > 0 ? "Clockwise " : "Counterclockwise ")
-                + streak + "/" + PETALS + (reversed ? " • Reversed" : "") + (streak == PETALS ? " • Wreath complete" : "");
+                + streak + "/" + PETALS + (reversed ? " • Reversed" : "") + (streak == PETALS ? " • Wreath complete • Sneak-top: Wreath Cadence" : "");
         }
         player.setAttached(ACTIVE, round);
         round.draw(player, Vec3.atBottomCenterOf(stand.getBlockPos()).add(0, 1.48, 0));
         ConcertStage.overlay(player, "Rosette Round • " + cue);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    private InteractionResult useCadence(ServerPlayer player, LecternBlockEntity stand, Direction face) {
+        boolean sneak = player.isShiftKeyDown();
+        boolean start = sneak && face == Direction.UP;
+        boolean audition = !sneak && (face == Direction.NORTH || face == Direction.SOUTH);
+        boolean answer = sneak && (face == Direction.WEST || face == Direction.EAST);
+        if (!start && (cadence == null || (!audition && !answer))) return InteractionResult.PASS;
+        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
+        WreathCadence next;
+        if (start) {
+            next = new WreathCadence(0, false, false);
+            ConcertStage.overlay(player, "Wreath Cadence • " + next.edgeLabel(this) + " • North: from • South: to");
+        } else {
+            next = cadence.tap(player, this, face);
+        }
+        player.setAttached(ACTIVE, new RosetteRound(lectern, rosette, petal, direction, steps, next));
+        next.draw(player, stand.getBlockPos());
         return InteractionResult.SUCCESS_SERVER;
     }
 
