@@ -4884,7 +4884,7 @@ function playShuttleSample(pick) {
   sampler.message = cutoffSound(trio, pulse - 1, voice, 'Sample ' + pick.toLowerCase() + ' · ' + lane + ' · ' + source);
   sampler.picks.push(pulse);
   if (sampler.high < sampler.low) {
-    sampler.ribbon = {order: sampler.picks, played: 0, low: 1, high: 4,
+    sampler.ribbon = {order: sampler.picks, played: 0, low: 1, high: 4, retries: 0,
       message: 'Ribbon ready. Target: pulse ' + sampler.picks[0] + '. Choose Trace first or Trace last.'};
     sampler.picks = [];
     sampler.low = 1;
@@ -4906,10 +4906,14 @@ function traceSamplerRibbon(end) {
   const target = ribbon.order[step];
   const candidate = end === 'First' ? ribbon.low : ribbon.high;
   if (candidate !== target) {
-    ribbon.message = 'Try again. Target: pulse ' + target + '. First: pulse ' + ribbon.low + '. Last: pulse ' + ribbon.high + '.';
+    ribbon.retries++;
+    const control = target === ribbon.low ? 'Trace first' : 'Trace last';
+    ribbon.message = 'Retry ' + ribbon.retries + '. Target: pulse ' + target + '. First: pulse ' + ribbon.low +
+      '. Last: pulse ' + ribbon.high + '. Choose ' + control + '.';
   } else {
     const lane = shuttle.lanes[target - 1];
     const {source, voice} = weavePart(take.voices[target - 1], target - 1, lane);
+    ribbon.retries = 0;
     const action = 'Traced ' + (step + 1) + '/4 · ' + lane + ' · ' + source + ' · source';
     ribbon.message = cutoffSound(trio, target - 1, voice, action);
     if (end === 'First') ribbon.low++;

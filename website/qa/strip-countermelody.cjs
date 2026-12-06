@@ -738,9 +738,17 @@ async function play(browser, url, touch, flipOnly) {
       for (const [i,pulse] of savedOrder.entries()) {
         const end=low===high?lastEnd:pulse===low?'First':'Last';
         if (low!==high) {
-          assert.deepEqual(await trace(end==='First'?'Last':'First','g'),[],'Incorrect endpoint is silent');
-          await checkTrace(savedOrder,i===0&&lastEnd==='Last'?4:i,low,high);
-          assert((await id('traceStatus_p').textContent()).includes('Target: pulse '+pulse+'. First: pulse '+low+'. Last: pulse '+high));
+          const before=await id('traceFig_g').getAttribute('aria-label');
+          for (const retry of [1,2]) {
+            assert.deepEqual(await trace(end==='First'?'Last':'First','g'),[],'Incorrect endpoint is silent');
+            await checkTrace(savedOrder,i===0&&lastEnd==='Last'?4:i,low,high);
+            assert.equal(await id('traceFig_g').getAttribute('aria-label'),before);
+            const cue='Retry '+retry+'. Target: pulse '+pulse+'. First: pulse '+low+'. Last: pulse '+high+'. Choose Trace '+end.toLowerCase()+'.';
+            for (const side of ['p','g']) {
+              assert.equal(await id('traceStatus_'+side).getAttribute('role'),'status');
+              assert.equal(await id('traceStatus_'+side).textContent(),cue);
+            }
+          }
         }
         const lane=savedLanes[pulse-1];
         const useKept=(pulse%2===1)===(lane==='West');
@@ -749,6 +757,7 @@ async function play(browser, url, touch, flipOnly) {
         const heard=await trace(end,i%2?'g':'p');
         if (beat) checkChord(heard,beat.pitches);
         else assert.deepEqual(heard,[],'A saved rest scores a successful trace silently');
+        assert.doesNotMatch(await id('traceStatus_p').textContent(),/Retry/,'A match clears the retry cue');
         const current=id('traceFig_p').locator('[data-phase="playing"]');
         assert.equal(await current.getAttribute('data-source-pulse'),String(pulse));
         assert.equal(await current.getAttribute('data-lane'),lane);
@@ -765,8 +774,12 @@ async function play(browser, url, touch, flipOnly) {
       await sampler(pick,'g');
       await checkTrace(savedOrder,1,1,3);
     }
+    assert.deepEqual(await trace('Last','p'),[]);
+    assert.match(await id('traceStatus_p').textContent(),/^Retry 1\./,'First miss after a match starts at one');
     await sampler('Last','p');
     await checkTrace([1,2,3,4],0,1,4);
+    assert.deepEqual(await trace('Last','p'),[]);
+    assert.match(await id('traceStatus_p').textContent(),/^Retry 1\..*Choose Trace first\.$/,'New ribbon starts a fresh retry count');
     await sampler('First','p');
     await checkTrace([1,2,3,4],0,1,4);
     assert.equal(await id('weaveFig_p').getAttribute('data-played'),'1');
