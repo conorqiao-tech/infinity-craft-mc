@@ -52,16 +52,22 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
         return InteractionResult.SUCCESS_SERVER;
     }
 
+    int petalAt(int beat) {
+        return Math.floorMod(petal + beat * direction, PETALS);
+    }
+
     private InteractionResult useCadence(ServerPlayer player, LecternBlockEntity stand, Direction face) {
         boolean sneak = player.isShiftKeyDown();
         boolean start = sneak && face == Direction.UP;
         boolean audition = !sneak && (face == Direction.NORTH || face == Direction.SOUTH);
         boolean answer = sneak && (face == Direction.WEST || face == Direction.EAST);
-        if (!start && (cadence == null || (!audition && !answer))) return InteractionResult.PASS;
+        boolean arrange = cadence != null && cadence.complete() && sneak
+            && (face == Direction.SOUTH || (face == Direction.NORTH && cadence.trio() != null));
+        if (!start && (cadence == null || (!audition && !answer && !arrange))) return InteractionResult.PASS;
         if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
         WreathCadence next;
         if (start) {
-            next = new WreathCadence(0, false, false);
+            next = new WreathCadence(0, false, false, null);
             ConcertStage.overlay(player, "Wreath Cadence • " + next.edgeLabel(this) + " • North: from • South: to");
         } else {
             next = cadence.tap(player, this, face);
