@@ -362,3 +362,9 @@ Once you have chosen three beats, sneak-tap **north** to play them one at a time
 Play all three beats of your arranged Wreath Trio with **sneak-north**. Then sneak-tap **west** on the same empty lectern, once per pulse. The lead plays your three choices in order. The echo plays the same choices one pulse later. You hear **lead 1**, **lead 2 with echo 1**, **lead 3 with echo 2**, then **echo 3** alone. When the voices share a pitch it sounds once. A fifth tap starts the canon again.
 
 The caption names the voices, beat numbers, pitches, and next pulse. Above the Trio, four columns show the lead across the top and the delayed echo below. A white spark marks the next pulse. You can switch between sneak-north for Trio and sneak-west for Canon without losing your place in either. Rearranging the trio, restarting the cadence, or starting a new lap clears the canon.
+
+### Canon Cutoff
+
+After all four Petal Canon pulses, sneak-tap **east** on the same empty lectern to open a blank score. On each pulse, tap **north** to keep the lead or **south** to keep the echo. You hear that voice on its own. Choosing the echo on pulse one or the lead on pulse four records a silent rest. Four marks above the canon show your choices: high for lead, low for echo, and two silver sparks for a rest. A white spark points to the next pulse.
+
+While choosing, sneak-east shows your next pulse silently. Once all four choices are in, sneak-east replays one pulse per tap and loops on the fifth. Tap north on a finished score to compose again. You can still play the original canon with sneak-west and the trio with sneak-north; each remembers its own place. Restarting the trio or cadence, or moving into a new lap, clears the cutoff.
