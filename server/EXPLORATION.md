@@ -338,3 +338,9 @@ East still plays the ordinary medley at its own pace. Sneak-tap the top to start
 After matching all three Encore slots, tap the **top of the same empty lectern with plain paper**. One sheet becomes an Encore Rosette. If you hold a stack, leave one inventory slot free for the spare sheets. Finish another encore to earn another rosette.
 
 Carry the rosette or hand it to a friend. Use it in the air to play one petal of the saved setlist, in slot order **3, 2, 1**. Repeated stamps keep their places. The spark on the flower and the caption identify the petal you just played. Sneak-use it in the air to display the flower and rewind silently.
+
+### Rosette Round
+
+Hold an Encore Rosette and tap the **top of an empty lectern** to start at petal 1. Tap **east** to step clockwise or **west** to step counterclockwise. Each step sounds the two neighboring petals together. Pitches shared by both petals sound once. The gold arc shows the latest pair and the sparks mark your current petal.
+
+Take three steps in one direction to close the circle and light a wreath. Reversing starts a fresh count from your current petal. Tap the top to reset silently. The lectern has its own position, so you can still play your portable rosette from where you left off.
