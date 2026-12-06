@@ -356,3 +356,9 @@ After hearing both, sneak-tap **west for Echo** if both chords contain exactly t
 After earning all three Wreath Cadence marks, sneak-tap **south** on the same empty lectern with your rosette. Arrange one beat for each edge of the lap you just played. Tap **north** to choose its departure chord, **south** for its arrival chord, or sneak-tap **east** to join both. Each choice plays immediately. The caption names the petals and pitches. A glow on the left marks departure, a gold spark on the right marks arrival, and a pair marks both.
 
 Once you have chosen three beats, sneak-tap **north** to play them one at a time. A fourth tap returns to beat one. Sneak-south to arrange a different trio on the same lap. Sneak-top restarts the cadence. Moving into another lap or resetting the round clears the trio.
+
+### Petal Canon
+
+Play all three beats of your arranged Wreath Trio with **sneak-north**. Then sneak-tap **west** on the same empty lectern, once per pulse. The lead plays your three choices in order. The echo plays the same choices one pulse later. You hear **lead 1**, **lead 2 with echo 1**, **lead 3 with echo 2**, then **echo 3** alone. When the voices share a pitch it sounds once. A fifth tap starts the canon again.
+
+The caption names the voices, beat numbers, pitches, and next pulse. Above the Trio, four columns show the lead across the top and the delayed echo below. A white spark marks the next pulse. You can switch between sneak-north for Trio and sneak-west for Canon without losing your place in either. Rearranging the trio, restarting the cadence, or starting a new lap clears the canon.
