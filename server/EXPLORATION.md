@@ -368,3 +368,9 @@ The caption names the voices, beat numbers, pitches, and next pulse. Above the T
 After all four Petal Canon pulses, sneak-tap **east** on the same empty lectern to open a blank score. On each pulse, tap **north** to keep the lead or **south** to keep the echo. You hear that voice on its own. Choosing the echo on pulse one or the lead on pulse four records a silent rest. Four marks above the canon show your choices: high for lead, low for echo, and two silver sparks for a rest. A white spark points to the next pulse.
 
 While choosing, sneak-east shows your next pulse silently. Once all four choices are in, sneak-east replays one pulse per tap and loops on the fifth. Tap north on a finished score to compose again. You can still play the original canon with sneak-west and the trio with sneak-north; each remembers its own place. Restarting the trio or cadence, or moving into a new lap, clears the cutoff.
+
+### Cutoff Flip
+
+Keep holding your rosette at the same empty lectern. Replay all four Canon Cutoff pulses with **sneak-east**, then tap **south** to hear the voice you left out. Each south tap plays one pulse. Keeping lead gives you the delayed echo on the flip, and keeping echo gives you the lead. If you kept lead on pulse one, its echo has yet to enter. If you kept echo on pulse four, its lead has already ended. Both flip pulses are silent rests.
+
+Compare the two rows above your score. Each upper mark sits over the choice it flips. High glows mark lead, low gold sparks mark echo, and two silver sparks mark a rest. The upper white spark points to the next flip pulse. The caption names the kept voice and the flipped voice with its beat and pitches or rest. After pulse four, south starts again at one. Sneak-east plays the kept score from its own place. Starting a new cutoff or restarting its trio, cadence, or lap clears the flip.
