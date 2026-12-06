@@ -403,6 +403,72 @@ async function play(browser, url, touch) {
     await checkPetals(sequence,index);
   }
 
+  function roundEdge(from, to) {
+    return [[1,2],[2,3],[3,1]].find(pair=>pair.includes(from) && pair.includes(to)).join('-');
+  }
+
+  async function checkRound(sequence, path, direction) {
+    const current=path.at(-1), from=path.at(-2);
+    const edges=path.slice(1).map((to,i)=>roundEdge(path[i],to));
+    for (const side of ['g','p']) {
+      const fig=id('roundFig_'+side), status=id('roundStatus_'+side);
+      assert.equal(await fig.getAttribute('role'),'img');
+      assert.equal(await status.getAttribute('role'),'status');
+      assert.equal(await fig.getAttribute('data-current'),String(current));
+      assert.equal(await fig.getAttribute('data-from'),from ? String(from) : '');
+      assert.equal(await fig.getAttribute('data-direction'),direction);
+      assert.equal(await fig.getAttribute('data-steps'),String(edges.length));
+      assert.equal(await fig.getAttribute('data-closed'),String(edges.length===3));
+      const petals=await fig.locator('[data-round-petal]').evaluateAll(nodes=>nodes.map(n=>[
+        Number(n.dataset.roundPetal), Number(n.dataset.stamp), Number(n.dataset.panel), n.dataset.current==='true'
+      ]));
+      assert.deepEqual(petals,sequence.map((n,i)=>[i+1,n.stamp,n.panel,i+1===current]),
+        'Repeated stamps keep distinct petal positions');
+      const arcs=await fig.locator('[data-round-edge]').evaluateAll(nodes=>nodes.map(n=>[
+        n.dataset.roundEdge,n.dataset.traced==='true',n.dataset.joined==='true'
+      ]).sort((a,b)=>a[0].localeCompare(b[0])));
+      assert.deepEqual(arcs,['1-2','2-3','3-1'].map(edge=>[edge,edges.includes(edge),edge===edges.at(-1)]));
+      if (from) assert.match(await status.textContent(),new RegExp('Petal '+from+' → '+current,'i'));
+      assert.equal(/Round complete/i.test(await status.textContent()),edges.length===3);
+    }
+    assert.equal(await id('roundStatus_g').textContent(),await id('roundStatus_p').textContent());
+    assert.equal(await id('roundFig_g').getAttribute('aria-label'),await id('roundFig_p').getAttribute('aria-label'));
+  }
+
+  async function roundStep(sequence, path, direction, side) {
+    const from=path.at(-2), to=path.at(-1);
+    const heard=await musicInput('round',direction==='clockwise'?'East':'West',side);
+    const pitches=[...new Set([...sequence[from-1].pitches,...sequence[to-1].pitches])].sort((a,b)=>a-b);
+    assert.deepEqual(frequencies(heard),pitches,'The joined petals sound their original combined pitches once each');
+    if (!touch) assert.equal(new Set(heard.map(note=>note.time)).size,1,'Both petals share one onset');
+    await checkRound(sequence,path,direction);
+  }
+
+  async function exerciseRound(sequence) {
+    const portable=await id('roseStatus_p').textContent();
+    assert.deepEqual(await musicInput('round','Start','p'),[],'Starting a round is silent');
+    await checkRound(sequence,[1],'');
+    await roundStep(sequence,[1,2],'clockwise','p');
+    await roundStep(sequence,[1,2,3],'clockwise','g');
+    // Reversing abandons the two clockwise arcs and starts counting from petal 3.
+    await roundStep(sequence,[3,2],'counterclockwise','p');
+    await roundStep(sequence,[3,2,1],'counterclockwise','g');
+    await roundStep(sequence,[3,2,1,3],'counterclockwise','p');
+    await roundStep(sequence,[3,2],'counterclockwise','g');
+    // Start a clockwise lap from petal 2; closing the figure need not land on petal 1.
+    await roundStep(sequence,[2,3],'clockwise','p');
+    await roundStep(sequence,[2,3,1],'clockwise','g');
+    await roundStep(sequence,[2,3,1,2],'clockwise','p');
+    assert.equal(await id('roseStatus_p').textContent(),portable,'Round movement preserves the portable reader');
+    await playPetal(sequence,1,'g');
+    await checkRound(sequence,[2,3,1,2],'clockwise');
+    assert.deepEqual(await musicInput('round','Start','g'),[],'Reset clears the wreath silently');
+    await checkRound(sequence,[1],'');
+    assert.deepEqual(await musicInput('rose','Rewind','p'),[]);
+    await playPetal(sequence,0,'p');
+  }
+
+  let checkedRound = false;
   async function keepRosette(pins) {
     const previous=await savedRosette();
     const print=await savedPlaybill();
@@ -412,6 +478,8 @@ async function play(browser, url, touch) {
     assert.equal(await id('roseKeep_p').textContent(),previous?'Replace rosette':'Keep rosette');
     if (previous) {
       await tap(page.getByRole('tab',{name:'Guide',exact:true}));
+      assert.deepEqual(await musicInput('round','Start','g'),[]);
+      await roundStep(rosetteSequence,[1,2],'clockwise','g');
       const oldDrawing=await id('roseFig_g').getAttribute('aria-label');
       await page.evaluate(()=>{
         const original=Storage.prototype.setItem;
@@ -424,6 +492,7 @@ async function play(browser, url, touch) {
       assert.deepEqual(await tones(),[]);
       assert.match(await id('roseStatus_g').textContent(),/could not save/i);
       assert.deepEqual(await savedRosette(),previous);
+      await checkRound(rosetteSequence,[1,2],'clockwise');
       assert.equal(await id('roseFig_g').getAttribute('aria-label'),oldDrawing);
       assert(await id('roseKeep_p').isEnabled(),'The failed save preserves the claim');
     }
@@ -433,6 +502,12 @@ async function play(browser, url, touch) {
     assert.deepEqual(snapshot.pins,pins.map(n=>n.stamp),'Save forward pin order including repeated stamps');
     assert.equal(snapshot.ver,1);
     rosetteSequence=pins.slice().reverse();
+    for (const side of ['g','p']) {
+      assert.equal(await id('roundBoard_'+side).getAttribute('hidden'),null);
+      assert(await id('roundStart_'+side).isEnabled());
+      assert(await id('roundEast_'+side).isDisabled(),'A claimed replacement needs a new seating');
+      assert(await id('roundWest_'+side).isDisabled());
+    }
     assert(await id('roseKeep_p').isDisabled());
     assert(await id('roseKeep_g').isDisabled(),'The completion earns a single claim across both panels');
     await checkPetals(rosetteSequence,-1);
@@ -440,6 +515,10 @@ async function play(browser, url, touch) {
     assert.deepEqual(await musicInput('rose','Rewind','g'),[]);
     await checkPetals(rosetteSequence,-1);
     await playPetal(rosetteSequence,0,'p');
+    if (!checkedRound) {
+      await exerciseRound(rosetteSequence);
+      checkedRound=true;
+    }
     assert.equal(await id('pbStatus_p').textContent(),reader);
     assert.equal(await id('medleyStatus_p').textContent(),forward);
     assert.equal(await id('encoreStatus_p').textContent(),encore);
@@ -1394,6 +1473,8 @@ async function play(browser, url, touch) {
     }
   };
   assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
+  assert.equal(await id('roundBoard_p').count(),1,'The Field Guide offers Rosette Round');
+  assert(await id('roundBoard_p').isHidden(),'A fresh player must first keep a rosette');
   assert.equal(await id('roseKeep_p').count(),1,'The Field Guide offers Encore Rosette');
   assert(await id('roseBoard_p').isHidden());
   assert(await id('roseKeep_p').isDisabled());
@@ -1958,12 +2039,17 @@ async function play(browser, url, touch) {
   },{key,portable,touch});
   await page.reload();
   await checkPetals(rosetteSequence,-1);
+  assert(await id('roundEast_p').isDisabled(),'Reload seats a fresh round only on request');
+  assert.deepEqual(await musicInput('round','Start','g'),[]);
+  await roundStep(rosetteSequence,[1,3],'counterclockwise','p');
   for (const i of [0,1,2,0]) await playPetal(rosetteSequence,i,i===2?'p':'g');
+  await checkRound(rosetteSequence,[1,3],'counterclockwise');
   assert(await id('spotBoard_g').isHidden());
   await page.evaluate(({key,portable,print,previous})=>{
     localStorage.setItem(key,JSON.stringify({...previous,rosette:{...portable,pins:[1,4,1]},playbill:print}));
   },{key,portable,print:keptSnapshot,previous:beforePortableTest});
   await page.reload();
+  assert(await id('roundBoard_g').isHidden(),'An invalid saved rosette cannot start a round');
   assert(await id('roseBoard_g').isHidden(),'An invalid saved stamp cannot form a rosette');
   assert(await id('rosePlay_g').isDisabled());
   await checkPlaybillReader(keptSequence,0);
@@ -1984,12 +2070,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Encore Rosette'});
+    const button = page.getByRole('link',{name:'Play Rosette Round'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/encore-rosette.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/rosette-round.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2140,6 +2226,14 @@ async function offlineShortcut(browser, origin) {
     }
     await offline.locator('#roseRewind_p').click();
     assert.equal(await offline.locator('#roseFig_p [data-playing=true]').count(),0);
+    await offline.locator('#roundStart_p').click();
+    for (const petal of [2,3,1]) {
+      await offline.locator('#roundEast_p').click();
+      assert.equal(await offline.locator('#roundFig_p').getAttribute('data-current'),String(petal));
+    }
+    assert.match(await offline.locator('#roundStatus_p').textContent(),/Round complete/i);
+    assert.equal(await offline.locator('#roundFig_p [data-traced=true]').count(),3);
+    console.log('PASS offline Rosette Round: seated a saved rosette and closed its three-petal loop without networking.');
     console.log('PASS offline Encore Rosette: kept a complete encore and played its three petals in reverse slot order.');
     console.log('PASS offline Medley Encore: submitted three stamps in reverse slot order including a repeated stamp.');
     console.log('PASS offline Marquee Medley: pin repeated stamps, loop a three-slot medley and identify the played slot without a network.');
@@ -2151,6 +2245,8 @@ async function offlineShortcut(browser, origin) {
     console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
     await offline.reload();
+    assert(await offline.locator('#roundEast_p').isDisabled(),'Reload clears the offline round');
+    assert(await offline.locator('#roundStart_p').isEnabled());
     assert(await offline.locator('#encoreBoard_p').isHidden(),'Reload clears the encore performance');
     await offline.locator('#rosePlay_p').click();
     assert.match(await offline.locator('#roseStatus_p').textContent(),/Played petal 1\/3.*Slot 3/i);
@@ -2191,6 +2287,7 @@ async function offlineShortcut(browser, origin) {
   try {
     if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Rosette Round: shared original chords, deduplicated overlap, both directions, off-center laps, wrap and reversal, silent reset, keyboard, muted touch, portability, replacement rollback and reload.');
     console.log('PASS Encore Rosette: earned and replaced repeated stamps, original reverse chords, portable wraps and silent rewind, failed-save rollback, independent storage, reload, malformed pin isolation and mirrored keyboard/muted touch.');
     console.log('PASS Medley Encore: late unlock, reverse slots, repeated stamps, silent retry, original chords, independent forward playback and browsing, restart, saved-print replacement, shared keyboard and muted touch.');
     console.log('PASS Marquee Medley: earned pins, original polyphonic chords, repeated slots and loop, shared panels, reader and browsing independence, failed and successful replacement, restart, muted touch and keyboard.');
