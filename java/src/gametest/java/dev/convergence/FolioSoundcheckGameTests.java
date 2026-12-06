@@ -2138,6 +2138,108 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static void openSampler(EncoreDuetGameTests.Gallery g, BlockPos desk) {
+        holdStick(g, 1);
+        for (var side : List.of(Direction.WEST, Direction.EAST, Direction.EAST, Direction.WEST)) tap(g, 1, desk, side);
+        for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.UP);
+    }
+
+    private static void noRibbon(GameTestHelper c, List<Packet<?>> packets) {
+        c.assertTrue(notes(packets).isEmpty() && overlays(packets).stream().noneMatch(s -> s.contains("Sampler Ribbon"))
+            && particles(packets, ParticleTypes.END_ROD).isEmpty(), "No private ribbon, note or target");
+    }
+
+    @GameTest public void samplerRibbonTracesOriginalSourceOrderAndAcceptsEitherSingletonFace(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RibbonRoute")) {
+            var desk = openShuttleWeave(g, c);
+            openSampler(g, desk);
+            // South, north, south, north records source 4, 1, 3, 2.
+            tap(g, 1, desk, Direction.SOUTH);
+            tap(g, 1, desk, Direction.NORTH);
+            tap(g, 1, desk, Direction.SOUTH);
+            noRibbon(c, sneak(g, desk, Direction.NORTH));
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Sampler Ribbon", hi, lo);
+            g.drain(2);
+            var wrong = sneak(g, desk, Direction.NORTH);
+            check(c, wrong, "Try source 4 • Sneak-south • North 1, south 4");
+            var knots = particles(wrong, ParticleTypes.WAX_OFF);
+            c.assertTrue(knots.size() == 4 && knots.get(0).y > knots.get(2).y && knots.get(2).y > knots.get(3).y
+                && knots.get(3).y > knots.get(1).y, "Four route knots encode the recorded source heights");
+            check(c, tap(g, 1, desk, Direction.UP), "Return 1/4 • Source 4/4 • West • Flip • Lead rest");
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 1/4 • Kept • Echo rest");
+            check(c, tap(g, 1, desk, Direction.NORTH), "North • Source 1/4 • West • Kept • Echo rest");
+            check(c, sneak(g, desk, Direction.SOUTH), "Step 1/4 • Source 4/4 • West • Flip • Lead rest");
+            check(c, sneak(g, desk, Direction.SOUTH), "Try source 1 • Sneak-north • North 1, south 3");
+            check(c, sneak(g, desk, Direction.NORTH), "Step 2/4 • Source 1/4 • West • Kept • Echo rest");
+            var third = sneak(g, desk, Direction.SOUTH);
+            check(c, third, "Step 3/4 • Source 3/4 • East • Flip • Echo beat 2 • " + sound.chart().label + " + " + sound.pitch().label, hi, lo);
+            var left = particles(third, ParticleTypes.WAX_OFF);
+            c.assertTrue(left.size() == 1 && particles(third, ParticleTypes.GLOW).size() == 3, "Three traced knots leave one target");
+            var bead = left.getFirst();
+            var north = particles(third, ParticleTypes.WAX_ON);
+            var south = particles(third, ParticleTypes.ELECTRIC_SPARK);
+            var target = particles(third, ParticleTypes.END_ROD);
+            c.assertTrue(north.size() == 1 && north.getFirst().distanceTo(bead.add(0, -.10, 0)) < .001
+                && south.size() == 1 && south.getFirst().distanceTo(bead.add(0, .10, 0)) < .001
+                && target.size() == 1 && target.getFirst().distanceTo(bead.add(0, .20, 0)) < .001,
+                "Both physical endpoints and the step target stay visible at the singleton");
+            // Recorded with north, now successfully traced with south.
+            var last = sneak(g, desk, Direction.SOUTH);
+            String completion = "Ribbon complete • Source 2 • East • Kept • Lead beat 2 • "
+                + sound.chart().label + " + " + sound.pitch().label + " • Next: source 4";
+            check(c, last, completion, hi, lo);
+            c.assertTrue(overlays(last).contains(completion), "The completion caption ends with the next target");
+            check(c, sneak(g, desk, Direction.SOUTH), "Step 1/4 • Source 4/4 • West • Flip • Lead rest");
+            noRibbon(c, g.drain(2));
+        }
+        c.succeed();
+    }
+
+    @GameTest public void samplerRibbonKeepsPartialProgressUntilTheFourthPickAndClearsWithTheWeave(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RibbonScope")) {
+            var desk = openShuttleWeave(g, c);
+            openSampler(g, desk);
+            for (var face : List.of(Direction.SOUTH, Direction.NORTH, Direction.SOUTH, Direction.SOUTH)) tap(g, 1, desk, face);
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            check(c, sneak(g, desk, Direction.SOUTH), "Step 1/4 • Source 4/4 • West • Flip • Lead rest");
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.NORTH);
+            var p = g.players.get(1);
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            noRibbon(c, sneak(g, spare, Direction.NORTH));
+            holdStick(g, 2);
+            var friend = g.players.get(2);
+            friend.setShiftKeyDown(true);
+            try {
+                noRibbon(c, tap(g, 2, desk, Direction.NORTH));
+            } finally {
+                friend.setShiftKeyDown(false);
+            }
+            var custom = new ItemStack(Items.STICK);
+            custom.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Other ribbon"));
+            p.setItemInHand(InteractionHand.MAIN_HAND, custom);
+            noRibbon(c, sneak(g, desk, Direction.NORTH));
+            holdStick(g, 1);
+            check(c, sneak(g, desk, Direction.NORTH), "Step 2/4 • Source 1/4 • West • Kept • Echo rest");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "South • Source 4/4 • West • Flip • Lead rest");
+            check(c, sneak(g, desk, Direction.SOUTH), "Try source 1 • Sneak-north • North 1, south 4");
+            check(c, sneak(g, desk, Direction.NORTH), "Step 1/4 • Source 1/4 • West • Kept • Echo rest");
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+            check(c, sneak(g, desk, Direction.NORTH), "Step 2/4 • Source 2/4 • East • Kept • Lead beat 2", hi, lo);
+            tap(g, 1, desk, Direction.EAST);
+            noRibbon(c, sneak(g, desk, Direction.NORTH));
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.UP);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.SOUTH);
+            noRibbon(c, sneak(g, desk, Direction.SOUTH));
+            tap(g, 1, desk, Direction.SOUTH);
+            check(c, sneak(g, desk, Direction.SOUTH), "Step 1/4 • Source 4/4 • East • Kept • Echo beat 3", hi);
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
