@@ -1644,6 +1644,112 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void canonCutoffRecordsRestsAndReplaysTheChosenVoices(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CutoffWest")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            tap(g, 1, desk, Direction.UP);
+            for (var turn : List.of(Direction.EAST, Direction.EAST, Direction.WEST, Direction.WEST, Direction.WEST)) {
+                tap(g, 1, desk, turn);
+            }
+            finishTrioCadence(c, g, desk, List.of(Direction.WEST, Direction.EAST, Direction.EAST));
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3 • Petals 3 → 2");
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(sound.pitch().note), hi = NoteBlock.getPitchFromNote(sound.chart().note);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Departure", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Both", hi, lo);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Arrival", hi);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.NORTH);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.WEST);
+            check(c, sneak(g, desk, Direction.EAST), "Play all four Petal Canon pulses");
+            check(c, sneak(g, desk, Direction.WEST), "Sneak-east: Canon Cutoff", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Canon Cutoff • Pulse 1/4");
+            g.drain(2);
+            var first = tap(g, 1, desk, Direction.SOUTH);
+            check(c, first, "Kept • Pulse 1/4 • Echo rest");
+            check(c, sneak(g, desk, Direction.EAST), "Choose pulse 2/4");
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 1/4 • Lead 1", hi);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3", hi);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Kept • Pulse 2/4 • Lead beat 2", hi, lo);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Kept • Pulse 3/4 • Lead beat 3", hi);
+            var score = tap(g, 1, desk, Direction.NORTH);
+            check(c, score, "Kept • Pulse 4/4 • Lead rest");
+            var rests = particles(score, ParticleTypes.WAX_OFF).stream().filter(v -> v.y > desk.getY() + 2.8).toList();
+            c.assertValueEqual(rests.size(), 4, "Two silver dashes mark the first and final rests");
+            c.assertTrue(Math.abs(rests.get(0).distanceTo(rests.get(1)) - .07) < .001
+                && Math.abs(rests.get(2).distanceTo(rests.get(3)) - .07) < .001
+                && rests.get(2).y > rests.get(0).y, "High lead rest and low echo rest have separate lanes");
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Sneak-east: replay");
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 1/4 • Echo rest");
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 2/4 • Lead beat 2", hi, lo);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 2/4 • Lead 2 + Echo 1", hi, lo);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 2/3", hi, lo);
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 3/4 • Lead beat 3", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 4/4 • Lead rest");
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 1/4 • Echo rest");
+            check(c, air(g, 1), "Petal 1/3", lo, hi);
+            var other = g.drain(2);
+            c.assertTrue(notes(other).isEmpty() && overlays(other).isEmpty()
+                && particles(other, ParticleTypes.WAX_OFF).isEmpty(), "The cut score stays private");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Canon Cutoff • Pulse 1/4");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Kept • Pulse 1/4 • Lead beat 1", hi);
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3");
+            check(c, sneak(g, desk, Direction.EAST), "Set • Beat 1/3", hi);
+        }
+        c.succeed();
+    }
+
+    @GameTest public void canonCutoffKeepsUnisonBeatIdentityAndLecternScope(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CutoffEast")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            var strip = CodaScorefoldGameTests.strip();
+            var fold = new CodaScorefold(strip, true, List.of(3, 3, 3, 3));
+            var bill = new RewindPlaybill(new RondoFolio(fold, Motion.CROSS, PAIRS),
+                List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER));
+            var held = new EncoreRosette(bill, List.of(0, 2, 0)).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, held);
+            tap(g, 1, desk, Direction.UP);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+            finishTrioCadence(c, g, desk, List.of(Direction.WEST, Direction.WEST, Direction.WEST));
+            sneak(g, desk, Direction.SOUTH);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.EAST);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.NORTH);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.WEST);
+            sneak(g, desk, Direction.EAST);
+            float pitch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Kept • Pulse 1/4 • Lead beat 1", pitch);
+            var wrongDesk = tap(g, 1, spare, Direction.SOUTH);
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, held.copy());
+            var wrongPlayer = tap(g, 2, desk, Direction.SOUTH);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new EncoreRosette(bill, List.of(2, 0, 0)).paper());
+            var wrongRosette = tap(g, 1, desk, Direction.SOUTH);
+            for (var packets : List.of(wrongDesk, wrongPlayer, wrongRosette)) {
+                c.assertTrue(notes(packets).isEmpty() && overlays(packets).stream().noneMatch(s -> s.contains("Canon Cutoff")),
+                    "Another score, lectern or player cannot edit the cutoff");
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, held);
+            for (int beat = 1; beat <= 3; beat++) {
+                check(c, tap(g, 1, desk, Direction.SOUTH), "Echo beat " + beat, pitch);
+            }
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 1/4 • Lead beat 1", pitch);
+            for (int beat = 1; beat <= 3; beat++) {
+                check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse " + (beat + 1) + "/4 • Echo beat " + beat, pitch);
+            }
+            check(c, tap(g, 1, desk, Direction.WEST), "Counterclockwise 1/3", pitch);
+            var cleared = sneak(g, desk, Direction.EAST);
+            c.assertTrue(notes(cleared).isEmpty() && overlays(cleared).stream().noneMatch(s -> s.contains("Canon Cutoff")),
+                "Stepping into a new lap clears the edit");
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

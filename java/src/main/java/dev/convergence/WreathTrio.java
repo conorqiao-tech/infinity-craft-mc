@@ -40,13 +40,16 @@ record WreathTrio(List<Part> parts, int nextBeat, PetalCanon canon) {
         boolean replay = player.isShiftKeyDown() && face == Direction.NORTH;
         if (parts.size() == BEATS) {
             if (!replay) {
+                if (canon != null && (face == Direction.EAST || canon.cutoff() != null)) {
+                    return new WreathTrio(parts, nextBeat, canon.edit(player, round, this, face));
+                }
                 ConcertStage.overlay(player, "Wreath Trio ready • Sneak-north: play beat " + (nextBeat + 1) + " • Sneak-south: arrange again"
                     + (canon == null ? "" : " • Sneak-west: Petal Canon"));
                 return this;
             }
             boolean last = nextBeat == BEATS - 1;
             sound(player, round, nextBeat, parts.get(nextBeat), "Playing", last ? " • Sneak-west: Petal Canon" : "");
-            return new WreathTrio(parts, (nextBeat + 1) % BEATS, last && canon == null ? new PetalCanon(0) : canon);
+            return new WreathTrio(parts, (nextBeat + 1) % BEATS, last && canon == null ? new PetalCanon(0, false, null) : canon);
         }
         int beat = parts.size();
         if (replay) {
