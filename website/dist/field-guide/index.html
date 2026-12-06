@@ -4776,7 +4776,7 @@ function playCutoffFlip() {
   flip.message = cutoffSound(trio, pulse, voice, 'Flipped') + ' Next: pulse ' + (flip.played % 4 + 1) + '.';
   if (flip.played === 4 && !flip.weave) {
     flip.weave = {played: 0, lane: '', message: 'Ready. Choose west or east for pulse 1/4.'};
-    flip.message += ' Flip Weave unlocked. Tap west or east with a plain stick.';
+    flip.message += ' Flip Weave unlocked. Choose Play west weave or Play east weave for pulse 1.';
   }
   FFK.forEach(renderCutoffFlip);
 }
@@ -4818,7 +4818,8 @@ function renderFlipWeave(panel) {
   fig.dataset.played = weave.played;
   fig.dataset.lane = weave.lane;
   const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
-  const description = ['Flip Weave'];
+  const nextPulse = weave.played % 4 + 1;
+  const description = ['Flip Weave', 'Next: pulse ' + nextPulse + '/4'];
   const rows = take.voices.map((kept, index) => {
     const pulse = index + 1;
     const y = 54 + 52 * index;
@@ -4846,9 +4847,10 @@ function renderFlipWeave(panel) {
       <path d="M157 ${y+24}C157 ${y+48} 193 ${y+52} 193 ${y+76}" stroke="${leftColor}"/>
       <path d="M193 ${y+24}C193 ${y+48} 157 ${y+52} 157 ${y+76}" stroke="#263044" stroke-width="7"/>
       <path d="M193 ${y+24}C193 ${y+48} 157 ${y+52} 157 ${y+76}" stroke="${rightColor}"/></g>`;
-    return `<g data-weave-pulse="${pulse}">${cross}${cells}
+    return `<g data-weave-pulse="${pulse}" data-next="${pulse === nextPulse}">${cross}${cells}
       <circle cx="157" cy="${y+24}" r="3" fill="${leftColor}"/><circle cx="193" cy="${y+24}" r="3" fill="${rightColor}"/>
-      <text x="175" y="${y+28}" text-anchor="middle" fill="#fff3cf" font-size="12" font-weight="bold">${pulse}</text></g>`;
+      <text x="175" y="${y+28}" text-anchor="middle" fill="#fff3cf" font-size="12" font-weight="bold">${pulse}</text>
+      ${pulse === nextPulse ? `<text x="175" y="${y+39}" text-anchor="middle" font-weight="bold" font-size="8" fill="#fff3cf" stroke="#263044" stroke-width="3" paint-order="stroke">NEXT</text>` : ''}</g>`;
   }).join('');
   fig.setAttribute('aria-label', description.join('. '));
   fig.innerHTML = `<svg viewBox="0 0 350 264" aria-hidden="true" font-family="sans-serif">

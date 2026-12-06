@@ -598,6 +598,15 @@ async function play(browser, url, touch, flipOnly) {
       weaveReady ||= pulse===3;
       assert.equal(await id('weaveWest_p').isEnabled(),weaveReady);
       assert.equal(await id('weaveEast_g').isEnabled(),weaveReady);
+      if (pulse===3) {
+        for (const side of ['g','p']) {
+          const fig=id('weaveFig_'+side);
+          assert.equal(await fig.locator('[data-next="true"]').getAttribute('data-weave-pulse'),'1');
+          assert.equal(await fig.locator('[data-phase="playing"]').count(),0);
+          assert((await fig.getAttribute('aria-label')).includes('Next: pulse 1/4'));
+          assert.match(await id('flipStatus_'+side).textContent(),/Choose Play west weave or Play east weave/);
+        }
+      }
       const voice=kept[pulse]==='Lead'?'Echo':'Lead';
       for (const side of ['g','p']) {
         const fig=id('flipFig_'+side);
@@ -626,6 +635,10 @@ async function play(browser, url, touch, flipOnly) {
         const fig=id('weaveFig_'+side);
         assert.equal(await fig.getAttribute('data-played'),String(pulse+1));
         assert.equal(await fig.getAttribute('data-lane'),lane);
+        const next=fig.locator('[data-next="true"]');
+        assert.equal(await next.getAttribute('data-weave-pulse'),String((pulse+1)%4+1));
+        assert((await next.textContent()).includes('NEXT'));
+        assert((await fig.getAttribute('aria-label')).includes('Next: pulse '+((pulse+1)%4+1)+'/4'));
         const cell=fig.locator('[data-phase="playing"]');
         assert.equal(await cell.count(),1);
         assert.equal(await cell.getAttribute('data-weave-lane'),lane);
