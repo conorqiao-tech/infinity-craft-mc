@@ -2187,9 +2187,10 @@ public class FolioSoundcheckGameTests {
                 "Both physical endpoints and the step target stay visible at the singleton");
             // Recorded with north, now successfully traced with south.
             var last = sneak(g, desk, Direction.SOUTH);
-            check(c, last, "Step 4/4 • Source 2/4 • East • Kept • Lead beat 2", hi, lo);
-            c.assertTrue(overlays(last).stream().anyMatch(s -> s.contains("Ribbon complete") && s.contains("Next: source 4")),
-                "Finishing announces completion and the first target for the next trace");
+            String completion = "Ribbon complete • Source 2 • East • Kept • Lead beat 2 • "
+                + sound.chart().label + " + " + sound.pitch().label + " • Next: source 4";
+            check(c, last, completion, hi, lo);
+            c.assertTrue(overlays(last).contains(completion), "The completion caption ends with the next target");
             check(c, sneak(g, desk, Direction.SOUTH), "Step 1/4 • Source 4/4 • West • Flip • Lead rest");
             noRibbon(c, g.drain(2));
         }

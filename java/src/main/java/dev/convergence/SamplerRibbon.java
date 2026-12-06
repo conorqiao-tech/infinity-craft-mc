@@ -37,9 +37,11 @@ record SamplerRibbon(List<Integer> route, int low, int high) {
         boolean complete = low == high;
         var next = complete ? start(route)
             : new SamplerRibbon(route, north ? low + 1 : low, north ? high : high - 1);
-        ConcertStage.overlay(player, "Sampler Ribbon • Step " + (step + 1) + "/4 • Source " + (target + 1)
-            + "/4 • " + FlipWeave.lane(lane) + " • " + part + (complete ? " • Ribbon complete" : "")
-            + " • Next: source " + (next.route.get(next.step()) + 1) + " • " + next.ends());
+        String heading = complete ? "Ribbon complete" : "Sampler Ribbon • Step " + (step + 1) + "/4";
+        String source = "Source " + (target + 1) + (complete ? "" : "/4");
+        String hint = "Next: source " + (next.route.get(next.step()) + 1);
+        if (!complete) hint += " • " + next.ends();
+        ConcertStage.overlay(player, heading + " • " + source + " • " + FlipWeave.lane(lane) + " • " + part + " • " + hint);
         return next;
     }
 
