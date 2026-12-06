@@ -127,6 +127,9 @@ legend small{font:400 14px Figtree,sans-serif;color:var(--soft)}
 .gctl .row{display:flex;flex-wrap:wrap;gap:8px}
 .btn{flex:1 1 130px;font:600 16px Figtree,sans-serif;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);cursor:pointer}
 .btn:hover{border-color:var(--lav)}
+.trio-controls .btn:enabled{background:var(--mint);border-color:var(--mint);color:#06281d}
+.trio-controls .btn:disabled{background:var(--bg2);border:1px dashed var(--soft);color:var(--soft);cursor:not-allowed}
+.trio-controls .btn:enabled:hover{background:#acffdc}
 .btn.main{background:var(--lav);color:#1d1240;border-color:var(--lav);font-weight:700}
 .gctl p.how{margin:0;font-size:15px;color:var(--soft)}
 .ghostOn .stamp{animation:glow .9s ease-out}
@@ -621,6 +624,17 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="wcEcho_g" disabled>Echo · Sneak-west</button>
 <button type="button" class="btn" id="wcHarmony_g" disabled>Harmony · Sneak-east</button>
 </div><p class="status" id="wcStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="wtBoard_g" aria-labelledby="wtTitle_g" hidden>
+<div><h2 id="wtTitle_g">Wreath Trio</h2>
+<p>Arrange your three petal pairs. Give each beat the departure chord, the arrival chord or both together. Then play your score one beat at a time.</p></div>
+<div><div class="orbit-map" id="wtFig_g" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Wreath Trio controls">
+<button type="button" class="btn" id="wtStart_g" disabled>Open trio · Sneak-south</button>
+<button type="button" class="btn" id="wtDeparture_g" disabled>Departure · North</button>
+<button type="button" class="btn" id="wtArrival_g" disabled>Arrival · South</button>
+<button type="button" class="btn" id="wtBoth_g" disabled>Both · Sneak-east</button>
+<button type="button" class="btn" id="wtPlay_g" disabled>Play next beat · Sneak-north</button>
+</div><p class="status" id="wtStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1078,6 +1092,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Marquee Medley: after selecting a lit stamp, tap west on the lectern to pin that stamp. Once you have three pins, tap east to play one slot at a time. The order loops, and repeated stamps keep their own slots.</li>
 <li>Medley Encore: after playing all three pinned slots, sneak-tap the top of the lectern to start. Answer slots three, two and one. Browse to each pinned stamp with north or south, then tap west to submit it. A match plays the saved chord and lights a pennant.</li>
 <li>Encore Rosette: after matching all three encore slots, tap the top of the same empty lectern with plain paper. Carry or gift the rosette, use it in the air to play the three petals, or sneak-use it for a quiet rewind.</li>
+<li>Wreath Trio: close a Rosette Round at the lectern and finish its Wreath Cadence. With the same rosette, sneak-tap south to arrange. For each petal pair, tap north for departure, south for arrival or sneak-east for both. Sneak-north plays the next beat of your finished score.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1332,6 +1347,17 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="wcEcho_p" disabled>Echo · Sneak-west</button>
 <button type="button" class="btn" id="wcHarmony_p" disabled>Harmony · Sneak-east</button>
 </div><p class="status" id="wcStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="wtBoard_p" aria-labelledby="wtTitle_p" hidden>
+<div><h2 id="wtTitle_p">Wreath Trio</h2>
+<p>Arrange your three petal pairs. Give each beat the departure chord, the arrival chord or both together. Then play your score one beat at a time.</p></div>
+<div><div class="orbit-map" id="wtFig_p" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Wreath Trio controls">
+<button type="button" class="btn" id="wtStart_p" disabled>Open trio · Sneak-south</button>
+<button type="button" class="btn" id="wtDeparture_p" disabled>Departure · North</button>
+<button type="button" class="btn" id="wtArrival_p" disabled>Arrival · South</button>
+<button type="button" class="btn" id="wtBoth_p" disabled>Both · Sneak-east</button>
+<button type="button" class="btn" id="wtPlay_p" disabled>Play next beat · Sneak-north</button>
+</div><p class="status" id="wtStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4422,7 +4448,9 @@ let wreathCadence = null;
 
 function startCadence() {
   if (!state.rosette || rosetteRound?.steps !== 3) return;
-  wreathCadence = {marks: [], heard: [false, false], message: 'Listen to the departure and arrival chords.'};
+  const [from, to] = cadenceEdge(0);
+  wreathCadence = {marks: [], heard: [false, false], trio: null,
+    message: 'Edge 1/3 · Petals ' + (from + 1) + ' → ' + (to + 1) + '. Listen to the departure and arrival chords.'};
   FFK.forEach(renderWreathCadence);
 }
 
@@ -4470,6 +4498,7 @@ function answerCadence(answer) {
 }
 
 function renderWreathCadence(panel) {
+  renderTrio(panel);
   const board = $('wcBoard_' + panel);
   board.hidden = !state.rosette || rosetteRound?.steps !== 3;
   const run = wreathCadence;
@@ -4527,7 +4556,109 @@ function renderWreathCadence(panel) {
     ${marks}${voices}</svg>`;
   const heardLabels = active ? run.heard.map((heard,i) => (i ? 'Arrival' : 'Departure') + ': ' +
     (heard ? cadenceChord(petals[i]).map(note => note.name).join(' + ') : 'unheard')).join('. ') : '';
-  fig.setAttribute('aria-label', 'Wreath Cadence, ' + direction + '. ' + edgeLabels.join('. ') + '. ' + heardLabels + '. ' + run.message);
+  fig.setAttribute('aria-label', ['Wreath Cadence, ' + direction, ...edgeLabels, heardLabels, run.message].filter(Boolean).join('. '));
+}
+
+function startTrio() {
+  if (wreathCadence?.marks.length !== 3) return;
+  const [from, to] = cadenceEdge(0);
+  wreathCadence.trio = {choices: [], played: 0, message: 'Beat 1/3 · Petals ' + (from + 1) + ' → ' + (to + 1) + '. Choose a voice.'};
+  FFK.forEach(renderTrio);
+}
+
+function trioChord(beat, choice) {
+  const [from, to] = cadenceEdge(beat);
+  if (choice === 'Departure') return cadenceChord(from);
+  if (choice === 'Arrival') return cadenceChord(to);
+  const voices = [...cadenceChord(from), ...cadenceChord(to)];
+  return NOTES.filter(note => voices.includes(note));
+}
+
+function soundTrioBeat(beat, choice, action) {
+  const chord = trioChord(beat, choice);
+  const sound = soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch, {tones: chord.map(note => note.id)});
+  const shared = choice === 'Both' && chord.length === 1 ? '1 shared pitch: ' : '';
+  return sound + action + ' beat ' + (beat + 1) + '/3 · ' + choice + ' · ' + shared + chord.map(note => note.name).join(' + ') + '.';
+}
+
+function chooseTrioVoice(choice) {
+  const trio = wreathCadence?.trio;
+  if (!trio || trio.choices.length === 3) return;
+  const beat = trio.choices.length;
+  trio.message = soundTrioBeat(beat, choice, 'Recorded');
+  trio.choices.push(choice);
+  if (trio.choices.length === 3) {
+    trio.message += ' Trio ready. Play beat 1.';
+  } else {
+    const [from, to] = cadenceEdge(beat + 1);
+    trio.message += ' Next: petals ' + (from + 1) + ' → ' + (to + 1) + '.';
+  }
+  FFK.forEach(renderTrio);
+}
+
+function playTrioBeat() {
+  const trio = wreathCadence?.trio;
+  if (trio?.choices.length !== 3) return;
+  const beat = trio.played % 3;
+  trio.played = beat + 1;
+  trio.message = soundTrioBeat(beat, trio.choices[beat], 'Replayed') + ' Next: beat ' + (trio.played % 3 + 1) + '.';
+  FFK.forEach(renderTrio);
+}
+
+function renderTrio(panel) {
+  const board = $('wtBoard_' + panel);
+  board.hidden = wreathCadence?.marks.length !== 3;
+  const trio = wreathCadence?.trio;
+  const complete = trio?.choices.length === 3;
+  const start = $('wtStart_' + panel);
+  start.disabled = board.hidden;
+  start.textContent = trio ? 'Restart trio · Sneak-south' : 'Open trio · Sneak-south';
+  for (const voice of ['Departure','Arrival','Both']) $('wt' + voice + '_' + panel).disabled = !trio || complete;
+  $('wtPlay_' + panel).disabled = !complete;
+  $('wtStatus_' + panel).textContent = trio?.message || '';
+  const fig = $('wtFig_' + panel);
+  fig.hidden = !trio;
+  if (!trio) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['count','direction','played','next']) delete fig.dataset[key];
+    return;
+  }
+  const count = trio.choices.length;
+  const direction = rosetteRound.direction === 1 ? 'clockwise' : 'counterclockwise';
+  const next = complete ? trio.played % 3 + 1 : '';
+  Object.assign(fig.dataset, {count, direction, played: trio.played, next});
+  const descriptions = [];
+  const rows = [0,1,2].map(i => {
+    const [from, to] = cadenceEdge(i).map(petal => petal + 1);
+    const choice = trio.choices[i] || '';
+    const pitches = choice ? trioChord(i, choice).map(note => note.name).join(' + ') : '';
+    const playing = trio.played === i + 1;
+    const phase = playing ? 'playing' : choice ? 'recorded' : i === count ? 'current' : 'waiting';
+    const edge = 'Petals ' + from + ' → ' + to;
+    const phaseText = {playing:'PLAYING', recorded:'', current:'CHOOSE', waiting:'WAITING'}[phase];
+    const call = choice === 'Departure' || choice === 'Both';
+    const reply = choice === 'Arrival' || choice === 'Both';
+    descriptions.push('Beat ' + (i + 1) + ', petals ' + from + ' to ' + to + ', ' +
+      (choice ? choice + ', ' + pitches + ', ' + phase : phase));
+    return `<g transform="translate(0 ${42 + 51*i})" data-trio-beat="${i+1}" data-choice="${choice}" data-from="${from}" data-to="${to}" data-pitches="${pitches}" data-phase="${phase}">
+      <rect x="7" width="306" height="47" rx="5" fill="${playing ? '#fff2c9' : '#f6edda'}"/>
+      <path d="M37 6V40" stroke="#c4b79d"/>
+      <text x="22" y="29" text-anchor="middle" font-family="Georgia,serif" font-size="20" fill="#2f4245">${i+1}</text>
+      <text x="46" y="15" font-size="10" fill="#3b4c50">${edge}</text>
+      <path d="M49 33Q67 14 87 33" stroke="#ab8e74" stroke-width="1.2" fill="none"/>
+      <circle cx="49" cy="33" r="4" stroke="#924626" stroke-width="1.5" fill="${call ? '#a6542b' : '#f6edda'}"/>
+      <path d="M87 28l5 5-5 5-5-5z" stroke="#51477c" stroke-width="1.5" fill="${reply ? '#65558e' : '#f6edda'}"/>
+      <text x="116" y="18" fill="#273937" font-size="14" font-weight="bold">${choice || '—'}</text>
+      <text x="116" y="37" fill="#344945" font-size="11">${pitches}</text>
+      <text x="302" y="16" text-anchor="end" fill="#634e29" font-size="9" font-weight="bold">${phaseText}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 198" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="198" rx="9" fill="#263d3c"/>
+    <text x="11" y="27" fill="#fff0c6" font-family="Georgia,serif" font-size="22">Wreath Trio</text>
+    <text x="308" y="25" fill="#e0e9de" text-anchor="end" font-size="11">${count}/3 beats</text>${rows}</svg>`;
+  fig.setAttribute('aria-label', ['Wreath Trio, ' + direction, ...descriptions, trio.message].join('. '));
 }
 
 let rosetteRound = null;
@@ -6938,6 +7069,11 @@ for (const panel of FFK) {
   $('medleyPlay_' + panel).addEventListener('click', playMedleySlot);
   $('encoreStart_' + panel).addEventListener('click', startEncore);
   $('encoreSubmit_' + panel).addEventListener('click', submitEncoreStamp);
+  $('wtStart_' + panel).addEventListener('click', startTrio);
+  for (const choice of ['Departure','Arrival','Both']) {
+    $('wt' + choice + '_' + panel).addEventListener('click', () => chooseTrioVoice(choice));
+  }
+  $('wtPlay_' + panel).addEventListener('click', playTrioBeat);
   $('wcStart_' + panel).addEventListener('click', startCadence);
   $('wcDeparture_' + panel).addEventListener('click', () => hearCadence(0));
   $('wcArrival_' + panel).addEventListener('click', () => hearCadence(1));

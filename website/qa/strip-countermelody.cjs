@@ -445,9 +445,88 @@ async function play(browser, url, touch) {
     await checkRound(sequence,path,direction);
   }
 
+  async function exerciseTrio(sequence, labels, path, direction, choices) {
+    const act = (name, side) => musicInput('wt', name, side);
+    const beats = [];
+    async function checkScore(played = 0) {
+      for (const side of ['g','p']) {
+        const figure = id('wtFig_'+side);
+        assert.equal(await figure.getAttribute('role'),'img');
+        assert.equal(await figure.getAttribute('data-count'),String(beats.length));
+        assert.equal(await figure.getAttribute('data-direction'),direction);
+        assert.equal(await figure.getAttribute('data-played'),String(played));
+        assert.equal(await figure.getAttribute('data-next'),beats.length===3?String(played%3+1):'');
+        assert.equal(await id('wtPlay_'+side).isEnabled(),beats.length===3);
+        for (const choice of ['Departure','Arrival','Both']) {
+          assert.equal(await id('wt'+choice+'_'+side).isEnabled(),beats.length<3);
+        }
+        const state = await figure.locator('[data-trio-beat]').evaluateAll(rows => rows.map(row => [
+          Number(row.dataset.trioBeat),Number(row.dataset.from),Number(row.dataset.to),
+          row.dataset.choice,row.dataset.pitches,row.dataset.phase
+        ]));
+        assert.deepEqual(state,path.slice(1).map((to,i) => [
+          i+1,path[i],to,beats[i]?.choice || '',beats[i]?.label || '',
+          played===i+1?'playing':beats[i]?'recorded':i===beats.length?'current':'waiting'
+        ]));
+        for (const [i,beat] of beats.entries()) {
+          const row = figure.locator('[data-trio-beat="'+(i+1)+'"]');
+          assert((await row.textContent()).includes(beat.choice));
+          assert((await row.textContent()).includes(beat.label),'Pitch names remain visible during muted play');
+          const phase = played===i+1?'playing':'recorded';
+          assert((await figure.getAttribute('aria-label')).includes(beat.choice+', '+beat.label+', '+phase));
+        }
+      }
+      assert.equal(await id('wtFig_g').getAttribute('aria-label'),await id('wtFig_p').getAttribute('aria-label'));
+      assert.equal(await id('wtStatus_g').textContent(),await id('wtStatus_p').textContent());
+      assert.equal(await id('wtStatus_p').getAttribute('role'),'status');
+    }
+    async function checkAnnouncement(action, index, beat) {
+      const shared = beat.choice==='Both' && !beat.label.includes(' + ');
+      const caption = (touch?'Silent. ':'')+action+' beat '+(index+1)+'/3 · '+beat.choice+' · '+
+        (shared?'1 shared pitch: ':'')+beat.label+'.';
+      assert((await id('wtStatus_p').textContent()).startsWith(caption),'Expected status: '+caption);
+      assert((await id('wtFig_g').getAttribute('aria-label')).includes(caption));
+    }
+    function checkChord(notes, expected) {
+      assert.deepEqual(frequencies(notes),expected,'Playback reproduces the selected original pitches once each');
+      if (!touch) assert.equal(new Set(notes.map(n=>n.time)).size,1,'Each chord has one onset');
+    }
+
+    const reader = await id('roseStatus_p').textContent();
+    assert.deepEqual(await act('Start','g'),[]);
+    const appearance = button => button.evaluate(el=>{
+      const style=getComputedStyle(el);
+      return [style.backgroundColor,style.borderTopStyle];
+    });
+    assert.notDeepEqual(await appearance(id('wtPlay_g')),await appearance(id('wtStart_g')),
+      'Disabled playback is visibly different from an available action');
+    await checkScore();
+    for (const [i,choice] of choices.entries()) {
+      const source = choice==='Both'?[path[i],path[i+1]]:[choice==='Departure'?path[i]:path[i+1]];
+      const pitches = [...new Set(source.flatMap(petal=>sequence[petal-1].pitches))].sort((a,b)=>a-b);
+      const names = source.flatMap(petal=>labels[petal-1].split(' + '));
+      const label = ['Kite','Half Moon','Ember Peaks'].filter(name=>names.includes(name)).join(' + ');
+      checkChord(await act(choice,i===1?'g':'p'),pitches);
+      beats.push({choice,pitches,label});
+      await checkAnnouncement('Recorded',i,beats[i]);
+      await checkScore();
+    }
+    for (const i of [0,1,2,0]) {
+      checkChord(await act('Play',i===1?'p':'g'),beats[i].pitches);
+      await checkAnnouncement('Replayed',i,beats[i]);
+      await checkScore(i+1);
+    }
+    assert.equal(await id('roseStatus_p').textContent(),reader,'Arranging and playing leave the portable reader alone');
+    assert.deepEqual(await act('Start','p'),[],'Restart clears the score silently');
+    beats.length=0;
+    await checkScore();
+    await act('Both','g');
+  }
+
   async function exerciseCadence(sequence, path, direction, knownLabels) {
     const move=(name,side)=>musicInput('wc',name,side);
     const marks=[];
+    const pitchLabels=[];
     async function checkState() {
       for (const side of ['g','p']) {
         const fig=id('wcFig_'+side);
@@ -465,6 +544,10 @@ async function play(browser, url, touch) {
       assert.equal(await id('wcStatus_p').textContent(),await id('wcStatus_g').textContent());
     }
     assert.deepEqual(await move('Start','p'),[]);
+    const opening=await id('wcStatus_p').textContent();
+    assert.match(opening,/Edge 1(?:\s*\/\s*| of )3/i);
+    assert.match(opening,new RegExp('Petals? '+path[0]+' (?:→|to) '+path[1],'i'));
+    assert(await id('wtBoard_g').isHidden(),'Starting a cadence clears the previous arrangement');
     const stored=await savedRosette();
     for (let i=0;i<3;i++) {
       await checkState();
@@ -486,6 +569,7 @@ async function play(browser, url, touch) {
         assert((await caption.textContent()).includes(labels[k]),'Muted listeners see the actual pitches on the card');
         assert((await fig.getAttribute('aria-label')).includes(labels[k]));
         if (knownLabels) assert.equal(labels[k],knownLabels[petal]);
+        pitchLabels[petal]=labels[k];
         if (i===0 && !heard.every(Boolean)) {
           const replay=await move(k?'Arrival':'Departure','g');
           assert.deepEqual(frequencies(replay),sequence[petal].pitches);
@@ -505,6 +589,7 @@ async function play(browser, url, touch) {
         await checkState();
         assert(await id('wcHarmony_p').isEnabled());
       }
+      assert(await id('wtBoard_p').isHidden(),'An unfinished cadence cannot be arranged');
       const answer=same?'Echo':'Harmony';
       const sounded=await move(answer,'g');
       assert.deepEqual(frequencies(sounded),[...new Set([...a,...b])].sort((x,y)=>x-y),'Success plays each distinct original pitch once');
@@ -515,10 +600,18 @@ async function play(browser, url, touch) {
     assert.match(await id('wcStatus_p').textContent(),/Cadence complete/i);
     assert(await id('wcEcho_g').isDisabled());
     assert(await id('wcDeparture_p').isDisabled());
-    assert.deepEqual(await savedRosette(),stored,'Cadence is a transient performance');
-    assert.deepEqual(await move('Start','p'),[]);
-    assert.equal(await id('wcFig_g').getAttribute('data-solved'),'0');
-    assert(await id('wcHarmony_p').isDisabled());
+    assert.doesNotMatch(await id('wcFig_p').getAttribute('aria-label'),/\.\s*\./,'Completed score has no empty sentence');
+    assert(await id('wtStart_p').isEnabled());
+    // The fixture's first edge is a unison across different panels; its last edge overlaps.
+    const choices=knownLabels?['Both','Departure','Both']:['Arrival','Both','Departure'];
+    await exerciseTrio(sequence,pitchLabels,path,direction,choices);
+    assert.deepEqual(await savedRosette(),stored,'Both performances leave the stored rosette intact');
+    if (knownLabels) {
+      assert.deepEqual(await move('Start','p'),[]);
+      assert(await id('wtBoard_p').isHidden(),'Replaying the cadence clears a partial arrangement');
+      assert.equal(await id('wcFig_g').getAttribute('data-solved'),'0');
+      assert(await id('wcHarmony_p').isDisabled());
+    }
   }
 
   async function exerciseRound(sequence) {
@@ -534,6 +627,7 @@ async function play(browser, url, touch) {
     await roundStep(sequence,[3,2,1,3],'counterclockwise','p');
     await exerciseCadence(sequence,[3,2,1,3],'counterclockwise');
     await roundStep(sequence,[3,2],'counterclockwise','g');
+    assert(await id('wtBoard_p').isHidden(),'A new lap dismisses a partial arrangement');
     assert(await id('wcBoard_g').isHidden(),'A further round step dismisses the completed lap and its cadence');
     // Start a clockwise lap from petal 2; closing the figure need not land on petal 1.
     await roundStep(sequence,[2,3],'clockwise','p');
@@ -545,6 +639,7 @@ async function play(browser, url, touch) {
     await checkRound(sequence,[2,3,1,2],'clockwise');
     assert.deepEqual(await musicInput('round','Start','g'),[],'Reset clears the wreath silently');
     await checkRound(sequence,[1],'');
+    assert(await id('wtBoard_p').isHidden(),'Resetting the round dismisses the score');
     assert(await id('wcBoard_g').isHidden(),'Resetting the round clears cadence');
     assert.deepEqual(await musicInput('rose','Rewind','p'),[]);
     await playPetal(sequence,0,'p');
@@ -565,7 +660,15 @@ async function play(browser, url, touch) {
       await roundStep(rosetteSequence,[1,2,3],'clockwise','g');
       await roundStep(rosetteSequence,[1,2,3,1],'clockwise','g');
       await musicInput('wc','Start','g');
-      await musicInput('wc','Arrival','g');
+      for (let edge=0;edge<3;edge++) {
+        await musicInput('wc','Arrival','g');
+        await musicInput('wc','Departure','g');
+        const pair=await id('wcFig_g').locator('[data-cadence-voice]').evaluateAll(voices=>voices.map(v=>v.dataset.pitches));
+        await musicInput('wc',pair[0]===pair[1]?'Echo':'Harmony','g');
+      }
+      await musicInput('wt','Start','g');
+      await musicInput('wt','Arrival','g');
+      const oldTrio=await id('wtFig_g').getAttribute('aria-label');
       const oldCadence=await id('wcFig_g').getAttribute('aria-label');
       const oldDrawing=await id('roseFig_g').getAttribute('aria-label');
       await page.evaluate(()=>{
@@ -581,6 +684,7 @@ async function play(browser, url, touch) {
       assert.deepEqual(await savedRosette(),previous);
       await checkRound(rosetteSequence,[1,2,3,1],'clockwise');
       assert.equal(await id('wcFig_g').getAttribute('aria-label'),oldCadence);
+      assert.equal(await id('wtFig_g').getAttribute('aria-label'),oldTrio,'A failed replacement preserves the score');
       assert.equal(await id('roseFig_g').getAttribute('aria-label'),oldDrawing);
       assert(await id('roseKeep_p').isEnabled(),'The failed save preserves the claim');
     }
@@ -593,6 +697,7 @@ async function play(browser, url, touch) {
     for (const side of ['g','p']) {
       assert.equal(await id('roundBoard_'+side).getAttribute('hidden'),null);
       assert(await id('roundStart_'+side).isEnabled());
+      assert(await id('wtBoard_'+side).isHidden(),'Replacing the rosette clears the arrangement');
       assert(await id('wcBoard_'+side).isHidden(),'Replacing the stored rosette clears cadence');
       assert(await id('roundEast_'+side).isDisabled(),'A claimed replacement needs a new seating');
       assert(await id('roundWest_'+side).isDisabled());
@@ -1563,6 +1668,8 @@ async function play(browser, url, touch) {
   };
   assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
   assert.equal(await id('roundBoard_p').count(),1,'The Field Guide offers Rosette Round');
+  assert.equal(await id('wtBoard_p').count(),1);
+  assert(await id('wtBoard_p').isHidden());
   assert.equal(await id('wcBoard_p').count(),1);
   assert(await id('wcBoard_p').isHidden(),'A fresh guide cannot start a cadence');
   assert(await id('roundBoard_p').isHidden(),'A fresh player must first keep a rosette');
@@ -2186,12 +2293,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Wreath Cadence'});
+    const button = page.getByRole('link',{name:'Play Wreath Trio'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/wreath-cadence.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/wreath-trio.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2360,6 +2467,12 @@ async function offlineShortcut(browser, origin, width) {
       await cadenceInput(captions[0]===captions[1]?'#wcEcho_p':'#wcHarmony_p');
     }
     assert.match(await offline.locator('#wcStatus_p').textContent(),/Cadence complete/i);
+    for (const pick of ['Start','Arrival','Both','Departure']) await cadenceInput('#wt'+pick+'_p');
+    for (const beat of [1,2,3,1]) {
+      await cadenceInput('#wtPlay_p');
+      assert.equal(await offline.locator('#wtFig_p').getAttribute('data-played'),String(beat));
+    }
+    console.log('PASS offline Wreath Trio at '+width+'px: recorded all three roles and played the complete looping score.');
     console.log('PASS offline Wreath Cadence at '+width+'px: heard and classified all three edges from the cached Field Guide.');
     console.log('PASS offline Rosette Round: seated a saved rosette and closed its three-petal loop without networking.');
     console.log('PASS offline Encore Rosette: kept a complete encore and played its three petals in reverse slot order.');
@@ -2373,6 +2486,7 @@ async function offlineShortcut(browser, origin, width) {
     console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
     await offline.reload();
+    assert(await offline.locator('#wtBoard_p').isHidden(),'Reload clears the offline arrangement');
     assert(await offline.locator('#wcBoard_p').isHidden(),'Reload clears the offline cadence');
     assert(await offline.locator('#roundEast_p').isDisabled(),'Reload clears the offline round');
     assert(await offline.locator('#roundStart_p').isEnabled());
@@ -2418,6 +2532,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Wreath Trio: three chosen beats, directed petals in both lap directions, simultaneous deduplicated union, looping playback, keyboard, muted touch, accessible score and reset boundaries.');
     console.log('PASS Wreath Cadence: closed laps both ways, separate and reversed auditions, gated guesses, silent retries, source pitch unions, visible pitch labels, replacement, reset and reload on keyboard and muted touch.');
     console.log('PASS Rosette Round: shared original chords, deduplicated overlap, both directions, off-center laps, wrap and reversal, silent reset, keyboard, muted touch, portability, replacement rollback and reload.');
     console.log('PASS Encore Rosette: earned and replaced repeated stamps, original reverse chords, portable wraps and silent rewind, failed-save rollback, independent storage, reload, malformed pin isolation and mirrored keyboard/muted touch.');
