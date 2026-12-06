@@ -25,7 +25,7 @@ record WreathCadence(int solved, boolean heardFrom, boolean heardTo, WreathTrio 
             if (player.isShiftKeyDown() && face == Direction.SOUTH) {
                 return new WreathCadence(solved, heardFrom, heardTo, WreathTrio.start(player, round));
             }
-            if (trio != null && face != Direction.WEST) {
+            if (trio != null) {
                 return new WreathCadence(solved, heardFrom, heardTo, trio.tap(player, round, face));
             }
             ConcertStage.overlay(player, "Wreath Cadence complete • Sneak-south: Wreath Trio • Sneak-top: replay");

@@ -1546,6 +1546,104 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void petalCanonLayersTheRecordedTrioAndKeepsIndependentCursors(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CanonWest")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(sound.pitch().note), hi = NoteBlock.getPitchFromNote(sound.chart().note);
+            check(c, air(g, 1), "Petal 1/3", lo, hi);
+            tap(g, 1, desk, Direction.UP);
+            for (var turn : List.of(Direction.EAST, Direction.EAST, Direction.WEST, Direction.WEST, Direction.WEST)) {
+                tap(g, 1, desk, turn);
+            }
+            finishTrioCadence(c, g, desk, List.of(Direction.WEST, Direction.EAST, Direction.EAST));
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3 • Petals 3 → 2");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Departure", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Both", hi, lo);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Arrival", hi);
+            check(c, sneak(g, desk, Direction.WEST), "replay all three");
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3", hi);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 2/3", hi, lo);
+            check(c, sneak(g, desk, Direction.WEST), "replay all three");
+            var unlocked = sneak(g, desk, Direction.NORTH);
+            check(c, unlocked, "Sneak-west: Petal Canon", hi);
+            c.assertValueEqual(particles(unlocked, ParticleTypes.END_ROD).size(), 2, "Separate Trio and Canon cursors");
+            var leadRow = particles(unlocked, ParticleTypes.GLOW).stream().filter(v -> v.y > desk.getY() + 2.4).toList();
+            var echoRow = particles(unlocked, ParticleTypes.WAX_ON).stream().filter(v -> v.y > desk.getY() + 2.4).toList();
+            c.assertValueEqual(leadRow.size(), 3, "Three visible lead beats");
+            c.assertValueEqual(echoRow.size(), 3, "Three visible echo beats");
+            for (int i = 0; i < 2; i++) {
+                c.assertTrue(echoRow.get(i).add(0, .10, 0).distanceTo(leadRow.get(i + 1)) < .001,
+                    "Echo row enters one column after the lead");
+            }
+            g.drain(2);
+            var firstPulse = sneak(g, desk, Direction.WEST);
+            check(c, firstPulse, "Pulse 1/4 • Lead 1 • Ember Peaks • Next: 2", hi);
+            c.assertTrue(particles(firstPulse, ParticleTypes.END_ROD).stream()
+                .anyMatch(v -> v.add(0, .09, 0).distanceTo(echoRow.getFirst()) < .001), "Next pulse lights column two");
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3", hi);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 2/4 • Lead 2 + Echo 1 • Ember Peaks + Half Moon", hi, lo);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 2/3", hi, lo);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 3/3", hi);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 3/4 • Lead 3 + Echo 2 • Ember Peaks + Half Moon", hi, lo);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 4/4 • Echo 3 • Ember Peaks • Next: 1", hi);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 1/4 • Lead 1", hi);
+            check(c, air(g, 1), "Petal 2/3", hi);
+            var other = g.drain(2);
+            c.assertTrue(notes(other).isEmpty() && overlays(other).isEmpty()
+                && particles(other, ParticleTypes.END_ROD).isEmpty(), "All canon feedback stays with the performer");
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3");
+            check(c, sneak(g, desk, Direction.WEST), "replay all three");
+            check(c, sneak(g, desk, Direction.UP), "Wreath Cadence • Edge 1/3");
+            check(c, sneak(g, desk, Direction.WEST), "Hear both petals");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void petalCanonKeepsUnisonVoicesDistinctOnItsOwnLap(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CanonEast")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            var strip = CodaScorefoldGameTests.strip();
+            var fold = new CodaScorefold(strip, true, List.of(3, 3, 3, 3));
+            var bill = new RewindPlaybill(new RondoFolio(fold, Motion.CROSS, PAIRS),
+                List.of(Voice.LEAD, Voice.ANSWER, Voice.ANSWER));
+            var held = new EncoreRosette(bill, List.of(0, 2, 0)).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, held);
+            tap(g, 1, desk, Direction.UP);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+            finishTrioCadence(c, g, desk, List.of(Direction.WEST, Direction.WEST, Direction.WEST));
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3 • Petals 1 → 2");
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.EAST);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.NORTH);
+            float pitch = NoteBlock.getPitchFromNote(strip.swatch().mark().score().pitch().note);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 1/4 • Lead 1", pitch);
+            var wrongDesk = sneak(g, spare, Direction.WEST);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new EncoreRosette(bill, List.of(2, 0, 0)).paper());
+            var wrongRosette = sneak(g, desk, Direction.WEST);
+            for (var foreign : List.of(wrongDesk, wrongRosette)) {
+                c.assertTrue(notes(foreign).isEmpty() && overlays(foreign).stream().noneMatch(s -> s.contains("Petal Canon")),
+                    "Foreign inputs cannot play or advance the canon");
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, held);
+            check(c, sneak(g, desk, Direction.WEST), "Lead 2 + Echo 1 • Half Moon • Next: 3", pitch);
+            check(c, sneak(g, desk, Direction.WEST), "Lead 3 + Echo 2 • Half Moon • Next: 4", pitch);
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 4/4 • Echo 3", pitch);
+            check(c, tap(g, 1, desk, Direction.EAST), "Clockwise 1/3", pitch);
+            var cleared = sneak(g, desk, Direction.WEST);
+            c.assertTrue(notes(cleared).isEmpty() && overlays(cleared).stream().noneMatch(s -> s.contains("Petal Canon")),
+                "A new lap clears the canon");
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
