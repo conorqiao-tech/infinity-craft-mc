@@ -664,6 +664,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="weaveWest_g" disabled>Play west weave · West</button>
 <button type="button" class="btn" id="weaveEast_g" disabled>Play east weave · East</button></div>
 <p class="status" id="weaveStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="shuttleBoard_g" aria-labelledby="shuttleTitle_g" hidden>
+<div><h2 id="shuttleTitle_g">Shuttle Return</h2>
+<p>Retrace your last full weave lap from pulse four back to one. Each stop sounds the lane you actually played. Your route holds until you finish another lap.</p></div>
+<div><div class="orbit-map" id="shuttleFig_g" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="shuttlePlay_g" disabled>Play return pulse</button></div>
+<p class="status" id="shuttleStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1126,6 +1132,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Canon Cutoff: finish all four Petal Canon pulses at the lectern. Sneak-east opens your take. Tap north to keep the lead or south to keep the echo for each pulse, including rests. Sneak-east replays a finished take one pulse at a time. North begins a fresh take.</li>
 <li>Cutoff Flip: replay all four pulses of your finished Cutoff take. Tap south at the lectern to hear the voice you left out, one pulse at a time. North starts a fresh take.</li>
 <li>Flip Weave: play all four Cutoff Flip pulses. Tap the west or east side of the original empty lectern with a plain stick. West alternates kept, flip, kept, flip. East plays the opposite on each pulse. Switch sides to change the next note.</li>
+<li>Shuttle Return: finish a four-pulse Flip Weave lap. Use a plain stick on top of the same empty lectern to replay your actual west and east choices backwards. A new complete lap replaces that return route.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1420,6 +1427,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="weaveWest_p" disabled>Play west weave · West</button>
 <button type="button" class="btn" id="weaveEast_p" disabled>Play east weave · East</button></div>
 <p class="status" id="weaveStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="shuttleBoard_p" aria-labelledby="shuttleTitle_p" hidden>
+<div><h2 id="shuttleTitle_p">Shuttle Return</h2>
+<p>Retrace your last full weave lap from pulse four back to one. Each stop sounds the lane you actually played. Your route holds until you finish another lap.</p></div>
+<div><div class="orbit-map" id="shuttleFig_p" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="shuttlePlay_p" disabled>Play return pulse</button></div>
+<p class="status" id="shuttleStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4775,7 +4788,7 @@ function playCutoffFlip() {
   flip.played = pulse + 1;
   flip.message = cutoffSound(trio, pulse, voice, 'Flipped') + ' Next: pulse ' + (flip.played % 4 + 1) + '.';
   if (flip.played === 4 && !flip.weave) {
-    flip.weave = {played: 0, lane: '', message: 'Ready. Choose west or east for pulse 1/4.'};
+    flip.weave = {played: 0, lane: '', lap: [], message: 'Ready. Choose west or east for pulse 1/4.'};
     flip.message += ' Flip Weave unlocked. Choose Play west weave or Play east weave for pulse 1.';
   }
   FFK.forEach(renderCutoffFlip);
@@ -4796,10 +4809,88 @@ function playFlipWeave(lane) {
   weave.played = pulse + 1;
   weave.lane = lane;
   weave.message = cutoffSound(trio, pulse, voice, lane + ' · ' + source) + ' Next: pulse ' + (weave.played % 4 + 1) + '.';
+  weave.lap.push(lane);
+  if (weave.lap.length === 4) {
+    weave.shuttle = {lanes: weave.lap, played: 0, message: 'Lap saved. Play return pulse to start at source pulse 4.'};
+    weave.lap = [];
+    weave.message += ' Lap saved. Choose Play return pulse to hear it backwards.';
+  }
   FFK.forEach(renderFlipWeave);
 }
 
+function playShuttleReturn() {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  if (!shuttle) return;
+  const step = shuttle.played % 4;
+  const pulse = 3 - step, lane = shuttle.lanes[pulse];
+  const {source, voice} = weavePart(take.voices[pulse], pulse, lane);
+  shuttle.played = step + 1;
+  const action = 'Return ' + shuttle.played + '/4 · ' + lane + ' · ' + source + ' · source';
+  shuttle.message = cutoffSound(trio, pulse, voice, action) + ' Next: source pulse ' + (4 - shuttle.played % 4) + '.';
+  FFK.forEach(renderShuttleReturn);
+}
+
+function renderShuttleReturn(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const fig = $('shuttleFig_' + panel);
+  $('shuttleBoard_' + panel).hidden = !shuttle;
+  $('shuttlePlay_' + panel).disabled = !shuttle;
+  $('shuttleStatus_' + panel).textContent = shuttle?.message || '';
+  if (!shuttle) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    return;
+  }
+  fig.dataset.played = shuttle.played;
+  const next = shuttle.played % 4 + 1;
+  const description = ['Shuttle Return', 'Next: return ' + next + '/4, source pulse ' + (5 - next)];
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const stops = [...shuttle.lanes].reverse().map((lane, step) => {
+    const pulse = 3 - step;
+    const {source, voice} = weavePart(take.voices[pulse], pulse, lane);
+    const notes = cutoffPart(trio, pulse, voice);
+    return {lane, source, voice, pulse: pulse + 1, names: notes.map(note => note.name).join(' + ') || 'Rest',
+      pitches: notes.map(note => chVoice(role, note.id).p).join(' · '), x: lane === 'West' ? 27 : 67, y: 67 + step * 53};
+  });
+  const thread = stops.map((stop, i) => {
+    if (i === 0) return 'M' + stop.x + ' ' + stop.y;
+    const prev = stops[i - 1], half = (prev.y + stop.y) / 2;
+    return 'C' + prev.x + ' ' + half + ' ' + stop.x + ' ' + half + ' ' + stop.x + ' ' + stop.y;
+  }).join(' ');
+  const rows = stops.map(({lane,source,voice,pulse,names,pitches,x,y}, i) => {
+    const step = i + 1, active = step === shuttle.played, pending = step === next;
+    description.push('Return ' + step + ', source pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice + ', ' + names +
+      (pitches ? ', ' + pitches : '') + (active ? ', playing' : '') + (pending ? ', next' : ''));
+    return `<g data-return-step="${step}" data-source-pulse="${pulse}" data-lane="${lane}" data-source="${source}" data-voice="${voice}"
+      data-pitches="${names}" data-next="${pending}" data-phase="${active ? 'playing' : 'ready'}">
+      <circle cx="${x}" cy="${y}" r="11" stroke="#f6d796" stroke-width="2" fill="${active ? '#73351d' : '#30445b'}"/>
+      <text x="${x}" y="${y+4}" fill="#ffefc8" font-size="12" font-weight="bold" text-anchor="middle">${pulse}</text>
+      <g transform="translate(89 ${y-18})">
+        <rect width="252" height="47" rx="4" fill="${active ? '#ffde9e' : '#f5f0df'}"/>
+        <text x="8" y="15" fill="#493b36" font-size="11" font-weight="bold">Pulse ${pulse} · ${lane} · ${source} ${voice}</text>
+        <text x="8" y="32" fill="#263346" font-size="12">${names}</text>
+        <text x="243" y="41" text-anchor="end" fill="#374252" font-size="9">${pitches}</text>
+        <text x="244" y="14" text-anchor="end" font-weight="bold" fill="#65371e" font-size="9">${active ? 'PLAYING' : pending ? 'NEXT' : ''}</text>
+      </g></g>`;
+  }).join('');
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 350 261" aria-hidden="true" font-family="sans-serif">
+    <rect width="350" height="261" rx="8" fill="#253747"/>
+    <text x="9" y="25" fill="#ffe2ad" font-family="Georgia,serif" font-size="23">Shuttle Return</text>
+    <text x="340" y="22" text-anchor="end" fill="#fff2cf" font-size="11">${shuttle.played ? 'Return ' + shuttle.played + '/4' : 'Ready'}</text>
+    <text x="27" y="44" text-anchor="middle" fill="#f9ddb4" font-size="9">West</text>
+    <text x="67" y="44" text-anchor="middle" fill="#f9ddb4" font-size="9">East</text>
+    <text x="96" y="44" fill="#f9ddb4" font-size="10">Saved lap · 4 → 3 → 2 → 1</text>
+    <path d="${thread}" fill="none" stroke="#f2bc73" stroke-width="4"/>${rows}</svg>`;
+}
+
 function renderFlipWeave(panel) {
+  renderShuttleReturn(panel);
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
   const weave = take?.flip?.weave;
@@ -7503,6 +7594,7 @@ for (const panel of FFK) {
   $('pcPlay_' + panel).addEventListener('click', playCanonPulse);
   $('cfEast_' + panel).addEventListener('click', openCutoff);
   $('flipPlay_' + panel).addEventListener('click', playCutoffFlip);
+  $('shuttlePlay_' + panel).addEventListener('click', playShuttleReturn);
   for (const lane of ['West', 'East']) {
     $('weave' + lane + '_' + panel).addEventListener('click', () => playFlipWeave(lane));
   }
