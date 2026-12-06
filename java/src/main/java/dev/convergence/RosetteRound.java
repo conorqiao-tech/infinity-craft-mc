@@ -1,0 +1,79 @@
+package dev.convergence;
+
+import java.lang.ref.WeakReference;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
+import net.minecraft.world.phys.Vec3;
+
+/** A player's circle on one empty lectern. Petal positions stay distinct even when their stamps repeat. */
+record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette rosette, int petal,
+                    int direction, int steps) {
+    private static final int PETALS = 3;
+    private static final AttachmentType<RosetteRound> ACTIVE =
+        AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "rosette_round"));
+
+    static InteractionResult use(ServerPlayer player, LecternBlockEntity stand, EncoreRosette held, Direction face) {
+        if (player.isShiftKeyDown() || (face != Direction.UP && face != Direction.EAST && face != Direction.WEST)) {
+            return InteractionResult.PASS;
+        }
+        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
+        var round = player.getAttached(ACTIVE);
+        String cue;
+        if (face == Direction.UP) {
+            round = new RosetteRound(new WeakReference<>(stand), held, 0, 0, 0);
+            cue = "Petal 1 • East clockwise, west counterclockwise";
+        } else {
+            if (round == null || !round.lectern.refersTo(stand) || !round.rosette.equals(held)) {
+                ConcertStage.overlay(player, "Rosette Round • Tap the top to start");
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            int turn = face == Direction.EAST ? 1 : -1;
+            boolean reversed = round.steps > 0 && round.steps < PETALS && turn != round.direction;
+            int from = round.petal;
+            int to = Math.floorMod(from + turn, PETALS);
+            int streak = turn == round.direction && round.steps < PETALS ? round.steps + 1 : 1;
+            held.bill().folio().score().playDuet(player, held.noteAtPetal(from).panel(), held.noteAtPetal(to).panel());
+            round = new RosetteRound(round.lectern, held, to, turn, streak);
+            cue = "Petals " + (from + 1) + " → " + (to + 1) + " • " + (turn > 0 ? "Clockwise " : "Counterclockwise ")
+                + streak + "/" + PETALS + (reversed ? " • Reversed" : "") + (streak == PETALS ? " • Wreath complete" : "");
+        }
+        player.setAttached(ACTIVE, round);
+        round.draw(player, Vec3.atBottomCenterOf(stand.getBlockPos()).add(0, 1.48, 0));
+        ConcertStage.overlay(player, "Rosette Round • " + cue);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    private static Vec3 point(Vec3 center, Vec3 right, double index, double radius) {
+        double angle = index * 2 * Math.PI / PETALS;
+        return center.add(right.scale(radius * Math.sin(angle))).add(0, radius * Math.cos(angle), 0);
+    }
+
+    private void draw(ServerPlayer player, Vec3 center) {
+        double yaw = Math.toRadians(player.getYRot());
+        var right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));
+        for (int i = 0; i < PETALS; i++) {
+            var node = point(center, right, i, .34);
+            GalleryTrail.spark(player, ParticleTypes.CHERRY_LEAVES, node);
+            rosette.noteAtPetal(i).voice().light(player, node, right, i == petal);
+        }
+        // Trace the most recent edge in gold and the rest of this uninterrupted turn in silver.
+        for (int edge = 0; edge < steps; edge++) {
+            for (int dot = 1; dot <= 5; dot++) {
+                double index = petal - direction * (edge + dot / 6.0);
+                GalleryTrail.spark(player, edge == 0 ? ParticleTypes.WAX_ON : ParticleTypes.WAX_OFF,
+                    point(center, right, index, .34));
+            }
+        }
+        if (steps == PETALS) {
+            for (int leaf = 0; leaf < 12; leaf++) {
+                GalleryTrail.spark(player, ParticleTypes.HAPPY_VILLAGER, point(center, right, leaf / 4.0, .44));
+            }
+        }
+    }
+}

@@ -1283,6 +1283,83 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void rosetteRoundPlaysBothPanelsAndClosesOnlyThreeConsecutiveArcs(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "PetalCircuit")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(score.pitch().note), hi = NoteBlock.getPitchFromNote(score.chart().note);
+            check(c, air(g, 1), "Petal 1/3", lo, hi);
+            g.drain(2);
+            check(c, tap(g, 1, desk, Direction.UP), "Rosette Round • Petal 1");
+            var first = tap(g, 1, desk, Direction.EAST);
+            check(c, first, "Petals 1 → 2 • Clockwise 1/3", lo, hi);
+            var second = tap(g, 1, desk, Direction.EAST);
+            check(c, second, "Petals 2 → 3 • Clockwise 2/3", hi);
+            c.assertTrue(!particles(first, ParticleTypes.ELECTRIC_SPARK).equals(particles(second, ParticleTypes.ELECTRIC_SPARK)),
+                "Petals with an identical stamp still occupy different points on the circle");
+            var reverse = tap(g, 1, desk, Direction.WEST);
+            check(c, reverse, "Petals 3 → 2 • Counterclockwise 1/3 • Reversed", hi);
+            c.assertTrue(particles(reverse, ParticleTypes.WAX_OFF).isEmpty(), "Reversal clears older arcs");
+            var two = tap(g, 1, desk, Direction.WEST);
+            check(c, two, "Petals 2 → 1 • Counterclockwise 2/3", hi, lo);
+            c.assertValueEqual(particles(two, ParticleTypes.WAX_OFF).size(), 5, "One previous arc");
+            var close = tap(g, 1, desk, Direction.WEST);
+            check(c, close, "Petals 1 → 3 • Counterclockwise 3/3 • Wreath complete", lo, hi);
+            c.assertValueEqual(particles(close, ParticleTypes.WAX_OFF).size(), 10, "Two previous arcs");
+            c.assertValueEqual(particles(close, ParticleTypes.WAX_ON).size(), 5, "Joined pair has its own arc");
+            c.assertValueEqual(particles(close, ParticleTypes.HAPPY_VILLAGER).size(), 12, "Full wreath with twelve leaves");
+            var restart = tap(g, 1, desk, Direction.WEST);
+            check(c, restart, "Petals 3 → 2 • Counterclockwise 1/3", hi);
+            c.assertTrue(particles(restart, ParticleTypes.HAPPY_VILLAGER).isEmpty(), "A new lap starts on the next step");
+            check(c, tap(g, 1, desk, Direction.UP), "Rosette Round • Petal 1");
+            check(c, tap(g, 1, desk, Direction.WEST), "Petals 1 → 3 • Counterclockwise 1/3", lo, hi);
+            check(c, air(g, 1), "Petal 2/3", hi);
+            var other = g.drain(2);
+            c.assertTrue(notes(other).isEmpty() && overlays(other).isEmpty() && particles(other, ParticleTypes.WAX_ON).isEmpty(),
+                "Only the performer receives the sound, captions and arcs");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void rosetteRoundBelongsToItsReaderSnapshotAndEmptyLectern(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RoundScope")) {
+            var p = g.players.get(1);
+            var other = g.players.get(2);
+            var desk = p.blockPosition().above();
+            var spare = desk.east(2);
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            var bill = RewindPlaybill.read(rosetteStage(g, desk, true));
+            var original = new EncoreRosette(bill, List.of(2, 2, 0)).paper();
+            p.setItemInHand(InteractionHand.MAIN_HAND, original);
+            other.setItemInHand(InteractionHand.MAIN_HAND, original.copy());
+            check(c, tap(g, 1, desk, Direction.UP), "Rosette Round • Petal 1");
+            check(c, tap(g, 2, desk, Direction.EAST), "Tap the top to start");
+            check(c, tap(g, 1, spare, Direction.WEST), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND, new EncoreRosette(bill, List.of(0, 2, 2)).paper());
+            check(c, tap(g, 1, desk, Direction.EAST), "Tap the top to start");
+            p.setItemInHand(InteractionHand.MAIN_HAND, original);
+            var ignored = sneak(g, desk, Direction.EAST);
+            c.assertTrue(overlays(ignored).isEmpty() && notes(ignored).isEmpty(), "Sneak-side leaves the round alone");
+            ignored = tap(g, 1, desk, Direction.NORTH);
+            c.assertTrue(overlays(ignored).isEmpty() && notes(ignored).isEmpty(), "North passes through");
+            p.level().setBlockAndUpdate(desk, Blocks.AIR.defaultBlockState());
+            p.level().setBlockAndUpdate(desk, Blocks.LECTERN.defaultBlockState());
+            check(c, tap(g, 1, desk, Direction.EAST), "Tap the top to start");
+            tap(g, 1, desk, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WRITABLE_BOOK));
+            tap(g, 1, desk, Direction.UP);
+            p.setItemInHand(InteractionHand.MAIN_HAND, original);
+            var occupied = tap(g, 1, desk, Direction.WEST);
+            c.assertTrue(p.level().getBlockState(desk).getValue(LecternBlock.HAS_BOOK)
+                && notes(occupied).isEmpty() && overlays(occupied).isEmpty(), "Occupied lectern still serves its book");
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

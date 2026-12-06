@@ -50,7 +50,10 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
                 return InteractionResult.SUCCESS_SERVER;
             }
             var held = RewindPlaybill.read(stack);
-            if (held == null) return InteractionResult.PASS;
+            if (held == null) {
+                var rosette = EncoreRosette.read(stack);
+                return rosette == null ? InteractionResult.PASS : RosetteRound.use(p, stand, rosette, face);
+            }
             boolean sameStage = show != null && show.lectern.refersTo(stand) && held.equals(show.bill);
             if (p.isShiftKeyDown() && (!sameStage || show.encore == ENCORE_LOCKED)) return InteractionResult.PASS;
             boolean browse = face == Direction.NORTH || face == Direction.SOUTH;

@@ -24,7 +24,8 @@ record EncoreRosette(RewindPlaybill bill, List<Integer> pins) {
 
     ItemStack paper() {
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Encore Rosette",
-            "Encore slots 3 · 2 · 1", "Use in air to play a petal. Sneak-use to rewind silently.");
+            "Encore slots 3 · 2 · 1", "Use in air to play a petal. Sneak-use to rewind silently.",
+            "Tap the top of an empty lectern for Rosette Round.");
         var print = new CompoundTag();
         print.put("playbill", bill.payload());
         print.putIntArray("pins", pins.stream().mapToInt(Integer::intValue).toArray());
@@ -46,6 +47,11 @@ record EncoreRosette(RewindPlaybill bill, List<Integer> pins) {
         return bill == null ? null : new EncoreRosette(bill, List.of(pins[0], pins[1], pins[2]));
     }
 
+    DuetCurtainCall.RewindNote noteAtPetal(int petal) {
+        int stamp = pins.get(pins.size() - 1 - petal);
+        return bill.note(RewindPlaybill.SPOTLIGHT_BEATS.get(stamp));
+    }
+
     void play(ServerPlayer p) {
         if (!CodaPostcard.canListen(p)
             || p.pick(p.blockInteractionRange(), 1, false).getType() != HitResult.Type.MISS) return;
@@ -58,7 +64,7 @@ record EncoreRosette(RewindPlaybill bill, List<Integer> pins) {
         var reading = readers.get(p);
         int petal = reading != null && equals(reading.rosette) ? reading.next : 0;
         int slot = pins.size() - petal;
-        var note = bill.note(RewindPlaybill.SPOTLIGHT_BEATS.get(pins.get(slot - 1)));
+        var note = noteAtPetal(petal);
         bill.folio().score().soundPanel(p, note.panel());
         readers.put(p, new Reading(this, (petal + 1) % pins.size()));
         draw(p, petal);
@@ -82,8 +88,7 @@ record EncoreRosette(RewindPlaybill bill, List<Integer> pins) {
                 GalleryTrail.spark(p, ParticleTypes.CHERRY_LEAVES,
                     middle.add(radial.scale(.16 * Math.cos(edge))).add(across.scale(.11 * Math.sin(edge))));
             }
-            int stamp = pins.get(pins.size() - 1 - petal);
-            var note = bill.note(RewindPlaybill.SPOTLIGHT_BEATS.get(stamp));
+            var note = noteAtPetal(petal);
             note.voice().light(p, middle, right, petal == active);
         }
         for (int tail = 1; tail <= 3; tail++) {
