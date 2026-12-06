@@ -609,6 +609,18 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="roundWest_g" disabled>Counterclockwise · West</button>
 <button type="button" class="btn" id="roundEast_g" disabled>Clockwise · East</button>
 </div><p class="status" id="roundStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="wcBoard_g" aria-labelledby="wcTitle_g" hidden>
+<div><h2 id="wcTitle_g">Wreath Cadence</h2>
+<p>Listen to both ends of each edge in your closed lap. Choose Echo when the pitches match, or Harmony when any pitch differs.</p>
+<p>At the lectern, sneak-tap the top to begin. Use north and south to listen, then sneak-tap west for Echo or east for Harmony.</p></div>
+<div><div class="orbit-map" id="wcFig_g" role="img" hidden></div>
+<div class="row" role="group" aria-label="Wreath Cadence controls">
+<button type="button" class="btn" id="wcStart_g" disabled>Start cadence · Sneak-top</button>
+<button type="button" class="btn" id="wcDeparture_g" disabled>Hear departure · North</button>
+<button type="button" class="btn" id="wcArrival_g" disabled>Hear arrival · South</button>
+<button type="button" class="btn" id="wcEcho_g" disabled>Echo · Sneak-west</button>
+<button type="button" class="btn" id="wcHarmony_g" disabled>Harmony · Sneak-east</button>
+</div><p class="status" id="wcStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1308,6 +1320,18 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="roundWest_p" disabled>Counterclockwise · West</button>
 <button type="button" class="btn" id="roundEast_p" disabled>Clockwise · East</button>
 </div><p class="status" id="roundStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="wcBoard_p" aria-labelledby="wcTitle_p" hidden>
+<div><h2 id="wcTitle_p">Wreath Cadence</h2>
+<p>Listen to both ends of each edge in your closed lap. Choose Echo when the pitches match, or Harmony when any pitch differs.</p>
+<p>At the lectern, sneak-tap the top to begin. Use north and south to listen, then sneak-tap west for Echo or east for Harmony.</p></div>
+<div><div class="orbit-map" id="wcFig_p" role="img" hidden></div>
+<div class="row" role="group" aria-label="Wreath Cadence controls">
+<button type="button" class="btn" id="wcStart_p" disabled>Start cadence · Sneak-top</button>
+<button type="button" class="btn" id="wcDeparture_p" disabled>Hear departure · North</button>
+<button type="button" class="btn" id="wcArrival_p" disabled>Hear arrival · South</button>
+<button type="button" class="btn" id="wcEcho_p" disabled>Echo · Sneak-west</button>
+<button type="button" class="btn" id="wcHarmony_p" disabled>Harmony · Sneak-east</button>
+</div><p class="status" id="wcStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4394,10 +4418,123 @@ function rosetteNotes(card) {
   return card.pins.slice().reverse().map(stamp => beats[spotlightBeats[stamp - 1]]);
 }
 
+let wreathCadence = null;
+
+function startCadence() {
+  if (!state.rosette || rosetteRound?.steps !== 3) return;
+  wreathCadence = {marks: [], heard: [false, false], message: 'Listen to the departure and arrival chords.'};
+  FFK.forEach(renderWreathCadence);
+}
+
+function cadenceEdge(index) {
+  const from = (rosetteRound.current + rosetteRound.direction * index + 6) % 3;
+  return [from, (from + rosetteRound.direction + 3) % 3];
+}
+
+function cadenceChord(petal) {
+  const card = state.rosette;
+  const panel = rosetteNotes(card)[petal].panel;
+  const tones = dialPanelTones(card.playbill.folio.fold, panel);
+  // Keep the same chart order for reading and comparison, regardless of how the voices entered.
+  return NOTES.filter(note => tones.includes(note.id));
+}
+
+function hearCadence(voice) {
+  const run = wreathCadence;
+  if (!run || run.marks.length === 3) return;
+  const petal = cadenceEdge(run.marks.length)[voice];
+  const chord = cadenceChord(petal);
+  const sound = soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch, {tones: chord.map(note => note.id)});
+  run.heard[voice] = true;
+  run.message = sound + (voice ? 'Arrival' : 'Departure') + ' · Petal ' + (petal + 1) + ' · ' + chord.map(note => note.name).join(' + ') + '.';
+  FFK.forEach(renderWreathCadence);
+}
+
+function answerCadence(answer) {
+  const run = wreathCadence;
+  if (!run || run.marks.length === 3 || !run.heard.every(Boolean)) return;
+  const petals = cadenceEdge(run.marks.length);
+  const [first, second] = petals.map(cadenceChord);
+  const echo = first.length === second.length && first.every((note, i) => note.id === second[i].id);
+  if ((answer === 'Echo') !== echo) {
+    run.message = 'Try again. Compare both chords on this edge.';
+  } else {
+    const card = state.rosette;
+    const notes = rosetteNotes(card);
+    const sound = soundDialPair(card.playbill.folio.fold, petals.map(petal => notes[petal].panel));
+    run.marks.push(answer);
+    run.heard = [false, false];
+    run.message = sound + answer + ' marked. ' + (run.marks.length === 3 ? 'Cadence complete.' : 'Listen to the next edge.');
+  }
+  FFK.forEach(renderWreathCadence);
+}
+
+function renderWreathCadence(panel) {
+  const board = $('wcBoard_' + panel);
+  board.hidden = !state.rosette || rosetteRound?.steps !== 3;
+  const run = wreathCadence;
+  const active = !!run && run.marks.length < 3;
+  const start = $('wcStart_' + panel);
+  start.disabled = board.hidden;
+  start.textContent = run ? 'Replay cadence · Sneak-top' : 'Start cadence · Sneak-top';
+  $('wcDeparture_' + panel).disabled = $('wcArrival_' + panel).disabled = !active;
+  $('wcEcho_' + panel).disabled = $('wcHarmony_' + panel).disabled = !active || !run.heard.every(Boolean);
+  const fig = $('wcFig_' + panel);
+  fig.hidden = !run;
+  $('wcStatus_' + panel).textContent = run?.message || '';
+  if (!run) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['solved','from','to','direction']) delete fig.dataset[key];
+    return;
+  }
+  const solved = run.marks.length;
+  const petals = active ? cadenceEdge(solved) : [];
+  const direction = rosetteRound.direction === 1 ? 'clockwise' : 'counterclockwise';
+  Object.assign(fig.dataset, {solved, from: active ? petals[0]+1 : '', to: active ? petals[1]+1 : '', direction});
+  const edgeLabels = [];
+  const marks = [0,1,2].map(i => {
+    const [a,b] = cadenceEdge(i);
+    const mark = run.marks[i] || '';
+    const phase = mark ? 'earned' : i === solved ? 'current' : 'waiting';
+    const x = 8 + i*106;
+    const ink = mark === 'Echo' ? '#a0e2cd' : mark === 'Harmony' ? '#ffc493' : '#d8e4ed';
+    edgeLabels.push('Petal ' + (a+1) + ' to ' + (b+1) + ', ' + (mark || phase));
+    const y = mark === 'Harmony' ? 73 : 82;
+    const staff = [62,69,76,83].map(row => '<path d="M9 '+row+'H87" stroke="#496269" stroke-width=".8"/>').join('');
+    const motif = mark
+      ? `<path d="M35 82V68L60 ${y-14}V${y}" stroke="${ink}" stroke-width="2" fill="none"/>
+        <g fill="${ink}"><ellipse cx="31" cy="82" rx="5" ry="3.5" transform="rotate(-18 31 82)"/>
+        <ellipse cx="56" cy="${y}" rx="5" ry="3.5" transform="rotate(-18 56 ${y})"/></g>`
+      : '<path d="M27 73H68" stroke="#aabcd1" stroke-width="2" stroke-dasharray="2 5"/>';
+    return `<g transform="translate(${x} 0)" data-cadence-edge="${i+1}" data-from="${a+1}" data-to="${b+1}" data-mark="${mark}" data-phase="${phase}">
+      <rect x="0" y="37" width="92" height="69" rx="8" fill="#243a40" stroke="${phase === 'current' ? '#ffe2a3' : '#51676c'}" stroke-width="${phase === 'current' ? 2.5 : 1}"/>
+      <text x="46" y="49" text-anchor="middle" font-size="10" fill="#dce7dc">Petal ${a+1} → ${b+1}</text>
+      ${staff}${motif}<text x="46" y="99" text-anchor="middle" font-size="12" font-weight="bold" fill="${ink}">${mark || (phase === 'current' ? 'Your cue' : 'Waiting')}</text></g>`;
+  }).join('');
+  const voices = ['departure','arrival'].map((side, i) => {
+    const heard = active && run.heard[i];
+    const label = heard ? cadenceChord(petals[i]).map(note => note.name).join(' + ') : '';
+    const x = i ? 163 : 10;
+    return `<g data-cadence-voice="${side}" data-heard="${heard}" data-pitches="${label}">
+      <text x="${x}" y="126" font-size="9" letter-spacing=".5" fill="#c7dbcf">${side.toUpperCase()}</text>
+      <text x="${x}" y="144" font-size="11" fill="#fff0c8">${label || (active ? 'Listen' : 'Complete')}</text></g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 156" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="156" rx="9" fill="#192c33"/>
+    <text x="10" y="25" font-family="Georgia,serif" font-size="21" fill="#ffe1ae">Wreath Cadence</text>
+    <text x="311" y="23" text-anchor="end" font-size="10" fill="#d2e8da">${solved}/3 ${active ? 'MARKS' : 'COMPLETE'}</text>
+    ${marks}${voices}</svg>`;
+  const heardLabels = active ? run.heard.map((heard,i) => (i ? 'Arrival' : 'Departure') + ': ' +
+    (heard ? cadenceChord(petals[i]).map(note => note.name).join(' + ') : 'unheard')).join('. ') : '';
+  fig.setAttribute('aria-label', 'Wreath Cadence, ' + direction + '. ' + edgeLabels.join('. ') + '. ' + heardLabels + '. ' + run.message);
+}
+
 let rosetteRound = null;
 
 function startRound() {
   if (!state.rosette) return;
+  wreathCadence = null;
   rosetteRound = {current: 0, direction: 0, steps: 0, message: 'Seated at petal 1. Choose a direction.'};
   FFK.forEach(renderRound);
 }
@@ -4414,11 +4551,13 @@ function stepRound(direction) {
   const way = direction === 1 ? 'clockwise' : 'counterclockwise';
   const progress = steps === 3 ? 'Round complete. Choose either direction for a new lap.' : steps + '/3 ' + way + '.';
   const reversed = rosetteRound.direction === -direction;
+  wreathCadence = null;
   rosetteRound = {current, direction, steps, message: played + (reversed ? 'Reversed. ' : '') + 'Petal ' + (from + 1) + ' → ' + (current + 1) + '. ' + progress};
   FFK.forEach(renderRound);
 }
 
 function renderRound(panel) {
+  renderWreathCadence(panel);
   const card = state.rosette;
   const round = rosetteRound;
   $('roundBoard_' + panel).hidden = !card;
@@ -4492,6 +4631,7 @@ function keepRosette() {
   state.rosette = {ver: 1, playbill: JSON.parse(JSON.stringify(state.playbill)),
     pins: medleyPins.map(note => note.stamp)};
   if (save()) {
+    wreathCadence = null;
     rosetteRound = null;
     rosetteClaimed = true;
     rosettePlayed = 0;
@@ -5249,8 +5389,12 @@ function renderRondo(panel) {
   fig.setAttribute('aria-label','Five beats: '+rondoSteps.map((_,i)=>rondoMotion(refrain,i)).join(', ')+'. '+status);
 }
 
+function dialPanelTones(card, panel) {
+  return foldPulse(card, card.tiles[pendulumPhrase[panel]]).tones;
+}
+
 function soundDialPair(card,pair) {
-  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
+  const notes=pair.map(i=>dialPanelTones(card,i));
   return soundSwatchPin(card.strip.swatch,{tones:[...new Set(notes.flat())]});
 }
 
@@ -6794,6 +6938,11 @@ for (const panel of FFK) {
   $('medleyPlay_' + panel).addEventListener('click', playMedleySlot);
   $('encoreStart_' + panel).addEventListener('click', startEncore);
   $('encoreSubmit_' + panel).addEventListener('click', submitEncoreStamp);
+  $('wcStart_' + panel).addEventListener('click', startCadence);
+  $('wcDeparture_' + panel).addEventListener('click', () => hearCadence(0));
+  $('wcArrival_' + panel).addEventListener('click', () => hearCadence(1));
+  $('wcEcho_' + panel).addEventListener('click', () => answerCadence('Echo'));
+  $('wcHarmony_' + panel).addEventListener('click', () => answerCadence('Harmony'));
   $('roundStart_' + panel).addEventListener('click', startRound);
   $('roundWest_' + panel).addEventListener('click', () => stepRound(-1));
   $('roundEast_' + panel).addEventListener('click', () => stepRound(1));

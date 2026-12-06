@@ -16,6 +16,7 @@ async function play(browser, url, touch) {
       return start.apply(this,args);
     };
   });
+  if (url.startsWith('file:')) await page.context().setOffline(true);
   await page.goto(url);
   const tap = locator => touch ? locator.tap() : locator.click();
   const id = x => page.locator('#'+x);
@@ -444,26 +445,107 @@ async function play(browser, url, touch) {
     await checkRound(sequence,path,direction);
   }
 
+  async function exerciseCadence(sequence, path, direction, knownLabels) {
+    const move=(name,side)=>musicInput('wc',name,side);
+    const marks=[];
+    async function checkState() {
+      for (const side of ['g','p']) {
+        const fig=id('wcFig_'+side);
+        assert.equal(await fig.getAttribute('role'),'img');
+        assert.equal(await id('wcStatus_'+side).getAttribute('role'),'status');
+        assert.equal(await fig.getAttribute('data-direction'),direction);
+        assert.equal(await fig.getAttribute('data-solved'),String(marks.length));
+        const edges=await fig.locator('[data-cadence-edge]').evaluateAll(nodes=>nodes.map(n=>[
+          Number(n.dataset.from),Number(n.dataset.to),n.dataset.mark,n.dataset.phase
+        ]));
+        assert.deepEqual(edges,path.slice(1).map((to,i)=>[path[i],to,marks[i]||'',
+          i<marks.length?'earned':i===marks.length?'current':'waiting']));
+      }
+      assert.equal(await id('wcFig_p').getAttribute('aria-label'),await id('wcFig_g').getAttribute('aria-label'));
+      assert.equal(await id('wcStatus_p').textContent(),await id('wcStatus_g').textContent());
+    }
+    assert.deepEqual(await move('Start','p'),[]);
+    const stored=await savedRosette();
+    for (let i=0;i<3;i++) {
+      await checkState();
+      const fig=id('wcFig_p');
+      assert.equal(await fig.getAttribute('data-from'),String(path[i]));
+      assert.equal(await fig.getAttribute('data-to'),String(path[i+1]));
+      const labels=[];
+      const heard=[false,false];
+      assert(await id('wcHarmony_g').isDisabled());
+      for (const k of (i%2 ? [0,1] : [1,0])) {
+        const voice=k?'arrival':'departure', petal=path[i+k]-1;
+        const recorded=await move(k?'Arrival':'Departure',k?'p':'g');
+        assert.deepEqual(frequencies(recorded),sequence[petal].pitches,'Audition sounds only the original petal');
+        if (!touch) assert.equal(new Set(recorded.map(n=>n.time)).size,1);
+        heard[k]=true;
+        const caption=fig.locator('[data-cadence-voice="'+voice+'"]');
+        labels[k]=await caption.getAttribute('data-pitches');
+        assert.match(labels[k],/^(Kite|Half Moon|Ember Peaks)( \+ (Kite|Half Moon|Ember Peaks))*$/);
+        assert((await caption.textContent()).includes(labels[k]),'Muted listeners see the actual pitches on the card');
+        assert((await fig.getAttribute('aria-label')).includes(labels[k]));
+        if (knownLabels) assert.equal(labels[k],knownLabels[petal]);
+        if (i===0 && !heard.every(Boolean)) {
+          const replay=await move(k?'Arrival':'Departure','g');
+          assert.deepEqual(frequencies(replay),sequence[petal].pitches);
+          assert(await id('wcEcho_p').isDisabled(),'Repeating one voice cannot substitute for the other');
+        }
+        for (const side of ['g','p']) {
+          for (const name of ['Echo','Harmony']) assert.equal(await id('wc'+name+'_'+side).isEnabled(),heard.every(Boolean));
+          assert.deepEqual(await id('wcFig_'+side).locator('[data-cadence-voice]').evaluateAll(nodes=>nodes.map(n=>n.dataset.heard)),heard.map(String));
+        }
+      }
+      const same=labels[0]===labels[1];
+      const a=sequence[path[i]-1].pitches,b=sequence[path[i+1]-1].pitches;
+      if (!touch) assert.equal(same,JSON.stringify(a)===JSON.stringify(b),'Audible pitch-set equality matches the displayed voices');
+      if (i===0) {
+        assert.deepEqual(await move(same?'Harmony':'Echo','p'),[],'A wrong guess is silent');
+        assert.match(await id('wcStatus_g').textContent(),/Try again/i);
+        await checkState();
+        assert(await id('wcHarmony_p').isEnabled());
+      }
+      const answer=same?'Echo':'Harmony';
+      const sounded=await move(answer,'g');
+      assert.deepEqual(frequencies(sounded),[...new Set([...a,...b])].sort((x,y)=>x-y),'Success plays each distinct original pitch once');
+      if (!touch) assert.equal(new Set(sounded.map(n=>n.time)).size,1);
+      marks.push(answer);
+    }
+    await checkState();
+    assert.match(await id('wcStatus_p').textContent(),/Cadence complete/i);
+    assert(await id('wcEcho_g').isDisabled());
+    assert(await id('wcDeparture_p').isDisabled());
+    assert.deepEqual(await savedRosette(),stored,'Cadence is a transient performance');
+    assert.deepEqual(await move('Start','p'),[]);
+    assert.equal(await id('wcFig_g').getAttribute('data-solved'),'0');
+    assert(await id('wcHarmony_p').isDisabled());
+  }
+
   async function exerciseRound(sequence) {
     const portable=await id('roseStatus_p').textContent();
     assert.deepEqual(await musicInput('round','Start','p'),[],'Starting a round is silent');
     await checkRound(sequence,[1],'');
     await roundStep(sequence,[1,2],'clockwise','p');
+    assert(await id('wcBoard_p').isHidden(),'A partial lap cannot unlock cadence');
     await roundStep(sequence,[1,2,3],'clockwise','g');
     // Reversing abandons the two clockwise arcs and starts counting from petal 3.
     await roundStep(sequence,[3,2],'counterclockwise','p');
     await roundStep(sequence,[3,2,1],'counterclockwise','g');
     await roundStep(sequence,[3,2,1,3],'counterclockwise','p');
+    await exerciseCadence(sequence,[3,2,1,3],'counterclockwise');
     await roundStep(sequence,[3,2],'counterclockwise','g');
+    assert(await id('wcBoard_g').isHidden(),'A further round step dismisses the completed lap and its cadence');
     // Start a clockwise lap from petal 2; closing the figure need not land on petal 1.
     await roundStep(sequence,[2,3],'clockwise','p');
     await roundStep(sequence,[2,3,1],'clockwise','g');
     await roundStep(sequence,[2,3,1,2],'clockwise','p');
+    await exerciseCadence(sequence,[2,3,1,2],'clockwise');
     assert.equal(await id('roseStatus_p').textContent(),portable,'Round movement preserves the portable reader');
     await playPetal(sequence,1,'g');
     await checkRound(sequence,[2,3,1,2],'clockwise');
     assert.deepEqual(await musicInput('round','Start','g'),[],'Reset clears the wreath silently');
     await checkRound(sequence,[1],'');
+    assert(await id('wcBoard_g').isHidden(),'Resetting the round clears cadence');
     assert.deepEqual(await musicInput('rose','Rewind','p'),[]);
     await playPetal(sequence,0,'p');
   }
@@ -480,6 +562,11 @@ async function play(browser, url, touch) {
       await tap(page.getByRole('tab',{name:'Guide',exact:true}));
       assert.deepEqual(await musicInput('round','Start','g'),[]);
       await roundStep(rosetteSequence,[1,2],'clockwise','g');
+      await roundStep(rosetteSequence,[1,2,3],'clockwise','g');
+      await roundStep(rosetteSequence,[1,2,3,1],'clockwise','g');
+      await musicInput('wc','Start','g');
+      await musicInput('wc','Arrival','g');
+      const oldCadence=await id('wcFig_g').getAttribute('aria-label');
       const oldDrawing=await id('roseFig_g').getAttribute('aria-label');
       await page.evaluate(()=>{
         const original=Storage.prototype.setItem;
@@ -492,7 +579,8 @@ async function play(browser, url, touch) {
       assert.deepEqual(await tones(),[]);
       assert.match(await id('roseStatus_g').textContent(),/could not save/i);
       assert.deepEqual(await savedRosette(),previous);
-      await checkRound(rosetteSequence,[1,2],'clockwise');
+      await checkRound(rosetteSequence,[1,2,3,1],'clockwise');
+      assert.equal(await id('wcFig_g').getAttribute('aria-label'),oldCadence);
       assert.equal(await id('roseFig_g').getAttribute('aria-label'),oldDrawing);
       assert(await id('roseKeep_p').isEnabled(),'The failed save preserves the claim');
     }
@@ -505,6 +593,7 @@ async function play(browser, url, touch) {
     for (const side of ['g','p']) {
       assert.equal(await id('roundBoard_'+side).getAttribute('hidden'),null);
       assert(await id('roundStart_'+side).isEnabled());
+      assert(await id('wcBoard_'+side).isHidden(),'Replacing the stored rosette clears cadence');
       assert(await id('roundEast_'+side).isDisabled(),'A claimed replacement needs a new seating');
       assert(await id('roundWest_'+side).isDisabled());
     }
@@ -1474,6 +1563,8 @@ async function play(browser, url, touch) {
   };
   assert.equal(await id('spotStart_p').count(),1,'The Field Guide offers Playbill Spotlight');
   assert.equal(await id('roundBoard_p').count(),1,'The Field Guide offers Rosette Round');
+  assert.equal(await id('wcBoard_p').count(),1);
+  assert(await id('wcBoard_p').isHidden(),'A fresh guide cannot start a cadence');
   assert(await id('roundBoard_p').isHidden(),'A fresh player must first keep a rosette');
   assert.equal(await id('roseKeep_p').count(),1,'The Field Guide offers Encore Rosette');
   assert(await id('roseBoard_p').isHidden());
@@ -2039,12 +2130,37 @@ async function play(browser, url, touch) {
   },{key,portable,touch});
   await page.reload();
   await checkPetals(rosetteSequence,-1);
+  assert(await id('wcBoard_p').isHidden(),'A stored rosette must earn a new lap after reload');
   assert(await id('roundEast_p').isDisabled(),'Reload seats a fresh round only on request');
   assert.deepEqual(await musicInput('round','Start','g'),[]);
   await roundStep(rosetteSequence,[1,3],'counterclockwise','p');
   for (const i of [0,1,2,0]) await playPetal(rosetteSequence,i,i===2?'p':'g');
   await checkRound(rosetteSequence,[1,3],'counterclockwise');
   assert(await id('spotBoard_g').isHidden());
+  // Two different printed panels sound Ember. A third shares Ember and also sounds Half Moon.
+  const fixture=structuredClone(portable);
+  fixture.pins=[3,2,1];
+  fixture.playbill.callers=['Lead','Lead','Lead'];
+  fixture.playbill.folio={
+    ver:1,refrain:1,pairs:{Meet:[3,3],Cross:[2,1],Return:[0,1]},
+    fold:{ver:1,light:'Dusk',tiles:[1,0,0,2],strip:{ver:1,pins:[1,5,7],
+      swatch:{ver:1,flower:'Tide',mark:{ver:1,bearing:1,score:{ver:1,chart:'ember',col:0,role:'harp',note:'moon'}}}}}
+  };
+  await page.evaluate(({key,fixture,touch})=>localStorage.setItem(key,JSON.stringify({rosette:fixture,sound:!touch})),{key,fixture,touch});
+  await page.reload();
+  const fixturePanels=await id('roseFig_p').locator('[data-petal]').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.panel)));
+  assert.deepEqual(fixturePanels,[3,2,4],'Distinct printed panels can have the same chord');
+  const fixturePetals=[];
+  for (let i=0;i<3;i++) fixturePetals.push({pitches:frequencies(await musicInput('rose','Play','p'))});
+  if (!touch) {
+    const [a,b,c]=fixturePetals.map(p=>p.pitches);
+    assert.deepEqual(a,b);
+    assert.equal(a.length,4,'One harp pitch sounds four partials');
+    assert.equal(c.length,8,'The two-pitch chord sounds eight partials');
+    assert(a.every(hz=>c.includes(hz)));
+  }
+  for (const name of ['Start','East','East','East']) await musicInput('round',name,'p');
+  await exerciseCadence(fixturePetals,[1,2,3,1],'clockwise',['Ember Peaks','Ember Peaks','Half Moon + Ember Peaks']);
   await page.evaluate(({key,portable,print,previous})=>{
     localStorage.setItem(key,JSON.stringify({...previous,rosette:{...portable,pins:[1,4,1]},playbill:print}));
   },{key,portable,print:keptSnapshot,previous:beforePortableTest});
@@ -2059,8 +2175,8 @@ async function play(browser, url, touch) {
   await page.close();
 }
 
-async function offlineShortcut(browser, origin) {
-  const context = await browser.newContext();
+async function offlineShortcut(browser, origin, width) {
+  const context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,isMobile:width===390});
   try {
     const page = await context.newPage();
     await page.goto(origin);
@@ -2070,12 +2186,12 @@ async function offlineShortcut(browser, origin) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Rosette Round'});
+    const button = page.getByRole('link',{name:'Play Wreath Cadence'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/rosette-round.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/wreath-cadence.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2233,6 +2349,18 @@ async function offlineShortcut(browser, origin) {
     }
     assert.match(await offline.locator('#roundStatus_p').textContent(),/Round complete/i);
     assert.equal(await offline.locator('#roundFig_p [data-traced=true]').count(),3);
+    const cadenceInput = key => width === 390 ? offline.locator(key).tap() : offline.locator(key).press('Enter');
+    await cadenceInput('#wcStart_p');
+    for (let i=0;i<3;i++) {
+      await cadenceInput('#wcArrival_p');
+      assert(await offline.locator('#wcEcho_p').isDisabled());
+      await cadenceInput('#wcDeparture_p');
+      const captions=await offline.locator('#wcFig_p [data-cadence-voice] text:last-child').allTextContents();
+      assert.equal(captions.length,2);
+      await cadenceInput(captions[0]===captions[1]?'#wcEcho_p':'#wcHarmony_p');
+    }
+    assert.match(await offline.locator('#wcStatus_p').textContent(),/Cadence complete/i);
+    console.log('PASS offline Wreath Cadence at '+width+'px: heard and classified all three edges from the cached Field Guide.');
     console.log('PASS offline Rosette Round: seated a saved rosette and closed its three-petal loop without networking.');
     console.log('PASS offline Encore Rosette: kept a complete encore and played its three petals in reverse slot order.');
     console.log('PASS offline Medley Encore: submitted three stamps in reverse slot order including a repeated stamp.');
@@ -2245,6 +2373,7 @@ async function offlineShortcut(browser, origin) {
     console.log('PASS offline Duet Inversion: the answer called and the lead replied Same, Lower, Higher with networking disabled.');
     console.log('PASS offline Reprise Duet: heard three calls and answered Same, Higher, Lower while disconnected.');
     await offline.reload();
+    assert(await offline.locator('#wcBoard_p').isHidden(),'Reload clears the offline cadence');
     assert(await offline.locator('#roundEast_p').isDisabled(),'Reload clears the offline round');
     assert(await offline.locator('#roundStart_p').isEnabled());
     assert(await offline.locator('#encoreBoard_p').isHidden(),'Reload clears the encore performance');
@@ -2285,8 +2414,11 @@ async function offlineShortcut(browser, origin) {
   url.hash='pairs';
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if (url.protocol !== 'file:') await offlineShortcut(browser,url.origin);
+    if (url.protocol !== 'file:') {
+      for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
+    }
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Wreath Cadence: closed laps both ways, separate and reversed auditions, gated guesses, silent retries, source pitch unions, visible pitch labels, replacement, reset and reload on keyboard and muted touch.');
     console.log('PASS Rosette Round: shared original chords, deduplicated overlap, both directions, off-center laps, wrap and reversal, silent reset, keyboard, muted touch, portability, replacement rollback and reload.');
     console.log('PASS Encore Rosette: earned and replaced repeated stamps, original reverse chords, portable wraps and silent rewind, failed-save rollback, independent storage, reload, malformed pin isolation and mirrored keyboard/muted touch.');
     console.log('PASS Medley Encore: late unlock, reverse slots, repeated stamps, silent retry, original chords, independent forward playback and browsing, restart, saved-print replacement, shared keyboard and muted touch.');
