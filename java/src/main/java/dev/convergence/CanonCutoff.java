@@ -9,14 +9,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** Four choices of surviving canon voice. A voice's entry or exit rest also occupies a pulse. */
-record CanonCutoff(List<PetalCanon.Voice> choices, int nextPulse, int nextFlip) {
+record CanonCutoff(List<PetalCanon.Voice> choices, int nextPulse, int nextFlip, boolean playedFlip) {
     private static final int FLIP_LOCKED = -1;
 
     CanonCutoff { choices = List.copyOf(choices); }
 
     static CanonCutoff open(ServerPlayer player) {
         ConcertStage.overlay(player, "Canon Cutoff • Pulse 1/4 • North: keep lead, south: keep echo • Echo rests");
-        return new CanonCutoff(List.of(), 0, FLIP_LOCKED);
+        return new CanonCutoff(List.of(), 0, FLIP_LOCKED, false);
     }
 
     CanonCutoff tap(ServerPlayer player, RosetteRound round, WreathTrio trio, Direction face) {
@@ -27,15 +27,16 @@ record CanonCutoff(List<PetalCanon.Voice> choices, int nextPulse, int nextFlip) 
                 int flip = next == 0 && nextFlip == FLIP_LOCKED ? 0 : nextFlip;
                 String hint = " • Next: " + (next + 1) + (flip == FLIP_LOCKED ? "" : " • South: Cutoff Flip");
                 perform(player, round, trio, choices.get(nextPulse), nextPulse, "Replayed", hint);
-                return new CanonCutoff(choices, next, flip);
+                return new CanonCutoff(choices, next, flip, playedFlip);
             }
             if (face == Direction.SOUTH && nextFlip != FLIP_LOCKED) {
                 var kept = choices.get(nextFlip);
                 String part = soundPart(player, round, trio, kept.opposite(), nextFlip);
                 int next = (nextFlip + 1) % PetalCanon.PULSES;
                 ConcertStage.overlay(player, "Cutoff Flip • Pulse " + (nextFlip + 1) + "/4 • Kept "
-                    + kept.label + " • " + part + " • Next: " + (next + 1));
-                return new CanonCutoff(choices, nextPulse, next);
+                    + kept.label + " • " + part + " • Next: " + (next + 1)
+                    + (next == 0 ? " • Flip Weave • Plain stick: west/east" : ""));
+                return new CanonCutoff(choices, nextPulse, next, playedFlip || next == 0);
             }
             ConcertStage.overlay(player, "Canon Cutoff • Sneak-east: replay all four for Cutoff Flip • North: new score");
             return this;
@@ -51,7 +52,7 @@ record CanonCutoff(List<PetalCanon.Voice> choices, int nextPulse, int nextFlip) 
         String hint = score.size() == PetalCanon.PULSES ? " • Sneak-east: replay • North: new score"
             : " • Choose pulse " + (score.size() + 1) + "/4" + (score.size() == 3 ? " • Lead rests" : "");
         perform(player, round, trio, voice, pulse, "Kept", hint);
-        return new CanonCutoff(score, 0, FLIP_LOCKED);
+        return new CanonCutoff(score, 0, FLIP_LOCKED, false);
     }
 
     private static void perform(ServerPlayer player, RosetteRound round, WreathTrio trio, PetalCanon.Voice voice,
@@ -60,7 +61,7 @@ record CanonCutoff(List<PetalCanon.Voice> choices, int nextPulse, int nextFlip) 
         ConcertStage.overlay(player, "Canon Cutoff • " + action + " • Pulse " + (pulse + 1) + "/4 • " + part + hint);
     }
 
-    private static String soundPart(ServerPlayer player, RosetteRound round, WreathTrio trio,
+    static String soundPart(ServerPlayer player, RosetteRound round, WreathTrio trio,
                                     PetalCanon.Voice voice, int pulse) {
         var notes = voice.pitches(round, trio, pulse);
         if (notes.isEmpty()) return voice.label + " rest";

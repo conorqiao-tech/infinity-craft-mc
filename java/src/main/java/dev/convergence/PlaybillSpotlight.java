@@ -42,6 +42,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             var state = level.getBlockState(pos);
             if (!state.is(Blocks.LECTERN) || state.getValue(LecternBlock.HAS_BOOK)
                 || !(level.getBlockEntity(pos) instanceof LecternBlockEntity stand)) return InteractionResult.PASS;
+            if (EncoreDuet.hasBaton(p)) return RosetteRound.useWeave(p, stand, face);
             var show = p.getAttached(ACTIVE);
             var stack = p.getMainHandItem();
             if (!p.isShiftKeyDown() && face == Direction.UP && stack.is(Items.PAPER) && stack.getComponentsPatch().isEmpty()
