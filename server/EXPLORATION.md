@@ -380,3 +380,11 @@ Compare the two rows above your score. Each upper mark sits over the choice it f
 Play all four Cutoff Flip pulses with your rosette, then hold a **plain stick** and tap the **west** or **east** face of the same empty lectern. West plays **Kept, Flip, Kept, Flip**. East plays **Flip, Kept, Flip, Kept**. Both follow the same four pulses. Try west for pulse one, then east for pulse two to hear two kept voices in a row. A rest still takes one pulse, and a fifth tap starts at one again.
 
 The two strands cross between pulses. West begins high, east begins low, and the high position always plays the kept voice. A spark marks the strand and pulse you just played. The white notch points to the next pulse. Read the caption to see the strand, pulse, kept or flipped voice, and its pitches or rest. Switching back to the rosette lets you compare the original scores from their own places. Starting a new cutoff, trio, cadence, or lap clears the weave.
+
+### Shuttle Return
+
+Finish four west or east **Flip Weave** taps, choosing either face at each pulse. With the same plain stick, tap the **top** of that empty lectern to play the phrase back one pulse at a time in order **4, 3, 2, 1**. Each tap recalls the lane you actually chose on that source pulse, including silent rests. A fifth top tap loops back to source four.
+
+Four beads above the lectern follow the return order. High glows are west taps and low gold sparks are east taps. A flash marks the bead you just played and a white spark points to the next one. The caption gives the return step, original source pulse, lane, voice, pitches or rest, and the next return step.
+
+You can keep tapping the top while composing another lap. Up to three new side taps leave the previous phrase and its return position intact. The fourth side tap saves the new phrase and sends the top tap back to source four. Starting a new cutoff, trio, cadence, or lap of the Rosette Round clears the saved phrase.

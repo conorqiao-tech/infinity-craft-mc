@@ -1,5 +1,7 @@
 package dev.convergence;
 
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
@@ -7,22 +9,39 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** Both strands advance the same pulse. A baton can cross to the other strand at any beat. */
-record FlipWeave(int nextPulse, Direction lastStrand) {
+record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
+    FlipWeave { pending = List.copyOf(pending); }
+
+    static FlipWeave start() { return new FlipWeave(List.of(), null); }
+
+    static String lane(Direction strand) { return strand == Direction.WEST ? "West" : "East"; }
+
     private static boolean kept(Direction strand, int pulse) {
         return (strand == Direction.WEST) == (pulse % 2 == 0);
     }
 
-    FlipWeave play(ServerPlayer player, RosetteRound round, Direction strand) {
+    static String soundPulse(ServerPlayer player, RosetteRound round, Direction strand, int pulse) {
         var trio = round.cadence().trio();
-        var recorded = trio.canon().cutoff().choices().get(nextPulse);
-        boolean useKept = kept(strand, nextPulse);
+        var recorded = trio.canon().cutoff().choices().get(pulse);
+        boolean useKept = kept(strand, pulse);
         var voice = useKept ? recorded : recorded.opposite();
-        var part = CanonCutoff.soundPart(player, round, trio, voice, nextPulse);
-        int next = (nextPulse + 1) % PetalCanon.PULSES;
-        ConcertStage.overlay(player, "Flip Weave • " + (strand == Direction.WEST ? "West" : "East")
-            + " • Pulse " + (nextPulse + 1) + "/4 • " + (useKept ? "Kept" : "Flip") + " • " + part
-            + " • Next: " + (next + 1));
-        return new FlipWeave(next, strand);
+        return (useKept ? "Kept" : "Flip") + " • " + CanonCutoff.soundPart(player, round, trio, voice, pulse);
+    }
+
+    FlipWeave play(ServerPlayer player, RosetteRound round, Direction strand) {
+        int pulse = pending.size();
+        String part = soundPulse(player, round, strand, pulse);
+        var phrase = new ArrayList<>(pending);
+        phrase.add(strand);
+        boolean complete = phrase.size() == PetalCanon.PULSES;
+        int next = complete ? 0 : phrase.size();
+        ConcertStage.overlay(player, "Flip Weave • " + lane(strand) + " • Pulse " + (pulse + 1) + "/4 • "
+            + part + " • Next: " + (next + 1) + (complete ? " • Top: Shuttle Return" : ""));
+        return complete ? new FlipWeave(List.of(), new ShuttleReturn(phrase, 0)) : new FlipWeave(phrase, shuttle);
+    }
+
+    FlipWeave playReturn(ServerPlayer player, RosetteRound round) {
+        return new FlipWeave(pending, shuttle.play(player, round));
     }
 
     private static Vec3 point(Vec3 center, Vec3 right, Direction strand, int pulse) {
@@ -33,6 +52,9 @@ record FlipWeave(int nextPulse, Direction lastStrand) {
         var center = Vec3.atBottomCenterOf(desk).add(0, 3.80, 0);
         double yaw = Math.toRadians(player.getYRot());
         var right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));
+        int nextPulse = pending.size();
+        Direction lastStrand = pending.isEmpty() ? null : pending.getLast();
+        if (lastStrand == null && shuttle != null) lastStrand = shuttle.lanes().getLast();
         int previous = Math.floorMod(nextPulse - 1, PetalCanon.PULSES);
         for (var strand : new Direction[]{Direction.WEST, Direction.EAST}) {
             var ink = strand == Direction.WEST ? ParticleTypes.GLOW : ParticleTypes.WAX_ON;
