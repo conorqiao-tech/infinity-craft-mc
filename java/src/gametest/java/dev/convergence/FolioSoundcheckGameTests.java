@@ -1953,6 +1953,97 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static BlockPos openShuttleWeave(EncoreDuetGameTests.Gallery g, GameTestHelper c) {
+        var desk = arrangeCutoff(g, c, Direction.SOUTH, Direction.NORTH, Direction.NORTH, Direction.SOUTH);
+        for (int i = 0; i < 4; i++) sneak(g, desk, Direction.EAST);
+        for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.SOUTH);
+        return desk;
+    }
+
+    private static void noReturn(GameTestHelper c, List<Packet<?>> packets) {
+        c.assertTrue(notes(packets).isEmpty() && overlays(packets).stream().noneMatch(s -> s.contains("Shuttle Return"))
+            && particles(packets, ParticleTypes.ENCHANTED_HIT).isEmpty(), "No private return, note, or highlight");
+    }
+
+    @GameTest public void shuttleReturnPlaysMixedLanesBackwardsThroughRests(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "ShuttleMix")) {
+            var desk = openShuttleWeave(g, c);
+            var player = g.players.get(1);
+            var rosette = player.getMainHandItem();
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            holdStick(g, 1);
+            tap(g, 1, desk, Direction.WEST);
+            tap(g, 1, desk, Direction.EAST);
+            tap(g, 1, desk, Direction.EAST);
+            noReturn(c, tap(g, 1, desk, Direction.UP));
+            check(c, tap(g, 1, desk, Direction.WEST), "Top: Shuttle Return");
+            g.drain(2);
+            var first = tap(g, 1, desk, Direction.UP);
+            check(c, first, "Return 1/4 • Source 4/4 • West • Flip • Lead rest • Next: 2/4");
+            var west = particles(first, ParticleTypes.GLOW);
+            var east = particles(first, ParticleTypes.WAX_ON);
+            var mark = particles(first, ParticleTypes.ENCHANTED_HIT);
+            var cursor = particles(first, ParticleTypes.END_ROD);
+            c.assertTrue(west.size() == 2 && east.size() == 2 && mark.size() == 1 && cursor.size() == 1,
+                "Four saved lane beads, one played bead and one next marker");
+            c.assertTrue(mark.getFirst().distanceTo(west.getFirst()) < .001 && west.getFirst().y > east.getFirst().y,
+                "Source four is on the upper west lane and visibly marked even when silent");
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 1/4 • Kept • Echo rest");
+            var second = tap(g, 1, desk, Direction.UP);
+            check(c, second, "Return 2/4 • Source 3/4 • East • Flip • Echo beat 2 • "
+                + sound.chart().label + " + " + sound.pitch().label, hi, lo);
+            c.assertTrue(particles(second, ParticleTypes.ENCHANTED_HIT).getFirst().distanceTo(east.getFirst()) < .001,
+                "Second bead retains the east lane of the last complete lap");
+            check(c, tap(g, 1, desk, Direction.UP), "Return 3/4 • Source 2/4 • East • Kept • Lead beat 2", hi, lo);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 4/4 • Source 1/4 • West • Kept • Echo rest • Next: 1/4");
+            check(c, tap(g, 1, desk, Direction.UP), "Return 1/4 • Source 4/4 • West • Flip • Lead rest");
+            player.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Cutoff Flip • Pulse 1/4 • Kept Echo • Lead beat 1", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 1/4 • Echo rest");
+            holdStick(g, 1);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 2/4 • Source 3/4 • East • Flip • Echo beat 2", hi, lo);
+            noReturn(c, g.drain(2));
+        }
+        c.succeed();
+    }
+
+    @GameTest public void shuttleReturnReplacesOnlyFinishedPhrasesAndGuardsItsLectern(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "ShuttleSave")) {
+            var desk = openShuttleWeave(g, c);
+            var player = g.players.get(1);
+            var rosette = player.getMainHandItem();
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            holdStick(g, 1);
+            for (var strand : List.of(Direction.WEST, Direction.EAST, Direction.EAST, Direction.WEST)) tap(g, 1, desk, strand);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 1/4 • Source 4/4 • West • Flip • Lead rest");
+            for (var strand : List.of(Direction.EAST, Direction.WEST, Direction.WEST)) tap(g, 1, desk, strand);
+            var spare = desk.east();
+            player.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            noReturn(c, tap(g, 1, spare, Direction.UP));
+            noReturn(c, sneak(g, desk, Direction.UP));
+            holdStick(g, 2);
+            noReturn(c, tap(g, 2, desk, Direction.UP));
+            var named = new ItemStack(Items.STICK);
+            named.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Other shuttle"));
+            player.setItemInHand(InteractionHand.MAIN_HAND, named);
+            noReturn(c, tap(g, 1, desk, Direction.UP));
+            holdStick(g, 1);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 2/4 • Source 3/4 • East • Flip • Echo beat 2", hi, lo);
+            check(c, tap(g, 1, desk, Direction.EAST), "East • Pulse 4/4 • Kept • Echo beat 3", hi);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 1/4 • Source 4/4 • East • Kept • Echo beat 3", hi);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 2/4 • Source 3/4 • West • Kept • Lead beat 3", hi);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 3/4 • Source 2/4 • West • Flip • Echo beat 1", hi);
+            check(c, tap(g, 1, desk, Direction.UP), "Return 4/4 • Source 1/4 • East • Flip • Lead beat 1", hi);
+            player.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Canon Cutoff • Pulse 1/4");
+            holdStick(g, 1);
+            noReturn(c, tap(g, 1, desk, Direction.UP));
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
