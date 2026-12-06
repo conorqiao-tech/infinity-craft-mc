@@ -350,3 +350,9 @@ Take three steps in one direction to close the circle and light a wreath. Revers
 After closing a Rosette Round, keep holding the rosette and sneak-tap the **top** of the same empty lectern. The cadence follows your completed lap from its closing petal, in the direction you played it. For each edge, tap **north** to hear its departure chord and **south** to hear its arrival chord. You can listen in either order or replay either chord. Their pitch names appear as you listen.
 
 After hearing both, sneak-tap **west for Echo** if both chords contain exactly the same pitches, or **east for Harmony** if their pitches differ. A miss is silent and lets you try again. Each match plays the joined chord and lights one mark above your wreath. Three marks finish the cadence. Sneak-top replays it; ordinary top resets the round, and ordinary east or west begins the next lap.
+
+### Wreath Trio
+
+After earning all three Wreath Cadence marks, sneak-tap **south** on the same empty lectern with your rosette. Arrange one beat for each edge of the lap you just played. Tap **north** to choose its departure chord, **south** for its arrival chord, or sneak-tap **east** to join both. Each choice plays immediately. The caption names the petals and pitches. A glow on the left marks departure, a gold spark on the right marks arrival, and a pair marks both.
+
+Once you have chosen three beats, sneak-tap **north** to play them one at a time. A fourth tap returns to beat one. Sneak-south to arrange a different trio on the same lap. Sneak-top restarts the cadence. Moving into another lap or resetting the round clears the trio.

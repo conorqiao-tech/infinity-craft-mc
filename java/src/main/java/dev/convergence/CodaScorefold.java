@@ -39,11 +39,16 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         strip.swatch().soundNotes(player, panelPitches(swing));
     }
 
+    static List<StarLoom.Chart> joinedPitches(List<StarLoom.Chart> leadNotes, List<StarLoom.Chart> answerNotes) {
+        var pitches = new LinkedHashSet<>(leadNotes);
+        pitches.addAll(answerNotes);
+        return List.copyOf(pitches);
+    }
+
     String playDuet(ServerPlayer player, int lead, int answer) {
         var leadNotes = panelPitches(lead);
         var answerNotes = panelPitches(answer);
-        var pitches = new LinkedHashSet<>(leadNotes);
-        pitches.addAll(answerNotes);
+        var pitches = joinedPitches(leadNotes, answerNotes);
         strip.swatch().soundNotes(player, pitches);
         if (lead == answer) return "Meet";
         // Each source chord is already unique. Equal sizes with the union imply equal pitch sets in any order.

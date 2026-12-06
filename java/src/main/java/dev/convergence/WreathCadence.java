@@ -9,32 +9,38 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** A listening phrase follows the three directed edges of the player's last completed lap. */
-record WreathCadence(int solved, boolean heardFrom, boolean heardTo) {
+record WreathCadence(int solved, boolean heardFrom, boolean heardTo, WreathTrio trio) {
     private static final int EDGES = 3;
 
-    private int petal(RosetteRound round, int offset) {
-        return Math.floorMod(round.petal() + (solved + offset) * round.direction(), EDGES);
+    boolean complete() {
+        return solved == EDGES;
     }
 
     String edgeLabel(RosetteRound round) {
-        return "Edge " + (solved + 1) + "/3 • Petals " + (petal(round, 0) + 1) + " → " + (petal(round, 1) + 1);
+        return "Edge " + (solved + 1) + "/3 • Petals " + (round.petalAt(solved) + 1) + " → " + (round.petalAt(solved + 1) + 1);
     }
 
     WreathCadence tap(ServerPlayer player, RosetteRound round, Direction face) {
-        if (solved == EDGES) {
-            ConcertStage.overlay(player, "Wreath Cadence complete • Sneak-top to replay");
+        if (complete()) {
+            if (player.isShiftKeyDown() && face == Direction.SOUTH) {
+                return new WreathCadence(solved, heardFrom, heardTo, WreathTrio.start(player, round));
+            }
+            if (trio != null && face != Direction.WEST) {
+                return new WreathCadence(solved, heardFrom, heardTo, trio.tap(player, round, face));
+            }
+            ConcertStage.overlay(player, "Wreath Cadence complete • Sneak-south: Wreath Trio • Sneak-top: replay");
             return this;
         }
         var rosette = round.rosette();
         var score = rosette.bill().folio().score();
-        int from = rosette.noteAtPetal(petal(round, 0)).panel();
-        int to = rosette.noteAtPetal(petal(round, 1)).panel();
+        int from = rosette.noteAtPetal(round.petalAt(solved)).panel();
+        int to = rosette.noteAtPetal(round.petalAt(solved + 1)).panel();
         var first = score.panelPitches(from);
         var second = score.panelPitches(to);
         if (face == Direction.NORTH || face == Direction.SOUTH) {
             boolean departure = face == Direction.NORTH;
             score.soundPanel(player, departure ? from : to);
-            var next = new WreathCadence(solved, heardFrom || departure, heardTo || !departure);
+            var next = new WreathCadence(solved, heardFrom || departure, heardTo || !departure, null);
             ConcertStage.overlay(player, edgeLabel(round) + " • From: " + pitches(next.heardFrom, first)
                 + " • To: " + pitches(next.heardTo, second)
                 + (next.heardFrom && next.heardTo ? " • Sneak W: Echo, E: Harmony" : ""));
@@ -51,9 +57,9 @@ record WreathCadence(int solved, boolean heardFrom, boolean heardTo) {
             return this;
         }
         score.playDuet(player, from, to);
-        var next = new WreathCadence(solved + 1, false, false);
+        var next = new WreathCadence(solved + 1, false, false, null);
         ConcertStage.overlay(player, (echo ? "Echo" : "Harmony") + " • " + next.solved + "/3 • "
-            + (next.solved == EDGES ? "Wreath Cadence complete" : next.edgeLabel(round)));
+            + (next.complete() ? "Wreath Cadence complete • Sneak-south: Wreath Trio" : next.edgeLabel(round)));
         return next;
     }
 
@@ -62,6 +68,10 @@ record WreathCadence(int solved, boolean heardFrom, boolean heardTo) {
     }
 
     void draw(ServerPlayer player, BlockPos desk) {
+        if (trio != null) {
+            trio.draw(player, desk);
+            return;
+        }
         var center = Vec3.atBottomCenterOf(desk).add(0, 2.02, 0);
         double yaw = Math.toRadians(player.getYRot());
         var right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));

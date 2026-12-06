@@ -1450,6 +1450,102 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static void finishTrioCadence(GameTestHelper c, EncoreDuetGameTests.Gallery g, BlockPos desk,
+                                          List<Direction> answers) {
+        check(c, sneak(g, desk, Direction.UP), "Wreath Cadence • Edge 1/3");
+        for (var answer : answers) {
+            var locked = sneak(g, desk, Direction.SOUTH);
+            c.assertTrue(notes(locked).isEmpty() && overlays(locked).isEmpty(), "An unfinished cadence cannot open the trio");
+            tap(g, 1, desk, Direction.NORTH);
+            tap(g, 1, desk, Direction.SOUTH);
+            sneak(g, desk, answer);
+        }
+    }
+
+    @GameTest public void wreathTrioArrangesDirectedPartsAndLoopsOneBeatPerTap(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "WestTrio")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            check(c, tap(g, 1, desk, Direction.UP), "Encore Rosette pressed");
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(sound.pitch().note), hi = NoteBlock.getPitchFromNote(sound.chart().note);
+            check(c, air(g, 1), "Petal 1/3", lo, hi);
+            tap(g, 1, desk, Direction.UP);
+            for (var turn : List.of(Direction.EAST, Direction.EAST, Direction.WEST, Direction.WEST, Direction.WEST)) {
+                tap(g, 1, desk, turn);
+            }
+            finishTrioCadence(c, g, desk, List.of(Direction.WEST, Direction.EAST, Direction.EAST));
+            g.drain(2);
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3 • Petals 3 → 2");
+            check(c, sneak(g, desk, Direction.NORTH), "0/3 chosen");
+            var first = tap(g, 1, desk, Direction.NORTH);
+            check(c, first, "Set • Beat 1/3 • Petals 3 → 2 • Departure: Ember Peaks", hi);
+            c.assertValueEqual(particles(first, ParticleTypes.GLOW).size(), 1, "Departure lights the left note");
+            c.assertValueEqual(particles(first, ParticleTypes.WAX_ON).size(), 0, "Arrival note is dark");
+            check(c, sneak(g, desk, Direction.NORTH), "1/3 chosen");
+            var second = tap(g, 1, desk, Direction.SOUTH);
+            check(c, second, "Set • Beat 2/3 • Petals 2 → 1 • Arrival: Half Moon + Ember Peaks", lo, hi);
+            var third = sneak(g, desk, Direction.EAST);
+            check(c, third, "Set • Beat 3/3 • Petals 1 → 3 • Both: Half Moon + Ember Peaks", lo, hi);
+            c.assertValueEqual(particles(third, ParticleTypes.GLOW).size(), 2, "Departure and Both light left notes");
+            c.assertValueEqual(particles(third, ParticleTypes.WAX_ON).size(), 2, "Arrival and Both light right notes");
+            check(c, tap(g, 1, desk, Direction.NORTH), "Wreath Trio ready");
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3 • Petals 3 → 2 • Departure", hi);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 2/3 • Petals 2 → 1 • Arrival", lo, hi);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 3/3 • Petals 1 → 3 • Both", lo, hi);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3 • Petals 3 → 2 • Departure", hi);
+            check(c, air(g, 1), "Petal 2/3", hi);
+            var other = g.drain(2);
+            c.assertTrue(notes(other).isEmpty() && overlays(other).isEmpty()
+                && particles(other, ParticleTypes.GLOW).isEmpty(), "No trio feedback leaks to another player");
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3");
+            check(c, sneak(g, desk, Direction.NORTH), "0/3 chosen");
+            check(c, sneak(g, desk, Direction.EAST), "Both: Ember Peaks", hi);
+            check(c, sneak(g, desk, Direction.UP), "Wreath Cadence • Edge 1/3");
+            check(c, tap(g, 1, desk, Direction.NORTH), "From: Ember Peaks • To: unheard", hi);
+        }
+        c.succeed();
+    }
+
+    @GameTest public void wreathTrioKeepsRepeatedPartsLocalToItsClosedLap(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "TrioScope")) {
+            var p = g.players.get(1);
+            var desk = p.blockPosition().above();
+            rosetteStage(g, desk, true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            tap(g, 1, desk, Direction.UP);
+            var held = p.getMainHandItem();
+            var card = EncoreRosette.read(held);
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float lo = NoteBlock.getPitchFromNote(sound.pitch().note), hi = NoteBlock.getPitchFromNote(sound.chart().note);
+            tap(g, 1, desk, Direction.UP);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.EAST);
+            finishTrioCadence(c, g, desk, List.of(Direction.EAST, Direction.WEST, Direction.EAST));
+            check(c, sneak(g, desk, Direction.SOUTH), "Wreath Trio • Beat 1/3 • Petals 1 → 2");
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, held.copy());
+            var wrongDesk = tap(g, 1, spare, Direction.NORTH);
+            var wrongPlayer = tap(g, 2, desk, Direction.NORTH);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new EncoreRosette(card.bill(), List.of(1, 0, 2)).paper());
+            var wrongRosette = tap(g, 1, desk, Direction.NORTH);
+            for (var packets : List.of(wrongDesk, wrongPlayer, wrongRosette)) {
+                c.assertTrue(notes(packets).isEmpty() && overlays(packets).isEmpty(), "Foreign choices cannot arrange the trio");
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, held);
+            check(c, sneak(g, desk, Direction.EAST), "Set • Beat 1/3 • Petals 1 → 2 • Both", lo, hi);
+            check(c, sneak(g, desk, Direction.EAST), "Set • Beat 2/3 • Petals 2 → 3 • Both", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Set • Beat 3/3 • Petals 3 → 1 • Both", hi, lo);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3 • Petals 1 → 2 • Both", lo, hi);
+            check(c, tap(g, 1, desk, Direction.EAST), "Clockwise 1/3", lo, hi);
+            var replay = sneak(g, desk, Direction.NORTH);
+            c.assertTrue(notes(replay).isEmpty() && overlays(replay).isEmpty(), "A new lap clears the trio");
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
