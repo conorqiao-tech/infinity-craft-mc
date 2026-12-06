@@ -31,13 +31,17 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         return panes.get(PendulumCoda.phraseIndex(swing));
     }
 
+    List<StarLoom.Chart> panelPitches(int swing) {
+        return strip.canonNotes(3 - pane(swing));
+    }
+
     void soundPanel(ServerPlayer player, int swing) {
-        strip.soundCanon(player, 3 - pane(swing));
+        strip.swatch().soundNotes(player, panelPitches(swing));
     }
 
     String playDuet(ServerPlayer player, int lead, int answer) {
-        var leadNotes = strip.canonNotes(3 - pane(lead));
-        var answerNotes = strip.canonNotes(3 - pane(answer));
+        var leadNotes = panelPitches(lead);
+        var answerNotes = panelPitches(answer);
         var pitches = new LinkedHashSet<>(leadNotes);
         pitches.addAll(answerNotes);
         strip.swatch().soundNotes(player, pitches);
@@ -123,6 +127,6 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         String light = dusk ? "Dusk" : "Dawn";
         ConcertStage.overlay(player, quiet ? light + " • Silent view • Next " + position + " • " + panelCorners()
             : "Coda Scorefold • Panel " + position + " • " + String.join(" + ",
-                strip.canonNotes(3 - pane(active)).stream().map(pitch -> pitch.label).toList()));
+                panelPitches(active).stream().map(pitch -> pitch.label).toList()));
     }
 }
