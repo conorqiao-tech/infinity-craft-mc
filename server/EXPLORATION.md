@@ -374,3 +374,9 @@ While choosing, sneak-east shows your next pulse silently. Once all four choices
 Keep holding your rosette at the same empty lectern. Replay all four Canon Cutoff pulses with **sneak-east**, then tap **south** to hear the voice you left out. Each south tap plays one pulse. Keeping lead gives you the delayed echo on the flip, and keeping echo gives you the lead. If you kept lead on pulse one, its echo has yet to enter. If you kept echo on pulse four, its lead has already ended. Both flip pulses are silent rests.
 
 Compare the two rows above your score. Each upper mark sits over the choice it flips. High glows mark lead, low gold sparks mark echo, and two silver sparks mark a rest. The upper white spark points to the next flip pulse. The caption names the kept voice and the flipped voice with its beat and pitches or rest. After pulse four, south starts again at one. Sneak-east plays the kept score from its own place. Starting a new cutoff or restarting its trio, cadence, or lap clears the flip.
+
+### Flip Weave
+
+Play all four Cutoff Flip pulses with your rosette, then hold a **plain stick** and tap the **west** or **east** face of the same empty lectern. West plays **Kept, Flip, Kept, Flip**. East plays **Flip, Kept, Flip, Kept**. Both follow the same four pulses. Try west for pulse one, then east for pulse two to hear two kept voices in a row. A rest still takes one pulse, and a fifth tap starts at one again.
+
+The two strands cross between pulses. West begins high, east begins low, and the high position always plays the kept voice. A spark marks the strand and pulse you just played. The white notch points to the next pulse. Read the caption to see the strand, pulse, kept or flipped voice, and its pitches or rest. Switching back to the rosette lets you compare the original scores from their own places. Starting a new cutoff, trio, cadence, or lap clears the weave.

@@ -1843,6 +1843,116 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static void holdStick(EncoreDuetGameTests.Gallery g, int who) {
+        g.players.get(who).setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
+    }
+
+    private static void noWeave(GameTestHelper c, List<Packet<?>> packets) {
+        c.assertTrue(notes(packets).isEmpty() && overlays(packets).stream().noneMatch(s -> s.contains("Flip Weave"))
+            && particles(packets, ParticleTypes.ELECTRIC_SPARK).isEmpty(), "No private weave sound, text, or notch");
+    }
+
+    @GameTest public void flipWeaveSwitchesStrandsAtSharedPulseAndKeepsScoreCursors(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "WeaveSong")) {
+            var desk = arrangeCutoff(g, c, Direction.SOUTH, Direction.NORTH, Direction.NORTH, Direction.SOUTH);
+            var p = g.players.get(1);
+            var rosette = p.getMainHandItem();
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.EAST);
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.SOUTH);
+            holdStick(g, 1);
+            noWeave(c, tap(g, 1, desk, Direction.WEST));
+            p.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Plain stick: west/east");
+            holdStick(g, 1);
+            g.drain(2);
+            var first = tap(g, 1, desk, Direction.WEST);
+            check(c, first, "Flip Weave • West • Pulse 1/4 • Kept • Echo rest");
+            var west = particles(first, ParticleTypes.GLOW).stream().filter(v -> v.y > desk.getY() + 3.5).toList();
+            var east = particles(first, ParticleTypes.WAX_ON).stream().filter(v -> v.y > desk.getY() + 3.5).toList();
+            c.assertTrue(west.size() == 10 && east.size() == 10, "Both four-pulse strands include two connecting sparks per crossing");
+            c.assertTrue(west.get(0).y > east.get(0).y && west.get(3).y < east.get(3).y
+                && west.get(6).y > east.get(6).y && west.get(9).y < east.get(9).y, "The strands cross between every pulse");
+            var mark = particles(first, ParticleTypes.ELECTRIC_SPARK);
+            c.assertTrue(mark.size() == 1 && mark.getFirst().distanceTo(west.getFirst()) < .001, "A notch identifies the strand and pulse just played");
+            var notch = particles(first, ParticleTypes.END_ROD);
+            c.assertTrue(notch.size() == 1 && notch.getFirst().y < west.get(3).y,
+                "The next-pulse notch sits below pulse two");
+            var second = tap(g, 1, desk, Direction.EAST);
+            check(c, second, "East • Pulse 2/4 • Kept • Lead beat 2 • "
+                + sound.chart().label + " + " + sound.pitch().label, hi, lo);
+            c.assertTrue(Math.abs(notch.getFirst().distanceTo(particles(second, ParticleTypes.END_ROD).getFirst()) - .30) < .001,
+                "The notch advances exactly one column when switching strands");
+            check(c, tap(g, 1, desk, Direction.EAST), "East • Pulse 3/4 • Flip • Echo beat 2", hi, lo);
+            check(c, tap(g, 1, desk, Direction.EAST), "East • Pulse 4/4 • Kept • Echo beat 3", hi);
+            var wrap = tap(g, 1, desk, Direction.EAST);
+            check(c, wrap, "East • Pulse 1/4 • Flip • Lead beat 1", hi);
+            c.assertTrue(particles(wrap, ParticleTypes.ELECTRIC_SPARK).getFirst().distanceTo(east.getFirst()) < .001,
+                "Changing sides selects the other strand at the same pulse position");
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 2/4 • Flip • Echo beat 1", hi);
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 3/4 • Kept • Lead beat 3", hi);
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 4/4 • Flip • Lead rest");
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 1/4 • Kept • Echo rest");
+            p.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.SOUTH), "Cutoff Flip • Pulse 1/4 • Kept Echo • Lead beat 1", hi);
+            check(c, sneak(g, desk, Direction.EAST), "Replayed • Pulse 1/4 • Echo rest");
+            check(c, sneak(g, desk, Direction.WEST), "Pulse 1/4 • Lead 1", hi);
+            check(c, sneak(g, desk, Direction.NORTH), "Playing • Beat 1/3", hi);
+            check(c, air(g, 1), "Petal 1/3", lo, hi);
+            holdStick(g, 1);
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 2/4 • Flip • Echo beat 1", hi);
+            noWeave(c, g.drain(2));
+            p.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.WEST), "Counterclockwise 1/3", hi);
+            holdStick(g, 1);
+            noWeave(c, tap(g, 1, desk, Direction.WEST));
+        }
+        c.succeed();
+    }
+
+    @GameTest public void flipWeaveScopesBatonAndClearsOnFreshTake(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "WeaveScope")) {
+            var desk = arrangeCutoff(g, c, Direction.NORTH, Direction.SOUTH, Direction.NORTH, Direction.SOUTH);
+            var p = g.players.get(1);
+            var rosette = p.getMainHandItem();
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.EAST);
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.SOUTH);
+            holdStick(g, 2);
+            noWeave(c, tap(g, 2, desk, Direction.WEST));
+            var named = new ItemStack(Items.STICK);
+            named.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Other baton"));
+            p.setItemInHand(InteractionHand.MAIN_HAND, named);
+            noWeave(c, tap(g, 1, desk, Direction.EAST));
+            holdStick(g, 1);
+            var spare = desk.east();
+            p.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            noWeave(c, tap(g, 1, spare, Direction.WEST));
+            noWeave(c, sneak(g, desk, Direction.EAST));
+            noWeave(c, tap(g, 1, desk, Direction.NORTH));
+            var stand = p.level().getBlockState(desk);
+            p.level().setBlockAndUpdate(desk, stand.setValue(LecternBlock.HAS_BOOK, true));
+            noWeave(c, tap(g, 1, desk, Direction.WEST));
+            p.closeContainer();
+            p.level().setBlockAndUpdate(desk, stand);
+            check(c, tap(g, 1, desk, Direction.EAST), "East • Pulse 1/4 • Flip • Echo rest");
+            p.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            check(c, tap(g, 1, desk, Direction.NORTH), "Canon Cutoff • Pulse 1/4");
+            holdStick(g, 1);
+            noWeave(c, tap(g, 1, desk, Direction.WEST));
+            p.setItemInHand(InteractionHand.MAIN_HAND, rosette);
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.NORTH);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.EAST);
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.SOUTH);
+            holdStick(g, 1);
+            check(c, tap(g, 1, desk, Direction.EAST), "East • Pulse 1/4 • Flip • Echo rest");
+            p.level().setBlockAndUpdate(desk, Blocks.AIR.defaultBlockState());
+            p.level().setBlockAndUpdate(desk, stand);
+            noWeave(c, tap(g, 1, desk, Direction.EAST));
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** A player's circle on one empty lectern. Petal positions stay distinct even when their stamps repeat. */
 record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette rosette, int petal,
-                    int direction, int steps, WreathCadence cadence) {
+                    int direction, int steps, WreathCadence cadence, FlipWeave weave) {
     private static final int PETALS = 3;
     private static final AttachmentType<RosetteRound> ACTIVE =
         AttachmentRegistry.create(Identifier.fromNamespaceAndPath("convergence", "rosette_round"));
@@ -29,7 +29,7 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
         if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
         String cue;
         if (face == Direction.UP) {
-            round = new RosetteRound(new WeakReference<>(stand), held, 0, 0, 0, null);
+            round = new RosetteRound(new WeakReference<>(stand), held, 0, 0, 0, null, null);
             cue = "Petal 1 • East clockwise, west counterclockwise";
         } else {
             if (!ownStand) {
@@ -42,13 +42,26 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
             int to = Math.floorMod(from + turn, PETALS);
             int streak = turn == round.direction && round.steps < PETALS ? round.steps + 1 : 1;
             held.bill().folio().score().playDuet(player, held.noteAtPetal(from).panel(), held.noteAtPetal(to).panel());
-            round = new RosetteRound(round.lectern, held, to, turn, streak, null);
+            round = new RosetteRound(round.lectern, held, to, turn, streak, null, null);
             cue = "Petals " + (from + 1) + " → " + (to + 1) + " • " + (turn > 0 ? "Clockwise " : "Counterclockwise ")
                 + streak + "/" + PETALS + (reversed ? " • Reversed" : "") + (streak == PETALS ? " • Wreath complete • Sneak-top: Wreath Cadence" : "");
         }
         player.setAttached(ACTIVE, round);
         round.draw(player, Vec3.atBottomCenterOf(stand.getBlockPos()).add(0, 1.48, 0));
         ConcertStage.overlay(player, "Rosette Round • " + cue);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
+    static InteractionResult useWeave(ServerPlayer player, LecternBlockEntity stand, Direction face) {
+        if (player.isShiftKeyDown() || (face != Direction.WEST && face != Direction.EAST)) return InteractionResult.PASS;
+        var round = player.getAttached(ACTIVE);
+        if (round == null || round.weave == null || !round.lectern.refersTo(stand)) return InteractionResult.PASS;
+        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
+
+        var next = round.weave.play(player, round, face);
+        player.setAttached(ACTIVE, new RosetteRound(round.lectern, round.rosette, round.petal,
+            round.direction, round.steps, round.cadence, next));
+        next.draw(player, stand.getBlockPos());
         return InteractionResult.SUCCESS_SERVER;
     }
 
@@ -72,7 +85,15 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
         } else {
             next = cadence.tap(player, this, face);
         }
-        player.setAttached(ACTIVE, new RosetteRound(lectern, rosette, petal, direction, steps, next));
+        var nextWeave = weave;
+        var canon = next.trio() == null ? null : next.trio().canon();
+        if (canon == null || canon.cutoff() == null || !canon.cutoff().playedFlip()) {
+            nextWeave = null;
+        } else if (nextWeave == null) {
+            nextWeave = new FlipWeave(0, null);
+            nextWeave.draw(player, stand.getBlockPos());
+        }
+        player.setAttached(ACTIVE, new RosetteRound(lectern, rosette, petal, direction, steps, next, nextWeave));
         next.draw(player, stand.getBlockPos());
         return InteractionResult.SUCCESS_SERVER;
     }
