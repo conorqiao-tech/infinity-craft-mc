@@ -675,19 +675,62 @@ async function play(browser, url, touch, flipOnly) {
       }
     }
     const savedLanes=['West','East','East','West'];
-    for (const step of [0,1,2,3,0]) await checkReturn(step,savedLanes);
+    const sampler=(pick,side)=>musicInput('sampler',pick,side);
+    async function checkPool(low, high, last, pick) {
+      for (const side of ['g','p']) {
+        const fig=id('samplerFig_'+side);
+        const meta=await fig.evaluate(n=>[n.dataset.low,n.dataset.high,n.dataset.last,n.dataset.pick]);
+        assert.deepEqual(meta,[String(low),String(high),String(last),pick]);
+        const cards=await fig.locator('[data-sample-pulse]').evaluateAll(nodes=>nodes.map(n=>[n.dataset.phase,n.dataset.endpoint,n.dataset.last]));
+        assert.deepEqual(cards,[1,2,3,4].map(p=>[
+          p>=low && p<=high?'available':'sampled',p===low&&p===high?'both':p===low?'first':p===high?'last':'',String(p===last)
+        ]));
+        assert((await fig.getAttribute('aria-label')).includes('First: pulse '+low+'. Last: pulse '+high));
+      }
+    }
+    assert(await id('samplerFirst_p').isDisabled());
+    for (const step of [0,1,2,3]) {
+      await checkReturn(step,savedLanes);
+      assert.equal(await id('samplerLast_g').isEnabled(),step===3,'All four return taps are required');
+    }
+    await checkPool(1,4,'','');
+    await checkReturn(0,savedLanes);
+    for (const [pick,pulse,low,high] of [['Last',4,1,3],['First',1,2,3],['Last',3,2,2],['Last',2,1,4],['First',1,2,4]]) {
+      const lane=savedLanes[pulse-1];
+      const useKept=(pulse%2===1)===(lane==='West');
+      const beat=useKept?source[pulse-1]:complementary[pulse-1];
+      const voice=useKept?kept[pulse-1]:(kept[pulse-1]==='Lead'?'Echo':'Lead');
+      const heard=await sampler(pick,pulse%2?'g':'p');
+      if (beat) checkChord(heard,beat.pitches);
+      else assert.deepEqual(heard,[],'A rest consumes the selected original pulse');
+      const row=id('samplerFig_p').locator('[data-last="true"]');
+      assert.equal(await row.getAttribute('data-sample-pulse'),String(pulse));
+      assert.equal(await row.getAttribute('data-lane'),lane);
+      assert.equal(await row.getAttribute('data-source'),useKept?'Kept':'Flip');
+      assert.equal(await row.getAttribute('data-voice'),voice);
+      assert.equal(await row.getAttribute('data-pitches'),beat?.label||'Rest');
+      await checkPool(low,high,pulse,pick);
+      assert.equal(await id('shuttleFig_g').getAttribute('data-played'),'1','Sampling leaves the return position alone');
+    }
     assert.equal(await id('weaveFig_p').getAttribute('data-played'),'1');
     assert.equal(await id('cfFig_g').getAttribute('data-played'),'1');
     assert.equal(await id('flipFig_g').getAttribute('data-played'),'1');
     for (const lane of ['West','East']) {
       await musicInput('weave',lane,'p');
       assert.equal(await id('shuttleFig_g').getAttribute('data-played'),'1','Partial lap keeps the return position');
+      await checkPool(2,4,1,'First');
     }
     await checkReturn(1,savedLanes);
+    await checkPool(2,4,1,'First');
     await musicInput('weave','East','p');
     assert.equal(await id('shuttleFig_g').getAttribute('data-played'),'0','A completed take replaces the phrase and rewinds the return');
     assert.equal(await id('shuttleFig_g').locator('[data-next="true"]').getAttribute('data-source-pulse'),'4');
-    await checkReturn(0,['East','West','East','East']);
+    assert(await id('samplerBoard_g').isHidden(),'New saved phrase locks the sampler');
+    for (const step of [0,1,2,3]) {
+      await checkReturn(step,['East','West','East','East']);
+      assert.equal(await id('samplerFirst_p').isEnabled(),step===3);
+    }
+    await checkPool(1,4,'','');
     await musicInput('weave','West','p');
     assert.equal(await id('pcFig_g').getAttribute('data-played'),originalCanon);
     await checkScore(2);
@@ -703,6 +746,7 @@ async function play(browser, url, touch, flipOnly) {
     assert(await id('flipBoard_g').isHidden());
     assert(await id('weaveBoard_p').isHidden());
     assert(await id('shuttleBoard_g').isHidden());
+    assert(await id('samplerBoard_p').isHidden());
     assert.equal(await id('cfFig_g').getAttribute('data-recorded'),'0');
     assert.equal(await id('cfFig_g').getAttribute('data-played'),'0');
     for (const [pulse,voice] of ['Lead','Echo','Lead','Echo'].entries()) {
@@ -733,6 +777,7 @@ async function play(browser, url, touch, flipOnly) {
     assert(await id('flipBoard_g').isHidden(),'Restarting the trio clears its flip');
     assert(await id('weaveBoard_g').isHidden(),'Restarting the trio clears its weave');
     assert(await id('shuttlePlay_p').isDisabled(),'Restarting disables the return');
+    assert(await id('samplerFirst_p').isDisabled());
     await checkScore();
     await act('Both','g');
   }
@@ -2518,12 +2563,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Shuttle Return'});
+    const button = page.getByRole('link',{name:'Play Shuttle Sampler'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/shuttle-return.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/shuttle-sampler.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2718,6 +2763,13 @@ async function offlineShortcut(browser, origin, width) {
       await offline.locator('#shuttlePlay_p').click();
       assert.equal(await offline.locator('#shuttleFig_g [data-phase="playing"]').getAttribute('data-source-pulse'),String(pulse));
     }
+    for (const [pick,pulse] of [['First',1],['Last',4],['First',2],['Last',3]]) {
+      await offline.locator('#sampler'+pick+'_p').click();
+      assert.equal(await offline.locator('#samplerFig_g').getAttribute('data-last'),String(pulse));
+    }
+    assert.equal(await offline.locator('#samplerFig_g').getAttribute('data-low'),'1');
+    assert.equal(await offline.locator('#samplerFig_g').getAttribute('data-high'),'4');
+    console.log('PASS offline Shuttle Sampler at '+width+'px: opposite ends, singleton, immediate refill.');
     console.log('PASS offline Shuttle Return at '+width+'px: walked the four recorded lanes in reverse and wrapped.');
     console.log('PASS offline Flip Weave at '+width+'px: crossed both ways at the current pulse and wrapped.');
     console.log('PASS offline Cutoff Flip at '+width+'px: all four complementary voices and wrap.');
@@ -2776,7 +2828,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -2784,6 +2836,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Shuttle Sampler: gate at fourth return pulse, low/high picks, singleton, rest/chord identity, immediate refill, partial-lap retention, replacement and fresh unlock.');
     console.log('PASS Shuttle Return: gate at fourth tap, remembered lanes in reverse order, silent rests, wrap, partial-lap retention, completed replacement, shared panels and reset.');
     console.log('PASS Flip Weave: both four-pulse patterns, mixed west/east across wrap, both panels, real source chords and rests, independent cursors, fresh take and reset.');
     console.log('PASS Cutoff Flip: four-replay unlock, opposite original pitches, silent rests, independent wrap, reset and focused keyboard continuation; desktop and muted touch.');

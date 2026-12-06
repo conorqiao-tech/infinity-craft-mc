@@ -670,6 +670,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="shuttleFig_g" role="img"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="shuttlePlay_g" disabled>Play return pulse</button></div>
 <p class="status" id="shuttleStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="samplerBoard_g" aria-labelledby="samplerTitle_g" hidden>
+<div><h2 id="samplerTitle_g">Shuttle Sampler</h2>
+<p>Pick a pulse from either end of your saved lap. Each pick uses up that pulse, even a rest. Sample all four to refill the set.</p></div>
+<div><div class="orbit-map" id="samplerFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Sample from the remaining pulses">
+<button type="button" class="btn" id="samplerFirst_g" disabled>Sample first</button>
+<button type="button" class="btn" id="samplerLast_g" disabled>Sample last</button></div>
+<p class="status" id="samplerStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1133,6 +1141,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Cutoff Flip: replay all four pulses of your finished Cutoff take. Tap south at the lectern to hear the voice you left out, one pulse at a time. North starts a fresh take.</li>
 <li>Flip Weave: play all four Cutoff Flip pulses. Tap the west or east side of the original empty lectern with a plain stick. West alternates kept, flip, kept, flip. East plays the opposite on each pulse. Switch sides to change the next note.</li>
 <li>Shuttle Return: finish a four-pulse Flip Weave lap. Use a plain stick on top of the same empty lectern to replay your actual west and east choices backwards. A new complete lap replaces that return route.</li>
+<li>Shuttle Sampler: play all four return pulses of the saved lap. Use a plain stick on the north side of the same empty lectern to sample the lowest remaining source pulse or the south side for the highest. The fourth sample refills the set. A replacement lap needs a new full return.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1433,6 +1442,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="orbit-map" id="shuttleFig_p" role="img"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="shuttlePlay_p" disabled>Play return pulse</button></div>
 <p class="status" id="shuttleStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="samplerBoard_p" aria-labelledby="samplerTitle_p" hidden>
+<div><h2 id="samplerTitle_p">Shuttle Sampler</h2>
+<p>Pick a pulse from either end of your saved lap. Each pick uses up that pulse, even a rest. Sample all four to refill the set.</p></div>
+<div><div class="orbit-map" id="samplerFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Sample from the remaining pulses">
+<button type="button" class="btn" id="samplerFirst_p" disabled>Sample first</button>
+<button type="button" class="btn" id="samplerLast_p" disabled>Sample last</button></div>
+<p class="status" id="samplerStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4829,10 +4846,90 @@ function playShuttleReturn() {
   shuttle.played = step + 1;
   const action = 'Return ' + shuttle.played + '/4 · ' + lane + ' · ' + source + ' · source';
   shuttle.message = cutoffSound(trio, pulse, voice, action) + ' Next: source pulse ' + (4 - shuttle.played % 4) + '.';
+  if (shuttle.played === 4 && !shuttle.sampler) {
+    shuttle.sampler = {low: 1, high: 4, last: '', pick: '', message: 'Ready. Sample first plays pulse 1. Sample last plays pulse 4.'};
+    shuttle.message += ' Shuttle Sampler unlocked. Choose Sample first or Sample last.';
+  }
   FFK.forEach(renderShuttleReturn);
 }
 
+function playShuttleSample(pick) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const sampler = shuttle?.sampler;
+  if (!sampler) return;
+  const pulse = pick === 'First' ? sampler.low++ : sampler.high--;
+  const lane = shuttle.lanes[pulse - 1];
+  const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
+  sampler.last = pulse;
+  sampler.pick = pick;
+  sampler.message = cutoffSound(trio, pulse - 1, voice, 'Sample ' + pick.toLowerCase() + ' · ' + lane + ' · ' + source);
+  if (sampler.high < sampler.low) {
+    sampler.low = 1;
+    sampler.high = 4;
+    sampler.message += ' Set complete. All four pulses are available again.';
+  }
+  sampler.message += sampler.low === sampler.high ? ' Both choices now play pulse ' + sampler.low + '.' :
+    ' First: pulse ' + sampler.low + '. Last: pulse ' + sampler.high + '.';
+  FFK.forEach(renderShuttleSampler);
+}
+
+function renderShuttleSampler(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const sampler = shuttle?.sampler;
+  const fig = $('samplerFig_' + panel);
+  $('samplerBoard_' + panel).hidden = !sampler;
+  $('samplerFirst_' + panel).disabled = !sampler;
+  $('samplerLast_' + panel).disabled = !sampler;
+  $('samplerStatus_' + panel).textContent = sampler?.message || '';
+  if (!sampler) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['low','high','last','pick']) delete fig.dataset[key];
+    return;
+  }
+  const {low, high, last, pick} = sampler;
+  Object.assign(fig.dataset, {low, high, last, pick});
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const description = ['Shuttle Sampler', 'First: pulse ' + low, 'Last: pulse ' + high];
+  if (last) description.push('Last played: pulse ' + last + ', ' + pick);
+  const cards = shuttle.lanes.map((lane, index) => {
+    const pulse = index + 1;
+    const {source, voice} = weavePart(take.voices[index], index, lane);
+    const notes = cutoffPart(trio, index, voice);
+    const names = notes.map(note => note.name).join(' + ') || 'Rest';
+    const pitches = notes.map(note => chVoice(role, note.id).p).join(' · ');
+    const available = pulse >= low && pulse <= high;
+    const endpoint = pulse === low && pulse === high ? 'both' : pulse === low ? 'first' : pulse === high ? 'last' : '';
+    const label = {both: 'FIRST + LAST', first: 'FIRST', last: 'LAST'}[endpoint] || (available ? 'IN SET' : 'SAMPLED');
+    const recent = last === pulse;
+    description.push('Pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice + ', ' + names +
+      (pitches ? ', ' + pitches : '') + ', ' + label.toLowerCase() + (recent ? ', last played' : ''));
+    return `<g transform="translate(${8 + index % 2 * 173} ${49 + Math.floor(index / 2) * 88})"
+      data-sample-pulse="${pulse}" data-lane="${lane}" data-source="${source}" data-voice="${voice}" data-pitches="${names}"
+      data-phase="${available ? 'available' : 'sampled'}" data-endpoint="${endpoint}" data-last="${recent}">
+      <rect width="165" height="81" rx="5" fill="${available ? '#eff4e9' : '#d4d1c5'}" stroke="${recent ? '#ffcf83' : '#9bab9f'}" stroke-width="${recent ? 3 : 1}"/>
+      <rect x="5" y="5" width="23" height="19" rx="3" fill="#354b41"/>
+      <text x="16.5" y="19" text-anchor="middle" fill="#fff2c9" font-size="13" font-weight="bold">${pulse}</text>
+      <text x="157" y="18" text-anchor="end" fill="#335743" font-size="10" font-weight="bold">${label}</text>
+      <text x="8" y="40" font-size="12" font-weight="bold" fill="#253830">${lane} · ${source} ${voice}</text>
+      <text x="8" y="56" font-size="11" fill="#26342f">${names}</text>
+      <text x="8" y="72" fill="#37453b" font-size="9">${pitches}</text>
+      ${recent ? '<text x="157" y="73" text-anchor="end" fill="#723d18" font-weight="bold" font-size="8">LAST PLAYED</text>' : ''}</g>`;
+  }).join('');
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 354 225" aria-hidden="true" font-family="sans-serif">
+    <rect width="354" height="225" rx="8" fill="#30453d"/>
+    <text x="10" y="26" fill="#ffe9b2" font-family="Georgia,serif" font-size="23">Shuttle Sampler</text>
+    <text x="342" y="23" text-anchor="end" fill="#faf1d8" font-size="11">${high - low + 1} available</text>
+    <text x="10" y="42" fill="#d5e6d8" font-size="10">First: pulse ${low} · Last: pulse ${high}</text>${cards}</svg>`;
+}
+
 function renderShuttleReturn(panel) {
+  renderShuttleSampler(panel);
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
   const shuttle = take?.flip?.weave?.shuttle;
@@ -7595,6 +7692,9 @@ for (const panel of FFK) {
   $('cfEast_' + panel).addEventListener('click', openCutoff);
   $('flipPlay_' + panel).addEventListener('click', playCutoffFlip);
   $('shuttlePlay_' + panel).addEventListener('click', playShuttleReturn);
+  for (const pick of ['First', 'Last']) {
+    $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
+  }
   for (const lane of ['West', 'East']) {
     $('weave' + lane + '_' + panel).addEventListener('click', () => playFlipWeave(lane));
   }
