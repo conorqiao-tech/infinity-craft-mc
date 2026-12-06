@@ -106,3 +106,5 @@ After completing Duet Inversion, choose **Lead calls** or **Answer calls** to pl
 **Wreath Cadence** follows a closed Rosette Round from its starting petal in the direction you played. Audition both ends of each edge, then mark Echo for the same pitches or Harmony for different pitches. Each correct mark plays the joined chord. Three marks complete the cadence.
 
 **Wreath Trio** opens after the third Wreath Cadence mark. Choose departure, arrival or both for each directed edge, then play the arrangement one beat at a time. The fourth tap loops back to beat one. Restarting the cadence clears the arrangement and keeps the portable rosette.
+
+**Petal Canon** unlocks after playing through all three Wreath Trio beats. Each press plays one pulse of the round. The echo follows the lead one beat later. A fifth press loops, and playing the original trio keeps its own place.

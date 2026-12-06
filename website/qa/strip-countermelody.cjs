@@ -494,6 +494,7 @@ async function play(browser, url, touch) {
 
     const reader = await id('roseStatus_p').textContent();
     assert.deepEqual(await act('Start','g'),[]);
+    assert(await id('pcPlay_g').isDisabled());
     const appearance = button => button.evaluate(el=>{
       const style=getComputedStyle(el);
       return [style.backgroundColor,style.borderTopStyle];
@@ -511,14 +512,46 @@ async function play(browser, url, touch) {
       await checkAnnouncement('Recorded',i,beats[i]);
       await checkScore();
     }
-    for (const i of [0,1,2,0]) {
+    for (let tap=0;tap<4;tap++) {
+      const i=tap%3;
+      assert.equal(await id('pcPlay_g').isEnabled(),tap>=3,'A full trio replay unlocks the canon');
       checkChord(await act('Play',i===1?'p':'g'),beats[i].pitches);
       await checkAnnouncement('Replayed',i,beats[i]);
       await checkScore(i+1);
     }
+    const parts=[[0],[1,0],[2,1],[2]];
+    for (const pulse of [0,1,2,3,0]) {
+      const voices=parts[pulse].map(index=>beats[index]);
+      const expected=[...new Set(voices.flatMap(beat=>beat.pitches))].sort((a,b)=>a-b);
+      const labels=new Set(voices.flatMap(beat=>beat.label.split(' + ')));
+      const label=['Kite','Half Moon','Ember Peaks'].filter(name=>labels.has(name)).join(' + ');
+      checkChord(await musicInput('pc','Play',pulse%2?'p':'g'),expected);
+      for (const side of ['g','p']) {
+        const fig=id('pcFig_'+side);
+        assert.equal(await fig.getAttribute('data-played'),String(pulse+1));
+        assert.equal(await fig.getAttribute('data-next'),String((pulse+1)%4+1));
+        const active=fig.locator('[data-phase="playing"]');
+        assert.equal(await active.count(),1);
+        assert.equal(await active.getAttribute('data-canon-pulse'),String(pulse+1));
+        assert.equal(await active.getAttribute('data-lead'),pulse<3?String(pulse+1):'');
+        assert.equal(await active.getAttribute('data-echo'),pulse?String(pulse):'');
+        assert.equal(await active.getAttribute('data-pitches'),label);
+        assert((await fig.textContent()).includes(label),'The active pitches are visible with audio muted');
+        const status=await id('pcStatus_'+side).textContent();
+        assert(status.startsWith((touch?'Silent. ':'')+'Pulse '+(pulse+1)+'/4 · '));
+        assert(status.includes(label));
+        assert((await fig.getAttribute('aria-label')).includes(label+', playing'));
+      }
+      if (pulse===1) {
+        checkChord(await act('Play','p'),beats[1].pitches);
+        assert.equal(await id('pcFig_p').getAttribute('data-played'),'2','Trio replay does not advance the canon');
+      }
+    }
+    await checkScore(2);
     assert.equal(await id('roseStatus_p').textContent(),reader,'Arranging and playing leave the portable reader alone');
     assert.deepEqual(await act('Start','p'),[],'Restart clears the score silently');
     beats.length=0;
+    assert(await id('pcBoard_g').isHidden(),'Restarting the trio clears its canon');
     await checkScore();
     await act('Both','g');
   }
@@ -2293,12 +2326,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Wreath Trio'});
+    const button = page.getByRole('link',{name:'Play Petal Canon'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/wreath-trio.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/petal-canon.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2473,6 +2506,11 @@ async function offlineShortcut(browser, origin, width) {
       assert.equal(await offline.locator('#wtFig_p').getAttribute('data-played'),String(beat));
     }
     console.log('PASS offline Wreath Trio at '+width+'px: recorded all three roles and played the complete looping score.');
+    for (const pulse of [1,2,3,4,1]) {
+      await offline.locator('#pcPlay_p').click();
+      assert.equal(await offline.locator('#pcFig_g').getAttribute('data-played'),String(pulse));
+    }
+    console.log('PASS offline Petal Canon at '+width+'px: played all four pulses and looped to the lead.');
     console.log('PASS offline Wreath Cadence at '+width+'px: heard and classified all three edges from the cached Field Guide.');
     console.log('PASS offline Rosette Round: seated a saved rosette and closed its three-petal loop without networking.');
     console.log('PASS offline Encore Rosette: kept a complete encore and played its three petals in reverse slot order.');
@@ -2532,6 +2570,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch);
+    console.log('PASS Petal Canon: gated by a complete trio replay, solo lead and echo, deduplicated two-voice chords, independent cursors, looping score and reset on keyboard and muted touch.');
     console.log('PASS Wreath Trio: three chosen beats, directed petals in both lap directions, simultaneous deduplicated union, looping playback, keyboard, muted touch, accessible score and reset boundaries.');
     console.log('PASS Wreath Cadence: closed laps both ways, separate and reversed auditions, gated guesses, silent retries, source pitch unions, visible pitch labels, replacement, reset and reload on keyboard and muted touch.');
     console.log('PASS Rosette Round: shared original chords, deduplicated overlap, both directions, off-center laps, wrap and reversal, silent reset, keyboard, muted touch, portability, replacement rollback and reload.');
