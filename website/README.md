@@ -108,3 +108,5 @@ After completing Duet Inversion, choose **Lead calls** or **Answer calls** to pl
 **Wreath Trio** opens after the third Wreath Cadence mark. Choose departure, arrival or both for each directed edge, then play the arrangement one beat at a time. The fourth tap loops back to beat one. Restarting the cadence clears the arrangement and keeps the portable rosette.
 
 **Petal Canon** unlocks after playing through all three Wreath Trio beats. Each press plays one pulse of the round. The echo follows the lead one beat later. A fifth press loops, and playing the original trio keeps its own place.
+
+**Canon Cutoff** opens after performing all four Petal Canon pulses. Keep the lead or the echo on each pulse, with a silent rest when that voice sits out. Replay the four choices one at a time, or start a fresh take. The original trio and canon keep their own places.
