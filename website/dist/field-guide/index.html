@@ -686,6 +686,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="traceFirst_g" disabled>Trace first</button>
 <button type="button" class="btn" id="traceLast_g" disabled>Trace last</button></div>
 <p class="status" id="traceStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="rotationBoard_g" aria-labelledby="rotationTitle_g" hidden>
+<div><h2 id="rotationTitle_g">Ribbon Rotation</h2>
+<p>Turn the dial to choose where your saved ribbon begins. Play one slot at a time, clockwise. Turning again returns playback to your new start.</p></div>
+<div><div class="orbit-map" id="rotationFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Rotate and play the ribbon">
+<button type="button" class="btn" id="rotationLeft_g" disabled>Turn left</button>
+<button type="button" class="btn" id="rotationRight_g" disabled>Turn right</button>
+<button type="button" class="btn" id="rotationPlay_g" disabled>Play rotated pulse</button></div>
+<p class="status" id="rotationStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1151,6 +1160,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Shuttle Return: finish a four-pulse Flip Weave lap. Use a plain stick on top of the same empty lectern to replay your actual west and east choices backwards. A new complete lap replaces that return route.</li>
 <li>Shuttle Sampler: play all four return pulses of the saved lap. Use a plain stick on the north side of the same empty lectern to sample the lowest remaining source pulse or the south side for the highest. The fourth sample refills the set. A replacement lap needs a new full return.</li>
 <li>Sampler Ribbon: finish a set of four sampler picks. Sneak-tap north on the same empty lectern with a plain stick to trace the lowest remaining pulse, or south for the highest. Match the source pulses in your saved pick order. Either side works when one pulse remains.</li>
+<li>Ribbon Rotation: finish four correct Sampler Ribbon traces. Sneak-tap west or east with a plain stick on the same empty lectern to choose a starting slot. Sneak-tap the top to play forward one recorded pulse at a time.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1467,6 +1477,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="traceFirst_p" disabled>Trace first</button>
 <button type="button" class="btn" id="traceLast_p" disabled>Trace last</button></div>
 <p class="status" id="traceStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="rotationBoard_p" aria-labelledby="rotationTitle_p" hidden>
+<div><h2 id="rotationTitle_p">Ribbon Rotation</h2>
+<p>Turn the dial to choose where your saved ribbon begins. Play one slot at a time, clockwise. Turning again returns playback to your new start.</p></div>
+<div><div class="orbit-map" id="rotationFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Rotate and play the ribbon">
+<button type="button" class="btn" id="rotationLeft_p" disabled>Turn left</button>
+<button type="button" class="btn" id="rotationRight_p" disabled>Turn right</button>
+<button type="button" class="btn" id="rotationPlay_p" disabled>Play rotated pulse</button></div>
+<p class="status" id="rotationStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4923,13 +4942,116 @@ function traceSamplerRibbon(end) {
       ribbon.low = 1;
       ribbon.high = 4;
       ribbon.message += ' Ribbon complete. Trace it again.';
+      if (!ribbon.rotation) {
+        ribbon.rotation = {start: 0, played: 0, message: 'Ready at slot 1, source pulse ' + ribbon.order[0] + '. Choose Play rotated pulse or turn the dial.'};
+        ribbon.message += ' Ribbon Rotation unlocked. Use Turn left, Turn right or Play rotated pulse.';
+      }
     }
     ribbon.message += ' Next target: pulse ' + ribbon.order[ribbon.played % 4] + '.';
   }
   FFK.forEach(renderSamplerRibbon);
 }
 
+function ribbonScore(trio, take, shuttle, order) {
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  return order.map(pulse => {
+    const lane = shuttle.lanes[pulse - 1];
+    const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
+    const notes = cutoffPart(trio, pulse - 1, voice);
+    return {pulse, lane, source, voice, names: notes.map(n => n.name).join(' + ') || 'Rest',
+      pitches: notes.map(n => chVoice(role, n.id).p).join(' · ')};
+  });
+}
+
+function turnRibbonRotation(direction) {
+  const ribbon = wreathCadence?.trio?.canon?.cutoff?.flip?.weave?.shuttle?.sampler?.ribbon;
+  const rotation = ribbon?.rotation;
+  if (!rotation) return;
+  rotation.start = (rotation.start + direction + 4) % 4;
+  rotation.played = 0;
+  rotation.message = 'Start and next: slot ' + (rotation.start + 1) + ', source pulse ' + ribbon.order[rotation.start] + '. Choose Play rotated pulse.';
+  FFK.forEach(renderRibbonRotation);
+}
+
+function playRibbonRotation() {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  const rotation = ribbon?.rotation;
+  if (!rotation) return;
+  const slot = (rotation.start + rotation.played) % 4;
+  const pulse = ribbon.order[slot];
+  const lane = shuttle.lanes[pulse - 1];
+  const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
+  rotation.played = rotation.played % 4 + 1;
+  const action = 'Rotated ' + rotation.played + '/4 · slot ' + (slot + 1) + ' · ' + lane + ' · ' + source + ' · source';
+  const following = (slot + 1) % 4;
+  rotation.message = cutoffSound(trio, pulse - 1, voice, action) +
+    ' Next: slot ' + (following + 1) + ', source pulse ' + ribbon.order[following] + '.';
+  FFK.forEach(renderRibbonRotation);
+}
+
+function renderRibbonRotation(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  const rotation = ribbon?.rotation;
+  const fig = $('rotationFig_' + panel);
+  $('rotationBoard_' + panel).hidden = !rotation;
+  for (const name of ['Left','Right','Play']) $('rotation' + name + '_' + panel).disabled = !rotation;
+  $('rotationStatus_' + panel).textContent = rotation?.message || '';
+  if (!rotation) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['start','next','last','played','order']) delete fig.dataset[key];
+    return;
+  }
+  const {start, played} = rotation;
+  const next = (start + played) % 4, last = played ? (next + 3) % 4 : -1;
+  Object.assign(fig.dataset, {start:start+1, next:next+1, last:last < 0 ? '' : last+1, played, order:ribbon.order.join(',')});
+  const notes = ribbonScore(trio, take, shuttle, ribbon.order);
+  const description = ['Ribbon Rotation', 'Start: slot ' + (start + 1),
+    'Next: slot ' + (next + 1) + ', source pulse ' + notes[next].pulse,
+    last < 0 ? 'No pulse played yet' : 'Last played: slot ' + (last + 1) + ', source pulse ' + notes[last].pulse];
+  const positions = [[92,68],[151,126],[92,184],[33,126]];
+  const slots = notes.map(({pulse,lane,source,voice,names,pitches}, i) => {
+    const [x,y] = positions[i];
+    const markers = [i === start && 'Start', i === last && 'Played', i === next && 'Next'].filter(Boolean);
+    description.push('Slot ' + (i + 1) + ', source pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice +
+      ', ' + names + (pitches ? ', ' + pitches : '') + (markers.length ? ', ' + markers.join(', ') : ''));
+    const fill = i === next ? '#ffe7a1' : i === last ? '#efc2a6' : '#e0eee9';
+    return `<g transform="translate(${x} ${y})" data-rotation-slot="${i+1}" data-source-pulse="${pulse}" data-lane="${lane}"
+      data-source="${source}" data-voice="${voice}" data-pitches="${names}" data-start="${i===start}" data-next="${i===next}" data-last="${i===last}">
+      <rect x="-29" y="-22" width="58" height="46" rx="7" fill="${fill}" stroke="${i===start ? '#f8cb76' : '#7d9c99'}" stroke-width="${i===start ? 3 : 1}"/>
+      <text x="0" y="-9" text-anchor="middle" fill="#35484d" font-size="9">Slot ${i+1}</text>
+      <text x="0" y="6" text-anchor="middle" fill="#243f42" font-weight="bold" font-size="13">Pulse ${pulse}</text>
+      <text x="0" y="18" text-anchor="middle" fill="#523e2c" font-size="8" font-weight="bold">${markers.join(' + ')}</text></g>`;
+  }).join('');
+  const detail = (index, title, y) => {
+    if (index < 0) return `<text x="192" y="${y}" fill="#e1e9e2" font-size="11">No pulse played yet</text>`;
+    const step = notes[index];
+    return `<g transform="translate(192 ${y})">
+      <text font-size="11" font-weight="bold" fill="#f0dcaa">${title}</text>
+      <text y="17" font-size="13" font-weight="bold" fill="#fbf2e2">Slot ${index+1} · Pulse ${step.pulse}</text>
+      <text y="32" font-size="11" fill="#f0f4e9">${step.lane} · ${step.source} ${step.voice}</text>
+      <text y="47" font-size="10" fill="#f0f4e9">${step.names}</text>
+      <text y="61" font-size="10" fill="#d4e4db">${step.pitches}</text></g>`;
+  };
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 354 218" aria-hidden="true" font-family="sans-serif">
+    <rect width="354" height="218" rx="8" fill="#254248"/>
+    <text x="11" y="27" fill="#ffebc2" font-family="Georgia,serif" font-size="22">Ribbon Rotation</text>
+    <text x="343" y="24" text-anchor="end" fill="#ecf1e4" font-size="11">Start: slot ${start+1}</text>
+    <circle cx="92" cy="126" r="58" fill="none" stroke="#96bbb5" stroke-width="3"/>
+    <path d="m129 77 11 8-13-1m12 83-11 7 5-12m-80 11-7-10 12 4m-12-81 12-7-5 12" fill="#ecca87"/>
+    <text x="92" y="130" text-anchor="middle" fill="#f4e5bc" font-size="12">${played}/4</text>
+    ${slots}${detail(next,'Next',57)}${detail(last,'Last played',142)}</svg>`;
+}
+
 function renderSamplerRibbon(panel) {
+  renderRibbonRotation(panel);
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
   const shuttle = take?.flip?.weave?.shuttle;
@@ -4950,14 +5072,7 @@ function renderSamplerRibbon(panel) {
   Object.assign(fig.dataset, {played, target, low, high, order: order.join(',')});
   const description = ['Sampler Ribbon', 'Next: step ' + (next + 1) + '/4, source pulse ' + target,
     'First: pulse ' + low, 'Last: pulse ' + high];
-  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
-  const steps = order.map(pulse => {
-    const lane = shuttle.lanes[pulse - 1];
-    const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
-    const notes = cutoffPart(trio, pulse - 1, voice);
-    return {pulse, lane, source, voice, names: notes.map(n => n.name).join(' + ') || 'Rest',
-      pitches: notes.map(n => chVoice(role, n.id).p).join(' · ')};
-  });
+  const steps = ribbonScore(trio, take, shuttle, order);
   const tabs = steps.map(({pulse,lane,source,voice,names,pitches}, i) => {
     const current = i + 1 === played, pending = i === next;
     const traced = played !== 4 && i < played;
@@ -7805,6 +7920,9 @@ for (const panel of FFK) {
   $('cfEast_' + panel).addEventListener('click', openCutoff);
   $('flipPlay_' + panel).addEventListener('click', playCutoffFlip);
   $('shuttlePlay_' + panel).addEventListener('click', playShuttleReturn);
+  $('rotationLeft_' + panel).addEventListener('click', () => turnRibbonRotation(-1));
+  $('rotationRight_' + panel).addEventListener('click', () => turnRibbonRotation(1));
+  $('rotationPlay_' + panel).addEventListener('click', playRibbonRotation);
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
