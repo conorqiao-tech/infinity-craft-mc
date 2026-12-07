@@ -65,6 +65,30 @@ record RosetteRound(WeakReference<LecternBlockEntity> lectern, EncoreRosette ros
         return InteractionResult.SUCCESS_SERVER;
     }
 
+    static InteractionResult claimKeepsake(ServerPlayer player, LecternBlockEntity stand) {
+        var round = player.getAttached(ACTIVE);
+        if (round == null || !round.lectern.refersTo(stand)) return InteractionResult.PASS;
+        var weave = round.weave;
+        var shuttle = weave == null ? null : weave.shuttle();
+        var sampler = shuttle == null ? null : shuttle.sampler();
+        var ribbon = sampler == null ? null : sampler.ribbon();
+        var rotation = ribbon == null ? null : ribbon.rotation();
+        if (rotation == null || !rotation.printAvailable()) return InteractionResult.PASS;
+        if (!CodaPostcard.canListen(player)) return InteractionResult.SUCCESS_SERVER;
+        var keepsake = RibbonKeepsake.capture(round);
+        if (!StarPrint.inkSheet(player, keepsake.paper())) {
+            ConcertStage.overlay(player, "Make room for the spare paper, then press again");
+            return InteractionResult.SUCCESS_SERVER;
+        }
+        var claimed = ribbon.withRotation(rotation.claimed());
+        var updated = weave.withShuttle(shuttle.withSampler(sampler.withRibbon(claimed)));
+        player.setAttached(ACTIVE, new RosetteRound(round.lectern, round.rosette, round.petal,
+            round.direction, round.steps, round.cadence, updated));
+        keepsake.draw(player, -1, 0);
+        ConcertStage.overlay(player, "Ribbon Keepsake printed • Use in air to play • Sneak-use to rewind");
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
     int petalAt(int beat) {
         return Math.floorMod(petal + beat * direction, PETALS);
     }

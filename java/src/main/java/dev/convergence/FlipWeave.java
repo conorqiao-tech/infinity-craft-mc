@@ -16,8 +16,12 @@ record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
 
     static String lane(Direction strand) { return strand == Direction.WEST ? "West" : "East"; }
 
-    private static boolean kept(Direction strand, int pulse) {
+    static boolean kept(Direction strand, int pulse) {
         return (strand == Direction.WEST) == (pulse % 2 == 0);
+    }
+
+    FlipWeave withShuttle(ShuttleReturn updated) {
+        return new FlipWeave(pending, updated);
     }
 
     static String soundPulse(ServerPlayer player, RosetteRound round, Direction strand, int pulse) {

@@ -2348,6 +2348,142 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static BlockPos openKeepsakeDial(EncoreDuetGameTests.Gallery g, GameTestHelper c) {
+        var desk = openShuttleWeave(g, c);
+        recordRotationRoute(g, desk);
+        for (var face : List.of(Direction.SOUTH, Direction.NORTH, Direction.SOUTH, Direction.NORTH)) sneak(g, desk, face);
+        return desk;
+    }
+
+    private static ItemStack pressRibbon(EncoreDuetGameTests.Gallery g, BlockPos desk) {
+        var player = g.players.get(1);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+        sneak(g, desk, Direction.UP);
+        return player.getMainHandItem();
+    }
+
+    @GameTest public void ribbonKeepsakePrintRequiresAFullLapAtTheChosenStart(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "KeepsakeGate")) {
+            var desk = openKeepsakeDial(g, c);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.UP);
+            c.assertTrue(pressRibbon(g, desk).getComponentsPatch().isEmpty(), "Three played slots cannot print");
+            holdStick(g, 1);
+            sneak(g, desk, Direction.WEST);
+            sneak(g, desk, Direction.UP);
+            c.assertTrue(pressRibbon(g, desk).getComponentsPatch().isEmpty(), "Turning discarded the partial lap");
+            holdStick(g, 1);
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.UP);
+            var spare = desk.east(2);
+            var player = g.players.get(1);
+            player.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            c.assertTrue(pressRibbon(g, spare).getComponentsPatch().isEmpty(), "A different lectern cannot claim the print");
+            var custom = new ItemStack(Items.PAPER);
+            custom.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Letter"));
+            player.setItemInHand(InteractionHand.MAIN_HAND, custom);
+            sneak(g, desk, Direction.UP);
+            c.assertTrue(player.getMainHandItem() == custom, "A personal letter is preserved");
+            var blanks = new ItemStack(Items.PAPER, 3);
+            player.setItemInHand(InteractionHand.MAIN_HAND, blanks);
+            var inventory = player.getInventory();
+            while (inventory.getFreeSlot() >= 0) inventory.setItem(inventory.getFreeSlot(), new ItemStack(Items.DIRT));
+            sneak(g, desk, Direction.UP);
+            c.assertTrue(player.getMainHandItem() == blanks && blanks.getCount() == 3, "A full inventory preserves the paper");
+            int free = (inventory.getSelectedSlot() + 1) % 9;
+            inventory.setItem(free, ItemStack.EMPTY);
+            sneak(g, desk, Direction.UP);
+            c.assertValueEqual(player.getMainHandItem().getHoverName().getString(), "Ribbon Keepsake", "One finished lap earns one print after retry");
+            c.assertTrue(inventory.getItem(free).is(Items.PAPER) && inventory.getItem(free).getCount() == 2, "Only one sheet is used");
+            c.assertTrue(pressRibbon(g, desk).getComponentsPatch().isEmpty(), "The same lap cannot print twice");
+            holdStick(g, 1);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.UP);
+            sneak(g, desk, Direction.EAST);
+            c.assertTrue(pressRibbon(g, desk).getComponentsPatch().isEmpty(), "Turning discarded the unclaimed print");
+            holdStick(g, 1);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.UP);
+            c.assertValueEqual(pressRibbon(g, desk).getHoverName().getString(), "Ribbon Keepsake", "A fresh lap can earn another print");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void ribbonKeepsakeGiftRemembersThePlayedStartAfterTheLoomIsReset(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "KeepsakeGift")) {
+            var desk = openKeepsakeDial(g, c);
+            var owner = g.players.get(1);
+            var friend = g.players.get(2);
+            sneak(g, desk, Direction.WEST);
+            // Route 4,1,3,2 starts at slot four. Two extra plays move the dial cursor away from the saved start.
+            for (int i = 0; i < 6; i++) sneak(g, desk, Direction.UP);
+            var gift = pressRibbon(g, desk).copy();
+            c.assertValueEqual(gift.getHoverName().getString(), "Ribbon Keepsake", "The unclaimed print survived extra playback");
+            holdStick(g, 1);
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.EAST);
+            friend.setItemInHand(InteractionHand.MAIN_HAND, gift);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(score.chart().note), lo = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int pulse : List.of(2, 4, 1, 3, 2)) {
+                var read = air(g, 2);
+                boolean chord = pulse == 2 || pulse == 3;
+                c.assertValueEqual(notes(read).stream().map(n -> n.getPitch()).toList(),
+                    chord ? List.of(hi, lo) : List.of(), "Original pitches for source " + pulse);
+                c.assertTrue(notes(read).stream().allMatch(n -> n.getSound().equals(SoundEvents.NOTE_BLOCK_HARP)), "The captured instrument plays the chord");
+                c.assertTrue(overlays(read).stream().map(String::toLowerCase).anyMatch(s -> s.contains("source " + pulse)
+                    && (chord || s.contains("rest"))), "The source and silent rest are visible: " + overlays(read));
+            }
+            owner.setItemInHand(InteractionHand.MAIN_HAND, gift.copy());
+            check(c, air(g, 1), "Ribbon Keepsake", hi, lo);
+            friend.setShiftKeyDown(true);
+            var rewind = air(g, 2);
+            c.assertTrue(notes(rewind).isEmpty() && overlays(rewind).stream().anyMatch(s -> s.toLowerCase().contains("rew")),
+                "Rewind visibly returns to stitch one and stays quiet");
+            friend.setShiftKeyDown(false);
+            check(c, air(g, 2), "Ribbon Keepsake", hi, lo);
+            check(c, air(g, 1), "Ribbon Keepsake");
+            var damaged = gift.copy();
+            var root = damaged.get(DataComponents.CUSTOM_DATA).copyTag();
+            var payload = root.getCompoundOrEmpty("infinity_ribbon_keepsake_v1");
+            payload.put("stitch1", payload.getCompoundOrEmpty("stitch0").copy());
+            damaged.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+            friend.setItemInHand(InteractionHand.MAIN_HAND, damaged);
+            var ignored = air(g, 2);
+            c.assertTrue(notes(ignored).isEmpty() && overlays(ignored).stream().noneMatch(s -> s.contains("Keepsake")),
+                "A malformed ribbon with a duplicated source cannot play");
+        }
+        c.succeed();
+    }
+
+    @GameTest(maxTicks = 30) public void ribbonKeepsakeRestAndRewindSilenceQueuedChimes(GameTestHelper c) {
+        var g = new EncoreDuetGameTests.Gallery(c, "RibbonRests");
+        try {
+            var desk = openKeepsakeDial(g, c);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.UP);
+            var print = pressRibbon(g, desk);
+            c.assertValueEqual(print.getHoverName().getString(), "Ribbon Keepsake", "Earned a ribbon with an opening rest");
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, print.copy());
+            for (var player : g.players) InfinityChimes.play(player, List.of(0, 12));
+            for (int i = 0; i < g.players.size(); i++) {
+                c.assertTrue(EncoreDuetGameTests.music(g.drain(i)).stream().anyMatch(n -> n.getPitch() == .5f),
+                    "Each player's own chime score has started");
+            }
+            var rest = air(g, 2);
+            c.assertTrue(notes(rest).isEmpty() && overlays(rest).stream().anyMatch(s -> s.contains("rest")),
+                "The first printed stitch is a rest");
+            g.players.get(1).setShiftKeyDown(true);
+            var rewind = air(g, 1);
+            c.assertTrue(notes(rewind).isEmpty() && overlays(rewind).stream().anyMatch(s -> s.contains("Rewound")),
+                "The other reader silently rewound");
+        } catch (RuntimeException | Error e) { g.close(); throw e; }
+        c.runAfterDelay(11, () -> {
+            try {
+                var control = EncoreDuetGameTests.music(g.drain(0));
+                c.assertTrue(control.size() == 1 && control.getFirst().getPitch() == 1f,
+                    "The control listener heard the scheduled second chime");
+                c.assertTrue(EncoreDuetGameTests.music(g.drain(2)).isEmpty(), "A played rest cancels a previously queued chime");
+                c.assertTrue(EncoreDuetGameTests.music(g.drain(1)).isEmpty(), "Rewind cancels a previously queued chime");
+            } finally { g.close(); }
+            c.succeed();
+        });
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

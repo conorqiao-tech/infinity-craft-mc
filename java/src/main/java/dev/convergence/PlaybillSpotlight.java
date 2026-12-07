@@ -50,6 +50,9 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
                 if (CodaPostcard.canListen(p)) show.claimRosette(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
+            if (p.isShiftKeyDown() && face == Direction.UP && stack.is(Items.PAPER) && stack.getComponentsPatch().isEmpty()) {
+                return RosetteRound.claimKeepsake(p, stand);
+            }
             var held = RewindPlaybill.read(stack);
             if (held == null) {
                 var rosette = EncoreRosette.read(stack);

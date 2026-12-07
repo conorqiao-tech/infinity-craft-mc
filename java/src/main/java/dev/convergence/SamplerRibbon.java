@@ -16,6 +16,10 @@ record SamplerRibbon(List<Integer> route, int low, int high, RibbonRotation rota
         return new SamplerRibbon(route, 0, route.size() - 1, null);
     }
 
+    SamplerRibbon withRotation(RibbonRotation updated) {
+        return new SamplerRibbon(route, low, high, updated);
+    }
+
     private int step() {
         int remaining = high - low + 1;
         return route.size() - remaining;

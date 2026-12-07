@@ -4,27 +4,38 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** Turn the start of a recorded route or play from its independent circular cursor. */
-record RibbonRotation(int start, int nextSlot, int lastPlayed) {
-    static RibbonRotation open() { return new RibbonRotation(0, 0, -1); }
+record RibbonRotation(int start, int nextSlot, int lastPlayed, boolean printAvailable) {
+    static RibbonRotation open() { return new RibbonRotation(0, 0, -1, false); }
+
+    RibbonRotation claimed() {
+        return new RibbonRotation(start, nextSlot, lastPlayed, false);
+    }
 
     RibbonRotation tap(ServerPlayer player, RosetteRound round, List<Integer> route, List<Direction> lanes, Direction face) {
         if (face != Direction.UP) {
             int turned = Math.floorMod(start + (face == Direction.EAST ? 1 : -1), route.size());
             ConcertStage.overlay(player, "Ribbon Rotation • Start slot " + (turned + 1) + " • Source "
                 + (route.get(turned) + 1) + " • Sneak-top: play");
-            return new RibbonRotation(turned, turned, -1);
+            return new RibbonRotation(turned, turned, -1, false);
         }
         int source = route.get(nextSlot);
         var lane = lanes.get(source);
         String part = FlipWeave.soundPulse(player, round, lane, source);
         int next = (nextSlot + 1) % route.size();
+        boolean finishedLap = next == start;
+        boolean available = printAvailable || finishedLap;
         ConcertStage.overlay(player, "Rotation • Slot " + (nextSlot + 1) + " • Source " + (source + 1) + " • "
             + FlipWeave.lane(lane) + " • " + part + " • Next slot " + (next + 1));
-        return new RibbonRotation(start, next, nextSlot);
+        if (finishedLap && !printAvailable) {
+            player.sendSystemMessage(Component.literal(
+                "Ribbon Keepsake ready • Sneak-tap the lectern top with plain paper to print this rotation"));
+        }
+        return new RibbonRotation(start, next, nextSlot, available);
     }
 
     private static Vec3 point(Vec3 center, Vec3 right, double slot) {
