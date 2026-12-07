@@ -2240,6 +2240,114 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static void recordRotationRoute(EncoreDuetGameTests.Gallery g, BlockPos desk) {
+        openSampler(g, desk);
+        for (var face : List.of(Direction.SOUTH, Direction.NORTH, Direction.SOUTH, Direction.NORTH)) tap(g, 1, desk, face);
+    }
+
+    private static boolean rotationHint(List<Packet<?>> packets) {
+        return packets.stream().anyMatch(p -> p instanceof net.minecraft.network.protocol.game.ClientboundSystemChatPacket chat
+            && !chat.overlay() && chat.content().getString().contains("Ribbon Rotation")
+            && chat.content().getString().contains("Sneak-west/east") && chat.content().getString().contains("Sneak-top"));
+    }
+
+    private static void noRotation(GameTestHelper c, List<Packet<?>> packets) {
+        c.assertTrue(notes(packets).isEmpty() && overlays(packets).stream().noneMatch(s -> s.contains("Rotation"))
+            && !rotationHint(packets) && particles(packets, ParticleTypes.END_ROD).isEmpty(), "No rotation cue, sound or cursor");
+    }
+
+    @GameTest public void ribbonRotationTurnsFromTheStartAndLoopsTheRecordedRoute(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "TurnCircle")) {
+            var desk = openShuttleWeave(g, c);
+            recordRotationRoute(g, desk);
+            for (var face : List.of(Direction.NORTH, Direction.SOUTH, Direction.NORTH, Direction.SOUTH)) sneak(g, desk, face);
+            noRotation(c, sneak(g, desk, Direction.UP));
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            g.drain(2);
+            var unlock = sneak(g, desk, Direction.SOUTH);
+            check(c, unlock, "Ribbon complete", hi, lo);
+            c.assertTrue(rotationHint(unlock), "Rotation controls arrive in private chat without replacing the completion caption");
+            // Recorded slots 1..4 contain sources 4, 1, 3, 2 respectively.
+            check(c, sneak(g, desk, Direction.UP), "Slot 1 • Source 4 • West • Flip • Lead rest • Next slot 2");
+            var turn = sneak(g, desk, Direction.WEST);
+            check(c, turn, "Start slot 4 • Source 2");
+            var knots = particles(turn, ParticleTypes.GLOW);
+            c.assertValueEqual(knots.size(), 4, "Four recorded knots on the dial");
+            var center = knots.get(0).lerp(knots.get(2), .5);
+            c.assertTrue(knots.stream().allMatch(v -> Math.abs(v.distanceTo(center) - .37) < .001)
+                && knots.get(1).lerp(knots.get(3), .5).distanceTo(center) < .001
+                && Math.abs(knots.get(0).distanceTo(knots.get(1)) - Math.sqrt(2) * .37) < .001,
+                "Four knots form a circle in the player's view");
+            var start = particles(turn, ParticleTypes.WAX_ON);
+            var next = particles(turn, ParticleTypes.END_ROD);
+            c.assertTrue(start.size() == 1 && next.size() == 1 && start.getFirst().lerp(next.getFirst(), .5).distanceTo(knots.get(3)) < .001
+                && Math.abs(start.getFirst().distanceTo(next.getFirst()) - .14) < .001
+                && particles(turn, ParticleTypes.ENCHANTED_HIT).isEmpty(), "Turn sets start and next on slot four and clears last");
+            var play = sneak(g, desk, Direction.UP);
+            check(c, play, "Slot 4 • Source 2 • East • Kept • Lead beat 2", hi, lo);
+            var flash = particles(play, ParticleTypes.ENCHANTED_HIT);
+            c.assertTrue(flash.size() == 1 && flash.getFirst().distanceTo(knots.get(3)) < .001
+                && particles(play, ParticleTypes.WAX_ON).getFirst().distanceTo(start.getFirst()) < .001
+                && Math.abs(particles(play, ParticleTypes.END_ROD).getFirst().distanceTo(knots.get(0)) - .07) < .001,
+                "Start stays put, last flashes at four and next wraps to one");
+            check(c, sneak(g, desk, Direction.UP), "Slot 1 • Source 4 • West • Flip • Lead rest");
+            check(c, sneak(g, desk, Direction.UP), "Slot 2 • Source 1 • West • Kept • Echo rest");
+            check(c, sneak(g, desk, Direction.UP), "Slot 3 • Source 3 • East • Flip • Echo beat 2", hi, lo);
+            check(c, sneak(g, desk, Direction.UP), "Slot 4 • Source 2 • East • Kept • Lead beat 2", hi, lo);
+            check(c, sneak(g, desk, Direction.EAST), "Start slot 1 • Source 4");
+            check(c, sneak(g, desk, Direction.EAST), "Start slot 2 • Source 1");
+            check(c, sneak(g, desk, Direction.UP), "Slot 2 • Source 1 • West • Kept • Echo rest");
+            check(c, tap(g, 1, desk, Direction.UP), "Return 1/4 • Source 4/4 • West • Flip • Lead rest");
+            check(c, tap(g, 1, desk, Direction.WEST), "West • Pulse 1/4 • Kept • Echo rest");
+            check(c, sneak(g, desk, Direction.UP), "Slot 3 • Source 3 • East • Flip • Echo beat 2", hi, lo);
+            noRotation(c, g.drain(2));
+        }
+        c.succeed();
+    }
+
+    @GameTest public void ribbonRotationPreservesStartAcrossRetracesAndRelocksOnReplacement(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "TurnScope")) {
+            var desk = openShuttleWeave(g, c);
+            recordRotationRoute(g, desk);
+            var order = List.of(Direction.SOUTH, Direction.NORTH, Direction.SOUTH, Direction.NORTH);
+            for (var face : order) sneak(g, desk, face);
+            var sound = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float hi = NoteBlock.getPitchFromNote(sound.chart().note), lo = NoteBlock.getPitchFromNote(sound.pitch().note);
+            check(c, sneak(g, desk, Direction.EAST), "Start slot 2 • Source 1");
+            check(c, sneak(g, desk, Direction.UP), "Slot 2 • Source 1 • West • Kept • Echo rest");
+            for (var face : order) c.assertTrue(!rotationHint(sneak(g, desk, face)), "Retracing never announces a fresh unlock");
+            for (int i = 0; i < 3; i++) tap(g, 1, desk, Direction.NORTH);
+            var player = g.players.get(1);
+            var spare = desk.east();
+            player.level().setBlockAndUpdate(spare, Blocks.LECTERN.defaultBlockState());
+            noRotation(c, sneak(g, spare, Direction.UP));
+            holdStick(g, 2);
+            var friend = g.players.get(2);
+            friend.setShiftKeyDown(true);
+            try {
+                noRotation(c, tap(g, 2, desk, Direction.WEST));
+            } finally {
+                friend.setShiftKeyDown(false);
+            }
+            var custom = new ItemStack(Items.STICK);
+            custom.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Other dial"));
+            player.setItemInHand(InteractionHand.MAIN_HAND, custom);
+            noRotation(c, sneak(g, desk, Direction.UP));
+            holdStick(g, 1);
+            check(c, sneak(g, desk, Direction.UP), "Slot 3 • Source 3 • East • Flip • Echo beat 2", hi, lo);
+            check(c, tap(g, 1, desk, Direction.NORTH), "North • Source 4/4 • West • Flip • Lead rest");
+            noRotation(c, sneak(g, desk, Direction.UP));
+            for (int i = 0; i < 3; i++) sneak(g, desk, Direction.NORTH);
+            noRotation(c, sneak(g, desk, Direction.EAST));
+            c.assertTrue(rotationHint(sneak(g, desk, Direction.SOUTH)), "A newly solved ribbon can unlock its own rotation");
+            check(c, sneak(g, desk, Direction.UP), "Slot 1 • Source 1 • West • Kept • Echo rest");
+            for (int i = 0; i < 4; i++) tap(g, 1, desk, Direction.EAST);
+            noRotation(c, sneak(g, desk, Direction.UP));
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);

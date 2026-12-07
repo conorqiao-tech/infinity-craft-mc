@@ -4,15 +4,16 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 /** A trace of the last completed sampler set, indexed by original source rather than the face tapped. */
-record SamplerRibbon(List<Integer> route, int low, int high) {
+record SamplerRibbon(List<Integer> route, int low, int high, RibbonRotation rotation) {
     SamplerRibbon { route = List.copyOf(route); }
 
     static SamplerRibbon start(List<Integer> route) {
-        return new SamplerRibbon(route, 0, route.size() - 1);
+        return new SamplerRibbon(route, 0, route.size() - 1, null);
     }
 
     private int step() {
@@ -22,7 +23,12 @@ record SamplerRibbon(List<Integer> route, int low, int high) {
 
     private String ends() { return "North " + (low + 1) + ", south " + (high + 1); }
 
-    SamplerRibbon trace(ServerPlayer player, RosetteRound round, List<Direction> lanes, Direction face) {
+    SamplerRibbon play(ServerPlayer player, RosetteRound round, List<Direction> lanes, Direction face) {
+        if (face == Direction.NORTH || face == Direction.SOUTH) return trace(player, round, lanes, face);
+        return new SamplerRibbon(route, low, high, rotation.tap(player, round, route, lanes, face));
+    }
+
+    private SamplerRibbon trace(ServerPlayer player, RosetteRound round, List<Direction> lanes, Direction face) {
         int step = step();
         int target = route.get(step);
         boolean north = face == Direction.NORTH;
@@ -35,8 +41,13 @@ record SamplerRibbon(List<Integer> route, int low, int high) {
         var lane = lanes.get(target);
         String part = FlipWeave.soundPulse(player, round, lane, target);
         boolean complete = low == high;
-        var next = complete ? start(route)
-            : new SamplerRibbon(route, north ? low + 1 : low, north ? high : high - 1);
+        var nextRotation = rotation;
+        if (complete && nextRotation == null) {
+            nextRotation = RibbonRotation.open();
+            player.sendSystemMessage(Component.literal("Ribbon Rotation unlocked • Sneak-west/east: turn start • Sneak-top: play"));
+        }
+        var next = complete ? new SamplerRibbon(route, 0, route.size() - 1, nextRotation)
+            : new SamplerRibbon(route, north ? low + 1 : low, north ? high : high - 1, nextRotation);
         String heading = complete ? "Ribbon complete" : "Sampler Ribbon • Step " + (step + 1) + "/4";
         String source = "Source " + (target + 1) + (complete ? "" : "/4");
         String hint = "Next: source " + (next.route.get(next.step()) + 1);
