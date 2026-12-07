@@ -732,6 +732,39 @@ async function play(browser, url, touch, flipOnly) {
       }
     }
     const savedOrder=[4,1,3,2];
+    const rotate=(action,side)=>musicInput('rotation',action,side);
+    async function checkDial(start,played) {
+      const next=(start-1+played)%4+1, last=played?(next+2)%4+1:'';
+      for (const side of ['g','p']) {
+        const fig=id('rotationFig_'+side);
+        const state=await fig.evaluate(n=>[n.dataset.start,n.dataset.last,n.dataset.next,n.dataset.played,n.dataset.order]);
+        assert.deepEqual(state,[String(start),String(last),String(next),String(played),savedOrder.join(',')]);
+        for (const [key,slot] of [['start',start],['last',last],['next',next]]) {
+          const badge=fig.locator('[data-'+key+'="true"]');
+          assert.equal(await badge.count(),slot?1:0);
+          if (slot) assert.equal(await badge.getAttribute('data-rotation-slot'),String(slot));
+        }
+        const label=await fig.getAttribute('aria-label');
+        assert(label.includes('Start: slot '+start+'. Next: slot '+next+', source pulse '+savedOrder[next-1]));
+        assert(label.includes(last?'Last played: slot '+last+', source pulse '+savedOrder[last-1]:'No pulse played yet'));
+      }
+    }
+    async function rotationNote(start,played) {
+      const slot=(start-1+played-1)%4, pulse=savedOrder[slot], lane=savedLanes[pulse-1];
+      const useKept=(pulse%2===1)===(lane==='West');
+      const beat=useKept?source[pulse-1]:complementary[pulse-1];
+      const voice=useKept?kept[pulse-1]:(kept[pulse-1]==='Lead'?'Echo':'Lead');
+      const heard=await rotate('Play',slot%2?'g':'p');
+      if (beat) checkChord(heard,beat.pitches); else assert.deepEqual(heard,[],'A rotated source rest is silent');
+      const row=id('rotationFig_g').locator('[data-last="true"]');
+      assert.equal(await row.getAttribute('data-pitches'),beat?.label||'Rest');
+      assert.equal(await row.getAttribute('data-lane'),lane);
+      assert.equal(await row.getAttribute('data-source'),useKept?'Kept':'Flip');
+      assert.equal(await row.getAttribute('data-voice'),voice);
+      assert.equal(await row.getAttribute('data-source-pulse'),String(pulse));
+      await checkDial(start,played);
+    }
+    assert(await id('rotationPlay_p').isDisabled());
     await checkTrace(savedOrder,0,1,4);
     for (const lastEnd of ['First','Last']) {
       let low=1, high=4;
@@ -766,18 +799,36 @@ async function play(browser, url, touch, flipOnly) {
         assert.equal(await current.getAttribute('data-pitches'),beat?.label||'Rest');
         if (end==='First') low++; else high--;
         await checkTrace(savedOrder,i+1,i===3?1:low,i===3?4:high);
+        if (lastEnd==='First' && i<3) assert(await id('rotationPlay_p').isDisabled());
+        if (lastEnd==='Last') await checkDial(4,1);
         await checkPool(2,4,1,'First');
+      }
+      if (lastEnd==='First') {
+        await checkDial(1,0);
+        assert.deepEqual(await rotate('Left','g'),[],'First to fourth is a silent turn');
+        await checkDial(4,0);
+        await rotationNote(4,1);
+        await rotationNote(4,2);
+        assert.deepEqual(await rotate('Right','p'),[],'A midphrase turn is silent');
+        await checkDial(1,0);
+        assert.deepEqual(await rotate('Left','g'),[]);
+        for (const played of [1,2,3,4,1]) await rotationNote(4,played);
+        await checkTrace(savedOrder,4,1,4);
+        await checkPool(2,4,1,'First');
+        assert.equal(await id('shuttleFig_g').getAttribute('data-played'),'1');
       }
     }
     await trace('Last','p');
     for (const pick of ['First','First']) {
       await sampler(pick,'g');
       await checkTrace(savedOrder,1,1,3);
+      await checkDial(4,1);
     }
     assert.deepEqual(await trace('Last','p'),[]);
     assert.match(await id('traceStatus_p').textContent(),/^Retry 1\./,'First miss after a match starts at one');
     await sampler('Last','p');
     await checkTrace([1,2,3,4],0,1,4);
+    assert(await id('rotationBoard_g').isHidden(),'Replacing the saved ribbon locks the dial');
     assert.deepEqual(await trace('Last','p'),[]);
     assert.match(await id('traceStatus_p').textContent(),/^Retry 1\..*Choose Trace first\.$/,'New ribbon starts a fresh retry count');
     await sampler('First','p');
@@ -797,6 +848,7 @@ async function play(browser, url, touch, flipOnly) {
     assert.equal(await id('shuttleFig_g').locator('[data-next="true"]').getAttribute('data-source-pulse'),'4');
     assert(await id('samplerBoard_g').isHidden(),'New saved phrase locks the sampler');
     assert(await id('traceBoard_p').isHidden(),'New phrase discards the ribbon');
+    assert(await id('rotationBoard_p').isHidden());
     for (const step of [0,1,2,3]) {
       await checkReturn(step,['East','West','East','East']);
       assert.equal(await id('samplerFirst_p').isEnabled(),step===3);
@@ -2636,12 +2688,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Sampler Ribbon'});
+    const button = page.getByRole('link',{name:'Play Ribbon Rotation'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/sampler-ribbon.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/ribbon-rotation.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2849,6 +2901,15 @@ async function offlineShortcut(browser, origin, width) {
       assert.equal(await offline.locator('#traceFig_g').getAttribute('data-played'),String(step+1));
     }
     assert.equal(await offline.locator('#traceFig_g').getAttribute('data-target'),'1');
+    await offline.locator('#rotationLeft_p').click();
+    for (const slot of [4,1,2,3,4]) {
+      await offline.locator('#rotationPlay_p').click();
+      assert.equal(await offline.locator('#rotationFig_g').getAttribute('data-last'),String(slot));
+    }
+    await offline.locator('#rotationRight_p').click();
+    assert.equal(await offline.locator('#rotationFig_g').getAttribute('data-start'),'1');
+    assert.equal(await offline.locator('#rotationFig_g').getAttribute('data-last'),'');
+    console.log('PASS offline Ribbon Rotation at '+width+'px: turn, wrap, original source order, silent reset.');
     console.log('PASS offline Sampler Ribbon at '+width+'px: silent retry, four saved pulses, loop.');
     console.log('PASS offline Shuttle Sampler at '+width+'px: opposite ends, singleton, immediate refill.');
     console.log('PASS offline Shuttle Return at '+width+'px: walked the four recorded lanes in reverse and wrapped.');
@@ -2909,7 +2970,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -2917,6 +2978,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Ribbon Rotation: gate at fourth correct trace, wrap both ways from chosen start, silent midphrase reset, original notes/rests, independent replay, retrace and replacement.');
     console.log('PASS Sampler Ribbon: actual pick order, silent retries, note identity, correct rests, either singleton button, replay from both ends, snapshot retention and replacement.');
     console.log('PASS Shuttle Sampler: gate at fourth return pulse, low/high picks, singleton, rest/chord identity, immediate refill, partial-lap retention, replacement and fresh unlock.');
     console.log('PASS Shuttle Return: gate at fourth tap, remembered lanes in reverse order, silent rests, wrap, partial-lap retention, completed replacement, shared panels and reset.');
