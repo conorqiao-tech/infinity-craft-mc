@@ -16,7 +16,7 @@ record ShuttleSampler(int low, int high, List<Integer> picks, SamplerRibbon ribb
 
     ShuttleSampler play(ServerPlayer player, RosetteRound round, List<Direction> lanes, Direction face) {
         if (player.isShiftKeyDown()) {
-            return new ShuttleSampler(low, high, picks, ribbon.trace(player, round, lanes, face));
+            return new ShuttleSampler(low, high, picks, ribbon.play(player, round, lanes, face));
         }
         boolean north = face == Direction.NORTH;
         int source = north ? low : high;
@@ -35,10 +35,6 @@ record ShuttleSampler(int low, int high, List<Integer> picks, SamplerRibbon ribb
     }
 
     void draw(ServerPlayer player, BlockPos desk) {
-        if (player.isShiftKeyDown()) {
-            ribbon.draw(player, desk);
-            return;
-        }
         int lastSource = picks.isEmpty() ? -1 : picks.getLast();
         if (lastSource < 0 && ribbon != null) lastSource = ribbon.route().getLast();
         var center = Vec3.atBottomCenterOf(desk).add(0, 2.26, 0);

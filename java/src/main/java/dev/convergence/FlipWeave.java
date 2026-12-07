@@ -42,8 +42,9 @@ record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
 
     boolean accepts(Direction face, boolean sneaking) {
         if (sneaking) {
-            return (face == Direction.NORTH || face == Direction.SOUTH) && shuttle != null
-                && shuttle.sampler() != null && shuttle.sampler().ribbon() != null;
+            var ribbon = shuttle == null || shuttle.sampler() == null ? null : shuttle.sampler().ribbon();
+            return ribbon != null && (face == Direction.NORTH || face == Direction.SOUTH
+                || (face != Direction.DOWN && ribbon.rotation() != null));
         }
         return switch (face) {
             case WEST, EAST -> true;
@@ -54,6 +55,7 @@ record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
     }
 
     FlipWeave playStick(ServerPlayer player, RosetteRound round, Direction face) {
+        if (player.isShiftKeyDown()) return new FlipWeave(pending, shuttle.sample(player, round, face));
         return switch (face) {
             case UP -> new FlipWeave(pending, shuttle.play(player, round));
             case NORTH, SOUTH -> new FlipWeave(pending, shuttle.sample(player, round, face));
@@ -63,6 +65,12 @@ record FlipWeave(List<Direction> pending, ShuttleReturn shuttle) {
     }
 
     void drawStick(ServerPlayer player, BlockPos desk, Direction face) {
+        if (player.isShiftKeyDown()) {
+            var ribbon = shuttle.sampler().ribbon();
+            if (face == Direction.NORTH || face == Direction.SOUTH) ribbon.draw(player, desk);
+            else ribbon.rotation().draw(player, desk);
+            return;
+        }
         switch (face) {
             case UP -> shuttle.draw(player, desk);
             case NORTH, SOUTH -> shuttle.sampler().draw(player, desk);

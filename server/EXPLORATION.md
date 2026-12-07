@@ -404,3 +404,11 @@ Finish four ordinary **Shuttle Sampler** picks. The ribbon remembers the four or
 A match plays the saved lane and voice for that exact source, including rests. A miss is silent. Its caption gives the target number, the face to use, and the two available endpoints. Four knots read left to right in recorded order. Higher knots represent higher source numbers. Matched knots glow, unplayed knots are silver, and a white spark marks the target. A gold pin below marks north’s source and a spark above marks south’s. When only one source remains, both pins mark the same knot.
 
 After a match, read the caption for the lane, notes or rest, and next target. Finishing the ribbon starts the same trace over. Ordinary sampler picks still use their own pool: its first three picks preserve the current ribbon and the fourth replaces it. Completing another outbound weave clears the ribbon. Play the new phrase’s four return steps and finish a sampler set to earn its ribbon.
+
+### Ribbon Rotation
+
+Finish a correct **Sampler Ribbon** trace. A private chat cue introduces the controls. With the plain stick at the same empty lectern, **sneak-tap the top** to play one recorded slot at a time. The circle starts at slot one and follows the four original sampler picks in order. Each slot recalls its original source, lane, voice and pitches or rest, and the fifth tap loops.
+
+**Sneak-west** silently moves the chosen start one slot back; **sneak-east** moves it one forward. Either turn sets the next top tap to the new start, wherever playback had reached. For example, on a ribbon recorded as **4, 1, 3, 2**, west from slot one selects slot four. Your next top taps play sources **2, 4, 1, 3**.
+
+Four glowing knots circle clockwise from the top. The gold mark sits to the left of the chosen start, a white spark to the right of the next slot, and a flash on the most recently played knot. Turning clears the flash. Sneak-north and sneak-south continue tracing the ribbon independently. Finishing the same trace again preserves your rotation. Three picks into another sampler set also preserve it; the fourth pick replaces the ribbon, and completing that new trace unlocks a fresh rotation.
