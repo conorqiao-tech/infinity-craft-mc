@@ -27,6 +27,10 @@ record ShuttleReturn(List<Direction> lanes, int nextStep, ShuttleSampler sampler
         return new ShuttleReturn(lanes, nextStep, sampler.play(player, round, lanes, face));
     }
 
+    ShuttleReturn withSampler(ShuttleSampler updated) {
+        return new ShuttleReturn(lanes, nextStep, updated);
+    }
+
     void draw(ServerPlayer player, BlockPos desk) {
         var center = Vec3.atBottomCenterOf(desk).add(0, 2.08, 0);
         double yaw = Math.toRadians(player.getYRot());

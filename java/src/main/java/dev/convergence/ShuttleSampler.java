@@ -14,6 +14,10 @@ record ShuttleSampler(int low, int high, List<Integer> picks, SamplerRibbon ribb
 
     static ShuttleSampler start() { return new ShuttleSampler(0, PetalCanon.PULSES - 1, List.of(), null); }
 
+    ShuttleSampler withRibbon(SamplerRibbon updated) {
+        return new ShuttleSampler(low, high, picks, updated);
+    }
+
     ShuttleSampler play(ServerPlayer player, RosetteRound round, List<Direction> lanes, Direction face) {
         if (player.isShiftKeyDown()) {
             return new ShuttleSampler(low, high, picks, ribbon.play(player, round, lanes, face));
