@@ -70,7 +70,8 @@ record RibbonKeepsake(int voice, List<Stitch> stitches) {
             .collect(Collectors.joining(" · "));
         var sheet = CommonsEvents.named(Items.PAPER, 1, "Ribbon Keepsake",
             "Sources " + sources + " • " + CircuitConductor.VOICES.get(voice),
-            "Use in air to play one stitch. Sneak-use to rewind silently.");
+            "Use in air to play one stitch. Sneak-use to rewind silently.",
+            "Frame it. Tap with amethyst to listen, then signal with a plain stick.");
         var root = new CompoundTag();
         root.put(KEY, payload());
         sheet.set(DataComponents.CUSTOM_DATA, CustomData.of(root));

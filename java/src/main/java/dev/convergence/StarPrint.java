@@ -64,6 +64,14 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             if (!(entity instanceof ItemFrame frame) || !(player instanceof ServerPlayer p)
                 || hand != InteractionHand.MAIN_HAND || p.isSpectator()) return InteractionResult.PASS;
             var held = p.getMainHandItem();
+            boolean listenSignal = held.is(Items.AMETHYST_SHARD);
+            if ((listenSignal || held.is(Items.STICK)) && held.getComponentsPatch().isEmpty()) {
+                var ribbon = RibbonKeepsake.read(frame.getItem());
+                if (ribbon != null) {
+                    StitchSignals.use(p, frame, ribbon, listenSignal);
+                    return InteractionResult.SUCCESS_SERVER;
+                }
+            }
             if (held.is(Items.CLAY_BALL) && held.getComponentsPatch().isEmpty() && CircuitCounterpoint.stamp(p, frame))
                 return InteractionResult.SUCCESS_SERVER;
             if ((held.is(Items.AMETHYST_SHARD) || held.is(Items.ECHO_SHARD)
