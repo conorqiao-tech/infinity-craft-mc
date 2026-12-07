@@ -135,6 +135,8 @@ record RibbonKeepsake(int voice, List<Stitch> stitches) {
     boolean play(ServerPlayer player) {
         if (player.pick(player.blockInteractionRange(), 1, false).getType() != HitResult.Type.MISS) return false;
         if (!CodaPostcard.canListen(player)) return true;
+        InfinityChimes.stopPlayback(player);
+        EncoreDuet.leave(player);
         if (player.isShiftKeyDown()) {
             readers.remove(player);
             draw(player, -1, 0);
@@ -147,11 +149,7 @@ record RibbonKeepsake(int voice, List<Stitch> stitches) {
         int index = reading != null && equals(reading.keepsake) ? reading.next : 0;
         int next = (index + 1) % stitches.size();
         var stitch = stitches.get(index);
-        if (!stitch.notes().isEmpty()) {
-            InfinityChimes.stopPlayback(player);
-            EncoreDuet.leave(player);
-            for (var pitch : stitch.notes()) CircuitConductor.soundVoice(player, voice, pitch);
-        }
+        for (var pitch : stitch.notes()) CircuitConductor.soundVoice(player, voice, pitch);
         readers.put(player, new Reading(this, next));
         draw(player, index, next);
         ConcertStage.overlay(player, "Ribbon Keepsake • " + (index + 1) + "/4 • Source " + (stitch.source() + 1)

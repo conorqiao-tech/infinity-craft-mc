@@ -2451,6 +2451,39 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest(maxTicks = 30) public void ribbonKeepsakeRestAndRewindSilenceQueuedChimes(GameTestHelper c) {
+        var g = new EncoreDuetGameTests.Gallery(c, "RibbonRests");
+        try {
+            var desk = openKeepsakeDial(g, c);
+            for (int i = 0; i < 4; i++) sneak(g, desk, Direction.UP);
+            var print = pressRibbon(g, desk);
+            c.assertValueEqual(print.getHoverName().getString(), "Ribbon Keepsake", "Earned a ribbon with an opening rest");
+            g.players.get(2).setItemInHand(InteractionHand.MAIN_HAND, print.copy());
+            for (var player : g.players) InfinityChimes.play(player, List.of(0, 12));
+            for (int i = 0; i < g.players.size(); i++) {
+                c.assertTrue(EncoreDuetGameTests.music(g.drain(i)).stream().anyMatch(n -> n.getPitch() == .5f),
+                    "Each player's own chime score has started");
+            }
+            var rest = air(g, 2);
+            c.assertTrue(notes(rest).isEmpty() && overlays(rest).stream().anyMatch(s -> s.contains("rest")),
+                "The first printed stitch is a rest");
+            g.players.get(1).setShiftKeyDown(true);
+            var rewind = air(g, 1);
+            c.assertTrue(notes(rewind).isEmpty() && overlays(rewind).stream().anyMatch(s -> s.contains("Rewound")),
+                "The other reader silently rewound");
+        } catch (RuntimeException | Error e) { g.close(); throw e; }
+        c.runAfterDelay(11, () -> {
+            try {
+                var control = EncoreDuetGameTests.music(g.drain(0));
+                c.assertTrue(control.size() == 1 && control.getFirst().getPitch() == 1f,
+                    "The control listener heard the scheduled second chime");
+                c.assertTrue(EncoreDuetGameTests.music(g.drain(2)).isEmpty(), "A played rest cancels a previously queued chime");
+                c.assertTrue(EncoreDuetGameTests.music(g.drain(1)).isEmpty(), "Rewind cancels a previously queued chime");
+            } finally { g.close(); }
+            c.succeed();
+        });
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
