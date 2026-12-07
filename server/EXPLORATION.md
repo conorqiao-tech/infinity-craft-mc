@@ -418,3 +418,9 @@ Four glowing knots circle clockwise from the top. The gold mark sits to the left
 Play all four consecutive **Ribbon Rotation** top beats from your chosen start without turning. A private chat cue lets you know a print is ready. Hold ordinary plain paper in your main hand and **sneak-tap the top of that empty lectern** to trade one sheet for a portable **Ribbon Keepsake**. With a stack of paper, leave one inventory slot free for the spare sheets. Turning the dial, replacing the ribbon, or resetting the stage clears an unclaimed print. After printing, the next return to your chosen start earns another print. Extra laps never accumulate spare prints.
 
 Carry the keepsake away or hand it to a friend. Aim into open air and use it to play the four saved stitches in their rotated order, one per tap, keeping each original source, lane, kept or flipped role, instrument, and chord or silent rest. Four embroidered stitches show the phrase with a flash on the stitch you just played and a white spark beneath the next. Sneak-use in the air to rewind silently. Each reader keeps their own place, even if the original lectern changes.
+
+### Stitch Signals
+
+Put a **Ribbon Keepsake** in an item frame. Tap it with a plain amethyst shard to hear the next stitch. Read its source and pitch names in the caption, or look for the colored note sparks. A gap between two silver marks is a rest. Listening again repeats the same stitch.
+
+Tap with a plain stick to signal **notes**, or sneak-tap with it to signal **rest**. A miss leaves that stitch open. Listen before each answer. Match all four flags to finish, then tap with the shard to play again. Each visitor has their own round. Switching to another display or a different printed score starts at stitch one. The paper still plays independently in the air.

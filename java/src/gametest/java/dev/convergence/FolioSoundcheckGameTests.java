@@ -14,6 +14,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.decoration.GlowItemFrame;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -2482,6 +2485,106 @@ public class FolioSoundcheckGameTests {
             } finally { g.close(); }
             c.succeed();
         });
+    }
+
+    private static ItemStack mountSignalRibbon(EncoreDuetGameTests.Gallery g, GameTestHelper c) {
+        var desk = openKeepsakeDial(g, c);
+        sneak(g, desk, Direction.WEST);
+        for (int i = 0; i < 4; i++) sneak(g, desk, Direction.UP);
+        var paper = pressRibbon(g, desk).copy();
+        c.assertValueEqual(paper.getHoverName().getString(), "Ribbon Keepsake", "The displayed ribbon was earned");
+        // Plays old signed copies, too. The new discovery lore is optional.
+        paper.remove(DataComponents.LORE);
+        g.frames.getFirst().setItem(paper.copy());
+        return paper;
+    }
+
+    private static List<Packet<?>> signal(EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame,
+                                          Item tool, boolean sneak) {
+        var player = g.players.get(reader);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(tool));
+        g.drain(reader);
+        GalleryTrailGameTests.visit(player, frame, sneak);
+        return g.drain(reader);
+    }
+
+    @GameTest public void stitchSignalsGradesTheAuditionAndLeavesTheHandheldReaderAlone(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "SigLap")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            int rotation = frame.getRotation();
+            var listener = g.players.get(2);
+            listener.setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            check(c, air(g, 2), "Source 2", high, low);
+            g.drain(0);
+            var route = List.of(2, 4, 1, 3);
+            for (int i = 0; i < route.size(); i++) {
+                int source = route.get(i);
+                boolean rest = source == 4 || source == 1;
+                check(c, signal(g, 2, frame, Items.STICK, rest), "Listen");
+                for (boolean crouch : List.of(false, true)) {
+                    var audition = signal(g, 2, frame, Items.AMETHYST_SHARD, crouch);
+                    check(c, audition, "Stitch " + (i + 1) + "/4", rest ? new Float[0] : new Float[]{high, low});
+                    c.assertTrue(overlays(audition).stream().anyMatch(s -> s.contains("Source " + source)
+                        && s.contains(rest ? "Rest" : " + ")), "The same stitch has a visible rest or chord on replay");
+                    c.assertValueEqual(particles(audition, ParticleTypes.END_ROD).size(), 1, "One active flag");
+                    c.assertTrue(rest ? particles(audition, ParticleTypes.WAX_OFF).size() == 2
+                        : !particles(audition, ParticleTypes.ENCHANTED_HIT).isEmpty(), "The frame distinguishes rest from notes");
+                }
+                check(c, signal(g, 2, frame, Items.STICK, !rest), "Retry");
+                var matched = signal(g, 2, frame, Items.STICK, rest);
+                check(c, matched, "Matched " + (i + 1) + "/4");
+                c.assertValueEqual(particles(matched, ParticleTypes.WAX_ON).size(), i + 1, "One raised mark per correct stitch");
+            }
+            check(c, signal(g, 2, frame, Items.STICK, false), "4/4 complete");
+            check(c, signal(g, 2, frame, Items.AMETHYST_SHARD, false), "Stitch 1/4", high, low);
+            var bystander = g.drain(0);
+            c.assertTrue(notes(bystander).isEmpty() && particles(bystander, ParticleTypes.END_ROD).isEmpty(),
+                "The visitor's sound and flags are private");
+            c.assertValueEqual(frame.getRotation(), rotation, "Signal tools leave the display in place");
+            listener.setItemInHand(InteractionHand.MAIN_HAND, paper);
+            check(c, air(g, 2), "Source 4");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void stitchSignalsScopesTheRoundToVisitorFrameAndPrintedScore(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "SigScope")) {
+            var original = mountSignalRibbon(g, c);
+            var wall = g.frames.getFirst();
+            var visitor = g.players.get(2);
+            var floor = new GlowItemFrame(visitor.level(), wall.blockPosition().east(2), Direction.UP);
+            floor.setItem(original.copy());
+            c.assertTrue(visitor.level().addFreshEntity(floor), "Placed a glowing floor display");
+            try {
+                signal(g, 1, wall, Items.AMETHYST_SHARD, false);
+                check(c, signal(g, 2, wall, Items.STICK, false), "Listen");
+                check(c, signal(g, 1, wall, Items.STICK, false), "Matched 1/4");
+                signal(g, 1, wall, Items.AMETHYST_SHARD, false);
+                check(c, signal(g, 1, floor, Items.STICK, true), "Stitch 1/4");
+                var sample = signal(g, 1, floor, Items.AMETHYST_SHARD, false);
+                c.assertTrue(notes(sample).size() == 2 && particles(sample, ParticleTypes.END_ROD).size() == 1,
+                    "A glowing floor display auditions the first chord");
+                var ribbon = RibbonKeepsake.read(original);
+                var stitches = ribbon.stitches();
+                floor.setItem(new RibbonKeepsake(ribbon.voice(), List.of(stitches.get(1), stitches.get(2),
+                    stitches.get(3), stitches.getFirst())).paper());
+                check(c, signal(g, 1, floor, Items.STICK, true), "Listen");
+                check(c, signal(g, 1, floor, Items.AMETHYST_SHARD, false), "Source 4");
+                int before = floor.getRotation();
+                var named = new ItemStack(Items.AMETHYST_SHARD);
+                named.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Souvenir"));
+                visitor.setItemInHand(InteractionHand.MAIN_HAND, named);
+                g.drain(2);
+                GalleryTrailGameTests.visit(visitor, floor, false);
+                c.assertTrue(overlays(g.drain(2)).stream().noneMatch(line -> line.contains("Stitch Signals")),
+                    "A named shard never operates the signal board");
+                c.assertValueEqual(floor.getRotation(), (before + 1) % 8, "Ordinary frame interaction still works");
+            } finally { floor.discard(); }
+        }
+        c.succeed();
     }
 
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
