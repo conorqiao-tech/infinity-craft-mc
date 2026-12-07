@@ -412,6 +412,14 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 @media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
 .waypoint-markers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}.waypoint-markers .btn{min-width:0;padding-inline:.15em}
 .mosaic-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;margin-top:.6rem}
+.signal-score{box-sizing:border-box;width:100%;max-width:440px;padding:15px 14px 12px;color:#f4eee1;border:1px solid #426165;border-radius:9px;background:repeating-linear-gradient(90deg,transparent 0 7px,#ffffff04 7px 8px),#183b43}
+.signal-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0;padding:0 0 13px;background:none;border:0;color:inherit}
+.signal-score header strong{font:600 22px Georgia,serif}.signal-score header span{font-size:12px;color:#f5d78c}
+.signal-score ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;margin:0;padding:0;border-top:2px solid #c7a873}
+.signal-score li{display:flex;min-width:0;align-items:center;flex-direction:column;gap:4px;text-align:center;padding:0 2px 4px}
+.signal-score .signal-flag{display:grid;place-items:center;box-sizing:border-box;width:33px;height:39px;padding-bottom:6px;background:#49636a;color:#fff9ef;font-weight:bold;clip-path:polygon(0 0,100% 0,100% 100%,50% 84%,0 100%)}
+.signal-score [data-phase=current] .signal-flag{background:#f4cf88;color:#282b33}.signal-score [data-phase=matched] .signal-flag{background:#a8dac9;color:#173f3c}
+.signal-score li small{color:#e7e6d8;font-size:11px}.signal-score li b{color:#f2d598;line-height:1.1}.signal-score li>span:last-child{font-size:11px;overflow-wrap:anywhere}
 .keepsake-score{max-width:420px;color:#342b2e;border:1px solid #ab9379;border-radius:7px;background:repeating-linear-gradient(0deg,#f3e4c8 0 2px,#f7ebd7 2px 4px);box-shadow:inset 0 0 0 4px #ebd4ac;padding:12px 13px}
 .keepsake-score[hidden]{display:none}
 .keepsake-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0;padding:0 0 8px;background:none;color:#47303a;border:0;border-bottom:1px dashed #a6886a}
@@ -718,6 +726,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="keepsakePlay_g" disabled>Play stitch</button>
 <button type="button" class="btn" id="keepsakeRewind_g" disabled>Rewind ribbon</button></div>
 <p class="status" id="keepsakeStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="signalBoard_g" aria-labelledby="signalTitle_g" hidden>
+<div><h2 id="signalTitle_g">Stitch Signals</h2>
+<p>Listen to each stitch on your printed ribbon, then signal notes or rest. The flags show the same cue when sound is off.</p></div>
+<div><div class="signal-score" id="signalFig_g"></div>
+<div class="row trio-controls" role="group" aria-label="Listen and answer">
+<button type="button" class="btn" id="signalListen_g">Listen to stitch 1</button>
+<button type="button" class="btn" id="signalNotes_g" disabled>Signal notes</button>
+<button type="button" class="btn" id="signalRest_g" disabled>Signal rest</button></div>
+<p class="status" id="signalStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1185,6 +1202,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Sampler Ribbon: finish a set of four sampler picks. Sneak-tap north on the same empty lectern with a plain stick to trace the lowest remaining pulse, or south for the highest. Match the source pulses in your saved pick order. Either side works when one pulse remains.</li>
 <li>Ribbon Rotation: finish four correct Sampler Ribbon traces. Sneak-tap west or east with a plain stick on the same empty lectern to choose a starting slot. Sneak-tap the top to play forward one recorded pulse at a time.</li>
 <li>Ribbon Keepsake: finish a full lap from your chosen start. Sneak-tap the top of the same empty lectern with plain paper to print the ribbon. Give it to a friend or use it in the air to play a stitch. Sneak-use in the air to rewind.</li>
+<li>Stitch Signals: put your printed ribbon in an item frame. Tap it with a plain amethyst shard to hear one stitch. Tap with a plain stick for notes or sneak-tap for a rest. Match all four.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1519,6 +1537,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="keepsakePlay_p" disabled>Play stitch</button>
 <button type="button" class="btn" id="keepsakeRewind_p" disabled>Rewind ribbon</button></div>
 <p class="status" id="keepsakeStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="signalBoard_p" aria-labelledby="signalTitle_p" hidden>
+<div><h2 id="signalTitle_p">Stitch Signals</h2>
+<p>Listen to each stitch on your printed ribbon, then signal notes or rest. The flags show the same cue when sound is off.</p></div>
+<div><div class="signal-score" id="signalFig_p"></div>
+<div class="row trio-controls" role="group" aria-label="Listen and answer">
+<button type="button" class="btn" id="signalListen_p">Listen to stitch 1</button>
+<button type="button" class="btn" id="signalNotes_p" disabled>Signal notes</button>
+<button type="button" class="btn" id="signalRest_p" disabled>Signal rest</button></div>
+<p class="status" id="signalStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5044,6 +5071,64 @@ if (validRibbonKeepsake(store.ribbonKeepsake)) state.ribbonKeepsake = store.ribb
 let keepsakePlayed = 0;
 let keepsakeMessage = '';
 
+let signalStep = 0;
+let signalHeard = false;
+let signalMessage = '';
+let signalRetries = 0;
+
+function listenSignal() {
+  const card = state.ribbonKeepsake;
+  if (!card) return;
+  if (signalStep === card.stitches.length) signalStep = 0;
+  const stitch = card.stitches[signalStep];
+  const notes = stitch.tones.map(id => byId(id).name).join(' + ') || 'Rest';
+  const audio = stitch.tones.length ? soundRibbonTones(card.role, stitch.tones) : '';
+  signalHeard = true;
+  signalMessage = audio + 'Stitch ' + (signalStep + 1) + '/4 · source ' + stitch.pulse + ' · ' + notes + '. Signal notes or rest.';
+  FFK.forEach(renderSignals);
+}
+
+function answerSignal(panel, rest) {
+  const card = state.ribbonKeepsake;
+  if (!card || !signalHeard) return;
+  const stitch = card.stitches[signalStep];
+  if (rest !== (stitch.tones.length === 0)) {
+    signalRetries++;
+    signalMessage = 'Retry ' + signalRetries + '. Stitch ' + (signalStep + 1) + ' is still open. Listen again or change your signal.';
+  } else {
+    signalStep++;
+    signalHeard = false;
+    signalRetries = 0;
+    signalMessage = signalStep === card.stitches.length
+      ? '4/4 signals matched. Round complete. Listen to start again.'
+      : 'Matched ' + signalStep + '/4. Listen to stitch ' + (signalStep + 1) + '.';
+  }
+  FFK.forEach(renderSignals);
+  if (!signalHeard) $('signalListen_' + panel).focus();
+}
+
+function renderSignals(panel) {
+  const card = state.ribbonKeepsake;
+  const board = $('signalBoard_' + panel);
+  board.hidden = !card;
+  if (!card) return;
+  const complete = signalStep === card.stitches.length;
+  $('signalListen_' + panel).textContent = complete ? 'Listen again from stitch 1' : signalHeard ? 'Replay stitch' : 'Listen to stitch ' + (signalStep + 1);
+  $('signalNotes_' + panel).disabled = $('signalRest_' + panel).disabled = !signalHeard;
+  $('signalStatus_' + panel).textContent = signalMessage || 'Listen to the first stitch.';
+  const rows = card.stitches.map((stitch, i) => {
+    const current = i === signalStep;
+    const revealed = i < signalStep || (current && signalHeard);
+    const phase = i < signalStep ? 'matched' : current ? 'current' : 'waiting';
+    const caption = i < signalStep ? 'Matched' : current ? 'Your turn' : 'Waiting';
+    const mark = !revealed ? '·' : stitch.tones.length ? '◆'.repeat(stitch.tones.length) : '—';
+    const name = revealed ? stitch.tones.map(id => byId(id).name).join(' + ') || 'Rest' : '';
+    return `<li data-phase="${phase}" data-pulse="${stitch.pulse}"><span class="signal-flag">${i + 1}</span><small>${caption}</small><b aria-hidden="true">${mark}</b><span>${name}</span></li>`;
+  }).join('');
+  $('signalFig_' + panel).innerHTML = `<header><strong>Stitch Signals</strong><span>${signalStep} / 4 matched</span></header><ol aria-label="Four ribbon signals in printed order">${rows}</ol>`;
+}
+
+
 function printRibbonKeepsake(panel) {
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
@@ -5058,6 +5143,10 @@ function printRibbonKeepsake(panel) {
   if (save()) {
     ribbon.rotation.printReady = false;
     keepsakePlayed = 0;
+    signalStep = 0;
+    signalHeard = false;
+    signalRetries = 0;
+    signalMessage = '';
     keepsakeMessage = 'Ribbon printed. Play the first stitch or keep it for later.';
   } else {
     if (previous) state.ribbonKeepsake = previous;
@@ -5087,6 +5176,7 @@ function readRibbonKeepsake(rewind) {
 }
 
 function renderRibbonKeepsake(panel) {
+  renderSignals(panel);
   const card = state.ribbonKeepsake;
   const rotation = wreathCadence?.trio?.canon?.cutoff?.flip?.weave?.shuttle?.sampler?.ribbon?.rotation;
   const ready = Boolean(rotation?.printReady);
@@ -8058,6 +8148,9 @@ for (const panel of FFK) {
   $('keepsakePrint_' + panel).addEventListener('click', () => printRibbonKeepsake(panel));
   $('keepsakePlay_' + panel).addEventListener('click', () => readRibbonKeepsake(false));
   $('keepsakeRewind_' + panel).addEventListener('click', () => readRibbonKeepsake(true));
+  $('signalListen_' + panel).addEventListener('click', listenSignal);
+  $('signalNotes_' + panel).addEventListener('click', () => answerSignal(panel, false));
+  $('signalRest_' + panel).addEventListener('click', () => answerSignal(panel, true));
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
