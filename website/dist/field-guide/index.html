@@ -412,6 +412,20 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 @media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
 .waypoint-markers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}.waypoint-markers .btn{min-width:0;padding-inline:.15em}
 .mosaic-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;margin-top:.6rem}
+.keepsake-score{max-width:420px;color:#342b2e;border:1px solid #ab9379;border-radius:7px;background:repeating-linear-gradient(0deg,#f3e4c8 0 2px,#f7ebd7 2px 4px);box-shadow:inset 0 0 0 4px #ebd4ac;padding:12px 13px}
+.keepsake-score[hidden]{display:none}
+.keepsake-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0;padding:0 0 8px;background:none;color:#47303a;border:0;border-bottom:1px dashed #a6886a}
+.keepsake-score header strong{font:600 22px Georgia,serif}
+.keepsake-score header span,.keepsake-score small{font-size:11px;line-height:1.35}
+.keepsake-score ol{list-style:none;padding:0;margin:6px 0 0}
+.keepsake-score li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:9px;align-items:center;position:relative;padding:7px 2px;border-bottom:1px dashed #ba9e80}
+.keepsake-score li:last-child{border-bottom:0}
+.keepsake-score .stitch-number{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#68505e;color:#fff2d7;border:2px dotted #f5dec1;font-weight:bold}
+.keepsake-score [data-phase=next] .stitch-number{background:#275e56}
+.keepsake-score [data-phase=last] .stitch-number{background:#924c35}
+.keepsake-score .stitch-notes,.keepsake-score .stitch-cue{display:grid;gap:1px}
+.keepsake-score .stitch-notes strong{font-size:14px;line-height:1.2}
+.keepsake-score .stitch-cue{text-align:right;font-size:11px;color:#593c39}
 </style>
 </head>
 <body>
@@ -695,6 +709,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="rotationRight_g" disabled>Turn right</button>
 <button type="button" class="btn" id="rotationPlay_g" disabled>Play rotated pulse</button></div>
 <p class="status" id="rotationStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="keepsakeBoard_g" aria-labelledby="keepsakeTitle_g" hidden>
+<div><h2 id="keepsakeTitle_g">Ribbon Keepsake</h2>
+<p>Play four stitches from one start, then print the ribbon. Play or rewind your saved score here, even after the dial changes.</p></div>
+<div><div class="keepsake-score" id="keepsakeFig_g" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Print and read your ribbon">
+<button type="button" class="btn" id="keepsakePrint_g" disabled>Print ribbon</button>
+<button type="button" class="btn" id="keepsakePlay_g" disabled>Play stitch</button>
+<button type="button" class="btn" id="keepsakeRewind_g" disabled>Rewind ribbon</button></div>
+<p class="status" id="keepsakeStatus_g" role="status"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1161,6 +1184,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Shuttle Sampler: play all four return pulses of the saved lap. Use a plain stick on the north side of the same empty lectern to sample the lowest remaining source pulse or the south side for the highest. The fourth sample refills the set. A replacement lap needs a new full return.</li>
 <li>Sampler Ribbon: finish a set of four sampler picks. Sneak-tap north on the same empty lectern with a plain stick to trace the lowest remaining pulse, or south for the highest. Match the source pulses in your saved pick order. Either side works when one pulse remains.</li>
 <li>Ribbon Rotation: finish four correct Sampler Ribbon traces. Sneak-tap west or east with a plain stick on the same empty lectern to choose a starting slot. Sneak-tap the top to play forward one recorded pulse at a time.</li>
+<li>Ribbon Keepsake: finish a full lap from your chosen start. Sneak-tap the top of the same empty lectern with plain paper to print the ribbon. Give it to a friend or use it in the air to play a stitch. Sneak-use in the air to rewind.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1486,6 +1510,15 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="rotationRight_p" disabled>Turn right</button>
 <button type="button" class="btn" id="rotationPlay_p" disabled>Play rotated pulse</button></div>
 <p class="status" id="rotationStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="keepsakeBoard_p" aria-labelledby="keepsakeTitle_p" hidden>
+<div><h2 id="keepsakeTitle_p">Ribbon Keepsake</h2>
+<p>Play four stitches from one start, then print the ribbon. Play or rewind your saved score here, even after the dial changes.</p></div>
+<div><div class="keepsake-score" id="keepsakeFig_p" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Print and read your ribbon">
+<button type="button" class="btn" id="keepsakePrint_p" disabled>Print ribbon</button>
+<button type="button" class="btn" id="keepsakePlay_p" disabled>Play stitch</button>
+<button type="button" class="btn" id="keepsakeRewind_p" disabled>Rewind ribbon</button></div>
+<p class="status" id="keepsakeStatus_p" role="status"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4958,7 +4991,7 @@ function ribbonScore(trio, take, shuttle, order) {
     const lane = shuttle.lanes[pulse - 1];
     const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
     const notes = cutoffPart(trio, pulse - 1, voice);
-    return {pulse, lane, source, voice, names: notes.map(n => n.name).join(' + ') || 'Rest',
+    return {pulse, lane, source, voice, tones: notes.map(n => n.id), names: notes.map(n => n.name).join(' + ') || 'Rest',
       pitches: notes.map(n => chVoice(role, n.id).p).join(' · ')};
   });
 }
@@ -4969,6 +5002,7 @@ function turnRibbonRotation(direction) {
   if (!rotation) return;
   rotation.start = (rotation.start + direction + 4) % 4;
   rotation.played = 0;
+  rotation.printReady = false;
   rotation.message = 'Start and next: slot ' + (rotation.start + 1) + ', source pulse ' + ribbon.order[rotation.start] + '. Choose Play rotated pulse.';
   FFK.forEach(renderRibbonRotation);
 }
@@ -4985,6 +5019,7 @@ function playRibbonRotation() {
   const lane = shuttle.lanes[pulse - 1];
   const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
   rotation.played = rotation.played % 4 + 1;
+  if (rotation.played === 4) rotation.printReady = true;
   const action = 'Rotated ' + rotation.played + '/4 · slot ' + (slot + 1) + ' · ' + lane + ' · ' + source + ' · source';
   const following = (slot + 1) % 4;
   rotation.message = cutoffSound(trio, pulse - 1, voice, action) +
@@ -4992,7 +5027,100 @@ function playRibbonRotation() {
   FFK.forEach(renderRibbonRotation);
 }
 
+function validRibbonKeepsake(card) {
+  if (card?.ver !== 1 || !ROLES.includes(card.role) || !Number.isInteger(card.start)
+      || card.start < 0 || card.start > 3 || !Array.isArray(card.stitches) || card.stitches.length !== 4) return false;
+  return card.stitches.every(stitch => stitch && Number.isInteger(stitch.pulse)
+    && stitch.pulse >= 1 && stitch.pulse <= 4 && ['West', 'East'].includes(stitch.lane)
+    && ['Lead', 'Echo'].includes(stitch.voice) && Array.isArray(stitch.tones)
+    && stitch.tones.length <= NOTES.length && stitch.tones.every(tone => NOTE_IDS.includes(tone))
+    && new Set(stitch.tones).size === stitch.tones.length
+    && (stitch.tones.length === 0) === ((stitch.voice === 'Echo' && stitch.pulse === 1)
+      || (stitch.voice === 'Lead' && stitch.pulse === 4)))
+    && new Set(card.stitches.map(stitch => stitch.pulse)).size === 4;
+}
+
+if (validRibbonKeepsake(store.ribbonKeepsake)) state.ribbonKeepsake = store.ribbonKeepsake;
+let keepsakePlayed = 0;
+let keepsakeMessage = '';
+
+function printRibbonKeepsake(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  if (!ribbon?.rotation?.printReady) return;
+  const start = ribbon.rotation.start;
+  const order = ribbon.order.slice(start).concat(ribbon.order.slice(0, start));
+  const previous = state.ribbonKeepsake;
+  const stitches = ribbonScore(trio, take, shuttle, order).map(({pulse, lane, voice, tones}) => ({pulse, lane, voice, tones}));
+  state.ribbonKeepsake = {ver: 1, role: state.rosette.playbill.folio.fold.strip.swatch.mark.score.role, start, stitches};
+  if (save()) {
+    ribbon.rotation.printReady = false;
+    keepsakePlayed = 0;
+    keepsakeMessage = 'Ribbon printed. Play the first stitch or keep it for later.';
+  } else {
+    if (previous) state.ribbonKeepsake = previous;
+    else delete state.ribbonKeepsake;
+    keepsakeMessage = 'Could not save the ribbon.';
+  }
+  FFK.forEach(renderRibbonKeepsake);
+  if (!ribbon.rotation.printReady) $('keepsakePlay_' + panel).focus();
+}
+
+function readRibbonKeepsake(rewind) {
+  const card = state.ribbonKeepsake;
+  if (!card) return;
+  if (rewind) {
+    keepsakePlayed = 0;
+    keepsakeMessage = 'Rewound to stitch 1 · source ' + card.stitches[0].pulse + '.';
+  } else {
+    const index = keepsakePlayed % 4;
+    const stitch = card.stitches[index];
+    const sound = stitch.tones.length ? soundRibbonTones(card.role, stitch.tones) : '';
+    keepsakePlayed = index + 1;
+    const names = stitch.tones.map(id => byId(id).name).join(' + ') || 'Rest';
+    keepsakeMessage = sound + 'Stitch ' + keepsakePlayed + '/4 · source ' + stitch.pulse + ' · ' + names
+      + '. Next: stitch ' + (keepsakePlayed % 4 + 1) + '.';
+  }
+  FFK.forEach(renderRibbonKeepsake);
+}
+
+function renderRibbonKeepsake(panel) {
+  const card = state.ribbonKeepsake;
+  const rotation = wreathCadence?.trio?.canon?.cutoff?.flip?.weave?.shuttle?.sampler?.ribbon?.rotation;
+  const ready = Boolean(rotation?.printReady);
+  const board = $('keepsakeBoard_' + panel);
+  board.hidden = !rotation && !card;
+  const print = $('keepsakePrint_' + panel);
+  print.textContent = card ? 'Replace printed ribbon' : 'Print ribbon';
+  print.disabled = !ready;
+  $('keepsakePlay_' + panel).disabled = !card;
+  $('keepsakeRewind_' + panel).disabled = !card;
+  const status = $('keepsakeStatus_' + panel);
+  const offer = ready ? 'A full lap is ready to print.' : '';
+  status.textContent = [keepsakeMessage, offer].filter(Boolean).join(' ');
+  const score = $('keepsakeFig_' + panel);
+  score.hidden = !card;
+  if (!card) { score.replaceChildren(); return; }
+  const stitches = card.stitches.map(({pulse, lane, voice, tones}, i) => {
+    const next = i === keepsakePlayed % 4;
+    const last = i === keepsakePlayed - 1;
+    const label = next ? 'Next' : last ? 'Played' : '';
+    const source = (lane === 'West') === (pulse % 2 === 1) ? 'Kept' : 'Flip';
+    const notes = tones.map(id => byId(id).name).join(' + ') || 'Rest';
+    const pitches = tones.map(id => chVoice(card.role, id).p).join(' · ');
+    return `<li data-stitch="${i+1}" data-pulse="${pulse}" data-phase="${next ? 'next' : last ? 'last' : 'ready'}">
+      <span class="stitch-number" aria-label="Stitch ${i+1}">${i+1}</span>
+      <span class="stitch-notes"><strong>${notes}</strong><small>Source ${pulse} · ${lane} · ${source} ${voice}</small></span>
+      <span class="stitch-cue"><b>${label}</b><small>${pitches || '—'}</small></span></li>`;
+  }).join('');
+  score.innerHTML = `<header><strong>Ribbon Keepsake</strong><span>${CAP[card.role]} · start slot ${card.start+1}</span></header>
+    <ol aria-label="Four stitches in printed order">${stitches}</ol>`;
+}
+
 function renderRibbonRotation(panel) {
+  renderRibbonKeepsake(panel);
   const trio = wreathCadence?.trio;
   const take = trio?.canon?.cutoff;
   const shuttle = take?.flip?.weave?.shuttle;
@@ -7157,9 +7285,13 @@ function renderReel(panel,swatch) {
 
 
 function soundSwatchPin(swatch,pin) {
+  return soundRibbonTones(swatch.mark.score.role, pin.tones);
+}
+
+function soundRibbonTones(role, tones) {
   return sounded(() => {
     const time = ensureCtx();
-    for (const tone of pin.tones) playVoice(chVoice(swatch.mark.score.role,tone),time);
+    for (const tone of tones) playVoice(chVoice(role,tone),time);
   });
 }
 
@@ -7923,6 +8055,9 @@ for (const panel of FFK) {
   $('rotationLeft_' + panel).addEventListener('click', () => turnRibbonRotation(-1));
   $('rotationRight_' + panel).addEventListener('click', () => turnRibbonRotation(1));
   $('rotationPlay_' + panel).addEventListener('click', playRibbonRotation);
+  $('keepsakePrint_' + panel).addEventListener('click', () => printRibbonKeepsake(panel));
+  $('keepsakePlay_' + panel).addEventListener('click', () => readRibbonKeepsake(false));
+  $('keepsakeRewind_' + panel).addEventListener('click', () => readRibbonKeepsake(true));
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));

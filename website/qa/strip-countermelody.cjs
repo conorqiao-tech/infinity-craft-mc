@@ -764,6 +764,22 @@ async function play(browser, url, touch, flipOnly) {
       assert.equal(await row.getAttribute('data-source-pulse'),String(pulse));
       await checkDial(start,played);
     }
+    const printControl = id('keepsakePrint_p');
+    async function readKeptStitch(pulse, index) {
+      const lane = savedLanes[pulse - 1];
+      const isKept = (pulse % 2 === 1) === (lane === 'West');
+      const beat = isKept ? source[pulse-1] : complementary[pulse-1];
+      const heard = await musicInput('keepsake', 'Play', index % 2 ? 'p' : 'g');
+      if (beat) checkChord(heard, beat.pitches);
+      else assert.deepEqual(heard, [], 'A printed rest advances without playing a note');
+      for (const side of ['g','p']) {
+        const row = id('keepsakeFig_'+side).locator('[data-phase="last"]');
+        assert.equal(await row.getAttribute('data-stitch'), String(index));
+        assert.equal(await row.getAttribute('data-pulse'), String(pulse));
+        assert((await row.innerText()).includes(beat?.label || 'Rest'));
+        assert((await id('keepsakeStatus_'+side).textContent()).includes('Next: stitch '+(index%4+1)));
+      }
+    }
     assert(await id('rotationPlay_p').isDisabled());
     await checkTrace(savedOrder,0,1,4);
     for (const lastEnd of ['First','Last']) {
@@ -812,7 +828,31 @@ async function play(browser, url, touch, flipOnly) {
         assert.deepEqual(await rotate('Right','p'),[],'A midphrase turn is silent');
         await checkDial(1,0);
         assert.deepEqual(await rotate('Left','g'),[]);
-        for (const played of [1,2,3,4,1]) await rotationNote(4,played);
+        for (const played of [1,2,3,4,1]) {
+          await rotationNote(4,played);
+          if (played === 3) {
+            assert.equal(await printControl.count(), 1, 'The earned dial offers a ribbon print control');
+            assert(await printControl.isDisabled(), 'A partial rotation cannot print');
+          }
+        }
+        assert(await printControl.isEnabled(), 'An extra stitch preserves the unclaimed print');
+        const before = await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).ribbonKeepsake,key);
+        await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+        await page.evaluate(()=>{
+          const original = Storage.prototype.setItem;
+          Storage.prototype.setItem = function() { Storage.prototype.setItem = original; throw Error('Full storage'); };
+        });
+        await tap(printControl);
+        assert.match(await id('keepsakeStatus_p').innerText(),/Could not save/);
+        assert(await printControl.isEnabled());
+        assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).ribbonKeepsake,key),before);
+        assert.deepEqual(await musicInput('keepsake','Print','p'),[]);
+        assert(await printControl.isDisabled(), 'No second copy from this lap');
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'keepsakePlay_p');
+        assert.deepEqual(await id('keepsakeFig_p').locator('[data-stitch]').evaluateAll(rows=>rows.map(r=>Number(r.dataset.pulse))),[2,4,1,3]);
+        for (const [i,pulse] of [2,4,1,3,2].entries()) await readKeptStitch(pulse,i%4+1);
+        assert.deepEqual(await musicInput('keepsake','Rewind','g'),[]);
+        await readKeptStitch(2,1);
         await checkTrace(savedOrder,4,1,4);
         await checkPool(2,4,1,'First');
         assert.equal(await id('shuttleFig_g').getAttribute('data-played'),'1');
@@ -829,6 +869,8 @@ async function play(browser, url, touch, flipOnly) {
     await sampler('Last','p');
     await checkTrace([1,2,3,4],0,1,4);
     assert(await id('rotationBoard_g').isHidden(),'Replacing the saved ribbon locks the dial');
+    assert(await printControl.isDisabled());
+    await readKeptStitch(4,2);
     assert.deepEqual(await trace('Last','p'),[]);
     assert.match(await id('traceStatus_p').textContent(),/^Retry 1\..*Choose Trace first\.$/,'New ribbon starts a fresh retry count');
     await sampler('First','p');
@@ -2688,12 +2730,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Ribbon Rotation'});
+    const button = page.getByRole('link',{name:'Play Ribbon Keepsake'});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/ribbon-rotation.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/ribbon-keepsake.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -2906,9 +2948,29 @@ async function offlineShortcut(browser, origin, width) {
       await offline.locator('#rotationPlay_p').click();
       assert.equal(await offline.locator('#rotationFig_g').getAttribute('data-last'),String(slot));
     }
+    await offline.locator('#keepsakePrint_p').click();
+    const firstPulse = await offline.locator('#keepsakeFig_p [data-stitch="1"]').getAttribute('data-pulse');
+    await offline.locator('#keepsakePlay_p').click();
+    assert.equal(await offline.locator('#keepsakeFig_g [data-phase="last"]').getAttribute('data-pulse'),firstPulse);
     await offline.locator('#rotationRight_p').click();
     assert.equal(await offline.locator('#rotationFig_g').getAttribute('data-start'),'1');
     assert.equal(await offline.locator('#rotationFig_g').getAttribute('data-last'),'');
+    await offline.reload();
+    assert(await offline.locator('#rotationBoard_p').isHidden(), 'The dial session ended');
+    await offline.locator('#keepsakePlay_p').click();
+    assert.equal(await offline.locator('#keepsakeFig_p [data-phase="last"]').getAttribute('data-pulse'),firstPulse);
+    const rosetteBefore = await offline.evaluate(() => {
+      const key = 'infinitycraft.field-guide.v1';
+      const saved = JSON.parse(localStorage.getItem(key));
+      const stitch = saved.ribbonKeepsake.stitches.find(s => s.pulse === 2);
+      stitch.tones = [];
+      localStorage.setItem(key, JSON.stringify(saved));
+      return saved.rosette;
+    });
+    await offline.reload();
+    assert(await offline.locator('#keepsakeBoard_p').isHidden(), 'A false rest invalidates the print on reload');
+    assert.deepEqual(await offline.evaluate(() => JSON.parse(localStorage.getItem('infinitycraft.field-guide.v1')).rosette), rosetteBefore);
+    console.log('PASS offline Ribbon Keepsake at '+width+'px: printed, played, and replayed after reload.');
     console.log('PASS offline Ribbon Rotation at '+width+'px: turn, wrap, original source order, silent reset.');
     console.log('PASS offline Sampler Ribbon at '+width+'px: silent retry, four saved pulses, loop.');
     console.log('PASS offline Shuttle Sampler at '+width+'px: opposite ends, singleton, immediate refill.');
@@ -2970,7 +3032,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -2978,6 +3040,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Ribbon Keepsake: earned print, retry after storage failure, recorded order, independent playback and rewind, rest, chord, parent replacement.');
     console.log('PASS Ribbon Rotation: gate at fourth correct trace, wrap both ways from chosen start, silent midphrase reset, original notes/rests, independent replay, retrace and replacement.');
     console.log('PASS Sampler Ribbon: actual pick order, silent retries, note identity, correct rests, either singleton button, replay from both ends, snapshot retention and replacement.');
     console.log('PASS Shuttle Sampler: gate at fourth return pulse, low/high picks, singleton, rest/chord identity, immediate refill, partial-lap retention, replacement and fresh unlock.');
