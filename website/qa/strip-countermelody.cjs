@@ -892,6 +892,7 @@ async function play(browser, url, touch, flipOnly) {
           const kept = (pulse % 2 === 1) === (savedLanes[pulse-1] === 'West');
           return ((kept ? source : complementary)[pulse-1])?.pitches || [];
         });
+        assert.equal(await id('scodaBoard_p').count(), 1, 'The guide includes Spool Coda');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
@@ -931,19 +932,40 @@ async function play(browser, url, touch, flipOnly) {
                 if (panel===side && label.includes(', Rest,')) assert((await queued.innerText()).includes('Rest'));
               }
             }
-            if (i === 0 && previousSpool) await takeBeat('Last','p',4,previousSpool[4]);
+            if (i === 0 && previousSpool) {
+              await takeBeat('Last','p',4,previousSpool[4]);
+              assert.equal(await id('scodaFig_p').locator('li[aria-current] strong').textContent(),'Inner');
+            }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
             if (tail) assert(cue.includes('Phrase complete.'));
           }
+          assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
             await takeBeat(end, i%2 ? 'g' : 'p', i, recorded[i]);
           }
           assert.equal(await spool.locator('li[data-spent=false] small').textContent(), 'Either end');
+          assert(await id('scodaBoard_p').isHidden(),'Four picks leave the coda locked');
           await takeBeat(previousSpool ? 'First' : 'Last', 'p', 2, recorded[2]);
           assert.match(await id('spoolStatus_p').textContent(), /Spool complete/);
+          const order = [0,4,3,1,2];
+          for (const [fold, mode, side] of [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']]) {
+            const lead = order[fold], partner = order[4-fold];
+            const both = mode === 'Both' && lead !== partner;
+            const expected = [...new Set([...recorded[lead], ...(both ? recorded[partner] : [])])].sort((a,b)=>a-b);
+            const result = await musicInput('scoda', mode, side);
+            if (expected.length) checkChord(result,expected);
+            else assert.deepEqual(result,[], 'The folded rest stays silent');
+            for (const panel of ['g','p']) {
+              const cue = await id('scodaStatus_'+panel).textContent();
+              const label = lead === partner ? 'Center' : both ? 'Together' : 'Solo';
+              assert(cue.includes(label+' · Beat '+(lead+1)+(both?' + '+(partner+1):'')+' ·'),cue);
+              assert.equal(await id('scodaFig_'+panel).locator('li[aria-current=step] strong').textContent(),
+                ['Inner','Center','Outer'][fold]);
+            }
+          }
           previousSpool = recorded;
         }
         await performHocket(['Reply','Call','Call','Reply']);
@@ -952,6 +974,7 @@ async function play(browser, url, touch, flipOnly) {
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
         assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
+        assert(await id('scodaBoard_g').isHidden(),'Restarting the flags clears the coda');
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
         assert.deepEqual(await handCursor(),portableBefore,'The handheld reader has its own place');
@@ -2833,12 +2856,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Hocket Spool', exact:true});
+    const button = page.getByRole('link',{name:'Play Spool Coda', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/hocket-spool.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/spool-coda.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -3080,6 +3103,11 @@ async function offlineShortcut(browser, origin, width) {
       assert((await offline.locator('#spoolStatus_g').textContent()).includes('Beat '+beat+' ·'));
     }
     assert.match(await offline.locator('#spoolStatus_p').textContent(), /Spool complete/);
+    for (const [mode, cue] of [['Both','Together · Beat 5 + 3'],['Solo','Solo · Beat 1'],['Both','Center · Beat 4']]) {
+      await offline.locator('#scoda'+mode+'_p').click();
+      assert((await offline.locator('#scodaStatus_g').textContent()).includes(cue));
+    }
+    console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
 
     console.log('PASS offline Signal Hocket at '+width+'px: pass, overlap and drain four printed stitches.');
@@ -3160,7 +3188,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -3168,6 +3196,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Spool Coda: five picks unlock three folds, solo and together use original tones, center plays once, refill retains the old score and a replacement clears it.');
     console.log('PASS Hocket Spool: five recorded beats, either endpoint, simultaneous pitches, rest, final singleton, refill, partial retention and replacement.');
     console.log('PASS Signal Hocket: four routed stitches, delayed or silent ending, shared pitches and private reader, keyboard and muted touch.');
     console.log('PASS Stitch Signals: listen gate, exact chord and rest, retries, shared cues, four matches, replay and separate portable reader.');
