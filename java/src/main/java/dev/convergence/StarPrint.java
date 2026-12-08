@@ -66,11 +66,12 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             var held = p.getMainHandItem();
             boolean listenSignal = held.is(Items.AMETHYST_SHARD);
             boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
-            if ((listenSignal || held.is(Items.STICK) || feather) && held.getComponentsPatch().isEmpty()) {
+            boolean flint = held.is(Items.FLINT);
+            if ((listenSignal || held.is(Items.STICK) || feather || flint) && held.getComponentsPatch().isEmpty()) {
                 var ribbon = RibbonKeepsake.read(frame.getItem());
-                if (ribbon != null && feather && StitchSignals.playHocket(p, frame, ribbon))
+                if (ribbon != null && (feather || flint) && StitchSignals.playHocket(p, frame, ribbon, flint))
                     return InteractionResult.SUCCESS_SERVER;
-                if (ribbon != null && !feather) {
+                if (ribbon != null && !feather && !flint) {
                     StitchSignals.use(p, frame, ribbon, listenSignal);
                     return InteractionResult.SUCCESS_SERVER;
                 }

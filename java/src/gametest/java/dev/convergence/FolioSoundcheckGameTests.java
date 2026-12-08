@@ -2595,6 +2595,35 @@ public class FolioSoundcheckGameTests {
         }
     }
 
+    @GameTest public void hocketSpoolUnwindsEitherEndAndKeepsOnlyFinishedTakes(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "Spool")) {
+            mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            var locked = signal(g, 2, frame, Items.FLINT, false);
+            c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Spool")), "Wait for beat five");
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5", a, b);
+            check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 5", a, b);
+            signal(g, 2, frame, Items.FEATHER, true);
+            check(c, signal(g, 2, frame, Items.FLINT, false), "Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 4");
+            check(c, signal(g, 2, frame, Items.FLINT, false), "Beat 2");
+            check(c, signal(g, 2, frame, Items.FLINT, true), "Spool complete");
+            check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 5", a, b);
+            for (int i = 1; i < 5; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 5");
+            var guest = signal(g, 1, frame, Items.FLINT, false);
+            c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Hocket Spool")), "Each visitor earns a spool");
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            var reset = signal(g, 2, frame, Items.FLINT, false);
+            c.assertTrue(overlays(reset).stream().noneMatch(s -> s.contains("Hocket Spool")), "New flags clear the spool");
+        }
+        c.succeed();
+    }
+
     @GameTest public void signalHocketDefersMergesAndDrainsThePrintedPhrase(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "HocketTone")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));

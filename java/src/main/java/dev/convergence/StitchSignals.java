@@ -62,18 +62,19 @@ final class StitchSignals {
         ConcertStage.overlay(p, "Stitch Signals • " + message);
     }
 
-    static boolean playHocket(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+    static boolean playHocket(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, boolean unwind) {
         var run = runs.get(player);
         if (run == null) return false;
         if (!run.matches(frame, card)) {
             runs.remove(player);
             return false;
         }
-        if (run.hocket() == null) return false;
+        if (run.hocket() == null || (unwind && !run.hocket().hasSpool())) return false;
         if (CodaPostcard.canListen(player)) {
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
-            run.hocket().tap(player, frame, card);
+            if (unwind) run.hocket().unwind(player, frame, card);
+            else run.hocket().tap(player, frame, card);
         }
         return true;
     }
