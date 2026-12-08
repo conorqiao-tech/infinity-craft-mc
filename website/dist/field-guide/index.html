@@ -449,6 +449,12 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 .keepsake-score .stitch-notes,.keepsake-score .stitch-cue{display:grid;gap:1px}
 .keepsake-score .stitch-notes strong{font-size:14px;line-height:1.2}
 .keepsake-score .stitch-cue{text-align:right;font-size:11px;color:#593c39}
+.scoda-score ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;list-style:none;padding:0;margin:.6rem 0 0}
+.scoda-score li{display:flex;flex-direction:column;gap:.4rem;border:1px solid #5d7476;border-radius:.45rem;background:#152b34;padding:.45rem;overflow-wrap:anywhere}
+.scoda-score li[aria-current]{outline:2px solid #f0c987;outline-offset:-2px}
+.scoda-score li strong{color:#f4d9a0}.scoda-beat{border-top:1px solid #577672;padding-top:.25rem}
+.scoda-beat b,.scoda-beat small,.scoda-phase{display:block}.scoda-beat i{font-style:normal;color:#92e3d1}
+.scoda-phase{min-height:1.3em;margin-top:auto;color:#f8dcae}
 </style>
 </head>
 <body>
@@ -762,6 +768,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score spool-score" id="spoolFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="spoolFirst_g">Take first beat</button><button type="button" class="btn" id="spoolLast_g">Take last beat</button></div>
 <p class="status" id="spoolStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="scodaBoard_g" aria-labelledby="scodaTitle_g" hidden>
+<div><h2 id="scodaTitle_g">Spool Coda</h2><p>Your five picks fold from the outside in. Play the first beat of each pair solo or sound both together. The middle beat plays once.</p></div>
+<div><div class="hocket-score scoda-score" id="scodaFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="scodaSolo_g">Play solo</button><button type="button" class="btn" id="scodaBoth_g">Play together</button></div>
+<p class="status" id="scodaStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1232,6 +1243,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Stitch Signals: put your printed ribbon in an item frame. Tap it with a plain amethyst shard to hear one stitch. Tap with a plain stick for notes or sneak-tap for a rest. Match all four.</li>
 <li>Signal Hocket: after matching all four flags, use a feather on the same frame. Tap for a call now or sneak-tap for a reply one beat later. The fifth tap plays the ending.</li>
 <li>Hocket Spool: finish the fifth beat, then use flint on the frame for the first remaining beat, or sneak-use it for the last.</li>
+<li>Spool Coda: after all five flint picks, tap the same frame with a copper ingot for solo or sneak-tap for both beats of a fold.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1587,6 +1599,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score spool-score" id="spoolFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="spoolFirst_p">Take first beat</button><button type="button" class="btn" id="spoolLast_p">Take last beat</button></div>
 <p class="status" id="spoolStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="scodaBoard_p" aria-labelledby="scodaTitle_p" hidden>
+<div><h2 id="scodaTitle_p">Spool Coda</h2><p>Your five picks fold from the outside in. Play the first beat of each pair solo or sound both together. The middle beat plays once.</p></div>
+<div><div class="hocket-score scoda-score" id="scodaFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="scodaSolo_p">Play solo</button><button type="button" class="btn" id="scodaBoth_p">Play together</button></div>
+<p class="status" id="scodaStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5128,7 +5145,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5156,18 +5173,74 @@ function unwindSpool(fromLast) {
   const spool = hocket?.spool;
   if (!spool) return;
   if (spool.first > spool.last) {
+    spool.picks = [];
     spool.first = 0;
     spool.last = spool.beats.length - 1;
   }
   const index = fromLast ? spool.last-- : spool.first++;
+  spool.picks.push(index);
+  if (spool.first > spool.last) {
+    spool.coda = {order: spool.picks.slice(), next: 0, played: -1, both: false,
+      message: 'Outer fold ready. Choose solo or together.'};
+  }
   const voice = spool.beats[index];
   const audio = voice.tones.length ? soundRibbonTones(state.ribbonKeepsake.role, voice.tones) : '';
-  const next = spool.first > spool.last ? 'Spool complete.' : 'Remaining ' + (spool.first + 1) + '–' + (spool.last + 1) + '.';
+  const next = spool.first > spool.last ? 'Spool complete. Spool Coda is ready.' : 'Remaining ' + (spool.first + 1) + '–' + (spool.last + 1) + '.';
   spool.message = audio + 'Beat ' + (index + 1) + ' · ' + voice.sources + ' · ' + voice.names + '. ' + next;
   FFK.forEach(renderSpool);
 }
 
+function codaFold(order, fold) {
+  const lead = order[fold];
+  return {lead, partner: order[order.length - 1 - fold]};
+}
+
+function playSpoolCoda(together) {
+  const spool = hocket?.spool;
+  if (!spool?.coda) return;
+  const coda = spool.coda;
+  const {lead, partner} = codaFold(coda.order, coda.next);
+  const center = lead === partner;
+  const both = together && !center;
+  const tones = [...new Set([...spool.beats[lead].tones, ...(both ? spool.beats[partner].tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const names = tones.map(id => byId(id).name).join(' + ') || 'Rest';
+  const mode = center ? 'Center' : both ? 'Together' : 'Solo';
+  const beats = (lead + 1) + (both ? ' + ' + (partner + 1) : '');
+  coda.message = audio + 'Fold ' + (coda.next + 1) + '/3 · ' + mode + ' · Beat ' + beats + ' · ' + names + '.';
+  coda.played = coda.next;
+  coda.both = both;
+  coda.next = (coda.next + 1) % 3;
+  FFK.forEach(renderSpoolCoda);
+}
+
+function renderSpoolCoda(panel) {
+  const spool = hocket?.spool;
+  const coda = spool?.coda;
+  $('scodaBoard_' + panel).hidden = !coda;
+  if (!coda) return;
+  const folds = ['Outer', 'Inner', 'Center'];
+  const cards = folds.map((label, fold) => {
+    const {lead, partner} = codaFold(coda.order, fold);
+    const played = coda.played === fold;
+    function beat(index, sounded) {
+      const voice = spool.beats[index];
+      const mark = !voice.tones.length ? '◇' : sounded ? '●' : '○';
+      return '<span class="scoda-beat"><b><i aria-hidden="true">' + mark + '</i> Beat ' + (index + 1) +
+        '</b><small>' + voice.names + '</small></span>';
+    }
+    const phase = played ? 'Just played' : fold === coda.next ? 'Next' : '';
+    const partnerBeat = lead === partner ? '' : beat(partner, played && coda.both);
+    return '<li' + (fold === coda.next ? ' aria-current="step"' : '') + '><strong>' + label +
+      '</strong>' + beat(lead, played) + partnerBeat + '<small class="scoda-phase">' + phase + '</small></li>';
+  });
+  $('scodaFig_' + panel).innerHTML = '<header><strong>Spool Coda</strong><span>Pick order · ' +
+    coda.order.map(index => index + 1).join(' ') + '</span></header><ol>' + cards.join('') + '</ol>';
+  $('scodaStatus_' + panel).textContent = coda.message;
+}
+
 function renderSpool(panel) {
+  renderSpoolCoda(panel);
   const spool = hocket?.spool;
   $('spoolBoard_' + panel).hidden = !spool;
   if (!spool) return;
@@ -8304,6 +8377,8 @@ for (const panel of FFK) {
   $('hocketReply_' + panel).addEventListener('click', () => playHocket(panel, true));
   $('spoolFirst_' + panel).addEventListener('click', () => unwindSpool(false));
   $('spoolLast_' + panel).addEventListener('click', () => unwindSpool(true));
+  $('scodaSolo_' + panel).addEventListener('click', () => playSpoolCoda(false));
+  $('scodaBoth_' + panel).addEventListener('click', () => playSpoolCoda(true));
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));

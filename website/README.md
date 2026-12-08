@@ -132,3 +132,5 @@ For a focused WebKit check, run `GUIDE_BROWSER=webkit node website/qa/strip-coun
 **Signal Hocket** opens after all four Stitch Signals match. Play a stitch as a call now or send it to the reply on the following beat. The fifth beat releases the final reply. The score labels the two lanes, their original source numbers, queued stitches and rests. Starting another flag round or reprinting closes the hocket. Run the focused guide check with `--signal-hocket`.
 
 **Hocket Spool** captures a finished five-beat Signal Hocket. Take the first or last remaining beat. After five picks it refills on the next tap. A partial new Hocket keeps the previous spool. Another finished phrase replaces it, and starting the flags again clears it.
+
+**Spool Coda** folds a completed spool in pick order. Play picks one and five, two and four, then the single center. Solo plays the first pick in each pair. Together combines their original pitches, including silence. A partial refill keeps the previous coda. Completing five new picks replaces it.
