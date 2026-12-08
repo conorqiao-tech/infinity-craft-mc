@@ -64,7 +64,7 @@ final class StitchSignals {
 
     static boolean playHocket(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, boolean unwind) {
         var run = runs.get(player);
-        if (run == null) return false;
+        if (run == null || (unwind && !run.frameId().equals(frame.getUUID()))) return false;
         if (!run.matches(frame, card)) {
             runs.remove(player);
             return false;

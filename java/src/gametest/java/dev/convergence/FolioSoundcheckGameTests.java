@@ -2597,11 +2597,14 @@ public class FolioSoundcheckGameTests {
 
     @GameTest public void hocketSpoolUnwindsEitherEndAndKeepsOnlyFinishedTakes(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Spool")) {
-            mountSignalRibbon(g, c);
+            var paper = mountSignalRibbon(g, c);
             var frame = g.frames.getFirst();
             finishSignals(g, 2, frame, c);
             for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
             int rotation = frame.getRotation();
+            var otherFrame = g.frames.get(1);
+            otherFrame.setItem(paper.copy());
+            signal(g, 2, otherFrame, Items.FLINT, false);
             var locked = signal(g, 2, frame, Items.FLINT, false);
             c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain flint still rotates the frame before the spool opens");
             c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Spool")), "Wait for beat five");
@@ -2609,6 +2612,7 @@ public class FolioSoundcheckGameTests {
             float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
             check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5", a, b);
             rotation = frame.getRotation();
+            signal(g, 2, otherFrame, Items.FLINT, false);
             check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 5", a, b);
             c.assertValueEqual(frame.getRotation(), rotation, "Playing an unlocked spool leaves the frame in place");
             signal(g, 2, frame, Items.FEATHER, true);
