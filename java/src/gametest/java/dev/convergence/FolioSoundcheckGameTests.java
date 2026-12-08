@@ -2587,6 +2587,113 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    private static void finishSignals(EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, GameTestHelper c) {
+        var ribbon = RibbonKeepsake.read(frame.getItem());
+        for (var stitch : ribbon.stitches()) {
+            signal(g, reader, frame, Items.AMETHYST_SHARD, false);
+            check(c, signal(g, reader, frame, Items.STICK, stitch.notes().isEmpty()), "Matched");
+        }
+    }
+
+    @GameTest public void signalHocketDefersMergesAndDrainsThePrintedPhrase(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "HocketTone")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches(); // Printed sources 2, 4, 1, 3.
+            var chord = original.get(3);
+            var solo = new RibbonKeepsake.Stitch(original.get(0).source(), original.get(0).lane(),
+                original.get(0).role(), List.of(chord.notes().getLast()));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(), List.of(original.get(1), chord, solo, original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 1/5");
+            check(c, signal(g, 2, frame, Items.FEATHER, true), "Beat 2/5");
+            var overlap = signal(g, 2, frame, Items.FEATHER, false);
+            check(c, overlap, "Beat 3/5", high, low);
+            c.assertTrue(overlays(overlap).stream().anyMatch(s -> s.contains("Call 2") && s.contains("Reply 3")),
+                "The two lanes name their original sources on the same beat");
+            c.assertTrue(!particles(overlap, ParticleTypes.END_ROD).isEmpty(), "An active column is drawn for the visitor");
+            check(c, signal(g, 2, frame, Items.FEATHER, true), "Beat 4/5");
+            var tail = signal(g, 2, frame, Items.FEATHER, false);
+            check(c, tail, "Complete");
+            c.assertTrue(overlays(tail).stream().anyMatch(s -> s.contains("Reply 1") && s.contains("Rest")),
+                "A queued rest is identified at the ending");
+            var observer = g.drain(0);
+            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
+                "Only the performer gets this phrase");
+            check(c, signal(g, 2, frame, Items.FEATHER, true), "Beat 1/5");
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 2/5", high, low);
+        }
+        c.succeed();
+    }
+
+    @GameTest public void signalHocketKeepsItsUnlockAndTailPrivate(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "HocketGate")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            int start = frame.getRotation();
+            signal(g, 2, frame, Items.FEATHER, false);
+            c.assertValueEqual(frame.getRotation(), (start + 1) % 8, "The feather uses ordinary frame behavior before unlock");
+            finishSignals(g, 2, frame, c);
+            var listener = g.players.get(2);
+            listener.setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            check(c, air(g, 2), "Source 2", high, low);
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 1/5", high, low);
+            var guest = signal(g, 1, frame, Items.FEATHER, false);
+            c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Signal Hocket")), "Another visitor needs their own four flags");
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 2/5");
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 3/5");
+            check(c, signal(g, 2, frame, Items.FEATHER, true), "Beat 4/5");
+            check(c, signal(g, 2, frame, Items.FEATHER, true), "Beat 5/5", high, low);
+            listener.setShiftKeyDown(false);
+            listener.setItemInHand(InteractionHand.MAIN_HAND, paper.copy());
+            check(c, air(g, 2), "Source 4");
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            var relocked = signal(g, 2, frame, Items.FEATHER, false);
+            c.assertTrue(overlays(relocked).stream().noneMatch(s -> s.contains("Signal Hocket")), "Restarting the flags closes the phrase");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void signalHocketClearsPendingRepliesOnDisplayOrScoreChanges(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "HocketFrame")) {
+            var paper = mountSignalRibbon(g, c);
+            var wall = g.frames.getFirst();
+            var player = g.players.get(2);
+            var floor = new GlowItemFrame(player.level(), wall.blockPosition().east(2), Direction.UP);
+            floor.setItem(paper.copy());
+            c.assertTrue(player.level().addFreshEntity(floor), "Placed the second printed score");
+            try {
+                finishSignals(g, 2, floor, c);
+                var named = new ItemStack(Items.FEATHER);
+                named.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Souvenir"));
+                player.setItemInHand(InteractionHand.MAIN_HAND, named);
+                int rotation = floor.getRotation();
+                GalleryTrailGameTests.visit(player, floor, false);
+                c.assertValueEqual(floor.getRotation(), (rotation + 1) % 8, "A named feather still rotates an unlocked frame");
+                check(c, signal(g, 2, floor, Items.FEATHER, true), "Beat 1/5");
+                signal(g, 2, wall, Items.FEATHER, false);
+                var away = signal(g, 2, floor, Items.FEATHER, false);
+                c.assertTrue(notes(away).isEmpty() && overlays(away).stream().noneMatch(s -> s.contains("Signal Hocket")),
+                    "Moving to a different printed frame discarded the pending reply");
+                finishSignals(g, 2, floor, c);
+                check(c, signal(g, 2, floor, Items.FEATHER, true), "Beat 1/5");
+                var card = RibbonKeepsake.read(paper);
+                var parts = card.stitches();
+                floor.setItem(new RibbonKeepsake(card.voice(),
+                    List.of(parts.get(1), parts.get(2), parts.get(3), parts.get(0))).paper());
+                var changed = signal(g, 2, floor, Items.FEATHER, false);
+                c.assertTrue(notes(changed).isEmpty() && overlays(changed).stream().noneMatch(s -> s.contains("Signal Hocket")),
+                    "A replacement score cannot play the old reply");
+            } finally { floor.discard(); }
+        }
+        c.succeed();
+    }
+
     private static void encorePasses(GameTestHelper c, ServerPlayer player, BlockPos pos) {
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
         player.setShiftKeyDown(true);
