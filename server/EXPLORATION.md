@@ -430,3 +430,9 @@ Tap with a plain stick to signal **notes**, or sneak-tap with it to signal **res
 Raise all four Stitch Signals flags on a framed Ribbon Keepsake. Switch to a plain feather at the same frame. Tap standing to play the next printed stitch on the **Call** line, or sneak-tap to pass it to the **Reply** line one beat later. Both lines use the original instrument. If a call and a reply meet on a pitch, it sounds once. A printed rest keeps its place.
 
 Tap a fifth time to hear the final reply. Two white sparks bracket the current beat on the five-column score. The upper line is the call and the lower line is the reply. Another feather tap begins a new arrangement. Starting a fresh Stitch Signals round closes the hocket. Each visitor performs their own phrase.
+
+### Hocket Spool
+
+Plain flint rotates the frame as usual until you finish the fifth feather beat of Signal Hocket. After that, tap the same framed print with plain flint to play the first remaining beat, or sneak-tap to play the last. The bright brackets show the beat you took. A wax spark replaces each spent column. After all five, either end starts a new pass.
+
+The spool plays your last finished arrangement, including simultaneous pitches and silent rests. A partial feather phrase leaves it available. Finishing another fifth beat rewinds the spool onto that new performance. Starting the flags again clears it.
