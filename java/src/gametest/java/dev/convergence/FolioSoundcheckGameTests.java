@@ -2609,7 +2609,7 @@ public class FolioSoundcheckGameTests {
             c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Copper still rotates before the fifth pick");
             signal(g, 2, frame, Items.FLINT, false);
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Together • Beat 1 + 5", a, b);
-            signal(g, 2, frame, Items.FLINT, true);
+            check(c, signal(g, 2, frame, Items.FLINT, true), "Hocket Spool • Beat 5", a, b);
             var other = g.frames.get(1);
             other.setItem(paper.copy());
             signal(g, 2, other, Items.COPPER_INGOT, false);
@@ -2621,6 +2621,11 @@ public class FolioSoundcheckGameTests {
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Together • Beat 1 + 2", a, b);
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Center • Beat 4");
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Solo • Beat 5", a, b);
+            // Move the sounding fifth beat to the center of a new fold.
+            for (boolean last : List.of(false, false, true, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Together • Beat 2 + 3");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Center • Beat 5", a, b);
             var guest = signal(g, 1, frame, Items.COPPER_INGOT, false);
             c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Spool Coda")), "Each performer earns the coda");
             for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, false);
