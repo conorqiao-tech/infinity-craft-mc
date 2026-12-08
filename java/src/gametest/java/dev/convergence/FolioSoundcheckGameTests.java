@@ -2601,12 +2601,16 @@ public class FolioSoundcheckGameTests {
             var frame = g.frames.getFirst();
             finishSignals(g, 2, frame, c);
             for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            int rotation = frame.getRotation();
             var locked = signal(g, 2, frame, Items.FLINT, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain flint still rotates the frame before the spool opens");
             c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Spool")), "Wait for beat five");
             var score = CodaScorefoldGameTests.strip().swatch().mark().score();
             float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
             check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5", a, b);
+            rotation = frame.getRotation();
             check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 5", a, b);
+            c.assertValueEqual(frame.getRotation(), rotation, "Playing an unlocked spool leaves the frame in place");
             signal(g, 2, frame, Items.FEATHER, true);
             check(c, signal(g, 2, frame, Items.FLINT, false), "Beat 1", a, b);
             check(c, signal(g, 2, frame, Items.FLINT, true), "Beat 4");

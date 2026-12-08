@@ -433,6 +433,6 @@ Tap a fifth time to hear the final reply. Two white sparks bracket the current b
 
 ### Hocket Spool
 
-Finish the fifth feather beat of Signal Hocket. Tap the same framed print with plain flint to play the first remaining beat, or sneak-tap to play the last. The bright brackets show the beat you took. A wax spark replaces each spent column. After all five, either end starts a new pass.
+Plain flint rotates the frame as usual until you finish the fifth feather beat of Signal Hocket. After that, tap the same framed print with plain flint to play the first remaining beat, or sneak-tap to play the last. The bright brackets show the beat you took. A wax spark replaces each spent column. After all five, either end starts a new pass.
 
 The spool plays your last finished arrangement, including simultaneous pitches and silent rests. A partial feather phrase leaves it available. Finishing another fifth beat rewinds the spool onto that new performance. Starting the flags again clears it.
