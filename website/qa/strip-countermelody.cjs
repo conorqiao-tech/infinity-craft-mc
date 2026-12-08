@@ -855,6 +855,8 @@ async function play(browser, url, touch, flipOnly) {
         await readKeptStitch(2,1);
         assert.equal(await id('signalBoard_p').count(), 1, 'A printed ribbon offers Stitch Signals');
         assert(await id('signalNotes_p').isDisabled(), 'Each stitch must be heard before answering');
+        assert.equal(await id('hocketBoard_p').count(),1,'A printed ribbon offers Signal Hocket after the signal round');
+        assert(await id('hocketBoard_p').isHidden(),'A fresh print must still earn all four flags');
         const handCursor = () => id('keepsakeFig_p').locator('[data-stitch]').evaluateAll(rows => rows.map(r => [r.dataset.pulse, r.dataset.phase]));
         const portableBefore = await handCursor();
         async function signal(action, side) { return musicInput('signal', action, side); }
@@ -884,8 +886,47 @@ async function play(browser, url, touch, flipOnly) {
         }
         assert.match(await id('signalStatus_p').textContent(),/4\/4.*complete/i);
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').count(),0);
+        const routeHocket=(choice,side)=>musicInput('hocket',choice,side);
+        const printed=[2,4,1,3];
+        const originalPitches = printed.map(pulse => {
+          const kept = (pulse % 2 === 1) === (savedLanes[pulse-1] === 'West');
+          return ((kept ? source : complementary)[pulse-1])?.pitches || [];
+        });
+        async function performHocket(choices) {
+          for (let i=0;i<=4;i++) {
+            const tail=i===4, side=i%2?'g':'p';
+            const reply=i>0 && choices[i-1]==='Reply';
+            const call=!tail && choices[i]==='Call';
+            const expected=[...new Set([...(reply?originalPitches[i-1]:[]),...(call?originalPitches[i]:[])])].sort((a,b)=>a-b);
+            const result=await routeHocket(tail?'Call':choices[i],side);
+            if (expected.length) checkChord(result,expected);
+            else assert.deepEqual(result,[],'A quiet beat has no replacement sound');
+            const cue=await id('hocketStatus_'+side).textContent();
+            assert(cue.includes('Beat '+(i+1)+'/5'));
+            assert(cue.includes('Call '+(call?printed[i]:'–')+' · Reply '+(reply?printed[i-1]:'–')));
+            for (const panel of ['g','p']) {
+              const fig=id('hocketFig_'+panel);
+              assert.equal(await fig.getByRole('table',{includeHidden:true}).count(),1);
+              assert.equal(await fig.locator('th[aria-current=step]').textContent(),tail?'5 · End':String(i+1));
+              assert.equal(await id('hocketReply_'+panel).isDisabled(),i===3);
+              if (!tail && !call) {
+                const queued=fig.locator('tr[data-lane=Reply] td[data-phase=queued]');
+                assert.equal(await queued.getAttribute('data-pulse'),String(printed[i]));
+                assert((await queued.textContent()).includes('Queued'));
+                const label = await queued.getAttribute('aria-label');
+                if (panel===side && label.includes(', Rest,')) assert((await queued.innerText()).includes('Rest'));
+              }
+            }
+            if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
+            if (tail) assert(cue.includes('Phrase complete.'));
+          }
+        }
+        await performHocket(['Reply','Call','Call','Reply']);
+        await performHocket(['Call','Reply','Call','Call']);
+        assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
+        assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
         assert.deepEqual(await handCursor(),portableBefore,'The handheld reader has its own place');
 
@@ -2766,12 +2807,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Stitch Signals', exact:true});
+    const button = page.getByRole('link',{name:'Play Signal Hocket', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/stitch-signals.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/signal-hocket.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -3001,6 +3042,14 @@ async function offlineShortcut(browser, origin, width) {
     const isRest = (await signalRow.textContent()).includes('Rest');
     await offline.locator(isRest?'#signalRest_p':'#signalNotes_p').click();
     assert.equal(await offline.locator('#signalFig_g [data-phase=matched]').count(),1);
+    for(let i=1;i<4;i++) {
+      await offline.locator('#signalListen_p').click();
+      const cue=await signalRow.textContent();
+      await offline.locator(cue.includes('Rest')?'#signalRest_p':'#signalNotes_p').click();
+    }
+    for(const part of ['Reply','Call','Reply','Reply','Call']) await offline.locator('#hocket'+part+'_p').click();
+    assert.match(await offline.locator('#hocketStatus_g').textContent(),/Beat 5\/5.*Phrase complete/);
+    console.log('PASS offline Signal Hocket at '+width+'px: pass, overlap and drain four printed stitches.');
     await offline.reload();
     assert.equal(await offline.locator('#signalFig_p [data-phase=matched]').count(),0);
     assert(await offline.locator('#signalNotes_p').isDisabled());
@@ -3078,7 +3127,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -3086,6 +3135,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Signal Hocket: four routed stitches, delayed or silent ending, shared pitches and private reader, keyboard and muted touch.');
     console.log('PASS Stitch Signals: listen gate, exact chord and rest, retries, shared cues, four matches, replay and separate portable reader.');
     console.log('PASS Ribbon Keepsake: earned print, retry after storage failure, recorded order, independent playback and rewind, rest, chord, parent replacement.');
     console.log('PASS Ribbon Rotation: gate at fourth correct trace, wrap both ways from chosen start, silent midphrase reset, original notes/rests, independent replay, retrace and replacement.');
