@@ -424,3 +424,9 @@ Carry the keepsake away or hand it to a friend. Aim into open air and use it to 
 Put a **Ribbon Keepsake** in an item frame. Tap it with a plain amethyst shard to hear the next stitch. Read its source and pitch names in the caption, or look for the colored note sparks. A gap between two silver marks is a rest. Listening again repeats the same stitch.
 
 Tap with a plain stick to signal **notes**, or sneak-tap with it to signal **rest**. A miss leaves that stitch open. Listen before each answer. Match all four flags to finish, then tap with the shard to play again. Each visitor has their own round. Switching to another display or a different printed score starts at stitch one. The paper still plays independently in the air.
+
+### Signal Hocket
+
+Raise all four Stitch Signals flags on a framed Ribbon Keepsake. Switch to a plain feather at the same frame. Tap standing to play the next printed stitch on the **Call** line, or sneak-tap to pass it to the **Reply** line one beat later. Both lines use the original instrument. If a call and a reply meet on a pitch, it sounds once. A printed rest keeps its place.
+
+Tap a fifth time to hear the final reply. Two white sparks bracket the current beat on the five-column score. The upper line is the call and the lower line is the reply. Another feather tap begins a new arrangement. Starting a fresh Stitch Signals round closes the hocket. Each visitor performs their own phrase.

@@ -65,9 +65,12 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
                 || hand != InteractionHand.MAIN_HAND || p.isSpectator()) return InteractionResult.PASS;
             var held = p.getMainHandItem();
             boolean listenSignal = held.is(Items.AMETHYST_SHARD);
-            if ((listenSignal || held.is(Items.STICK)) && held.getComponentsPatch().isEmpty()) {
+            boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
+            if ((listenSignal || held.is(Items.STICK) || feather) && held.getComponentsPatch().isEmpty()) {
                 var ribbon = RibbonKeepsake.read(frame.getItem());
-                if (ribbon != null) {
+                if (ribbon != null && feather && StitchSignals.playHocket(p, frame, ribbon))
+                    return InteractionResult.SUCCESS_SERVER;
+                if (ribbon != null && !feather) {
                     StitchSignals.use(p, frame, ribbon, listenSignal);
                     return InteractionResult.SUCCESS_SERVER;
                 }
@@ -108,7 +111,6 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean boneMeal = held.is(Items.BONE_MEAL) && held.getComponentsPatch().isEmpty();
             boolean honeycomb = held.is(Items.HONEYCOMB) && held.getComponentsPatch().isEmpty();
             boolean ink = held.is(Items.INK_SAC) && held.getComponentsPatch().isEmpty();
-            boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
             boolean string = held.is(Items.STRING) && held.getComponentsPatch().isEmpty();
             boolean wall = frame.getDirection().getAxis() != Direction.Axis.Y;
             if (wall && (feather || string)) {

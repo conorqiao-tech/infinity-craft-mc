@@ -15,7 +15,7 @@ final class StitchSignals {
     private static final int WAITING_INK = 0xFFD68B;
     private static final int UNPLAYED_INK = 0x6E7B8B;
 
-    private record Run(UUID frameId, RibbonKeepsake card, int solved, boolean heard) {
+    private record Run(UUID frameId, RibbonKeepsake card, int solved, boolean heard, SignalHocket hocket) {
         boolean matches(ItemFrame frame, RibbonKeepsake other) {
             return frameId.equals(frame.getUUID()) && card.equals(other);
         }
@@ -33,18 +33,18 @@ final class StitchSignals {
         int total = card.stitches().size();
         var run = runs.get(p);
         if (run == null || !run.matches(frame, card) || (listen && run.solved() == total)) {
-            run = new Run(frame.getUUID(), card, 0, false);
+            run = new Run(frame.getUUID(), card, 0, false, null);
         }
         int index = run.solved();
         String message;
         if (index == total) {
-            message = "4/4 complete • Listen to start again";
+            message = "4/4 complete • Feather: Signal Hocket • Listen to start again";
         } else {
             var stitch = card.stitches().get(index);
             String cue = "Stitch " + (index + 1) + "/" + total + " • Source " + (stitch.source() + 1);
             if (listen) {
                 for (var pitch : stitch.notes()) CircuitConductor.soundVoice(p, card.voice(), pitch);
-                run = new Run(run.frameId(), card, index, true);
+                run = new Run(run.frameId(), card, index, true, null);
                 message = cue + " • " + readout(stitch) + " • Stick: notes • Sneak-stick: rest";
             } else if (!run.heard()) {
                 message = cue + " • Listen with amethyst first";
@@ -52,14 +52,30 @@ final class StitchSignals {
                 message = "Retry • " + cue + " • Signal again or replay";
             } else {
                 int matched = index + 1;
-                run = new Run(run.frameId(), card, matched, false);
+                run = new Run(run.frameId(), card, matched, false, matched == total ? new SignalHocket() : null);
                 message = "Matched " + matched + "/" + total + (matched == total
-                    ? " • Round complete • Listen to start again" : " • Listen to stitch " + (matched + 1));
+                    ? " • Round complete • Feather: Signal Hocket • Listen to start again" : " • Listen to stitch " + (matched + 1));
             }
         }
         runs.put(p, run);
         draw(p, frame, run);
         ConcertStage.overlay(p, "Stitch Signals • " + message);
+    }
+
+    static boolean playHocket(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        var run = runs.get(player);
+        if (run == null) return false;
+        if (!run.matches(frame, card)) {
+            runs.remove(player);
+            return false;
+        }
+        if (run.hocket() == null) return false;
+        if (CodaPostcard.canListen(player)) {
+            InfinityChimes.stopPlayback(player);
+            EncoreDuet.leave(player);
+            run.hocket().tap(player, frame, card);
+        }
+        return true;
     }
 
     private static String readout(RibbonKeepsake.Stitch stitch) {
