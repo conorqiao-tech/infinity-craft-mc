@@ -412,6 +412,10 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 @media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
 .waypoint-markers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}.waypoint-markers .btn{min-width:0;padding-inline:.15em}
 .mosaic-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;margin-top:.6rem}
+.spool-score ol{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:0;padding:0}
+.spool-score li{display:grid;text-align:center;justify-items:center;gap:3px;padding:7px 1px;border:1px solid #ecc88a;border-radius:14px;background:#493747;color:#ffe8be}
+.spool-score li[data-spent=true]{border:1px dashed #bca7bb;background:transparent;color:#d9cdd9}
+.spool-score li i{color:#a4e0d8;font-style:normal}.spool-score li small{font-size:11px;line-height:1.2}
 .hocket-score{box-sizing:border-box;max-width:530px;padding:15px 12px 12px;border:1px solid #897998;border-radius:12px;background:linear-gradient(145deg,#30253e,#211d34 68%,#262438);color:#f7eddf}
 .hocket-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:0;background:none;border:0;color:inherit}
 .hocket-score header strong{font:600 22px Georgia,serif}.hocket-score header span{color:#eed292;font-size:12px}
@@ -753,6 +757,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="hocketCall_g">Play call now</button>
 <button type="button" class="btn" id="hocketReply_g">Pass to reply</button></div>
 <p class="status" id="hocketStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spoolBoard_g" aria-labelledby="spoolTitle_g" hidden>
+<div><h2 id="spoolTitle_g">Hocket Spool</h2><p>Unwind your last finished phrase from either end. After five picks the spool is ready to play again.</p></div>
+<div><div class="hocket-score spool-score" id="spoolFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spoolFirst_g">Take first beat</button><button type="button" class="btn" id="spoolLast_g">Take last beat</button></div>
+<p class="status" id="spoolStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1222,6 +1231,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Ribbon Keepsake: finish a full lap from your chosen start. Sneak-tap the top of the same empty lectern with plain paper to print the ribbon. Give it to a friend or use it in the air to play a stitch. Sneak-use in the air to rewind.</li>
 <li>Stitch Signals: put your printed ribbon in an item frame. Tap it with a plain amethyst shard to hear one stitch. Tap with a plain stick for notes or sneak-tap for a rest. Match all four.</li>
 <li>Signal Hocket: after matching all four flags, use a feather on the same frame. Tap for a call now or sneak-tap for a reply one beat later. The fifth tap plays the ending.</li>
+<li>Hocket Spool: finish the fifth beat, then use flint on the frame for the first remaining beat, or sneak-use it for the last.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1572,6 +1582,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <button type="button" class="btn" id="hocketCall_p">Play call now</button>
 <button type="button" class="btn" id="hocketReply_p">Pass to reply</button></div>
 <p class="status" id="hocketStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spoolBoard_p" aria-labelledby="spoolTitle_p" hidden>
+<div><h2 id="spoolTitle_p">Hocket Spool</h2><p>Unwind your last finished phrase from either end. After five picks the spool is ready to play again.</p></div>
+<div><div class="hocket-score spool-score" id="spoolFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spoolFirst_p">Take first beat</button><button type="button" class="btn" id="spoolLast_p">Take last beat</button></div>
+<p class="status" id="spoolStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5108,27 +5123,67 @@ function playHocket(panel, defer) {
   if (beat < ending) hocket.choices.push(defer);
   hocket.beat = beat;
 
-  const call = hocketPart(beat, false);
-  const reply = hocketPart(beat, true);
-  const tones = [...new Set([...(reply?.tones || []), ...(call?.tones || [])])];
+  const {tones, names, sources} = hocketVoices(beat, hocket.choices);
   const audio = tones.length ? soundRibbonTones(card.role, tones) : '';
-  const names = tones.map(id => byId(id).name).join(' + ') || 'Rest';
-  const sources = 'Call ' + (call?.pulse ?? '–') + ' · Reply ' + (reply?.pulse ?? '–');
   let next = '';
-  if (beat === ending) next = ' Phrase complete.';
+  if (beat === ending) {
+    const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
+    hocket.spool = {beats, first: 0, last: ending, message: 'Choose either end of the five-beat phrase.'};
+    next = ' Phrase complete. Hocket Spool is ready.';
+  }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
   hocket.message = audio + 'Beat ' + (beat + 1) + '/5 · ' + sources + ' · ' + names + '.' + next;
   FFK.forEach(renderHocket);
   if (beat === ending - 1) $('hocketCall_' + panel).focus();
 }
 
-function hocketPart(column, reply) {
+function hocketPart(column, reply, choices = hocket.choices) {
   const slot = reply ? column - 1 : column;
-  if (hocket.choices[slot] !== reply) return null;
+  if (choices[slot] !== reply) return null;
   return state.ribbonKeepsake.stitches[slot];
 }
 
+function hocketVoices(column, choices) {
+  const call = hocketPart(column, false, choices);
+  const reply = hocketPart(column, true, choices);
+  const tones = [...new Set([...(reply?.tones || []), ...(call?.tones || [])])];
+  const names = tones.map(id => byId(id).name).join(' + ') || 'Rest';
+  const sources = 'Call ' + (call?.pulse ?? '–') + ' · Reply ' + (reply?.pulse ?? '–');
+  return {tones, names, sources};
+}
+
+function unwindSpool(fromLast) {
+  const spool = hocket?.spool;
+  if (!spool) return;
+  if (spool.first > spool.last) {
+    spool.first = 0;
+    spool.last = spool.beats.length - 1;
+  }
+  const index = fromLast ? spool.last-- : spool.first++;
+  const voice = spool.beats[index];
+  const audio = voice.tones.length ? soundRibbonTones(state.ribbonKeepsake.role, voice.tones) : '';
+  const next = spool.first > spool.last ? 'Spool complete.' : 'Remaining ' + (spool.first + 1) + '–' + (spool.last + 1) + '.';
+  spool.message = audio + 'Beat ' + (index + 1) + ' · ' + voice.sources + ' · ' + voice.names + '. ' + next;
+  FFK.forEach(renderSpool);
+}
+
+function renderSpool(panel) {
+  const spool = hocket?.spool;
+  $('spoolBoard_' + panel).hidden = !spool;
+  if (!spool) return;
+  const cells = spool.beats.map((voice, i) => {
+    const spent = i < spool.first || i > spool.last;
+    const first = i === spool.first, last = i === spool.last;
+    const label = spent ? 'Taken' : first && last ? 'Either end' : first ? 'First' : last ? 'Last' : 'Waiting';
+    const mark = spent ? '✓' : first && last ? '▸ ◂' : first ? '▸' : last ? '◂' : '━';
+    return '<li data-spent="' + spent + '"><b>' + (i + 1) + '</b><i aria-hidden="true">' + mark + '</i><small>' + label + '</small></li>';
+  });
+  $('spoolFig_' + panel).innerHTML = '<header><strong>Hocket Spool</strong><span>' + (spool.last - spool.first + 1) + ' left</span></header><ol aria-label="Recorded beats">' + cells.join('') + '</ol>';
+  $('spoolStatus_' + panel).textContent = spool.message;
+}
+
 function renderHocket(panel) {
+  renderSpool(panel);
   const board = $('hocketBoard_' + panel);
   board.hidden = !hocket;
   if (!hocket) return;
@@ -8247,6 +8302,8 @@ for (const panel of FFK) {
   $('signalRest_' + panel).addEventListener('click', () => answerSignal(panel, true));
   $('hocketCall_' + panel).addEventListener('click', () => playHocket(panel, false));
   $('hocketReply_' + panel).addEventListener('click', () => playHocket(panel, true));
+  $('spoolFirst_' + panel).addEventListener('click', () => unwindSpool(false));
+  $('spoolLast_' + panel).addEventListener('click', () => unwindSpool(true));
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));

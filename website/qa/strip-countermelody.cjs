@@ -892,12 +892,26 @@ async function play(browser, url, touch, flipOnly) {
           const kept = (pulse % 2 === 1) === (savedLanes[pulse-1] === 'West');
           return ((kept ? source : complementary)[pulse-1])?.pitches || [];
         });
+        assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
+        assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
+        let previousSpool = null;
+        async function takeBeat(end, side, index, expected) {
+          const played = await musicInput('spool', end, side);
+          if (expected.length) checkChord(played, expected);
+          else assert.deepEqual(played, [], 'A stored rest stays silent');
+          for (const panel of ['g', 'p']) {
+            assert((await id('spoolStatus_'+panel).textContent()).includes('Beat '+(index+1)+' ·'));
+            assert.equal(await id('spoolFig_'+panel).locator('li').nth(index).getAttribute('data-spent'), 'true');
+          }
+        }
         async function performHocket(choices) {
+          const recorded = [];
           for (let i=0;i<=4;i++) {
             const tail=i===4, side=i%2?'g':'p';
             const reply=i>0 && choices[i-1]==='Reply';
             const call=!tail && choices[i]==='Call';
             const expected=[...new Set([...(reply?originalPitches[i-1]:[]),...(call?originalPitches[i]:[])])].sort((a,b)=>a-b);
+            recorded.push(expected);
             const result=await routeHocket(tail?'Call':choices[i],side);
             if (expected.length) checkChord(result,expected);
             else assert.deepEqual(result,[],'A quiet beat has no replacement sound');
@@ -917,15 +931,27 @@ async function play(browser, url, touch, flipOnly) {
                 if (panel===side && label.includes(', Rest,')) assert((await queued.innerText()).includes('Rest'));
               }
             }
+            if (i === 0 && previousSpool) await takeBeat('Last','p',4,previousSpool[4]);
+            if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
             if (tail) assert(cue.includes('Phrase complete.'));
           }
+          const spool = id('spoolFig_p');
+          assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
+          for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
+            await takeBeat(end, i%2 ? 'g' : 'p', i, recorded[i]);
+          }
+          assert.equal(await spool.locator('li[data-spent=false] small').textContent(), 'Either end');
+          await takeBeat(previousSpool ? 'First' : 'Last', 'p', 2, recorded[2]);
+          assert.match(await id('spoolStatus_p').textContent(), /Spool complete/);
+          previousSpool = recorded;
         }
         await performHocket(['Reply','Call','Call','Reply']);
         await performHocket(['Call','Reply','Call','Call']);
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
+        assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
         assert.deepEqual(await handCursor(),portableBefore,'The handheld reader has its own place');
@@ -2807,12 +2833,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Signal Hocket', exact:true});
+    const button = page.getByRole('link',{name:'Play Hocket Spool', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/signal-hocket.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/hocket-spool.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -3049,6 +3075,13 @@ async function offlineShortcut(browser, origin, width) {
     }
     for(const part of ['Reply','Call','Reply','Reply','Call']) await offline.locator('#hocket'+part+'_p').click();
     assert.match(await offline.locator('#hocketStatus_g').textContent(),/Beat 5\/5.*Phrase complete/);
+    for (const [end, beat] of [['Last',5],['First',1],['Last',4],['First',2],['Last',3]]) {
+      await offline.locator('#spool'+end+'_p').click();
+      assert((await offline.locator('#spoolStatus_g').textContent()).includes('Beat '+beat+' ·'));
+    }
+    assert.match(await offline.locator('#spoolStatus_p').textContent(), /Spool complete/);
+    console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
+
     console.log('PASS offline Signal Hocket at '+width+'px: pass, overlap and drain four printed stitches.');
     await offline.reload();
     assert.equal(await offline.locator('#signalFig_p [data-phase=matched]').count(),0);
@@ -3127,7 +3160,7 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -3135,6 +3168,7 @@ async function offlineShortcut(browser, origin, width) {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Hocket Spool: five recorded beats, either endpoint, simultaneous pitches, rest, final singleton, refill, partial retention and replacement.');
     console.log('PASS Signal Hocket: four routed stitches, delayed or silent ending, shared pitches and private reader, keyboard and muted touch.');
     console.log('PASS Stitch Signals: listen gate, exact chord and rest, retries, shared cues, four matches, replay and separate portable reader.');
     console.log('PASS Ribbon Keepsake: earned print, retry after storage failure, recorded order, independent playback and rewind, rest, chord, parent replacement.');
