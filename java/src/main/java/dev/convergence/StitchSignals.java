@@ -8,6 +8,8 @@ import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 
 /** Transient per-visitor Stitch Signals ear-training run anchored to a framed Ribbon Keepsake. */
 final class StitchSignals {
@@ -62,18 +64,20 @@ final class StitchSignals {
         ConcertStage.overlay(p, "Stitch Signals • " + message);
     }
 
-    static boolean playHocket(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, boolean unwind) {
+    static boolean playHocket(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, Item tool) {
         var run = runs.get(player);
-        if (run == null || (unwind && !run.frameId().equals(frame.getUUID()))) return false;
+        if (run == null || (tool != Items.FEATHER && !run.frameId().equals(frame.getUUID()))) return false;
         if (!run.matches(frame, card)) {
             runs.remove(player);
             return false;
         }
-        if (run.hocket() == null || (unwind && !run.hocket().hasSpool())) return false;
+        if (run.hocket() == null || (tool == Items.FLINT && !run.hocket().hasSpool())
+            || (tool == Items.COPPER_INGOT && !run.hocket().hasCoda())) return false;
         if (CodaPostcard.canListen(player)) {
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
-            if (unwind) run.hocket().unwind(player, frame, card);
+            if (tool == Items.COPPER_INGOT) run.hocket().playCoda(player, frame, card);
+            else if (tool == Items.FLINT) run.hocket().unwind(player, frame, card);
             else run.hocket().tap(player, frame, card);
         }
         return true;

@@ -17,6 +17,9 @@ final class SignalHocket {
     private List<Boolean> recorded = List.of();
     private int first;
     private int last;
+    private final List<Integer> picks = new ArrayList<>();
+    private List<Integer> coda = List.of();
+    private int fold;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -29,6 +32,8 @@ final class SignalHocket {
         String cue = playBeat(player, card, delayed, beat);
         if (beat == ending) {
             recorded = List.copyOf(delayed);
+            picks.clear();
+            coda = List.of();
             first = 0;
             last = ending;
         }
@@ -46,12 +51,18 @@ final class SignalHocket {
 
     void unwind(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         if (first > last) {
+            picks.clear();
             first = 0;
             last = recorded.size();
         }
         int selected = player.isShiftKeyDown() ? last-- : first++;
+        picks.add(selected);
+        if (first > last) {
+            coda = List.copyOf(picks);
+            fold = 0;
+        }
         String cue = playBeat(player, card, recorded, selected);
-        String next = first > last ? "Spool complete" : "Remaining " + (first + 1) + "–" + (last + 1);
+        String next = first > last ? "Spool complete • Copper: solo or sneak for both" : "Remaining " + (first + 1) + "–" + (last + 1);
         ConcertStage.overlay(player, "Hocket Spool • Beat " + (selected + 1) + " • " + cue + " • " + next);
         draw(player, frame, card.stitches(), recorded, selected, first, last);
     }
@@ -61,12 +72,50 @@ final class SignalHocket {
         var call = part(stitches, choices, column, false);
         var reply = part(stitches, choices, column, true);
         var notes = new LinkedHashSet<StarLoom.Chart>();
+        addNotes(notes, call, reply);
+        return "Call " + source(call) + " • Reply " + source(reply) + " • " + sound(player, card, notes);
+    }
+
+    private static void addNotes(LinkedHashSet<StarLoom.Chart> notes, RibbonKeepsake.Stitch call, RibbonKeepsake.Stitch reply) {
         if (reply != null) notes.addAll(reply.notes());
         if (call != null) notes.addAll(call.notes());
-        for (var note : notes) CircuitConductor.soundVoice(player, card.voice(), note);
+    }
 
-        String pitches = notes.isEmpty() ? "Rest" : notes.stream().map(n -> n.label).collect(Collectors.joining(" + "));
-        return "Call " + source(call) + " • Reply " + source(reply) + " • " + pitches;
+    private static String sound(ServerPlayer player, RibbonKeepsake card, LinkedHashSet<StarLoom.Chart> notes) {
+        for (var note : notes) CircuitConductor.soundVoice(player, card.voice(), note);
+        return notes.isEmpty() ? "Rest" : notes.stream().map(n -> n.label).collect(Collectors.joining(" + "));
+    }
+
+    boolean hasCoda() {
+        return !coda.isEmpty();
+    }
+
+    void playCoda(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int lead = coda.get(fold);
+        int partner = coda.get(coda.size() - 1 - fold);
+        boolean together = player.isShiftKeyDown() && lead != partner;
+        var notes = new LinkedHashSet<StarLoom.Chart>();
+        var stitches = card.stitches();
+        addNotes(notes, part(stitches, recorded, lead, false), part(stitches, recorded, lead, true));
+        if (together) addNotes(notes, part(stitches, recorded, partner, false), part(stitches, recorded, partner, true));
+        String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
+        String beats = "Beat " + (lead + 1) + (together ? " + " + (partner + 1) : "");
+        ConcertStage.overlay(player, "Spool Coda • Fold " + (fold + 1) + "/3 • " + mode + " • " + beats
+            + " • " + sound(player, card, notes));
+        var right = StarPrint.frameRight(player, frame);
+        var up = frame.getDirection().getUnitVec3().cross(right);
+        var center = GalleryTrail.framePoint(frame);
+        for (int i = 0; i < coda.size(); i++) {
+            var point = center.add(right.scale((i - 2) * 0.17));
+            int column = coda.get(i);
+            GalleryTrail.spark(player, ParticleTypes.WAX_OFF, point);
+            if (column == lead || (together && column == partner)) {
+                GalleryTrail.spark(player, ParticleTypes.END_ROD, point.add(up.scale(0.20)));
+                drawPart(player, point.add(up.scale(0.10)), right, part(stitches, recorded, column, false), 0xECC88A);
+                drawPart(player, point.add(up.scale(-0.10)), right, part(stitches, recorded, column, true), 0x83CBBE);
+            }
+        }
+        fold = (fold + 1) % (coda.size() / 2 + 1);
     }
 
     private static RibbonKeepsake.Stitch part(List<RibbonKeepsake.Stitch> stitches, List<Boolean> choices, int column, boolean reply) {

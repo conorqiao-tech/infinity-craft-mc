@@ -2595,6 +2595,41 @@ public class FolioSoundcheckGameTests {
         }
     }
 
+    @GameTest public void spoolCodaFoldsActualPickOrderAndPlaysTheCenterOnce(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CodaFold")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FLINT, false);
+            int rotation = frame.getRotation();
+            signal(g, 2, frame, Items.COPPER_INGOT, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Copper still rotates before the fifth pick");
+            signal(g, 2, frame, Items.FLINT, false);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Together • Beat 1 + 5", a, b);
+            signal(g, 2, frame, Items.FLINT, true);
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            signal(g, 2, other, Items.COPPER_INGOT, false);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Solo • Beat 2");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Center • Beat 3");
+            for (boolean last : List.of(false, true, false, true)) signal(g, 2, frame, Items.FLINT, last);
+            // Pick order 5,1,4,2,3. Fold pairs are (5,3), (1,2), and center 4.
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Together • Beat 1 + 2", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Center • Beat 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Solo • Beat 5", a, b);
+            var guest = signal(g, 1, frame, Items.COPPER_INGOT, false);
+            c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Spool Coda")), "Each performer earns the coda");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, false);
+            var fresh = signal(g, 2, frame, Items.COPPER_INGOT, true);
+            c.assertTrue(overlays(fresh).stream().noneMatch(s -> s.contains("Spool Coda")), "New performance clears the old folds");
+        }
+        c.succeed();
+    }
+
     @GameTest public void hocketSpoolUnwindsEitherEndAndKeepsOnlyFinishedTakes(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "Spool")) {
             var paper = mountSignalRibbon(g, c);

@@ -436,3 +436,9 @@ Tap a fifth time to hear the final reply. Two white sparks bracket the current b
 Plain flint rotates the frame as usual until you finish the fifth feather beat of Signal Hocket. After that, tap the same framed print with plain flint to play the first remaining beat, or sneak-tap to play the last. The bright brackets show the beat you took. A wax spark replaces each spent column. After all five, either end starts a new pass.
 
 The spool plays your last finished arrangement, including simultaneous pitches and silent rests. A partial feather phrase leaves it available. Finishing another fifth beat rewinds the spool onto that new performance. Starting the flags again clears it.
+
+### Spool Coda
+
+After five flint picks, tap the same framed ribbon with plain copper. The three folds use your pick order. First meets last, second meets fourth, then the middle beat plays once. Stand for the leading beat or sneak to sound both together. Shared pitches sound once and rests stay silent. The bright sparks mark the sounding positions in pick order, including a silent beat when selected.
+
+Continue tapping to loop the three folds. A partial new spool pass keeps the current coda. Finishing all five picks replaces it. Finishing a new feather phrase opens a fresh spool.
