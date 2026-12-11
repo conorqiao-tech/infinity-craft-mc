@@ -892,10 +892,101 @@ async function play(browser, url, touch, flipOnly) {
           const kept = (pulse % 2 === 1) === (savedLanes[pulse-1] === 'West');
           return ((kept ? source : complementary)[pulse-1])?.pitches || [];
         });
+        const originalNames = printed.map(pulse => {
+          const kept = (pulse % 2 === 1) === (savedLanes[pulse-1] === 'West');
+          return (((kept ? source : complementary)[pulse-1])?.label || '').split(' + ').filter(Boolean);
+        });
         assert.equal(await id('scodaBoard_p').count(), 1, 'The guide includes Spool Coda');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
+        let codaModel = null;
+        const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
+        const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
+        const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
+        const sameTones = (a, b) => a.length > 0 && a.length === b.length && a.every(x => b.includes(x));
+        let heardUnison = false;
+        function expectedCard(model, fold) {
+          const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
+          const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
+          const entry = status === 'done' ? model.history[fold] : null;
+          const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), two = one+' and Pick '+(partner+1)+' '+pickLabel(model,partner);
+          const mode = center ? 'Final, '+one : !entry ? 'Lead or both, '+two : !entry.both ? 'Lead only, '+one :
+            (entry.unison ? 'Unison, ' : 'Both, ')+two;
+          const rest = i => !model.names[i].length;
+          return {
+            status, bridge: !!entry?.both,
+            title: ['1. OUTER','2. INNER','3. CENTER'][fold],
+            icon: {done:'✓', active:'▶', upcoming:''}[status],
+            border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
+            summary: ['Outer pair','Inner pair','Center'][fold]+' '+(entry ? 'played' : status)+': '+mode+'.',
+            badge: center ? 'FINAL 1×' : !entry ? (status === 'active' ? 'NEXT' : 'READY') :
+              !entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : entry?.both ? '●' : '○'],
+            labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
+          };
+        }
+        async function checkCoda(model) {
+          for (const panel of ['g','p']) {
+            const cards = id('scodaFig_'+panel).locator('.scoda-card');
+            assert.equal(await cards.count(), 3, 'Spool Coda shows three cards');
+            for (let fold = 0; fold < 3; fold++) {
+              const want = expectedCard(model, fold);
+              const seen = await cards.nth(fold).evaluate(el => {
+                const icon = el.querySelector('.scoda-title .scoda-icon'), style = getComputedStyle(el);
+                const marks = [...el.querySelectorAll('.scoda-node i')];
+                return {
+                  title: el.querySelector('.scoda-title').textContent.slice(icon.textContent.length),
+                  icon: icon.textContent, iconHidden: icon.getAttribute('aria-hidden'),
+                  state: el.dataset.state, current: el.getAttribute('aria-current'), tabindex: el.getAttribute('tabindex'),
+                  role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+                  shapes: marks.map(i => i.textContent), marksHidden: marks.every(i => i.getAttribute('aria-hidden') === 'true'),
+                  roles: [...el.querySelectorAll('.scoda-node')].map(n => n.dataset.role),
+                  labels: [...el.querySelectorAll('.scoda-node b')].map(b => b.textContent),
+                  bridges: [...el.querySelectorAll('.scoda-bridge')].map(b => b.textContent+'|'+b.getAttribute('aria-hidden')),
+                  badge: el.querySelector('.scoda-badge').textContent,
+                  border: style.borderTopStyle+' '+style.borderTopWidth,
+                  columns: getComputedStyle(el.parentElement).gridTemplateColumns.trim().split(/\s+/).length,
+                  row: el.parentElement.children[0].getBoundingClientRect().top === el.getBoundingClientRect().top
+                };
+              });
+              const where = panel+' card '+(fold+1);
+              assert.equal(seen.title, want.title, where);
+              assert.equal(seen.icon, want.icon, where+' header icon');
+              assert.equal(seen.iconHidden, 'true');
+              assert.equal(seen.state, want.status, where+' state');
+              assert.equal(seen.current, want.status === 'active' ? 'step' : null, where+' aria-current');
+              assert.equal(seen.tabindex, '0');
+              assert.equal(seen.role, 'button');
+              assert.equal(seen.border, want.border, where+' border');
+              assert.equal(seen.columns, 3, 'Cards sit in three columns');
+              assert(seen.row, 'The three cards sit side by side');
+              assert.deepEqual(seen.shapes, want.shapes, where+' node shapes '+JSON.stringify([seen.shapes, want.shapes]));
+              assert(seen.marksHidden, 'Node shapes are decorative');
+              assert.deepEqual(seen.roles, fold === 2 ? ['center'] : ['lead','partner'], 'Lead sits left of partner');
+              assert.deepEqual(seen.labels.map(sortChords), want.labels, where+' pick:pitch '+JSON.stringify([seen.labels, want.labels]));
+              assert.deepEqual(seen.bridges, want.bridge ? ['═══|true'] : [], where+' bridge');
+              assert.equal(seen.badge, want.badge, where+' badge');
+              assert.equal(sortChords(seen.label), sortChords(want.title+'. '+want.summary), where+' accessible label');
+            }
+          }
+        }
+        async function readCard(model, side, fold, keyName) {
+          const card = id('scodaFig_'+side).locator('.scoda-card').nth(fold);
+          if (touch) await tap(card);
+          else await card.press(keyName);
+          assert.deepEqual(await tones(), [], 'Reading a card plays nothing');
+          const want = sortChords(expectedCard(model, fold).summary);
+          for (const panel of ['g','p']) {
+            assert.equal(sortChords(await id('scodaStatus_'+panel).textContent()), want);
+            assert.equal(await id('scodaFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-fold'),
+              String(model.next), 'Reading a card does not advance the coda');
+          }
+          if (!touch) {
+            const ring = await card.evaluate(el => [document.activeElement === el, getComputedStyle(el).outlineStyle, getComputedStyle(el).outlineWidth]);
+            assert.deepEqual(ring, [true, 'solid', '3px'], 'A focused card shows a high-contrast ring');
+          }
+        }
         async function takeBeat(end, side, index, expected) {
           const played = await musicInput('spool', end, side);
           if (expected.length) checkChord(played, expected);
@@ -905,14 +996,17 @@ async function play(browser, url, touch, flipOnly) {
             assert.equal(await id('spoolFig_'+panel).locator('li').nth(index).getAttribute('data-spent'), 'true');
           }
         }
-        async function performHocket(choices) {
+        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']]) {
           const recorded = [];
+          const recordedNames = [];
           for (let i=0;i<=4;i++) {
             const tail=i===4, side=i%2?'g':'p';
             const reply=i>0 && choices[i-1]==='Reply';
             const call=!tail && choices[i]==='Call';
             const expected=[...new Set([...(reply?originalPitches[i-1]:[]),...(call?originalPitches[i]:[])])].sort((a,b)=>a-b);
             recorded.push(expected);
+            recordedNames.push(['Kite','Half Moon','Ember Peaks'].filter(name =>
+              (reply ? originalNames[i-1] : []).includes(name) || (call ? originalNames[i] : []).includes(name)));
             const result=await routeHocket(tail?'Call':choices[i],side);
             if (expected.length) checkChord(result,expected);
             else assert.deepEqual(result,[],'A quiet beat has no replacement sound');
@@ -934,7 +1028,9 @@ async function play(browser, url, touch, flipOnly) {
             }
             if (i === 0 && previousSpool) {
               await takeBeat('Last','p',4,previousSpool[4]);
-              assert.equal(await id('scodaFig_p').locator('li[aria-current] strong').textContent(),'Inner');
+              assert.equal(await id('scodaFig_p').locator('.scoda-card[aria-current=step]').getAttribute('data-fold'),'1');
+              await checkCoda(codaModel);
+              await readCard(codaModel, 'p', 0, 'Enter');
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
@@ -951,25 +1047,38 @@ async function play(browser, url, touch, flipOnly) {
           await takeBeat(previousSpool ? 'First' : 'Last', 'p', 2, recorded[2]);
           assert.match(await id('spoolStatus_p').textContent(), /Spool complete/);
           const order = [0,4,3,1,2];
-          for (const [fold, mode, side] of [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']]) {
+          const model = {order, recorded, names: recordedNames, history: [null,null,null], next: 0};
+          await checkCoda(model);
+          await readCard(model, 'p', 2, 'Enter');
+          for (const [fold, mode, side] of folds) {
             const lead = order[fold], partner = order[4-fold];
             const both = mode === 'Both' && lead !== partner;
             const expected = [...new Set([...recorded[lead], ...(both ? recorded[partner] : [])])].sort((a,b)=>a-b);
             const result = await musicInput('scoda', mode, side);
             if (expected.length) checkChord(result,expected);
             else assert.deepEqual(result,[], 'The folded rest stays silent');
+            const unison = both && sameTones(recordedNames[lead], recordedNames[partner]);
+            heardUnison ||= unison;
+            if (fold === 0 && model.history[0]) model.history = [null,null,null];
+            model.history[fold] = {both, unison};
+            model.next = (fold + 1) % 3;
+            const played = expectedCard({...model, next: -1}, fold).summary;
             for (const panel of ['g','p']) {
               const cue = await id('scodaStatus_'+panel).textContent();
-              const label = lead === partner ? 'Center' : both ? 'Together' : 'Solo';
-              assert(cue.includes(label+' · Beat '+(lead+1)+(both?' + '+(partner+1):'')+' ·'),cue);
-              assert.equal(await id('scodaFig_'+panel).locator('li[aria-current=step] strong').textContent(),
-                ['Inner','Center','Outer'][fold]);
+              assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
             }
+            await checkCoda(model);
+            await readCard(model, side, (fold + 2) % 3, fold % 2 ? 'Space' : 'Enter');
           }
+          codaModel = model;
           previousSpool = recorded;
         }
         await performHocket(['Reply','Call','Call','Reply']);
         await performHocket(['Call','Reply','Call','Call']);
+        // Printed stitches 2 and 4 hold the same chord, so beat 2 (call) and beat 5 (reply) fold into a unison.
+        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']]);
+        assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
+        console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
@@ -3103,10 +3212,18 @@ async function offlineShortcut(browser, origin, width) {
       assert((await offline.locator('#spoolStatus_g').textContent()).includes('Beat '+beat+' ·'));
     }
     assert.match(await offline.locator('#spoolStatus_p').textContent(), /Spool complete/);
-    for (const [mode, cue] of [['Both','Together · Beat 5 + 3'],['Solo','Solo · Beat 1'],['Both','Center · Beat 4']]) {
+    for (const [mode, cue] of [['Both',/Outer pair played: (?:Both|Unison), Pick 5 \S+ and Pick 3 \S+\.$/],
+      ['Solo',/Inner pair played: Lead only, Pick 1 \S+\.$/],['Both',/Center played: Final, Pick 4 \S+\.$/]]) {
       await offline.locator('#scoda'+mode+'_p').click();
-      assert((await offline.locator('#scodaStatus_g').textContent()).includes(cue));
+      assert.match(await offline.locator('#scodaStatus_g').textContent(), cue);
     }
+    const offlineCards = await offline.locator('#scodaFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
+      [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
+    assert.deepEqual(offlineCards.map(card => card.slice(0, 2)), [['▶1. OUTER','active'],['✓2. INNER','done'],['✓3. CENTER','done']]);
+    assert.deepEqual(offlineCards.map(card => card[2]), ['NEXT','LEAD 1×','FINAL 1×']);
+    await offline.locator('#scodaFig_p .scoda-card[data-fold="2"]').click();
+    assert.match(await offline.locator('#scodaStatus_g').textContent(), /^Center played: Final, Pick 4 \S+\.$/);
+    assert.equal(await offline.locator('#scodaFig_g [aria-current=step]').getAttribute('data-fold'), '0');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
 
