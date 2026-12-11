@@ -20,6 +20,12 @@ final class SignalHocket {
     private final List<Integer> picks = new ArrayList<>();
     private List<Integer> coda = List.of();
     private int fold;
+    private boolean codaOuterTogether;
+    private boolean codaInnerTogether;
+    private List<Integer> unfoldOrder = List.of();
+    private boolean unfoldOuterTogether;
+    private boolean unfoldInnerTogether;
+    private int unfoldStep;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -34,6 +40,10 @@ final class SignalHocket {
             recorded = List.copyOf(delayed);
             picks.clear();
             coda = List.of();
+            unfoldOrder = List.of();
+            unfoldOuterTogether = false;
+            unfoldInnerTogether = false;
+            unfoldStep = 0;
             first = 0;
             last = ending;
         }
@@ -94,20 +104,49 @@ final class SignalHocket {
         int lead = coda.get(fold);
         int partner = coda.get(coda.size() - 1 - fold);
         boolean together = player.isShiftKeyDown() && lead != partner;
+        if (fold == 0) codaOuterTogether = together;
+        else if (fold == 1) codaInnerTogether = together;
+        String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
+        emitFold(player, frame, card, coda, lead, partner, together, "Spool Coda • Fold " + (fold + 1) + "/3 • " + mode);
+        if (fold == 2) {
+            unfoldOrder = List.copyOf(coda);
+            unfoldOuterTogether = codaOuterTogether;
+            unfoldInnerTogether = codaInnerTogether;
+            unfoldStep = 0;
+        }
+        fold = (fold + 1) % (coda.size() / 2 + 1);
+    }
+
+    boolean hasUnfold() {
+        return !unfoldOrder.isEmpty();
+    }
+
+    void playUnfold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int pairIndex = unfoldOrder.size() / 2 - unfoldStep;
+        int lead = unfoldOrder.get(pairIndex);
+        int partner = unfoldOrder.get(unfoldOrder.size() - 1 - pairIndex);
+        boolean kept = !player.isShiftKeyDown();
+        boolean recordedTogether = pairIndex == 0 ? unfoldOuterTogether : unfoldInnerTogether;
+        boolean together = lead != partner && (kept ? recordedTogether : !recordedTogether);
+        String mode = lead == partner ? "Center" : (kept ? "Kept (" : "Flipped (") + (together ? "Together)" : "Solo)");
+        emitFold(player, frame, card, unfoldOrder, lead, partner, together, "Coda Unfold • Step " + (unfoldStep + 1) + "/3 • " + mode);
+        unfoldStep = (unfoldStep + 1) % (unfoldOrder.size() / 2 + 1);
+    }
+
+    private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,
+                          int lead, int partner, boolean together, String prefix) {
         var notes = new LinkedHashSet<StarLoom.Chart>();
         var stitches = card.stitches();
         addNotes(notes, part(stitches, recorded, lead, false), part(stitches, recorded, lead, true));
         if (together) addNotes(notes, part(stitches, recorded, partner, false), part(stitches, recorded, partner, true));
-        String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
         String beats = "Beat " + (lead + 1) + (together ? " + " + (partner + 1) : "");
-        ConcertStage.overlay(player, "Spool Coda • Fold " + (fold + 1) + "/3 • " + mode + " • " + beats
-            + " • " + sound(player, card, notes));
+        ConcertStage.overlay(player, prefix + " • " + beats + " • " + sound(player, card, notes));
         var right = StarPrint.frameRight(player, frame);
         var up = frame.getDirection().getUnitVec3().cross(right);
         var center = GalleryTrail.framePoint(frame);
-        for (int i = 0; i < coda.size(); i++) {
+        for (int i = 0; i < order.size(); i++) {
             var point = center.add(right.scale((i - 2) * 0.17));
-            int column = coda.get(i);
+            int column = order.get(i);
             GalleryTrail.spark(player, ParticleTypes.WAX_OFF, point);
             if (column == lead || (together && column == partner)) {
                 GalleryTrail.spark(player, ParticleTypes.END_ROD, point.add(up.scale(0.20)));
@@ -115,7 +154,6 @@ final class SignalHocket {
                 drawPart(player, point.add(up.scale(-0.10)), right, part(stitches, recorded, column, true), 0x83CBBE);
             }
         }
-        fold = (fold + 1) % (coda.size() / 2 + 1);
     }
 
     private static RibbonKeepsake.Stitch part(List<RibbonKeepsake.Stitch> stitches, List<Boolean> choices, int column, boolean reply) {
