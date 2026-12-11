@@ -897,15 +897,20 @@ async function play(browser, url, touch, flipOnly) {
           return (((kept ? source : complementary)[pulse-1])?.label || '').split(' + ').filter(Boolean);
         });
         assert.equal(await id('scodaBoard_p').count(), 1, 'The guide includes Spool Coda');
+        assert.equal(await id('unfoldBoard_p').count(), 1, 'The guide includes Coda Unfold');
+        assert(await id('unfoldBoard_p').isHidden(), 'Coda Unfold waits for a completed three-fold Spool Coda');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
         let codaModel = null;
+        let unfoldModel = null;
         const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
         const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
         const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
         const sameTones = (a, b) => a.length > 0 && a.length === b.length && a.every(x => b.includes(x));
         let heardUnison = false;
+        let heardUnfoldUnison = false;
+        let testedUnfoldRestCenter = false;
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -987,6 +992,114 @@ async function play(browser, url, touch, flipOnly) {
             assert.deepEqual(ring, [true, 'solid', '3px'], 'A focused card shows a high-contrast ring');
           }
         }
+        function expectedUnfoldCard(model, step) {
+          const fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const status = step === model.step ? 'active' : model.history[step] ? 'done' : 'upcoming';
+          const entry = status === 'done' ? model.history[step] : null;
+          const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), two = one+' and Pick '+(partner+1)+' '+pickLabel(model,partner);
+          const savedBoth = center ? false : model.modes[fold];
+          const mode = center ? 'Single, '+one : !entry ? 'Kept '+(savedBoth ? 'both' : 'lead')+' or flipped, '+two :
+            (entry.flipped ? 'Flipped, ' : 'Kept, ') + (!entry.both ? 'Lead only, '+one : (entry.unison ? 'Unison, ' : 'Both, ')+two);
+          const rest = i => !model.names[i].length;
+          return {
+            status, bridge: !!entry?.both,
+            title: ['1. CENTER','2. INNER','3. OUTER'][step],
+            icon: {done:'✓', active:'▶', upcoming:''}[status],
+            border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
+            summary: ['Center','Inner pair','Outer pair'][step]+' '+(entry ? 'played' : status)+': '+mode+'.',
+            badge: center ? 'CENTER 1×' : !entry ? (status === 'active' ? 'NEXT' : 'READY') :
+              !entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : entry?.both ? '●' : '○'],
+            labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
+          };
+        }
+        async function checkUnfold(model) {
+          for (const panel of ['g','p']) {
+            assert.equal(await id('unfoldBoard_'+panel).getAttribute('hidden'), null, 'Coda Unfold is unlocked on panel '+panel);
+            const cards = id('unfoldFig_'+panel).locator('.scoda-card');
+            assert.equal(await cards.count(), 3, 'Coda Unfold shows three cards');
+            for (let step = 0; step < 3; step++) {
+              const want = expectedUnfoldCard(model, step);
+              const seen = await cards.nth(step).evaluate(el => {
+                const icon = el.querySelector('.scoda-title .scoda-icon'), style = getComputedStyle(el);
+                const marks = [...el.querySelectorAll('.scoda-node i')];
+                return {
+                  title: el.querySelector('.scoda-title').textContent.slice(icon.textContent.length),
+                  icon: icon.textContent, iconHidden: icon.getAttribute('aria-hidden'),
+                  state: el.dataset.state, current: el.getAttribute('aria-current'), tabindex: el.getAttribute('tabindex'),
+                  role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+                  shapes: marks.map(i => i.textContent), marksHidden: marks.every(i => i.getAttribute('aria-hidden') === 'true'),
+                  roles: [...el.querySelectorAll('.scoda-node')].map(n => n.dataset.role),
+                  labels: [...el.querySelectorAll('.scoda-node b')].map(b => b.textContent),
+                  bridges: [...el.querySelectorAll('.scoda-bridge')].map(b => b.textContent+'|'+b.getAttribute('aria-hidden')),
+                  badge: el.querySelector('.scoda-badge').textContent,
+                  border: style.borderTopStyle+' '+style.borderTopWidth,
+                  columns: getComputedStyle(el.parentElement).gridTemplateColumns.trim().split(/\s+/).length,
+                  row: el.parentElement.children[0].getBoundingClientRect().top === el.getBoundingClientRect().top
+                };
+              });
+              const where = panel+' unfold card '+(step+1);
+              assert.equal(seen.title, want.title, where);
+              assert.equal(seen.icon, want.icon, where+' header icon');
+              assert.equal(seen.iconHidden, 'true');
+              assert.equal(seen.state, want.status, where+' state');
+              assert.equal(seen.current, want.status === 'active' ? 'step' : null, where+' aria-current');
+              assert.equal(seen.tabindex, '0');
+              assert.equal(seen.role, 'button');
+              assert.equal(seen.border, want.border, where+' border');
+              assert.equal(seen.columns, 3, 'Unfold cards sit in three columns');
+              assert(seen.row, 'The three unfold cards sit side by side');
+              assert.deepEqual(seen.shapes, want.shapes, where+' node shapes '+JSON.stringify([seen.shapes, want.shapes]));
+              assert(seen.marksHidden, 'Node shapes are decorative');
+              assert.deepEqual(seen.roles, step === 0 ? ['center'] : ['lead','partner'], 'Lead sits left of partner');
+              assert.deepEqual(seen.labels.map(sortChords), want.labels, where+' pick:pitch '+JSON.stringify([seen.labels, want.labels]));
+              assert.deepEqual(seen.bridges, want.bridge ? ['═══|true'] : [], where+' bridge');
+              assert.equal(seen.badge, want.badge, where+' badge');
+              assert.equal(sortChords(seen.label), sortChords(want.title+'. '+want.summary), where+' accessible label');
+            }
+          }
+        }
+        async function readUnfoldCard(model, side, step, keyName) {
+          const card = id('unfoldFig_'+side).locator('.scoda-card').nth(step);
+          if (touch) await tap(card);
+          else await card.press(keyName);
+          assert.deepEqual(await tones(), [], 'Reading an unfold card plays nothing');
+          const want = sortChords(expectedUnfoldCard(model, step).summary);
+          for (const panel of ['g','p']) {
+            assert.equal(sortChords(await id('unfoldStatus_'+panel).textContent()), want);
+            assert.equal(await id('unfoldFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-step'),
+              String(model.step), 'Reading an unfold card does not advance the step');
+          }
+          if (!touch) {
+            const ring = await card.evaluate(el => [document.activeElement === el, getComputedStyle(el).outlineStyle, getComputedStyle(el).outlineWidth]);
+            assert.deepEqual(ring, [true, 'solid', '3px'], 'A focused unfold card shows a high-contrast ring');
+          }
+        }
+        async function stepUnfold(model, flipped, side) {
+          const step = model.step;
+          const fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold];
+          const center = lead === partner;
+          const savedBoth = center ? false : model.modes[fold];
+          const both = center ? false : (flipped ? !savedBoth : savedBoth);
+          const expected = [...new Set([...model.recorded[lead], ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const result = await musicInput('unfold', flipped ? 'Flip' : 'Kept', side);
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'An unfold rest stays silent');
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardUnfoldUnison ||= unison;
+          if (step === 0 && model.history[0]) model.history = [null, null, null];
+          model.history[step] = {both, flipped: !center && flipped, unison};
+          model.step = (step + 1) % 3;
+          const played = expectedUnfoldCard({...model, step: -1}, step).summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('unfoldStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          await checkUnfold(model);
+          await readUnfoldCard(model, side, (step + 2) % 3, step % 2 ? 'Space' : 'Enter');
+        }
         async function takeBeat(end, side, index, expected) {
           const played = await musicInput('spool', end, side);
           if (expected.length) checkChord(played, expected);
@@ -996,7 +1109,7 @@ async function play(browser, url, touch, flipOnly) {
             assert.equal(await id('spoolFig_'+panel).locator('li').nth(index).getAttribute('data-spent'), 'true');
           }
         }
-        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']]) {
+        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], unfoldFlips = [false, true, false]) {
           const recorded = [];
           const recordedNames = [];
           for (let i=0;i<=4;i++) {
@@ -1028,15 +1141,21 @@ async function play(browser, url, touch, flipOnly) {
             }
             if (i === 0 && previousSpool) {
               await takeBeat('Last','p',4,previousSpool[4]);
-              assert.equal(await id('scodaFig_p').locator('.scoda-card[aria-current=step]').getAttribute('data-fold'),'1');
+              assert.equal(await id('scodaFig_p').locator('.scoda-card[aria-current=step]').getAttribute('data-fold'),String(codaModel.next));
               await checkCoda(codaModel);
               await readCard(codaModel, 'p', 0, 'Enter');
+              if (unfoldModel) {
+                await checkUnfold(unfoldModel);
+                await readUnfoldCard(unfoldModel, 'p', 1, 'Enter');
+              }
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
             if (tail) assert(cue.includes('Phrase complete.'));
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
+          assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
+          unfoldModel = null;
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
@@ -1069,21 +1188,78 @@ async function play(browser, url, touch, flipOnly) {
             }
             await checkCoda(model);
             await readCard(model, side, (fold + 2) % 3, fold % 2 ? 'Space' : 'Enter');
+            if (fold < 2) {
+              if (unfoldModel) await checkUnfold(unfoldModel);
+              else assert(await id('unfoldBoard_'+side).isHidden(), 'Coda Unfold unlocks only after the 3rd fold');
+            } else {
+              unfoldModel = {
+                order: order.slice(),
+                modes: [model.history[0].both, model.history[1].both],
+                recorded,
+                names: recordedNames,
+                history: [null, null, null],
+                step: 0
+              };
+              for (const panel of ['g','p']) {
+                assert.equal(await id('unfoldStatus_'+panel).textContent(), 'Center ready. Unfold kept or flipped.');
+              }
+              await checkUnfold(unfoldModel);
+              await readUnfoldCard(unfoldModel, side, 2, 'Enter');
+            }
+          }
+          for (const [idx, flipped] of unfoldFlips.entries()) {
+            await stepUnfold(unfoldModel, flipped, idx % 2 ? 'g' : 'p');
           }
           codaModel = model;
           previousSpool = recorded;
         }
-        await performHocket(['Reply','Call','Call','Reply']);
-        await performHocket(['Call','Reply','Call','Call']);
+        await performHocket(['Reply','Call','Call','Reply'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [false, true]);
+        // Exercise partial 5-pick refill + 2-fold retention, then 3rd-fold replacement with a silent Rest center.
+        for (const [i,end] of [[4,'Last'],[3,'Last'],[0,'First'],[2,'Last'],[1,'First']]) {
+          await takeBeat(end, i%2 ? 'g' : 'p', i, previousSpool[i]);
+          await checkUnfold(unfoldModel);
+        }
+        codaModel = {order: [4,3,0,2,1], recorded: previousSpool, names: unfoldModel.names, history: [null, null, null], next: 0};
+        for (const [fold, mode, side] of [[0,'Solo','p'],[1,'Both','g']]) {
+          await musicInput('scoda', mode, side);
+          const both = mode === 'Both';
+          const lead = codaModel.order[fold], partner = codaModel.order[4-fold];
+          codaModel.history[fold] = {both, unison: both && sameTones(codaModel.names[lead], codaModel.names[partner])};
+          codaModel.next = (fold + 1) % 3;
+          await checkUnfold(unfoldModel);
+        }
+        await musicInput('scoda', 'Both', 'p');
+        codaModel.history[2] = {both: false, unison: false};
+        codaModel.next = 0;
+        unfoldModel = {
+          order: [4,3,0,2,1],
+          modes: [false, true],
+          recorded: previousSpool,
+          names: unfoldModel.names,
+          history: [null, null, null],
+          step: 0
+        };
+        assert.equal(await id('unfoldStatus_g').textContent(), 'Center ready. Unfold kept or flipped.');
+        await checkUnfold(unfoldModel);
+        await stepUnfold(unfoldModel, true, 'g');
+        testedUnfoldRestCenter = true;
+        await stepUnfold(unfoldModel, false, 'p');
+        await stepUnfold(unfoldModel, true, 'g');
+        await stepUnfold(unfoldModel, false, 'p');
+        await performHocket(['Call','Reply','Call','Call'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [true, false, true]);
         // Printed stitches 2 and 4 hold the same chord, so beat 2 (call) and beat 5 (reply) fold into a unison.
-        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']]);
+        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']], [false, false, true]);
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
+        assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
+        assert(testedUnfoldRestCenter, 'Coda Unfold handles a silent Rest center');
         console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
+        console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card tap/Enter ARIA, partial retention, 3-fold replacement.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
         assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
         assert(await id('scodaBoard_g').isHidden(),'Restarting the flags clears the coda');
+        assert(await id('unfoldBoard_g').isHidden(),'Restarting the flags clears Coda Unfold');
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
         assert.deepEqual(await handCursor(),portableBefore,'The handheld reader has its own place');
@@ -2965,12 +3141,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Spool Coda', exact:true});
+    const button = page.getByRole('link',{name:'Play Coda Unfold', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/spool-coda.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/coda-unfold.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -3224,6 +3400,21 @@ async function offlineShortcut(browser, origin, width) {
     await offline.locator('#scodaFig_p .scoda-card[data-fold="2"]').click();
     assert.match(await offline.locator('#scodaStatus_g').textContent(), /^Center played: Final, Pick 4 \S+\.$/);
     assert.equal(await offline.locator('#scodaFig_g [aria-current=step]').getAttribute('data-fold'), '0');
+    assert(await offline.locator('#unfoldBoard_p').isVisible(), 'Coda Unfold unlocks offline after the 3rd Spool Coda fold');
+    for (const [mode, cue] of [['Flip',/^Center played: Single, Pick 4 \S+\.$/],
+      ['Kept',/^Inner pair played: Kept, Lead only, Pick 1 \S+\.$/],
+      ['Flip',/^Outer pair played: Flipped, Lead only, Pick 5 \S+\.$/]]) {
+      await offline.locator('#unfold'+mode+'_p').click();
+      assert.match(await offline.locator('#unfoldStatus_g').textContent(), cue);
+    }
+    const offlineUnfoldCards = await offline.locator('#unfoldFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
+      [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
+    assert.deepEqual(offlineUnfoldCards.map(card => card.slice(0, 2)), [['▶1. CENTER','active'],['✓2. INNER','done'],['✓3. OUTER','done']]);
+    assert.deepEqual(offlineUnfoldCards.map(card => card[2]), ['CENTER 1×','LEAD 1×','LEAD 1×']);
+    await offline.locator('#unfoldFig_p .scoda-card[data-step="1"]').click();
+    assert.match(await offline.locator('#unfoldStatus_g').textContent(), /^Inner pair played: Kept, Lead only, Pick 1 \S+\.$/);
+    assert.equal(await offline.locator('#unfoldFig_g [aria-current=step]').getAttribute('data-step'), '0');
+    console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
 
@@ -3305,14 +3496,15 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if (!flipOnly && url.protocol !== 'file:') {
+    if ((!flipOnly || (process.argv.includes('--coda-unfold') && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card reading, retention, replacement and clearing.');
     console.log('PASS Spool Coda: five picks unlock three folds, solo and together use original tones, center plays once, refill retains the old score and a replacement clears it.');
     console.log('PASS Hocket Spool: five recorded beats, either endpoint, simultaneous pitches, rest, final singleton, refill, partial retention and replacement.');
     console.log('PASS Signal Hocket: four routed stitches, delayed or silent ending, shared pitches and private reader, keyboard and muted touch.');
