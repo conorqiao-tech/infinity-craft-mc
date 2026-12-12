@@ -901,11 +901,14 @@ async function play(browser, url, touch, flipOnly) {
         assert.equal(await id('scodaBoard_p').count(), 1, 'The guide includes Spool Coda');
         assert.equal(await id('unfoldBoard_p').count(), 1, 'The guide includes Coda Unfold');
         assert(await id('unfoldBoard_p').isHidden(), 'Coda Unfold waits for a completed three-fold Spool Coda');
+        assert.equal(await id('echoBoard_p').count(), 1, 'The guide includes Unfold Echo');
+        assert(await id('echoBoard_p').isHidden(), 'Unfold Echo waits for a completed three-step Coda Unfold');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
         let codaModel = null;
         let unfoldModel = null;
+        let echoModel = null;
         const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
         const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
         const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
@@ -914,6 +917,9 @@ async function play(browser, url, touch, flipOnly) {
         let heardUnfoldUnison = false;
         let testedUnfoldRestCenter = false;
         let checkedUnfoldGuest = false;
+        let heardEchoUnison = false;
+        let testedEchoRestCenter = false;
+        let checkedEchoGuest = false;
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -1106,6 +1112,117 @@ async function play(browser, url, touch, flipOnly) {
           await readUnfoldCard(model, side, (step + 2) % 3, step % 2 ? 'Space' : 'Enter');
           return result;
         }
+        function expectedEchoCard(model, step) {
+          const fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const status = step === model.cursor ? 'active' : model.history[step] ? 'done' : 'upcoming';
+          const entry = status === 'done' ? model.history[step] : null;
+          const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), two = one+' and Pick '+(partner+1)+' '+pickLabel(model,partner);
+          const recordedBoth = center ? false : model.modes[step - 1];
+          const mode = center ? (entry ? entry.dir + ', Single, ' + one : 'Single, ' + one)
+            : !entry ? (recordedBoth ? 'Both' : 'Lead only') + ', forward or backward, ' + two
+            : entry.dir + ', ' + (!entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two);
+          const rest = i => !model.names[i].length;
+          return {
+            status, bridge: !!entry?.both,
+            title: ['1. CENTER','2. INNER','3. OUTER'][step],
+            icon: {done:'✓', active:'▶', upcoming:''}[status],
+            border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
+            summary: ['Center','Inner pair','Outer pair'][step]+' '+(entry ? 'played' : status)+': '+mode+'.',
+            badge: center ? 'CENTER 1×' : !entry ? (status === 'active' ? 'NEXT' : 'READY') :
+              !entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : entry?.both ? '●' : '○'],
+            labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
+          };
+        }
+        async function checkEcho(model) {
+          for (const panel of ['g','p']) {
+            assert.equal(await id('echoBoard_'+panel).getAttribute('hidden'), null, 'Unfold Echo is unlocked on panel '+panel);
+            const cards = id('echoFig_'+panel).locator('.scoda-card');
+            assert.equal(await cards.count(), 3, 'Unfold Echo shows three cards');
+            for (let step = 0; step < 3; step++) {
+              const want = expectedEchoCard(model, step);
+              const seen = await cards.nth(step).evaluate(el => {
+                const icon = el.querySelector('.scoda-title .scoda-icon'), style = getComputedStyle(el);
+                const marks = [...el.querySelectorAll('.scoda-node i')];
+                return {
+                  title: el.querySelector('.scoda-title').textContent.slice(icon.textContent.length),
+                  icon: icon.textContent, iconHidden: icon.getAttribute('aria-hidden'),
+                  state: el.dataset.state, current: el.getAttribute('aria-current'), tabindex: el.getAttribute('tabindex'),
+                  role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+                  shapes: marks.map(i => i.textContent), marksHidden: marks.every(i => i.getAttribute('aria-hidden') === 'true'),
+                  roles: [...el.querySelectorAll('.scoda-node')].map(n => n.dataset.role),
+                  labels: [...el.querySelectorAll('.scoda-node b')].map(b => b.textContent),
+                  bridges: [...el.querySelectorAll('.scoda-bridge')].map(b => b.textContent+'|'+b.getAttribute('aria-hidden')),
+                  badge: el.querySelector('.scoda-badge').textContent,
+                  border: style.borderTopStyle+' '+style.borderTopWidth,
+                  columns: getComputedStyle(el.parentElement).gridTemplateColumns.trim().split(/\s+/).length,
+                  row: el.parentElement.children[0].getBoundingClientRect().top === el.getBoundingClientRect().top
+                };
+              });
+              const where = panel+' echo card '+(step+1);
+              assert.equal(seen.title, want.title, where);
+              assert.equal(seen.icon, want.icon, where+' header icon');
+              assert.equal(seen.iconHidden, 'true');
+              assert.equal(seen.state, want.status, where+' state');
+              assert.equal(seen.current, want.status === 'active' ? 'step' : null, where+' aria-current');
+              assert.equal(seen.tabindex, '0');
+              assert.equal(seen.role, 'button');
+              assert.equal(seen.border, want.border, where+' border');
+              assert.equal(seen.columns, 3, 'Echo cards sit in three columns');
+              assert(seen.row, 'The three echo cards sit side by side');
+              assert.deepEqual(seen.shapes, want.shapes, where+' node shapes '+JSON.stringify([seen.shapes, want.shapes]));
+              assert(seen.marksHidden, 'Node shapes are decorative');
+              assert.deepEqual(seen.roles, step === 0 ? ['center'] : ['lead','partner'], 'Lead sits left of partner');
+              assert.deepEqual(seen.labels.map(sortChords), want.labels, where+' pick:pitch '+JSON.stringify([seen.labels, want.labels]));
+              assert.deepEqual(seen.bridges, want.bridge ? ['═══|true'] : [], where+' bridge');
+              assert.equal(seen.badge, want.badge, where+' badge');
+              assert.equal(sortChords(seen.label), sortChords(want.title+'. '+want.summary), where+' accessible label');
+            }
+          }
+        }
+        async function readEchoCard(model, side, step, keyName) {
+          const card = id('echoFig_'+side).locator('.scoda-card').nth(step);
+          if (touch) await tap(card);
+          else await card.press(keyName);
+          assert.deepEqual(await tones(), [], 'Reading an echo card plays nothing');
+          const want = sortChords(expectedEchoCard(model, step).summary);
+          for (const panel of ['g','p']) {
+            assert.equal(await id('echoStatus_'+panel).getAttribute('role'), 'status', 'echoStatus_'+panel+' has role=status');
+            assert.equal(await id('echoStatus_'+panel).getAttribute('aria-atomic'), 'true', 'echoStatus_'+panel+' has aria-atomic=true');
+            assert.equal(sortChords(await id('echoStatus_'+panel).textContent()), want);
+            assert.equal(await id('echoFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-step'),
+              String(model.cursor), 'Reading an echo card does not advance the cursor');
+          }
+          if (!touch) {
+            const ring = await card.evaluate(el => [document.activeElement === el, getComputedStyle(el).outlineStyle, getComputedStyle(el).outlineWidth]);
+            assert.deepEqual(ring, [true, 'solid', '3px'], 'A focused echo card shows a high-contrast ring');
+          }
+        }
+        async function stepEcho(model, backward, side) {
+          const step = model.cursor;
+          const fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold];
+          const center = lead === partner;
+          const both = center ? false : model.modes[step - 1];
+          const expected = [...new Set([...model.recorded[lead], ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const result = await musicInput('echo', backward ? 'Backward' : 'Forward', side);
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'An echo rest stays silent');
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardEchoUnison ||= unison;
+          if (model.history[step]) model.history = [null, null, null];
+          model.history[step] = {both, dir: backward ? 'Backward' : 'Forward', unison};
+          model.cursor = (step + (backward ? 2 : 1)) % 3;
+          const played = expectedEchoCard({...model, cursor: -1}, step).summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('echoStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          await checkEcho(model);
+          await readEchoCard(model, side, (step + 2) % 3, step % 2 ? 'Space' : 'Enter');
+          return result;
+        }
         async function takeBeat(end, side, index, expected) {
           const played = await musicInput('spool', end, side);
           if (expected.length) checkChord(played, expected);
@@ -1115,7 +1232,7 @@ async function play(browser, url, touch, flipOnly) {
             assert.equal(await id('spoolFig_'+panel).locator('li').nth(index).getAttribute('data-spent'), 'true');
           }
         }
-        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], unfoldFlips = [false, true, false]) {
+        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], unfoldFlips = [false, true, false], echoDirs = []) {
           const recorded = [];
           const recordedNames = [];
           for (let i=0;i<=4;i++) {
@@ -1154,6 +1271,10 @@ async function play(browser, url, touch, flipOnly) {
                 await checkUnfold(unfoldModel);
                 await readUnfoldCard(unfoldModel, 'p', 1, 'Enter');
               }
+              if (echoModel) {
+                await checkEcho(echoModel);
+                await readEchoCard(echoModel, 'p', 2, 'Enter');
+              }
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
@@ -1161,15 +1282,22 @@ async function play(browser, url, touch, flipOnly) {
               // All 4 pending beats have now been routed: Unfold must remain active and playable before beat 5 completes.
               await stepUnfold(unfoldModel, false, 'p');
             }
+            if (i === 3 && echoModel) {
+              // All 4 pending beats have now been routed: Unfold Echo must also remain active and playable before beat 5 completes.
+              await stepEcho(echoModel, true, 'p');
+            }
             if (tail) assert(cue.includes('Phrase complete.'));
           }
           for (const panel of ['g','p']) {
             assert.equal(await id('scodaBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears the old coda on '+panel);
             assert.equal(await id('unfoldBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Coda Unfold on '+panel);
+            assert.equal(await id('echoBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Unfold Echo on '+panel);
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
+          assert(await id('echoBoard_p').isHidden(),'A new complete Hocket clears Unfold Echo');
           unfoldModel = null;
+          echoModel = null;
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
@@ -1233,16 +1361,80 @@ async function play(browser, url, touch, flipOnly) {
             }
           }
           for (const [idx, flipped] of unfoldFlips.entries()) {
+            const playedStep = unfoldModel.step;
             await stepUnfold(unfoldModel, flipped, idx % 2 ? 'g' : 'p');
+            if (playedStep < 2) {
+              if (echoModel) await checkEcho(echoModel);
+              else assert(await id('echoBoard_'+(idx % 2 ? 'g' : 'p')).isHidden(), 'Unfold Echo unlocks only after the 3rd Unfold step');
+            } else {
+              echoModel = {
+                order: unfoldModel.order.slice(),
+                modes: [unfoldModel.history[1].both, unfoldModel.history[2].both],
+                recorded: unfoldModel.recorded,
+                names: unfoldModel.names,
+                history: [null, null, null],
+                cursor: 0
+              };
+              for (const panel of ['g','p']) {
+                assert.equal(await id('echoStatus_'+panel).textContent(), 'Center ready. Echo forward or backward.');
+              }
+              await checkEcho(echoModel);
+              await readEchoCard(echoModel, idx % 2 ? 'g' : 'p', 2, 'Enter');
+              if (!checkedEchoGuest) {
+                checkedEchoGuest = true;
+                const guest = await page.context().newPage();
+                try {
+                  await guest.goto(url);
+                  assert.equal(await guest.locator('#echoBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Unfold Echo hidden');
+                  assert(await guest.locator('#echoBoard_p').isHidden(), 'Guest page cannot see active Unfold Echo session');
+                } finally {
+                  await guest.close();
+                }
+              }
+            }
+          }
+          for (const [idx, backward] of echoDirs.entries()) {
+            await stepEcho(echoModel, backward, idx % 2 ? 'g' : 'p');
           }
           codaModel = model;
           previousSpool = recorded;
         }
-        await performHocket(['Reply','Call','Call','Reply'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [false, true]);
-        // Exercise partial 5-pick refill + 2-fold retention, then 3rd-fold replacement with a silent Rest center.
+        await performHocket(['Reply','Call','Call','Reply'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [false, true], []);
+        // Unlock Unfold Echo by finishing step 2 (Outer), then test bidirectional wrap, partial retention, replacement, and rest center.
+        await stepUnfold(unfoldModel, false, 'p');
+        echoModel = {
+          order: unfoldModel.order.slice(),
+          modes: [unfoldModel.history[1].both, unfoldModel.history[2].both],
+          recorded: unfoldModel.recorded,
+          names: unfoldModel.names,
+          history: [null, null, null],
+          cursor: 0
+        };
+        for (const panel of ['g','p']) {
+          assert.equal(await id('echoStatus_'+panel).textContent(), 'Center ready. Echo forward or backward.');
+        }
+        await checkEcho(echoModel);
+        await readEchoCard(echoModel, 'p', 1, 'Enter');
+        if (!checkedEchoGuest) {
+          checkedEchoGuest = true;
+          const guest = await page.context().newPage();
+          try {
+            await guest.goto(url);
+            assert.equal(await guest.locator('#echoBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Unfold Echo hidden');
+            assert(await guest.locator('#echoBoard_p').isHidden(), 'Guest page cannot see active Unfold Echo session');
+          } finally {
+            await guest.close();
+          }
+        }
+        // Step backward 0 -> 2 -> 1 -> 0, then forward 0 -> 1.
+        for (const [backward, side] of [[true,'g'],[true,'p'],[true,'g'],[false,'p']]) {
+          await stepEcho(echoModel, backward, side);
+        }
+        // Exercise partial 5-pick refill + 2-fold + 3rd-fold replacement of Unfold (while Echo stays retained!), then 3rd-step replacement of Echo with a silent Rest center.
         for (const [i,end] of [[4,'Last'],[3,'Last'],[0,'First'],[2,'Last'],[1,'First']]) {
           await takeBeat(end, i%2 ? 'g' : 'p', i, previousSpool[i]);
           await checkUnfold(unfoldModel);
+          await checkEcho(echoModel);
         }
         codaModel = {order: [4,3,0,2,1], recorded: previousSpool, names: unfoldModel.names, history: [null, null, null], next: 0};
         for (const [fold, mode, side] of [[0,'Solo','p'],[1,'Both','g']]) {
@@ -1252,6 +1444,7 @@ async function play(browser, url, touch, flipOnly) {
           codaModel.history[fold] = {both, unison: both && sameTones(codaModel.names[lead], codaModel.names[partner])};
           codaModel.next = (fold + 1) % 3;
           await checkUnfold(unfoldModel);
+          await checkEcho(echoModel);
         }
         await musicInput('scoda', 'Both', 'p');
         codaModel.history[2] = {both: false, unison: false};
@@ -1266,6 +1459,8 @@ async function play(browser, url, touch, flipOnly) {
         };
         assert.equal(await id('unfoldStatus_g').textContent(), 'Center ready. Unfold kept or flipped.');
         await checkUnfold(unfoldModel);
+        // Echo from the previous Unfold must still be retained at cursor 1 after Spool Coda replaced Unfold!
+        await checkEcho(echoModel);
         assert.deepEqual(unfoldModel.recorded[unfoldModel.order[2]], [], 'Center pick for rest test must have empty recorded pitches');
         const restCenterNotes = await stepUnfold(unfoldModel, true, 'g');
         assert.deepEqual(restCenterNotes, [], 'Rest center emits zero tones');
@@ -1274,23 +1469,52 @@ async function play(browser, url, touch, flipOnly) {
         testedUnfoldRestCenter = unfoldModel.recorded[unfoldModel.order[2]].length === 0
           && restCenterNotes.length === 0
           && restCenterLabel === (unfoldModel.order[2] + 1) + ':Rest';
+        // Partial Unfold steps 0 and 1 retain the previous Echo!
+        await checkEcho(echoModel);
         await stepUnfold(unfoldModel, false, 'p');
+        await checkEcho(echoModel);
+        // Step 2 finishes the new 3-step Unfold pass and replaces Echo (resetting cursor = 0, modes = [true, true], Rest center).
         await stepUnfold(unfoldModel, true, 'g');
+        echoModel = {
+          order: unfoldModel.order.slice(),
+          modes: [unfoldModel.history[1].both, unfoldModel.history[2].both],
+          recorded: unfoldModel.recorded,
+          names: unfoldModel.names,
+          history: [null, null, null],
+          cursor: 0
+        };
+        assert.equal(await id('echoStatus_g').textContent(), 'Center ready. Echo forward or backward.');
+        await checkEcho(echoModel);
+        assert.deepEqual(echoModel.recorded[echoModel.order[2]], [], 'Echo center pick for rest test must have empty recorded pitches');
+        const restEchoNotes = await stepEcho(echoModel, true, 'p');
+        assert.deepEqual(restEchoNotes, [], 'Echo rest center emits zero tones');
+        const restEchoLabel = await id('echoFig_p').locator('.scoda-card[data-step="0"] .scoda-node b').textContent();
+        assert.equal(restEchoLabel, (echoModel.order[2] + 1) + ':Rest', 'Echo rest center renders Pick:Rest label');
+        testedEchoRestCenter = echoModel.recorded[echoModel.order[2]].length === 0
+          && restEchoNotes.length === 0
+          && restEchoLabel === (echoModel.order[2] + 1) + ':Rest';
+        await stepEcho(echoModel, false, 'g');
+        await stepEcho(echoModel, false, 'p');
         await stepUnfold(unfoldModel, false, 'p');
-        await performHocket(['Call','Reply','Call','Call'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [true, false, true]);
+        await checkEcho(echoModel);
+        await performHocket(['Call','Reply','Call','Call'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [true, false, true], [false, false, true, true]);
         // Printed stitches 2 and 4 hold the same chord, so beat 2 (call) and beat 5 (reply) fold into a unison.
-        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']], [false, false, true]);
+        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']], [false, false, true], [false, false, true]);
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
         assert(testedUnfoldRestCenter, 'Coda Unfold handles a silent Rest center');
+        assert(heardEchoUnison, 'Unfold Echo labels an identical played pair UNISON 1×');
+        assert(testedEchoRestCenter, 'Unfold Echo handles a silent Rest center');
         console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
         console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card tap/Enter ARIA, partial retention, 3-fold replacement.');
+        console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card tap/Enter/Space ARIA, partial retention, 3-step replacement.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
         assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
         assert(await id('scodaBoard_g').isHidden(),'Restarting the flags clears the coda');
         assert(await id('unfoldBoard_g').isHidden(),'Restarting the flags clears Coda Unfold');
+        assert(await id('echoBoard_g').isHidden(),'Restarting the flags clears Unfold Echo');
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
         assert.deepEqual(await handCursor(),portableBefore,'The handheld reader has its own place');
@@ -3173,12 +3397,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Coda Unfold', exact:true});
+    const button = page.getByRole('link',{name:'Play Unfold Echo', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/coda-unfold.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/unfold-echo.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -3446,6 +3670,21 @@ async function offlineShortcut(browser, origin, width) {
     await offline.locator('#unfoldFig_p .scoda-card[data-step="1"]').click();
     assert.match(await offline.locator('#unfoldStatus_g').textContent(), /^Inner pair played: Kept, Lead only, Pick 1 \S+\.$/);
     assert.equal(await offline.locator('#unfoldFig_g [aria-current=step]').getAttribute('data-step'), '0');
+    assert(await offline.locator('#echoBoard_p').isVisible(), 'Unfold Echo unlocks offline after the 3rd Coda Unfold step');
+    for (const [dir, cue] of [['Backward',/^Center played: Backward, Single, Pick 4 \S+\.$/],
+      ['Backward',/^Outer pair played: Backward, Lead only, Pick 5 \S+\.$/],
+      ['Forward',/^Inner pair played: Forward, Lead only, Pick 1 \S+\.$/]]) {
+      await offline.locator('#echo'+dir+'_p').click();
+      assert.match(await offline.locator('#echoStatus_g').textContent(), cue);
+    }
+    const offlineEchoCards = await offline.locator('#echoFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
+      [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
+    assert.deepEqual(offlineEchoCards.map(card => card.slice(0, 2)), [['✓1. CENTER','done'],['✓2. INNER','done'],['▶3. OUTER','active']]);
+    assert.deepEqual(offlineEchoCards.map(card => card[2]), ['CENTER 1×','LEAD 1×','NEXT']);
+    await offline.locator('#echoFig_p .scoda-card[data-step="1"]').click();
+    assert.match(await offline.locator('#echoStatus_g').textContent(), /^Inner pair played: Forward, Lead only, Pick 1 \S+\.$/);
+    assert.equal(await offline.locator('#echoFig_g [aria-current=step]').getAttribute('data-step'), '2');
+    console.log('PASS offline Unfold Echo at '+width+'px: echoed Center -> Outer -> Inner across backward and forward wrap.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
@@ -3528,14 +3767,15 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if ((!flipOnly || (process.argv.includes('--coda-unfold') && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
+    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card reading, retention, replacement and clearing.');
     console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card reading, retention, replacement and clearing.');
     console.log('PASS Spool Coda: five picks unlock three folds, solo and together use original tones, center plays once, refill retains the old score and a replacement clears it.');
     console.log('PASS Hocket Spool: five recorded beats, either endpoint, simultaneous pitches, rest, final singleton, refill, partial retention and replacement.');
