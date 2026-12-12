@@ -2679,16 +2679,22 @@ public class FolioSoundcheckGameTests {
             var offFrame = signal(g, 2, other, Items.GOLD_INGOT, false);
             c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Gold on another frame rotates that frame");
             c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Coda Unfold")), "Other frames do not play anchored unfold");
-            // Partial refill (4 picks) retains existing unfold.
-            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FLINT, true);
+            // Partial refill (2 and 4 picks) retains existing unfold and step progression.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
             check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 3");
-            // Finish 5th refill pick -> new order [4,3,2,1,0] (5,4,3,2,1), then only 2 coda folds -> still retains old unfold at Step 2/3.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 2/3 • Kept (Together) • Beat 2 + 4");
+            // Finish 5th refill pick -> new order [4,3,2,1,0] (5,4,3,2,1) with opposite modes -> partial 1 and 2 folds retain old unfold.
             signal(g, 2, frame, Items.FLINT, false);
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 1", a, b);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Solo) • Beat 1", a, b);
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 4");
-            // Partial Signal Hocket (4 feather taps) also retains existing unfold.
-            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 3");
+            // Partial Signal Hocket (2 and 4 feather taps) also retains existing unfold.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FEATHER, false);
             check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 2/3 • Kept (Together) • Beat 2 + 4");
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Solo) • Beat 1", a, b);
             // Start a fresh 5-pick spool [4,3,0,1,2] (5,4,1,2,3) and complete all 3 folds -> replaces unfold and resets to Step 1/3.
             for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
@@ -2696,13 +2702,14 @@ public class FolioSoundcheckGameTests {
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
             check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 1", a, b);
             check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Together) • Beat 4 + 2");
-            // Guest isolation: visitor 1 cannot play visitor 2's Coda Unfold.
+            // Guest isolation: visitor 1 cannot play visitor 2's Coda Unfold, and owner's Outer step stays intact.
             int guestRot = frame.getRotation();
             var guest = signal(g, 1, frame, Items.GOLD_INGOT, false);
             c.assertValueEqual(frame.getRotation(), (guestRot + 1) % 8, "Guest gold rotates frame instead of playing unfold");
             c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Coda Unfold")), "Each performer earns their own Coda Unfold");
-            // Completing a new 5-beat Signal Hocket clears Coda Unfold.
-            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Together) • Beat 5 + 3", a, b);
+            // Completing the pending Signal Hocket on Beat 5/5 immediately clears Coda Unfold.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
             int rotAfterHocket = frame.getRotation();
             var cleared = signal(g, 2, frame, Items.GOLD_INGOT, false);
             c.assertValueEqual(frame.getRotation(), (rotAfterHocket + 1) % 8, "Finished new hocket clears Coda Unfold");
