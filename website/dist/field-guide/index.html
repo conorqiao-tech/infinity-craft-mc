@@ -782,6 +782,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="scodaFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="scodaSolo_g">Play solo</button><button type="button" class="btn" id="scodaBoth_g">Play together</button></div>
 <p class="status" id="scodaStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="unfoldBoard_g" aria-labelledby="unfoldTitle_g" hidden>
+<div><h2 id="unfoldTitle_g">Coda Unfold</h2><p>Unfold the finished coda from the center outward. Replay the saved modes with Unfold kept, or invert the pair choices with Unfold flipped.</p></div>
+<div><div class="hocket-score scoda-score" id="unfoldFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="unfoldKept_g">Unfold kept</button><button type="button" class="btn" id="unfoldFlip_g">Unfold flipped</button></div>
+<p class="status" id="unfoldStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1253,6 +1258,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Signal Hocket: after matching all four flags, use a feather on the same frame. Tap for a call now or sneak-tap for a reply one beat later. The fifth tap plays the ending.</li>
 <li>Hocket Spool: finish the fifth beat, then use flint on the frame for the first remaining beat, or sneak-use it for the last.</li>
 <li>Spool Coda: after all five flint picks, tap the same frame with a copper ingot for solo or sneak-tap for both beats of a fold.</li>
+<li>Coda Unfold: after all three Spool Coda folds, tap the same frame with a gold ingot to unfold kept modes or sneak-tap for flipped modes, from center to outer pair.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1613,6 +1619,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="scodaFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="scodaSolo_p">Play solo</button><button type="button" class="btn" id="scodaBoth_p">Play together</button></div>
 <p class="status" id="scodaStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="unfoldBoard_p" aria-labelledby="unfoldTitle_p" hidden>
+<div><h2 id="unfoldTitle_p">Coda Unfold</h2><p>Unfold the finished coda from the center outward. Replay the saved modes with Unfold kept, or invert the pair choices with Unfold flipped.</p></div>
+<div><div class="hocket-score scoda-score" id="unfoldFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="unfoldKept_p">Unfold kept</button><button type="button" class="btn" id="unfoldFlip_p">Unfold flipped</button></div>
+<p class="status" id="unfoldStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5154,7 +5165,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5256,7 +5267,113 @@ function playSpoolCoda(together) {
   coda.played = fold;
   coda.both = both;
   coda.next = (fold + 1) % 3;
+  if (fold === 2) {
+    spool.unfold = {
+      order: coda.order.slice(),
+      modes: [coda.history[0].both, coda.history[1].both],
+      step: 0,
+      history: [null, null, null],
+      message: 'Center ready. Unfold kept or flipped.'
+    };
+  }
   FFK.forEach(renderSpoolCoda);
+}
+
+const UNFOLD_FOLDS = ['Center', 'Inner pair', 'Outer pair'];
+const UNFOLD_TITLES = ['1. CENTER', '2. INNER', '3. OUTER'];
+
+function unfoldFold(order, step) {
+  return codaFold(order, 2 - step);
+}
+
+function unfoldCardState(unfold, step) {
+  return step === unfold.step ? 'active' : unfold.history[step] ? 'done' : 'upcoming';
+}
+
+function unfoldSummary(spool, step, entry, status) {
+  const unfold = spool.unfold;
+  const {lead, partner} = unfoldFold(unfold.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = UNFOLD_FOLDS[step] + ' ' + status + ': ';
+  if (lead === partner) return name + 'Single, ' + one + '.';
+  const savedBoth = unfold.modes[2 - step];
+  if (!entry) return name + 'Kept ' + (savedBoth ? 'both' : 'lead') + ' or flipped, ' + two + '.';
+  const mode = entry.flipped ? 'Flipped' : 'Kept';
+  if (!entry.both) return name + mode + ', Lead only, ' + one + '.';
+  return name + mode + ', ' + (entry.unison ? 'Unison, ' : 'Both, ') + two + '.';
+}
+
+function unfoldCardStatus(spool, step) {
+  const status = unfoldCardState(spool.unfold, step);
+  const done = status === 'done';
+  return unfoldSummary(spool, step, done ? spool.unfold.history[step] : null, done ? 'played' : status);
+}
+
+function playCodaUnfold(flipped) {
+  const spool = hocket?.spool;
+  const unfold = spool?.unfold;
+  if (!unfold) return;
+  const step = unfold.step;
+  const {lead, partner} = unfoldFold(unfold.order, step);
+  const center = lead === partner;
+  const savedBoth = center ? false : unfold.modes[2 - step];
+  const both = center ? false : (flipped ? !savedBoth : savedBoth);
+  const leadVoice = spool.beats[lead], partnerVoice = spool.beats[partner];
+  const unison = both && leadVoice.tones.length > 0 && partnerVoice.tones.length === leadVoice.tones.length &&
+    leadVoice.tones.every(t => partnerVoice.tones.includes(t));
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, flipped: !center && flipped, unison, center, tones};
+  entry.summary = unfoldSummary(spool, step, entry, 'played');
+  if (step === 0 && unfold.history[0]) unfold.history = [null, null, null];
+  unfold.history[step] = entry;
+  unfold.message = audio + entry.summary;
+  unfold.step = (step + 1) % 3;
+  FFK.forEach(renderCodaUnfold);
+}
+
+function announceUnfoldCard(step) {
+  const spool = hocket?.spool;
+  if (!spool?.unfold) return;
+  spool.unfold.message = unfoldCardStatus(spool, step);
+  FFK.forEach(panel => { $('unfoldStatus_' + panel).textContent = spool.unfold.message; });
+}
+
+function renderCodaUnfold(panel) {
+  const spool = hocket?.spool;
+  const unfold = spool?.unfold;
+  $('unfoldBoard_' + panel).hidden = !unfold;
+  if (!unfold) return;
+  const cards = UNFOLD_TITLES.map((title, step) => {
+    const {lead, partner} = unfoldFold(unfold.order, step);
+    const status = unfoldCardState(unfold, step);
+    const entry = status === 'done' ? unfold.history[step] : null;
+    const center = lead === partner;
+    const bridged = !!entry?.both;
+    function node(index, role, included) {
+      const pick = codaPick(spool, index);
+      const shape = pick.rest ? '◇' : center ? '▶●◀' : included ? '●' : '○';
+      const kind = pick.rest ? 'rest' : included ? 'filled' : 'ring';
+      return '<span class="scoda-node" data-role="' + role + '" data-shape="' + kind + '"><i aria-hidden="true">' +
+        shape + '</i><b>' + pick.pick + ':' + pick.notes + '</b></span>';
+    }
+    const pair = center ? node(lead, 'center', true) : node(lead, 'lead', true) +
+      (bridged ? '<span class="scoda-bridge" aria-hidden="true">═══</span>' : '') + node(partner, 'partner', bridged);
+    const badge = center ? 'CENTER 1×' : entry ? (!entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×')
+      : status === 'active' ? 'NEXT' : 'READY';
+    const icon = status === 'done' ? '✓' : status === 'active' ? '▶' : '';
+    return '<div class="scoda-card" role="button" tabindex="0" data-step="' + step + '" data-state="' + status + '"' +
+      (status === 'active' ? ' aria-current="step"' : '') + ' aria-label="' + title + '. ' + unfoldCardStatus(spool, step) +
+      '"><strong class="scoda-title"><span class="scoda-icon" aria-hidden="true">' + icon + '</span>' + title +
+      '</strong><div class="scoda-pair" data-bridge="' + bridged + '"' + (center ? ' data-center' : '') + '>' + pair +
+      '</div><small class="scoda-badge"' + (entry || center ? '' : ' data-pending') + '>' + badge + '</small></div>';
+  });
+  $('unfoldFig_' + panel).innerHTML = '<header><strong>Coda Unfold</strong><span>Pick order · ' +
+    unfold.order.map(index => index + 1).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Coda Unfold steps">' +
+    cards.join('') + '</div>';
+  $('unfoldStatus_' + panel).textContent = unfold.message;
 }
 
 function announceSpoolCard(fold) {
@@ -5267,6 +5384,7 @@ function announceSpoolCard(fold) {
 }
 
 function renderSpoolCoda(panel) {
+  renderCodaUnfold(panel);
   const spool = hocket?.spool;
   const coda = spool?.coda;
   $('scodaBoard_' + panel).hidden = !coda;
@@ -8451,6 +8569,19 @@ for (const panel of FFK) {
     if (!card || (event.key !== 'Enter' && event.key !== ' ')) return;
     event.preventDefault();
     announceSpoolCard(Number(card.dataset.fold));
+  });
+  $('unfoldKept_' + panel).addEventListener('click', () => playCodaUnfold(false));
+  $('unfoldFlip_' + panel).addEventListener('click', () => playCodaUnfold(true));
+  const unfoldCard = event => event.target.closest('.scoda-card[data-step]');
+  $('unfoldFig_' + panel).addEventListener('click', event => {
+    const card = unfoldCard(event);
+    if (card) announceUnfoldCard(Number(card.dataset.step));
+  });
+  $('unfoldFig_' + panel).addEventListener('keydown', event => {
+    const card = unfoldCard(event);
+    if (!card || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    announceUnfoldCard(Number(card.dataset.step));
   });
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
