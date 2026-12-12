@@ -442,3 +442,9 @@ The spool plays your last finished arrangement, including simultaneous pitches a
 After five flint picks, tap the same framed ribbon with plain copper. The three folds use your pick order. First meets last, second meets fourth, then the middle beat plays once. Stand for the leading beat or sneak to sound both together. Shared pitches sound once and rests stay silent. The bright sparks mark the sounding positions in pick order, including a silent beat when selected.
 
 Continue tapping to loop the three folds. A partial new spool pass keeps the current coda. Finishing all five picks replaces it. Finishing a new feather phrase opens a fresh spool.
+
+### Coda Unfold
+
+After completing all three folds of Spool Coda, tap the same framed ribbon with a plain gold ingot to play the folded arrangement back in reverse: Center, then Inner, then Outer, looping every three taps. Stand to keep the pair choice you used in Spool Coda (Solo or Together), or sneak-tap to flip it; the Center step always plays its single beat once. Shared pitches sound once and silent rests remain silent.
+
+Partial spool refills, partial Spool Coda passes, or an unfinished feather phrase keep the unlocked Coda Unfold intact. Completing another full three-fold Spool Coda replaces the unfold order and resets to the Center step; finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.

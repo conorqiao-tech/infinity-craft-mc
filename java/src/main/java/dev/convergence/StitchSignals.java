@@ -72,11 +72,13 @@ final class StitchSignals {
             return false;
         }
         if (run.hocket() == null || (tool == Items.FLINT && !run.hocket().hasSpool())
-            || (tool == Items.COPPER_INGOT && !run.hocket().hasCoda())) return false;
+            || (tool == Items.COPPER_INGOT && !run.hocket().hasCoda())
+            || (tool == Items.GOLD_INGOT && !run.hocket().hasUnfold())) return false;
         if (CodaPostcard.canListen(player)) {
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
-            if (tool == Items.COPPER_INGOT) run.hocket().playCoda(player, frame, card);
+            if (tool == Items.GOLD_INGOT) run.hocket().playUnfold(player, frame, card);
+            else if (tool == Items.COPPER_INGOT) run.hocket().playCoda(player, frame, card);
             else if (tool == Items.FLINT) run.hocket().unwind(player, frame, card);
             else run.hocket().tap(player, frame, card);
         }
