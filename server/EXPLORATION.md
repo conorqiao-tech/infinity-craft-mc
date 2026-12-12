@@ -448,3 +448,9 @@ Continue tapping to loop the three folds. A partial new spool pass keeps the cur
 After completing all three folds of Spool Coda, tap the same framed ribbon with a plain gold ingot to play the folded arrangement back in reverse: Center, then Inner, then Outer, looping every three taps. Stand to keep the pair choice you used in Spool Coda (Solo or Together), or sneak-tap to flip it; the Center step always plays its single beat once. Shared pitches sound once and silent rests remain silent.
 
 Partial spool refills, partial Spool Coda passes, or an unfinished feather phrase keep the unlocked Coda Unfold intact. Completing another full three-fold Spool Coda replaces the unfold order and resets to the Center step; finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Unfold Echo
+
+After completing all three steps of Coda Unfold, tap the same framed ribbon with a plain iron ingot to echo the unfolded arrangement using the exact Solo or Together choices you played in Coda Unfold. Tap standing to step forward (`Center → Inner → Outer`), or sneak-tap to step backward (`Center → Outer → Inner`), looping across all three steps. Shared pitches sound once and rests remain silent.
+
+Partial Coda Unfold passes, partial Spool Coda passes, partial spool refills, or an unfinished feather phrase retain the unlocked Unfold Echo. Completing another full three-step Coda Unfold replaces the echo snapshot and resets to Center; finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.

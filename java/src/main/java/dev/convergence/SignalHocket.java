@@ -26,6 +26,12 @@ final class SignalHocket {
     private boolean unfoldOuterTogether;
     private boolean unfoldInnerTogether;
     private int unfoldStep;
+    private boolean unfoldInnerPlayedTogether;
+    private boolean unfoldOuterPlayedTogether;
+    private List<Integer> echoOrder = List.of();
+    private boolean echoOuterTogether;
+    private boolean echoInnerTogether;
+    private int echoCursor;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -44,6 +50,12 @@ final class SignalHocket {
             unfoldOuterTogether = false;
             unfoldInnerTogether = false;
             unfoldStep = 0;
+            unfoldInnerPlayedTogether = false;
+            unfoldOuterPlayedTogether = false;
+            echoOrder = List.of();
+            echoOuterTogether = false;
+            echoInnerTogether = false;
+            echoCursor = 0;
             first = 0;
             last = ending;
         }
@@ -113,6 +125,8 @@ final class SignalHocket {
             unfoldOuterTogether = codaOuterTogether;
             unfoldInnerTogether = codaInnerTogether;
             unfoldStep = 0;
+            unfoldInnerPlayedTogether = false;
+            unfoldOuterPlayedTogether = false;
         }
         fold = (fold + 1) % (coda.size() / 2 + 1);
     }
@@ -128,9 +142,36 @@ final class SignalHocket {
         boolean kept = !player.isShiftKeyDown();
         boolean recordedTogether = pairIndex == 0 ? unfoldOuterTogether : unfoldInnerTogether;
         boolean together = lead != partner && (kept ? recordedTogether : !recordedTogether);
+        if (unfoldStep == 1) unfoldInnerPlayedTogether = together;
+        else if (unfoldStep == 2) unfoldOuterPlayedTogether = together;
         String mode = lead == partner ? "Center" : (kept ? "Kept (" : "Flipped (") + (together ? "Together)" : "Solo)");
         emitFold(player, frame, card, unfoldOrder, lead, partner, together, "Coda Unfold • Step " + (unfoldStep + 1) + "/3 • " + mode);
+        if (unfoldStep == 2) {
+            echoOrder = List.copyOf(unfoldOrder);
+            echoInnerTogether = unfoldInnerPlayedTogether;
+            echoOuterTogether = unfoldOuterPlayedTogether;
+            echoCursor = 0;
+        }
         unfoldStep = (unfoldStep + 1) % (unfoldOrder.size() / 2 + 1);
+    }
+
+    boolean hasEcho() {
+        return !echoOrder.isEmpty();
+    }
+
+    void playEcho(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int step = echoCursor;
+        int pairIndex = echoOrder.size() / 2 - step;
+        int lead = echoOrder.get(pairIndex);
+        int partner = echoOrder.get(echoOrder.size() - 1 - pairIndex);
+        boolean together = lead != partner && (pairIndex == 0 ? echoOuterTogether : echoInnerTogether);
+        boolean backward = player.isShiftKeyDown();
+        String dir = backward ? "Backward" : "Forward";
+        String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
+        emitFold(player, frame, card, echoOrder, lead, partner, together,
+            "Unfold Echo • Step " + (step + 1) + "/3 • " + dir + " (" + mode + ")");
+        int cycle = echoOrder.size() / 2 + 1;
+        echoCursor = (step + (backward ? cycle - 1 : 1)) % cycle;
     }
 
     private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,

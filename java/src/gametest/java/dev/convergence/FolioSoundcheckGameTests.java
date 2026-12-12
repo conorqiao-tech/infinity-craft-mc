@@ -2595,6 +2595,151 @@ public class FolioSoundcheckGameTests {
         }
     }
 
+    @GameTest public void unfoldEchoLocksUntilThirdUnfoldStepPlaysRecordedModesBidirectionallyAndDeduplicatesPitches(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "EchoMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var solo = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(original.get(3).notes().getLast()));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), solo, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            // Pick order 1,5,4,3,2 -> Outer (1,2), Inner (5,3), Center 4.
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", high, low);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 5");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 4");
+            int rotation = frame.getRotation();
+            var beforeUnfold = signal(g, 2, frame, Items.IRON_INGOT, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain iron rotates frame before Coda Unfold completes");
+            c.assertTrue(overlays(beforeUnfold).stream().noneMatch(s -> s.contains("Unfold Echo")), "Locked before unfold step 1");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 4");
+            rotation = frame.getRotation();
+            c.assertTrue(overlays(signal(g, 2, frame, Items.IRON_INGOT, false)).stream().noneMatch(s -> s.contains("Unfold Echo")),
+                "Locked after unfold step 1");
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain iron rotates after unfold step 1");
+            // Flip Inner and Outer to Together during Coda Unfold; Unfold Echo must lock until step 3 finishes.
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Together) • Beat 5 + 3");
+            rotation = frame.getRotation();
+            c.assertTrue(overlays(signal(g, 2, frame, Items.IRON_INGOT, false)).stream().noneMatch(s -> s.contains("Unfold Echo")),
+                "Locked after unfold step 2");
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain iron rotates after unfold step 2");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 3/3 • Flipped (Together) • Beat 1 + 2", high, low);
+            // Forward cycle: Step 1 -> 2 -> 3 -> 1, replaying the flipped Together choices and deduplicating shared low pitch.
+            rotation = frame.getRotation();
+            var step1 = signal(g, 2, frame, Items.IRON_INGOT, false);
+            check(c, step1, "Unfold Echo • Step 1/3 • Forward (Center) • Beat 4");
+            c.assertTrue(overlays(step1).stream().anyMatch(s -> s.contains("Rest")), "Silent center stays a rest");
+            c.assertValueEqual(frame.getRotation(), rotation, "Unlocked Unfold Echo leaves frame in place");
+            c.assertValueEqual(particles(step1, ParticleTypes.END_ROD).size(), 1, "Center sparks once");
+            c.assertTrue(particles(step1, ParticleTypes.WAX_OFF).size() >= 5, "All five columns emit wax sparks");
+            var step2 = signal(g, 2, frame, Items.IRON_INGOT, false);
+            check(c, step2, "Unfold Echo • Step 2/3 • Forward (Together) • Beat 5 + 3");
+            c.assertTrue(overlays(step2).stream().anyMatch(s -> s.contains("Rest")), "Together rest pair stays silent");
+            c.assertValueEqual(particles(step2, ParticleTypes.END_ROD).size(), 2, "Both inner columns spark");
+            var step3 = signal(g, 2, frame, Items.IRON_INGOT, false);
+            check(c, step3, "Unfold Echo • Step 3/3 • Forward (Together) • Beat 1 + 2", high, low);
+            c.assertValueEqual(particles(step3, ParticleTypes.END_ROD).size(), 2, "Both outer columns spark");
+            // Backward cycle from cursor 0: Step 1 -> wraps to Step 3 -> Step 2 -> Step 1 -> forward to Step 2.
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 1/3 • Backward (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 3/3 • Backward (Together) • Beat 1 + 2", high, low);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 2/3 • Backward (Together) • Beat 5 + 3");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 5 + 3");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void unfoldEchoRetainsPartialPassesReplacesOnThirdStepAndClearsOnHocketOrGuest(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "EchoScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            // Pass 1: [0,1,2,3,4] -> Outer Solo (1), Inner Together (2+4), Center (3).
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 3");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Solo) • Beat 1", a, b);
+            // Modified iron ingot and other frames fall through to vanilla rotation without advancing or losing echo.
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.IRON_INGOT, 1, "Souvenir"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Modified iron rotates frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Unfold Echo")), "Modified iron never triggers Unfold Echo");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.IRON_INGOT, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Iron on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Unfold Echo")), "Other frames do not play anchored echo");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            // Partial Hocket Spool refill (2 and 4 picks) retains echoOrder, recorded modes, and cursor.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", a, b);
+            // Finish 5th refill pick [4,3,0,1,2] (wait: start [4,3,0,1,2] via 2 sneaks + 3 stands) -> partial 1 and 2 coda folds retain echo.
+            signal(g, 2, frame, Items.FLINT, false);
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 4 + 2");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
+            // Even completing Fold 3 (replacing Coda Unfold) retains Echo until all 3 Unfold steps complete.
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", a, b);
+            // Partial Coda Unfold (1 and 2 steps with flipped Inner Solo) retains Echo.
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Solo) • Beat 4");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
+            // Partial Signal Hocket (2 and 4 feather beats) also retains Echo (cursor currently at 2).
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", a, b);
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            // Completing Unfold Step 3 replaces Echo with [4,3,0,1,2] (Inner Solo, Outer Together) and resets echoCursor = 0.
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Together) • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Solo) • Beat 4");
+            // Guest isolation: visitor 1 cannot play visitor 2's Unfold Echo, and owner's Step 3/3 stays intact.
+            int guestRot = frame.getRotation();
+            var guest = signal(g, 1, frame, Items.IRON_INGOT, false);
+            c.assertValueEqual(frame.getRotation(), (guestRot + 1) % 8, "Guest iron rotates frame instead of playing echo");
+            c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Unfold Echo")), "Each performer earns their own Unfold Echo");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Together) • Beat 5 + 3", a, b);
+            // Completing the pending Signal Hocket on Beat 5/5 immediately clears Unfold Echo.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            int rotAfterHocket = frame.getRotation();
+            var cleared = signal(g, 2, frame, Items.IRON_INGOT, false);
+            c.assertValueEqual(frame.getRotation(), (rotAfterHocket + 1) % 8, "Finished new hocket clears Unfold Echo");
+            c.assertTrue(overlays(cleared).stream().noneMatch(s -> s.contains("Unfold Echo")), "No Unfold Echo after beat 5/5");
+            // Re-unlock Echo, then verify starting a fresh Stitch Signals round also clears Unfold Echo.
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            int rotAfterReset = frame.getRotation();
+            var afterReset = signal(g, 2, frame, Items.IRON_INGOT, false);
+            c.assertValueEqual(frame.getRotation(), (rotAfterReset + 1) % 8, "Fresh Stitch Signals round clears Unfold Echo");
+            c.assertTrue(overlays(afterReset).stream().noneMatch(s -> s.contains("Unfold Echo")), "No Unfold Echo after Stitch Signals reset");
+        }
+        c.succeed();
+    }
+
     @GameTest public void codaUnfoldReversesFinishedFoldsKeepsOrFlipsPairsAndDeduplicatesSharedPitches(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "CodaUnfold")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));

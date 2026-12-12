@@ -69,11 +69,12 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean flint = held.is(Items.FLINT);
             boolean copper = held.is(Items.COPPER_INGOT);
             boolean gold = held.is(Items.GOLD_INGOT);
-            if ((listenSignal || held.is(Items.STICK) || feather || flint || copper || gold) && held.getComponentsPatch().isEmpty()) {
+            boolean iron = held.is(Items.IRON_INGOT);
+            if ((listenSignal || held.is(Items.STICK) || feather || flint || copper || gold || iron) && held.getComponentsPatch().isEmpty()) {
                 var ribbon = RibbonKeepsake.read(frame.getItem());
-                if (ribbon != null && (feather || flint || copper || gold) && StitchSignals.playHocket(p, frame, ribbon, held.getItem()))
+                if (ribbon != null && (feather || flint || copper || gold || iron) && StitchSignals.playHocket(p, frame, ribbon, held.getItem()))
                     return InteractionResult.SUCCESS_SERVER;
-                if (ribbon != null && !feather && !flint && !copper && !gold) {
+                if (ribbon != null && !feather && !flint && !copper && !gold && !iron) {
                     StitchSignals.use(p, frame, ribbon, listenSignal);
                     return InteractionResult.SUCCESS_SERVER;
                 }
