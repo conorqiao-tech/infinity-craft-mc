@@ -5,7 +5,9 @@ const {pathToFileURL} = require('node:url');
 const {chromium, webkit} = require('playwright');
 
 async function play(browser, url, touch, flipOnly) {
-  const page = await browser.newPage(touch ? {viewport:{width:390,height:844}, hasTouch:true, isMobile:true} : {});
+  const context = await browser.newContext(touch ? {viewport:{width:390,height:844}, hasTouch:true, isMobile:true} : {});
+  try {
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -911,6 +913,7 @@ async function play(browser, url, touch, flipOnly) {
         let heardUnison = false;
         let heardUnfoldUnison = false;
         let testedUnfoldRestCenter = false;
+        let checkedUnfoldGuest = false;
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -1067,6 +1070,8 @@ async function play(browser, url, touch, flipOnly) {
           assert.deepEqual(await tones(), [], 'Reading an unfold card plays nothing');
           const want = sortChords(expectedUnfoldCard(model, step).summary);
           for (const panel of ['g','p']) {
+            assert.equal(await id('unfoldStatus_'+panel).getAttribute('role'), 'status', 'unfoldStatus_'+panel+' has role=status');
+            assert.equal(await id('unfoldStatus_'+panel).getAttribute('aria-atomic'), 'true', 'unfoldStatus_'+panel+' has aria-atomic=true');
             assert.equal(sortChords(await id('unfoldStatus_'+panel).textContent()), want);
             assert.equal(await id('unfoldFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-step'),
               String(model.step), 'Reading an unfold card does not advance the step');
@@ -1099,6 +1104,7 @@ async function play(browser, url, touch, flipOnly) {
           }
           await checkUnfold(model);
           await readUnfoldCard(model, side, (step + 2) % 3, step % 2 ? 'Space' : 'Enter');
+          return result;
         }
         async function takeBeat(end, side, index, expected) {
           const played = await musicInput('spool', end, side);
@@ -1151,7 +1157,15 @@ async function play(browser, url, touch, flipOnly) {
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
+            if (i === 3 && unfoldModel) {
+              // All 4 pending beats have now been routed: Unfold must remain active and playable before beat 5 completes.
+              await stepUnfold(unfoldModel, false, 'p');
+            }
             if (tail) assert(cue.includes('Phrase complete.'));
+          }
+          for (const panel of ['g','p']) {
+            assert.equal(await id('scodaBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears the old coda on '+panel);
+            assert.equal(await id('unfoldBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Coda Unfold on '+panel);
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
@@ -1205,6 +1219,17 @@ async function play(browser, url, touch, flipOnly) {
               }
               await checkUnfold(unfoldModel);
               await readUnfoldCard(unfoldModel, side, 2, 'Enter');
+              if (!checkedUnfoldGuest) {
+                checkedUnfoldGuest = true;
+                const guest = await page.context().newPage();
+                try {
+                  await guest.goto(url);
+                  assert.equal(await guest.locator('#unfoldBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Coda Unfold hidden');
+                  assert(await guest.locator('#unfoldBoard_p').isHidden(), 'Guest page cannot see active Coda Unfold session');
+                } finally {
+                  await guest.close();
+                }
+              }
             }
           }
           for (const [idx, flipped] of unfoldFlips.entries()) {
@@ -1241,8 +1266,14 @@ async function play(browser, url, touch, flipOnly) {
         };
         assert.equal(await id('unfoldStatus_g').textContent(), 'Center ready. Unfold kept or flipped.');
         await checkUnfold(unfoldModel);
-        await stepUnfold(unfoldModel, true, 'g');
-        testedUnfoldRestCenter = true;
+        assert.deepEqual(unfoldModel.recorded[unfoldModel.order[2]], [], 'Center pick for rest test must have empty recorded pitches');
+        const restCenterNotes = await stepUnfold(unfoldModel, true, 'g');
+        assert.deepEqual(restCenterNotes, [], 'Rest center emits zero tones');
+        const restCenterLabel = await id('unfoldFig_g').locator('.scoda-card[data-step="0"] .scoda-node b').textContent();
+        assert.equal(restCenterLabel, (unfoldModel.order[2] + 1) + ':Rest', 'Rest center renders Pick:Rest label');
+        testedUnfoldRestCenter = unfoldModel.recorded[unfoldModel.order[2]].length === 0
+          && restCenterNotes.length === 0
+          && restCenterLabel === (unfoldModel.order[2] + 1) + ':Rest';
         await stepUnfold(unfoldModel, false, 'p');
         await stepUnfold(unfoldModel, true, 'g');
         await stepUnfold(unfoldModel, false, 'p');
@@ -1481,7 +1512,6 @@ async function play(browser, url, touch, flipOnly) {
   if (flipOnly) {
     await exercisePitchFixture();
     assert.deepEqual(errors,[]);
-    await page.close();
     return;
   }
 
@@ -3127,7 +3157,9 @@ async function play(browser, url, touch, flipOnly) {
   await checkRepriseLocked();
   assert.deepEqual(await hearth(),kept);
   assert.deepEqual(errors,[]);
-  await page.close();
+  } finally {
+    await context.close();
+  }
 }
 
 async function offlineShortcut(browser, origin, width) {
