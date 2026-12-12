@@ -2595,18 +2595,43 @@ public class FolioSoundcheckGameTests {
         }
     }
 
+    /** Checks the five Spool Coda columns each get one wax spark and only the sounded columns get an end rod. */
+    private static void foldSparks(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame,
+                                   List<Packet<?>> packets, List<Integer> lit, String label) {
+        var right = StarPrint.frameRight(g.players.get(reader), frame);
+        var up = frame.getDirection().getUnitVec3().cross(right);
+        var center = GalleryTrail.framePoint(frame);
+        var wax = particles(packets, ParticleTypes.WAX_OFF);
+        var rods = particles(packets, ParticleTypes.END_ROD);
+        for (int i = 0; i < 5; i++) {
+            var column = center.add(right.scale((i - 2) * 0.17));
+            var rod = column.add(up.scale(0.20));
+            c.assertValueEqual(wax.stream().filter(p -> p.distanceTo(column) < 1e-6).count(), 1L,
+                label + ": one wax spark on column " + (i + 1));
+            c.assertValueEqual(rods.stream().filter(p -> p.distanceTo(rod) < 1e-6).count(), lit.contains(i) ? 1L : 0L,
+                label + ": end rod on column " + (i + 1));
+        }
+        c.assertValueEqual(rods.size(), lit.size(), label + ": end rods only above sounded columns");
+    }
+
     @GameTest public void unfoldEchoLocksUntilThirdUnfoldStepPlaysRecordedModesBidirectionallyAndDeduplicatesPitches(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "EchoMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
             var frame = g.frames.getFirst();
             var original = ribbon.stitches();
-            var solo = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
-                original.get(3).role(), List.of(original.get(3).notes().getLast()));
+            // Beat 2 shares one pitch with beat 1 and adds a pitch only it plays.
+            var shared = original.get(3).notes().getLast();
+            c.assertTrue(original.get(0).notes().contains(shared), "Beat 2's first pitch is also in beat 1");
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
             frame.setItem(new RibbonKeepsake(ribbon.voice(),
-                List.of(original.get(0), solo, original.get(1), original.get(2))).paper());
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
             finishSignals(g, 2, frame, c);
             var score = CodaScorefoldGameTests.strip().swatch().mark().score();
             float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
             for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
             for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
             // Pick order 1,5,4,3,2 -> Outer (1,2), Inner (5,3), Center 4.
@@ -2628,25 +2653,25 @@ public class FolioSoundcheckGameTests {
             c.assertTrue(overlays(signal(g, 2, frame, Items.IRON_INGOT, false)).stream().noneMatch(s -> s.contains("Unfold Echo")),
                 "Locked after unfold step 2");
             c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain iron rotates after unfold step 2");
-            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 3/3 • Flipped (Together) • Beat 1 + 2", high, low);
-            // Forward cycle: Step 1 -> 2 -> 3 -> 1, replaying the flipped Together choices and deduplicating shared low pitch.
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 3/3 • Flipped (Together) • Beat 1 + 2", high, low, third);
+            // Forward cycle: Step 1 -> 2 -> 3 -> 1. Each pitch of the outer pair sounds exactly once.
+            // Columns follow pick order 1,5,4,3,2, so Center is column 3, Inner is columns 2 + 4, Outer is columns 1 + 5.
             rotation = frame.getRotation();
             var step1 = signal(g, 2, frame, Items.IRON_INGOT, false);
             check(c, step1, "Unfold Echo • Step 1/3 • Forward (Center) • Beat 4");
             c.assertTrue(overlays(step1).stream().anyMatch(s -> s.contains("Rest")), "Silent center stays a rest");
             c.assertValueEqual(frame.getRotation(), rotation, "Unlocked Unfold Echo leaves frame in place");
-            c.assertValueEqual(particles(step1, ParticleTypes.END_ROD).size(), 1, "Center sparks once");
-            c.assertTrue(particles(step1, ParticleTypes.WAX_OFF).size() >= 5, "All five columns emit wax sparks");
+            foldSparks(c, g, 2, frame, step1, List.of(2), "Echo Center");
             var step2 = signal(g, 2, frame, Items.IRON_INGOT, false);
             check(c, step2, "Unfold Echo • Step 2/3 • Forward (Together) • Beat 5 + 3");
             c.assertTrue(overlays(step2).stream().anyMatch(s -> s.contains("Rest")), "Together rest pair stays silent");
-            c.assertValueEqual(particles(step2, ParticleTypes.END_ROD).size(), 2, "Both inner columns spark");
+            foldSparks(c, g, 2, frame, step2, List.of(1, 3), "Echo Inner");
             var step3 = signal(g, 2, frame, Items.IRON_INGOT, false);
-            check(c, step3, "Unfold Echo • Step 3/3 • Forward (Together) • Beat 1 + 2", high, low);
-            c.assertValueEqual(particles(step3, ParticleTypes.END_ROD).size(), 2, "Both outer columns spark");
+            check(c, step3, "Unfold Echo • Step 3/3 • Forward (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, step3, List.of(0, 4), "Echo Outer");
             // Backward cycle from cursor 0: Step 1 -> wraps to Step 3 -> Step 2 -> Step 1 -> forward to Step 2.
             check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 1/3 • Backward (Center) • Beat 4");
-            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 3/3 • Backward (Together) • Beat 1 + 2", high, low);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 3/3 • Backward (Together) • Beat 1 + 2", high, low, third);
             check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 2/3 • Backward (Together) • Beat 5 + 3");
             check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 4");
             check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 5 + 3");
@@ -2689,10 +2714,15 @@ public class FolioSoundcheckGameTests {
             for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
             check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
             for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
-            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", a, b);
-            // Finish 5th refill pick [4,3,0,1,2] (wait: start [4,3,0,1,2] via 2 sneaks + 3 stands) -> partial 1 and 2 coda folds retain echo.
-            signal(g, 2, frame, Items.FLINT, false);
+            // Step backward from Outer so the cursor rests on Inner across the fifth pick.
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 3/3 • Backward (Solo) • Beat 1", a, b);
+            // The fifth pick finishes refill [4,3,2,1,0]. Echo resumes on Inner instead of resetting to Center.
+            check(c, signal(g, 2, frame, Items.FLINT, false), "Spool complete", a, b);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
+            // A full new pass [4,3,0,1,2] ends on another fifth pick. Echo resumes on Outer.
             for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", a, b);
+            // Partial 1 and 2 coda folds on the new pass retain echo.
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
             check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
             check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 4 + 2");
