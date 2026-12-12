@@ -5354,9 +5354,17 @@ function playCodaUnfold(flipped) {
   FFK.forEach(renderCodaUnfold);
 }
 
-function renderCodaCard(spool, title, attr, index, status, entry, lead, partner, summary, centerBadge) {
+function codaPairMode(spool, lead, partner, both) {
+  const leadVoice = spool.beats[lead], partnerVoice = spool.beats[partner];
+  const unison = both && leadVoice.tones.length > 0 && partnerVoice.tones.length === leadVoice.tones.length &&
+    leadVoice.tones.every(t => partnerVoice.tones.includes(t));
+  return {both, unison, leadVoice, partnerVoice};
+}
+
+function renderCodaCard(spool, title, attr, index, status, entry, lead, partner, summary, centerBadge, known) {
   const center = lead === partner;
-  const bridged = !!entry?.both;
+  const shown = entry || known;
+  const bridged = !!shown?.both;
   function node(beatIndex, role, included) {
     const pick = codaPick(spool, beatIndex);
     const shape = pick.rest ? '◇' : center ? '▶●◀' : included ? '●' : '○';
@@ -5366,7 +5374,7 @@ function renderCodaCard(spool, title, attr, index, status, entry, lead, partner,
   }
   const pair = center ? node(lead, 'center', true) : node(lead, 'lead', true) +
     (bridged ? '<span class="scoda-bridge" aria-hidden="true">═══</span>' : '') + node(partner, 'partner', bridged);
-  const badge = center ? centerBadge : entry ? (!entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×')
+  const badge = center ? centerBadge : shown ? (!shown.both ? 'LEAD 1×' : shown.unison ? 'UNISON 1×' : 'BOTH 2×')
     : status === 'active' ? 'NEXT' : 'READY';
   const icon = status === 'done' ? '✓' : status === 'active' ? '▶' : '';
   return '<div class="scoda-card" role="button" tabindex="0" ' + attr + '="' + index + '" data-state="' + status + '"' +
@@ -5390,8 +5398,11 @@ function echoSummary(spool, step, entry, status) {
   if (lead === partner) {
     return entry ? name + entry.dir + ', Single, ' + one + '.' : name + 'Single, ' + one + '.';
   }
-  const recordedBoth = echo.modes[step - 1];
-  if (!entry) return name + (recordedBoth ? 'Both' : 'Lead only') + ', forward or backward, ' + two + '.';
+  const {both: recordedBoth, unison} = codaPairMode(spool, lead, partner, echo.modes[step - 1]);
+  if (!entry) {
+    const modeWord = !recordedBoth ? 'Lead only' : unison ? 'Unison' : 'Both';
+    return name + modeWord + ', forward or backward, ' + two + '.';
+  }
   const mode = !entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two;
   return name + entry.dir + ', ' + mode + '.';
 }
@@ -5409,10 +5420,7 @@ function playUnfoldEcho(backward) {
   const step = echo.cursor;
   const {lead, partner} = unfoldFold(echo.order, step);
   const center = lead === partner;
-  const both = center ? false : echo.modes[step - 1];
-  const leadVoice = spool.beats[lead], partnerVoice = spool.beats[partner];
-  const unison = both && leadVoice.tones.length > 0 && partnerVoice.tones.length === leadVoice.tones.length &&
-    leadVoice.tones.every(t => partnerVoice.tones.includes(t));
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, center ? false : echo.modes[step - 1]);
   const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
   const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
   const entry = {both, dir: backward ? 'Backward' : 'Forward', unison, center, tones};
@@ -5440,7 +5448,8 @@ function renderUnfoldEcho(panel) {
     const {lead, partner} = unfoldFold(echo.order, step);
     const status = echoCardState(echo, step);
     const entry = status === 'done' ? echo.history[step] : null;
-    return renderCodaCard(spool, title, 'data-step', step, status, entry, lead, partner, echoCardStatus(spool, step), 'CENTER 1×');
+    const known = lead === partner ? null : codaPairMode(spool, lead, partner, echo.modes[step - 1]);
+    return renderCodaCard(spool, title, 'data-step', step, status, entry, lead, partner, echoCardStatus(spool, step), 'CENTER 1×', known);
   });
   $('echoFig_' + panel).innerHTML = '<header><strong>Unfold Echo</strong><span>Pick order · ' +
     echo.order.map(index => index + 1).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Unfold Echo steps">' +

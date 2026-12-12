@@ -1119,19 +1119,20 @@ async function play(browser, url, touch, flipOnly) {
           const entry = status === 'done' ? model.history[step] : null;
           const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), two = one+' and Pick '+(partner+1)+' '+pickLabel(model,partner);
           const recordedBoth = center ? false : model.modes[step - 1];
+          const recordedUnison = recordedBoth && sameTones(model.names[lead], model.names[partner]);
+          const modeWord = !recordedBoth ? 'Lead only' : recordedUnison ? 'Unison' : 'Both';
           const mode = center ? (entry ? entry.dir + ', Single, ' + one : 'Single, ' + one)
-            : !entry ? (recordedBoth ? 'Both' : 'Lead only') + ', forward or backward, ' + two
+            : !entry ? modeWord + ', forward or backward, ' + two
             : entry.dir + ', ' + (!entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two);
           const rest = i => !model.names[i].length;
           return {
-            status, bridge: !!entry?.both,
+            status, bridge: recordedBoth,
             title: ['1. CENTER','2. INNER','3. OUTER'][step],
             icon: {done:'✓', active:'▶', upcoming:''}[status],
             border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
             summary: ['Center','Inner pair','Outer pair'][step]+' '+(entry ? 'played' : status)+': '+mode+'.',
-            badge: center ? 'CENTER 1×' : !entry ? (status === 'active' ? 'NEXT' : 'READY') :
-              !entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×',
-            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : entry?.both ? '●' : '○'],
+            badge: center ? 'CENTER 1×' : !recordedBoth ? 'LEAD 1×' : recordedUnison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : recordedBoth ? '●' : '○'],
             labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
           };
         }
@@ -1195,8 +1196,11 @@ async function play(browser, url, touch, flipOnly) {
               String(model.cursor), 'Reading an echo card does not advance the cursor');
           }
           if (!touch) {
-            const ring = await card.evaluate(el => [document.activeElement === el, getComputedStyle(el).outlineStyle, getComputedStyle(el).outlineWidth]);
-            assert.deepEqual(ring, [true, 'solid', '3px'], 'A focused echo card shows a high-contrast ring');
+            const ring = await card.evaluate(el => {
+              const s = getComputedStyle(el);
+              return [document.activeElement === el, s.outlineStyle, s.outlineWidth, s.outlineColor];
+            });
+            assert.deepEqual(ring, [true, 'solid', '3px', 'rgb(255, 255, 255)'], 'A focused echo card shows a high-contrast white ring');
           }
         }
         async function stepEcho(model, backward, side) {
@@ -1459,8 +1463,10 @@ async function play(browser, url, touch, flipOnly) {
         };
         assert.equal(await id('unfoldStatus_g').textContent(), 'Center ready. Unfold kept or flipped.');
         await checkUnfold(unfoldModel);
-        // Echo from the previous Unfold must still be retained at cursor 1 after Spool Coda replaced Unfold!
+        // Echo from the previous Unfold must still be retained at cursor 1 after Spool Coda replaced Unfold, and play the old retained Echo order/pitches!
         await checkEcho(echoModel);
+        assert.notDeepEqual(echoModel.order, unfoldModel.order, 'Retained Echo order differs from newly installed Unfold order');
+        await stepEcho(echoModel, false, 'p');
         assert.deepEqual(unfoldModel.recorded[unfoldModel.order[2]], [], 'Center pick for rest test must have empty recorded pitches');
         const restCenterNotes = await stepUnfold(unfoldModel, true, 'g');
         assert.deepEqual(restCenterNotes, [], 'Rest center emits zero tones');
@@ -1514,7 +1520,10 @@ async function play(browser, url, touch, flipOnly) {
         assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
         assert(await id('scodaBoard_g').isHidden(),'Restarting the flags clears the coda');
         assert(await id('unfoldBoard_g').isHidden(),'Restarting the flags clears Coda Unfold');
-        assert(await id('echoBoard_g').isHidden(),'Restarting the flags clears Unfold Echo');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('echoBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides echoBoard_'+panel);
+          assert(await id('echoBoard_'+panel).isHidden(),'Restarting the flags clears Unfold Echo on '+panel);
+        }
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
         assert.deepEqual(await handCursor(),portableBefore,'The handheld reader has its own place');
@@ -3680,7 +3689,7 @@ async function offlineShortcut(browser, origin, width) {
     const offlineEchoCards = await offline.locator('#echoFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
       [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
     assert.deepEqual(offlineEchoCards.map(card => card.slice(0, 2)), [['✓1. CENTER','done'],['✓2. INNER','done'],['▶3. OUTER','active']]);
-    assert.deepEqual(offlineEchoCards.map(card => card[2]), ['CENTER 1×','LEAD 1×','NEXT']);
+    assert.deepEqual(offlineEchoCards.map(card => card[2]), ['CENTER 1×','LEAD 1×','LEAD 1×']);
     await offline.locator('#echoFig_p .scoda-card[data-step="1"]').click();
     assert.match(await offline.locator('#echoStatus_g').textContent(), /^Inner pair played: Forward, Lead only, Pick 1 \S+\.$/);
     assert.equal(await offline.locator('#echoFig_g [aria-current=step]').getAttribute('data-step'), '2');
