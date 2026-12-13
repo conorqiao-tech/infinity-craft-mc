@@ -2636,6 +2636,212 @@ public class FolioSoundcheckGameTests {
         c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Refrain Pivot")), "No Refrain Pivot " + when);
     }
 
+    private static void prismarineLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.PRISMARINE_SHARD, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain prismarine shard rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Pivot Mirror")), "No Pivot Mirror " + when);
+    }
+
+    @GameTest public void pivotMirrorLocksUntilThirdPivotBeatCapturesVoicesAndMirrorsWithoutMutating(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "MirrorMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var shared = original.get(3).notes().getLast();
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float sharedPitch = NoteBlock.getPitchFromNote(shared.note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (boolean flip : List.of(false, true, false)) signal(g, 2, frame, Items.GOLD_INGOT, flip);
+            for (boolean back : List.of(false, true, true, false, true, false)) signal(g, 2, frame, Items.IRON_INGOT, back);
+            for (boolean accent : List.of(true, false, true)) signal(g, 2, frame, Items.QUARTZ, accent);
+            // Refrain pass [Outer Together, Center, Outer Solo] unlocks Pivot.
+            for (boolean hush : List.of(false, false, true)) signal(g, 2, frame, Items.LAPIS_LAZULI, hush);
+            prismarineLocked(c, g, 2, frame, "before any Pivot beat");
+            check(c, signal(g, 2, frame, Items.EMERALD, true), "Refrain Pivot • Beat 1/3 • Pivot (Partner) • Beat 2 • ", sharedPitch, third);
+            prismarineLocked(c, g, 2, frame, "after one Pivot beat");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Center) • Beat 4");
+            prismarineLocked(c, g, 2, frame, "after two Pivot beats");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            // Mirror Pass 1 captures [Outer PARTNER (Beat 2), Center (Beat 4), Outer LEAD (Beat 1)].
+            int rotation = frame.getRotation();
+            var mBeat1 = signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, mBeat1, "Pivot Mirror • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked mirror leaves the frame in place");
+            foldSparks(c, g, 2, frame, mBeat1, List.of(4), "Mirror Beat 1 Kept Partner lights only partner column");
+            var mBeat2 = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, mBeat2, "Pivot Mirror • Beat 2/3 • Mirror (Center) • Beat 4");
+            c.assertTrue(overlays(mBeat2).stream().anyMatch(s -> s.contains("Rest")), "A silent mirror center stays a rest");
+            foldSparks(c, g, 2, frame, mBeat2, List.of(2), "Mirror Beat 2 Center");
+            var mBeat3 = signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, mBeat3, "Pivot Mirror • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, mBeat3, List.of(0), "Mirror Beat 3 Kept Solo lights only lead column");
+            // Sneak-tapping swaps PARTNER -> LEAD and LEAD -> PARTNER without mutating captured mirrorVoices.
+            var swapToLead = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, swapToLead, "Pivot Mirror • Beat 1/3 • Mirror (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, swapToLead, List.of(0), "Mirror Partner -> Solo lights lead column");
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 2/3 • Kept (Center) • Beat 4");
+            var swapToPartner = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, swapToPartner, "Pivot Mirror • Beat 3/3 • Mirror (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, swapToPartner, List.of(4), "Mirror Solo -> Partner lights partner column");
+            var keptPartnerAgain = signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, keptPartnerAgain, "Pivot Mirror • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, keptPartnerAgain, List.of(4), "Next Kept loop preserves Partner without mutation");
+            // Finish a second Pivot pass capturing BOTH (Together), Center, PARTNER -> Beat 1 Mirror stays Together across the fold!
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            signal(g, 2, frame, Items.EMERALD, true);
+            var keptTogether = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, keptTogether, "Pivot Mirror • Beat 1/3 • Mirror (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, keptTogether, List.of(0, 4), "Mirror on Both stays Together symmetrically");
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 2/3 • Kept (Center) • Beat 4");
+            var mirroredThird = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, mirroredThird, "Pivot Mirror • Beat 3/3 • Mirror (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, mirroredThird, List.of(0), "Mirror Partner -> Solo on repeated Outer");
+            var observer = g.drain(0);
+            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
+                "Only the performer hears and sees the mirror");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void pivotMirrorRetainsMidPassReplacementsResetsPassVoicesSilencesRestingPicksAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "MirrorScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, i == 2);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            // Pivot 1: Outer Together (1 + 5), Inner Partner (4 = Rest), Center (3 = Rest) -> unlocks Mirror 1.
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            check(c, signal(g, 2, frame, Items.EMERALD, true), "Refrain Pivot • Beat 2/3 • Pivot (Partner) • Beat 4 • Rest");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
+            // Visitor without Stitch Signals, off-hand prismarine shard, named prismarine shard, and other frames fall through to vanilla rotation.
+            prismarineLocked(c, g, 1, frame, "for a visitor without Stitch Signals");
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.PRISMARINE_SHARD));
+            int offHandRot = frame.getRotation();
+            g.drain(2);
+            player.setPos(frame.position().add(0, -1, -1.3));
+            player.connection.handleInteract(new ServerboundInteractPacket(frame.getId(), InteractionHand.OFF_HAND, Vec3.ZERO, false));
+            c.assertValueEqual(frame.getRotation(), (offHandRot + 1) % 8, "Off-hand prismarine shard rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Pivot Mirror")), "Off-hand prismarine shard never plays the mirror");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.PRISMARINE_SHARD, 1, "Shard"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named prismarine shard rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Pivot Mirror")), "Named prismarine shard never plays the mirror");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.PRISMARINE_SHARD, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Prismarine shard on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Pivot Mirror")), "Mirror stays on its own frame");
+            // Advance Mirror 1 to Beat 3 (index = 2, non-zero!) and verify empty Inner Partner sparks on partner column (slot 3).
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            var silentMirrorPartner = signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, silentMirrorPartner, "Pivot Mirror • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            foldSparks(c, g, 2, frame, silentMirrorPartner, List.of(3), "Mirror Beat 2 Partner lights only partner column");
+            // Play 2 Pivot beats (starting with Kept), then replace Pivot via Beat 3 Refrain: stale pivotPassVoices must clear, while Mirror keeps beat 3.
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 3/3 • Kept (Center) • Beat 3");
+            signal(g, 2, frame, Items.EMERALD, false);
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // With 2 Pivot beats played on order [0,1,2,3,4], build [4,3,0,1,2] through Echo Cadence (Mirror stays on Beat 2 of [0,1,2,3,4]),
+            // then finish Pivot beat 3 on [0,1,2,3,4] while Mirror sits at Beat 3 -> Mirror replaces and resets cursor to Beat 1!
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, i == 0);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            signal(g, 2, frame, Items.EMERALD, false);
+            // Cursor reset from Beat 3 back to Beat 1 with new Mirror pass [Outer PARTNER (Beat 5), Inner BOTH, Center].
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 1/3 • Kept (Partner) • Beat 5 • ", a, b);
+            // Cursor is now at Beat 2; finish 3 Lapis + 3 Emerald on [4,3,0,1,2] -> resets cursor back to Beat 1 on new order!
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            // Mirror now sits at Beat 1 on [4,3,0,1,2]: Outer PARTNER (3=Rest, slot 4), Inner (Rest), Center (1=sound, slot 2).
+            var mirrorRestPartner = signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, mirrorRestPartner, "Pivot Mirror • Beat 1/3 • Kept (Partner) • Beat 3 • Rest");
+            foldSparks(c, g, 2, frame, mirrorRestPartner, List.of(4), "Kept resting partner on Mirror lights only partner column");
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            var mirrorSoundCenter = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, mirrorSoundCenter, "Pivot Mirror • Beat 3/3 • Mirror (Center) • Beat 1", a, b);
+            foldSparks(c, g, 2, frame, mirrorSoundCenter, List.of(2), "Mirror Center still plays sounding Beat 1 once");
+            var mirrorSwapRestingToSound = signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            check(c, mirrorSwapRestingToSound, "Pivot Mirror • Beat 1/3 • Mirror (Solo) • Beat 5 • ", a, b);
+            foldSparks(c, g, 2, frame, mirrorSwapRestingToSound, List.of(0), "Mirroring resting partner back to lead restores sounding Beat 5");
+            // Partial Signal Hocket (4 Feather taps) retains Mirror [4,3,0,1,2].
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            // Unlock an independent Mirror on the same frame for player 1: [Outer Solo (1), Inner Together (2 + 4), Center (3)].
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.EMERALD, false);
+            // Interleave both unlocked players, then restart player 1 without disturbing player 2.
+            check(c, signal(g, 1, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 2/3 • Kept (Solo) • Beat 4 • ");
+            check(c, signal(g, 1, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            prismarineLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 3/3 • Kept (Center) • Beat 1", a, b);
+            // Finishing beat 5 of Signal Hocket clears Mirror; re-unlocking needs 3 fresh Emerald beats.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            prismarineLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            prismarineLocked(c, g, 2, frame, "after two fresh Pivot beats");
+            signal(g, 2, frame, Items.EMERALD, false);
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            prismarineLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
+    }
+
     @GameTest public void refrainPivotLocksUntilThirdRefrainBeatCapturesPerBeatModesAndPivotsPartnerWithoutMutating(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "PivotMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));

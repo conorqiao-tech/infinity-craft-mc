@@ -77,11 +77,13 @@ final class StitchSignals {
             || (tool == Items.IRON_INGOT && !run.hocket().hasEcho())
             || (tool == Items.QUARTZ && !run.hocket().hasCadence())
             || (tool == Items.LAPIS_LAZULI && !run.hocket().hasRefrain())
-            || (tool == Items.EMERALD && !run.hocket().hasPivot())) return false;
+            || (tool == Items.EMERALD && !run.hocket().hasPivot())
+            || (tool == Items.PRISMARINE_SHARD && !run.hocket().hasMirror())) return false;
         if (CodaPostcard.canListen(player)) {
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
-            if (tool == Items.EMERALD) run.hocket().playPivot(player, frame, card);
+            if (tool == Items.PRISMARINE_SHARD) run.hocket().playMirror(player, frame, card);
+            else if (tool == Items.EMERALD) run.hocket().playPivot(player, frame, card);
             else if (tool == Items.LAPIS_LAZULI) run.hocket().playRefrain(player, frame, card);
             else if (tool == Items.QUARTZ) run.hocket().playCadence(player, frame, card);
             else if (tool == Items.IRON_INGOT) run.hocket().playEcho(player, frame, card);

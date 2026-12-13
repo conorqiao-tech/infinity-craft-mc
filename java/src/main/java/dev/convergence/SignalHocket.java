@@ -12,6 +12,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One performer's four routing choices and the extra beat that releases the final reply. */
 final class SignalHocket {
+    private enum Voice { LEAD, BOTH, PARTNER }
     private final List<Boolean> delayed = new ArrayList<>(PetalCanon.PULSES);
     private int beat;
     private List<Boolean> recorded = List.of();
@@ -48,6 +49,11 @@ final class SignalHocket {
     private List<Integer> pivotSteps = List.of();
     private List<Boolean> pivotModes = List.of();
     private int pivotIndex;
+    private final List<Voice> pivotPassVoices = new ArrayList<>(3);
+    private List<Integer> mirrorOrder = List.of();
+    private List<Integer> mirrorSteps = List.of();
+    private List<Voice> mirrorVoices = List.of();
+    private int mirrorIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -88,6 +94,11 @@ final class SignalHocket {
             pivotSteps = List.of();
             pivotModes = List.of();
             pivotIndex = 0;
+            pivotPassVoices.clear();
+            mirrorOrder = List.of();
+            mirrorSteps = List.of();
+            mirrorVoices = List.of();
+            mirrorIndex = 0;
             first = 0;
             last = ending;
         }
@@ -269,6 +280,7 @@ final class SignalHocket {
             pivotModes = List.copyOf(refrainPassModes);
             pivotIndex = 0;
             refrainPassModes.clear();
+            pivotPassVoices.clear();
         }
         refrainIndex = (slot + 1) % refrainSteps.size();
     }
@@ -290,7 +302,42 @@ final class SignalHocket {
         String mode = center ? "Center" : partnerOnly ? "Partner" : together ? "Together" : "Solo";
         emitFold(player, frame, card, pivotOrder, partnerOnly ? partner : lead, partnerOnly ? lead : partner, together,
             "Refrain Pivot • Beat " + (slot + 1) + "/" + pivotSteps.size() + " • " + (pivot ? "Pivot" : "Kept") + " (" + mode + ")");
+        if (slot == 0) pivotPassVoices.clear();
+        pivotPassVoices.add(partnerOnly ? Voice.PARTNER : together ? Voice.BOTH : Voice.LEAD);
+        if (slot == pivotSteps.size() - 1 && pivotPassVoices.size() == pivotSteps.size()) {
+            mirrorOrder = List.copyOf(pivotOrder);
+            mirrorSteps = List.copyOf(pivotSteps);
+            mirrorVoices = List.copyOf(pivotPassVoices);
+            mirrorIndex = 0;
+            pivotPassVoices.clear();
+        }
         pivotIndex = (slot + 1) % pivotSteps.size();
+    }
+
+    boolean hasMirror() {
+        return !mirrorSteps.isEmpty();
+    }
+
+    void playMirror(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int slot = mirrorIndex;
+        int step = mirrorSteps.get(slot);
+        int pairIndex = mirrorOrder.size() / 2 - step;
+        int lead = mirrorOrder.get(pairIndex);
+        int partner = mirrorOrder.get(mirrorOrder.size() - 1 - pairIndex);
+        boolean mirror = player.isShiftKeyDown();
+        boolean center = lead == partner;
+        Voice recordedVoice = mirrorVoices.get(slot);
+        Voice playedVoice = center ? Voice.LEAD : mirror ? switch (recordedVoice) {
+            case LEAD -> Voice.PARTNER;
+            case PARTNER -> Voice.LEAD;
+            case BOTH -> Voice.BOTH;
+        } : recordedVoice;
+        boolean partnerOnly = !center && playedVoice == Voice.PARTNER;
+        boolean together = !center && playedVoice == Voice.BOTH;
+        String mode = center ? "Center" : partnerOnly ? "Partner" : together ? "Together" : "Solo";
+        emitFold(player, frame, card, mirrorOrder, partnerOnly ? partner : lead, partnerOnly ? lead : partner, together,
+            "Pivot Mirror • Beat " + (slot + 1) + "/" + mirrorSteps.size() + " • " + (mirror ? "Mirror" : "Kept") + " (" + mode + ")");
+        mirrorIndex = (slot + 1) % mirrorSteps.size();
     }
 
     private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,
