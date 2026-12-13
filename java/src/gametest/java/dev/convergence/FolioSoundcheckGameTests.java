@@ -2804,6 +2804,55 @@ public class FolioSoundcheckGameTests {
         c.succeed();
     }
 
+    @GameTest public void echoCadenceCapturesFromEchoOrderMidUnfoldAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CadenceDual")) {
+            var frame = g.frames.getFirst();
+            mountSignalRibbon(g, c);
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            // Echo 1 for player 2: order [0, 1, 2, 3, 4], Inner Together (Beat 2 + 4), Outer Solo (Beat 1).
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            // Replace Coda and Coda Unfold with [4, 3, 0, 1, 2] and play 2 Gold steps (flipping Inner -> Solo) without completing Step 3.
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 4 + 2");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Solo) • Beat 4");
+            // Completing a 3-tap Iron walk before the 3rd Gold tap must capture echoOrder/echoInnerTogether, not unfoldOrder/unfoldInnerPlayedTogether.
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+            // Unlock a distinct walk on the same frame for player 1: order [4, 3, 0, 1, 2], Inner Solo, walk [0, 1, 0].
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 1, frame, Items.FLINT, last);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 4");
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            signal(g, 1, frame, Items.IRON_INGOT, false);
+            signal(g, 1, frame, Items.IRON_INGOT, true);
+            signal(g, 1, frame, Items.IRON_INGOT, true);
+            // Interleave Quartz playback between both unlocked players, then restart player 1 without disturbing player 2's beat cursor.
+            check(c, signal(g, 1, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 1, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Solo) • Beat 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            quartzLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+        }
+        c.succeed();
+    }
+
     @GameTest public void unfoldEchoLocksUntilThirdUnfoldStepPlaysRecordedModesBidirectionallyAndDeduplicatesPitches(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "EchoMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
