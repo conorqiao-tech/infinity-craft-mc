@@ -909,6 +909,8 @@ async function play(browser, url, touch, flipOnly) {
         for (const panel of ['g','p']) assert(await id('refrainBoard_'+panel).isHidden(), 'Cadence Refrain waits for beat 3 of Echo Cadence');
         assert.equal(await id('pivotBoard_p').count(), 1, 'The guide includes Refrain Pivot');
         for (const panel of ['g','p']) assert(await id('pivotBoard_'+panel).isHidden(), 'Refrain Pivot waits for beat 3 of Cadence Refrain');
+        assert.equal(await id('mirrorBoard_p').count(), 1, 'The guide includes Pivot Mirror');
+        for (const panel of ['g','p']) assert(await id('mirrorBoard_'+panel).isHidden(), 'Pivot Mirror waits for beat 3 of Refrain Pivot');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
@@ -918,6 +920,7 @@ async function play(browser, url, touch, flipOnly) {
         let cadenceModel = null;
         let refrainModel = null;
         let pivotModel = null;
+        let mirrorModel = null;
         const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
         const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
         const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
@@ -960,6 +963,18 @@ async function play(browser, url, touch, flipOnly) {
         let checkedPivotMidPassNonLeak = false;
         let checkedPivotRepeatedMixedModes = false;
         const pivotPasses = [];
+        let heardMirrorUnison = false;
+        let testedMirrorRestCenter = false;
+        let checkedMirrorGuest = false;
+        let checkedMirrorCenter = false;
+        let checkedMirrorPartnerToLead = false;
+        let checkedMirrorLeadToPartner = false;
+        let checkedMirrorBothSymmetric = false;
+        let checkedMirrorNonMutate = false;
+        let checkedMirrorFocusPreserve = false;
+        let checkedMirrorMidPassNonLeak = false;
+        let checkedMirrorUpcomingPartner = false;
+        const mirrorPasses = [];
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -1548,6 +1563,7 @@ async function play(browser, url, touch, flipOnly) {
               order: model.order.slice(),
               steps: model.steps.slice(),
               modes: model.passModes.slice(),
+              passVoices: [],
               recorded: model.recorded,
               names: model.names,
               history: [null, null, null],
@@ -1722,6 +1738,23 @@ async function play(browser, url, touch, flipOnly) {
           const modesBefore = model.modes.slice();
           if (slot === 0 && model.history[0]) model.history = [null, null, null];
           model.history[slot] = {both, partnerOnly, action: pivotPartner ? 'Pivot' : 'Kept', unison};
+          if (slot === 0) model.passVoices = [];
+          if (!model.passVoices) model.passVoices = [];
+          model.passVoices.push(partnerOnly ? 'partner' : both ? 'both' : 'lead');
+          const unlockedMirror = slot === 2 && model.passVoices.length === 3;
+          if (unlockedMirror) {
+            mirrorModel = {
+              order: model.order.slice(),
+              steps: model.steps.slice(),
+              voices: model.passVoices.slice(),
+              recorded: model.recorded,
+              names: model.names,
+              history: [null, null, null],
+              index: 0
+            };
+            mirrorPasses.push({steps: mirrorModel.steps.slice(), voices: mirrorModel.voices.slice()});
+            model.passVoices = [];
+          }
           model.index = (slot + 1) % 3;
           const played = expectedPivotCard({...model, index: -1}, slot).summary;
           for (const panel of ['g','p']) {
@@ -1731,6 +1764,161 @@ async function play(browser, url, touch, flipOnly) {
           await checkPivot(model);
           assert.deepEqual(model.modes, modesBefore, 'Pivot never mutates recorded per-beat pivot modes');
           await readPivotCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
+          if (unlockedMirror) {
+            for (const panel of ['g','p']) {
+              assert.equal(await id('mirrorStatus_'+panel).textContent(), 'Beat 1 ready. Play mirror or mirror voice.');
+            }
+            await checkMirror(mirrorModel);
+            await readMirrorCard(mirrorModel, side, 2, 'Enter');
+            if (!checkedMirrorGuest) {
+              checkedMirrorGuest = true;
+              const guest = await page.context().newPage();
+              try {
+                await guest.goto(url);
+                assert.equal(await guest.locator('#mirrorBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Pivot Mirror hidden');
+                assert(await guest.locator('#mirrorBoard_p').isHidden(), 'Guest page cannot see active Pivot Mirror session');
+              } finally {
+                await guest.close();
+              }
+            }
+          } else if (mirrorModel) {
+            await checkMirror(mirrorModel);
+          } else {
+            for (const panel of ['g','p']) assert(await id('mirrorBoard_'+panel).isHidden(), 'Pivot Mirror waits for beat 3 of Refrain Pivot');
+          }
+          return result;
+        }
+        function expectedMirrorCard(model, slot) {
+          const step = model.steps[slot], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const status = slot === model.index ? 'active' : model.history[slot] ? 'done' : 'upcoming';
+          const entry = status === 'done' ? model.history[slot] : null;
+          const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), secondOne = 'Pick '+(partner+1)+' '+pickLabel(model,partner);
+          const two = one+' and '+secondOne;
+          const recVoice = model.voices[slot];
+          const partnerOnly = !center && (entry ? !!entry.partnerOnly : recVoice === 'partner');
+          const shownBoth = !center && !partnerOnly && (entry ? !!entry.both : recVoice === 'both');
+          const shownUnison = shownBoth && sameTones(model.names[lead], model.names[partner]);
+          const word = partnerOnly ? 'Partner only' : !shownBoth ? 'Lead only' : shownUnison ? 'Unison' : 'Both';
+          const head = 'Beat '+(slot+1)+' '+(entry ? 'played' : status)+': '+['Center','Inner pair','Outer pair'][step]+', ';
+          const summary = center ? head+(entry ? entry.action+', ' : '')+'Single, '+one+'.'
+            : !entry ? head+word+', kept or mirror, '+two+'.'
+            : head+entry.action+', '+(partnerOnly ? 'Partner only, '+secondOne : shownBoth ? word+', '+two : 'Lead only, '+one)+'.';
+          const rest = i => !model.names[i].length;
+          return {
+            status, center, bridge: shownBoth,
+            title: (slot+1)+'. '+['CENTER','INNER','OUTER'][step],
+            icon: {done:'✓', active:'▶', upcoming:''}[status],
+            border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
+            summary,
+            badge: center ? 'CENTER 1×' : partnerOnly ? 'PARTNER 1×' : !shownBoth ? 'LEAD 1×' : shownUnison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : partnerOnly ? '○' : '●', rest(partner) ? '◇' : (shownBoth || partnerOnly) ? '●' : '○'],
+            labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
+          };
+        }
+        async function checkMirror(model) {
+          const ret = 'Mirror · '+model.steps.map(step => ['CENTER','INNER','OUTER'][step]).join(' ');
+          for (const panel of ['g','p']) {
+            assert.equal(await id('mirrorBoard_'+panel).getAttribute('hidden'), null, 'Pivot Mirror is unlocked on panel '+panel);
+            assert.equal(await id('mirrorFig_'+panel).locator('header span').textContent(), ret, 'Pivot Mirror header names the mirror pass');
+            const cards = id('mirrorFig_'+panel).locator('.scoda-card');
+            assert.equal(await cards.count(), 3, 'Pivot Mirror shows three beat cards');
+            assert.equal(await id('mirrorFig_'+panel).locator('.scoda-card[aria-current=step]').count(), 1, 'Exactly one mirror card is current');
+            for (let slot = 0; slot < 3; slot++) {
+              const want = expectedMirrorCard(model, slot);
+              if (!model.history[slot] && want.badge === 'PARTNER 1×') checkedMirrorUpcomingPartner = true;
+              const seen = await cards.nth(slot).evaluate(el => {
+                const icon = el.querySelector('.scoda-title .scoda-icon'), style = getComputedStyle(el);
+                const marks = [...el.querySelectorAll('.scoda-node i')];
+                return {
+                  slot: el.dataset.slot,
+                  title: el.querySelector('.scoda-title').textContent.slice(icon.textContent.length),
+                  icon: icon.textContent, iconHidden: icon.getAttribute('aria-hidden'),
+                  state: el.dataset.state, current: el.getAttribute('aria-current'), tabindex: el.getAttribute('tabindex'),
+                  role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+                  shapes: marks.map(i => i.textContent), marksHidden: marks.every(i => i.getAttribute('aria-hidden') === 'true'),
+                  roles: [...el.querySelectorAll('.scoda-node')].map(n => n.dataset.role),
+                  labels: [...el.querySelectorAll('.scoda-node b')].map(b => b.textContent),
+                  bridges: [...el.querySelectorAll('.scoda-bridge')].map(b => b.textContent+'|'+b.getAttribute('aria-hidden')),
+                  badge: el.querySelector('.scoda-badge').textContent,
+                  border: style.borderTopStyle+' '+style.borderTopWidth,
+                  columns: getComputedStyle(el.parentElement).gridTemplateColumns.trim().split(/\s+/).length,
+                  row: el.parentElement.children[0].getBoundingClientRect().top === el.getBoundingClientRect().top
+                };
+              });
+              const where = panel+' mirror card '+(slot+1);
+              assert.equal(seen.slot, String(slot), where+' data-slot');
+              assert.equal(seen.title, want.title, where);
+              assert.equal(seen.icon, want.icon, where+' header icon');
+              assert.equal(seen.iconHidden, 'true');
+              assert.equal(seen.state, want.status, where+' state');
+              assert.equal(seen.current, want.status === 'active' ? 'step' : null, where+' aria-current');
+              assert.equal(seen.tabindex, '0');
+              assert.equal(seen.role, 'button');
+              assert.equal(seen.border, want.border, where+' border');
+              assert.equal(seen.columns, 3, 'Mirror cards sit in three columns');
+              assert(seen.row, 'The three mirror cards sit side by side');
+              assert.deepEqual(seen.shapes, want.shapes, where+' node shapes '+JSON.stringify([seen.shapes, want.shapes]));
+              assert(seen.marksHidden, 'Node shapes are decorative');
+              assert.deepEqual(seen.roles, want.center ? ['center'] : ['lead','partner'], 'Lead sits left of partner');
+              assert.deepEqual(seen.labels.map(sortChords), want.labels, where+' pick:pitch '+JSON.stringify([seen.labels, want.labels]));
+              assert.deepEqual(seen.bridges, want.bridge ? ['═══|true'] : [], where+' bridge');
+              assert.equal(seen.badge, want.badge, where+' badge');
+              assert.equal(sortChords(seen.label), sortChords(want.title+'. '+want.summary), where+' accessible label');
+            }
+          }
+        }
+        async function readMirrorCard(model, side, slot, keyName) {
+          const card = id('mirrorFig_'+side).locator('.scoda-card').nth(slot);
+          if (touch) await tap(card);
+          else await card.press(keyName);
+          assert.deepEqual(await tones(), [], 'Reading a mirror card plays nothing');
+          const want = sortChords(expectedMirrorCard(model, slot).summary);
+          for (const panel of ['g','p']) {
+            assert.equal(await id('mirrorStatus_'+panel).getAttribute('role'), 'status', 'mirrorStatus_'+panel+' has role=status');
+            assert.equal(await id('mirrorStatus_'+panel).getAttribute('aria-atomic'), 'true', 'mirrorStatus_'+panel+' has aria-atomic=true');
+            assert.equal(sortChords(await id('mirrorStatus_'+panel).textContent()), want);
+            assert.equal(await id('mirrorFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'),
+              String(model.index), 'Reading a mirror card does not advance the beat');
+          }
+          if (!touch) {
+            const ring = await card.evaluate(el => {
+              const s = getComputedStyle(el);
+              return [document.activeElement === el, s.outlineStyle, s.outlineWidth, s.outlineColor];
+            });
+            assert.deepEqual(ring, [true, 'solid', '3px', 'rgb(255, 255, 255)'], 'A focused mirror card shows a high-contrast white ring');
+          }
+        }
+        async function stepMirror(model, swapRole, side) {
+          const slot = model.index, step = model.steps[slot], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const recVoice = model.voices[slot];
+          const playedVoice = center ? 'lead' : swapRole
+            ? (recVoice === 'lead' ? 'partner' : recVoice === 'partner' ? 'lead' : 'both')
+            : recVoice;
+          const partnerOnly = !center && playedVoice === 'partner';
+          const both = !center && playedVoice === 'both';
+          const activeTones = partnerOnly ? model.recorded[partner] : model.recorded[lead];
+          const expected = [...new Set([...activeTones, ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const result = await musicInput('mirror', swapRole ? 'Swap' : 'Kept', side);
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'A mirror rest stays silent');
+          if (center && model.recorded[lead].length === 0) testedMirrorRestCenter = true;
+          if (center && swapRole) checkedMirrorCenter = true;
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardMirrorUnison ||= unison;
+          const voicesBefore = model.voices.slice();
+          if (slot === 0 && model.history[0]) model.history = [null, null, null];
+          model.history[slot] = {both, partnerOnly, action: swapRole ? 'Mirror' : 'Kept', unison};
+          model.index = (slot + 1) % 3;
+          const played = expectedMirrorCard({...model, index: -1}, slot).summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('mirrorStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          await checkMirror(model);
+          assert.deepEqual(model.voices, voicesBefore, 'Mirror never mutates recorded per-beat mirror voices');
+          await readMirrorCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
           return result;
         }
         async function stepEcho(model, backward, side) {
@@ -1852,6 +2040,10 @@ async function play(browser, url, touch, flipOnly) {
                 await checkPivot(pivotModel);
                 await readPivotCard(pivotModel, 'p', 1, 'Enter');
               }
+              if (mirrorModel) {
+                await checkMirror(mirrorModel);
+                await readMirrorCard(mirrorModel, 'p', 1, 'Enter');
+              }
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
@@ -1875,6 +2067,10 @@ async function play(browser, url, touch, flipOnly) {
               // With 4 Hocket beats pending, Refrain Pivot still plays its retained pass.
               await stepPivot(pivotModel, false, 'g');
             }
+            if (i === 3 && mirrorModel) {
+              // With 4 Hocket beats pending, Pivot Mirror still plays its retained pass.
+              await stepMirror(mirrorModel, false, 'p');
+            }
             if (tail) assert(cue.includes('Phrase complete.'));
           }
           for (const panel of ['g','p']) {
@@ -1887,6 +2083,8 @@ async function play(browser, url, touch, flipOnly) {
             assert(await id('refrainBoard_'+panel).isHidden(), 'Beat 5 hides Cadence Refrain on '+panel);
             assert.equal(await id('pivotBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Refrain Pivot on '+panel);
             assert(await id('pivotBoard_'+panel).isHidden(), 'Beat 5 hides Refrain Pivot on '+panel);
+            assert.equal(await id('mirrorBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Pivot Mirror on '+panel);
+            assert(await id('mirrorBoard_'+panel).isHidden(), 'Beat 5 hides Pivot Mirror on '+panel);
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
@@ -1896,6 +2094,7 @@ async function play(browser, url, touch, flipOnly) {
           cadenceModel = null;
           refrainModel = null;
           pivotModel = null;
+          mirrorModel = null;
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
@@ -2073,6 +2272,33 @@ async function play(browser, url, touch, flipOnly) {
         checkedPivotFocusPreserve = true;
         await checkRefrain(refrainModel);
         await checkPivot(pivotModel);
+        // Focus beat 3 of Pivot Mirror and play a partial Pivot beat without touching Mirror DOM/focus or status regions.
+        await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+        await page.evaluate(() => {
+          const card = document.querySelector('#mirrorFig_p .scoda-card[data-slot="2"]');
+          card.focus();
+          window.__focusedMirrorCard = card;
+          window.__mirrorStatusMutations = 0;
+          for (const id of ['mirrorStatus_g', 'mirrorStatus_p']) {
+            new MutationObserver(() => { window.__mirrorStatusMutations++; })
+              .observe(document.getElementById(id), {childList: true, characterData: true, subtree: true});
+          }
+        });
+        assert(await page.evaluate(() => document.activeElement === window.__focusedMirrorCard), 'Beat 3 mirror card is focused before partial Pivot tap');
+        await page.evaluate(() => { document.getElementById('pivotKept_p').click(); });
+        await tones();
+        pivotModel.history = [{both: false, partnerOnly: false, action: 'Kept', unison: false}, null, null];
+        pivotModel.passVoices = ['lead'];
+        pivotModel.index = 1;
+        assert.deepEqual(await page.evaluate(() => ({
+          sameFocus: document.activeElement === window.__focusedMirrorCard,
+          connected: window.__focusedMirrorCard.isConnected,
+          sameNode: document.querySelector('#mirrorFig_p .scoda-card[data-slot="2"]') === window.__focusedMirrorCard,
+          mutations: window.__mirrorStatusMutations
+        })), {sameFocus: true, connected: true, sameNode: true, mutations: 0}, 'Partial Pivot tap leaves focused Mirror card and status regions untouched');
+        checkedMirrorFocusPreserve = true;
+        await checkPivot(pivotModel);
+        await checkMirror(mirrorModel);
         // Play Refrain beat 3 (Kept -> passModes [false, false, false] -> stays Pivot), then continue into Cadence focus check.
         // Note: first leave Pivot on beat 3 before mid-pass tests.
         // Focus beat 3 of Cadence Refrain, perform partial Cadence beat 1 (Kept) without pointer-focusing the Cadence button,
@@ -2397,6 +2623,14 @@ async function play(browser, url, touch, flipOnly) {
         // Play through the unlocked Refrain so its recorded unison pair is heard and verified, then advance Refrain through Pivot (including Pivot -> Kept non-mutation when Together)!
         for (const side of ['g','p','g']) await stepRefrain(refrainModel, false, side);
         for (const [piv, side] of [[false,'g'],[false,'p'],[true,'g'],[true,'p'],[false,'g'],[false,'p'],[false,'g']]) await stepPivot(pivotModel, piv, side);
+        // That Pivot pass unlocked Mirror on [2, 0, 2] with Outer Both at Beat 1 -> Mirror stays Both symmetrically!
+        const mirrorBothSwap = await stepMirror(mirrorModel, true, 'g');
+        if (!touch) {
+          const mLead = mirrorModel.order[0], mPartner = mirrorModel.order[4];
+          const expectedBoth = [...new Set([...mirrorModel.recorded[mLead], ...mirrorModel.recorded[mPartner]])].sort((a,b)=>a-b);
+          assert.deepEqual(frequencies(mirrorBothSwap), expectedBoth, 'Mirror on Both keeps Both symmetrically');
+          checkedMirrorBothSymmetric = true;
+        }
         // Route Call,Call,Call,Reply (+tail Call) so Beat 1 = originalPitches[0] (beats[1]) and Beat 5 = originalPitches[3] (beats[2]),
         // then pick Last,Last,Last,Last,First ([4,3,2,1,0]) so Outer puts lead=Beat 5 (has pitch not in beats[1]) and partner=Beat 1 (audible beats[1]).
         // On Pivot, lead-only pitch must drop while partner stays audible; on next Kept, lead-only pitch must be restored!
@@ -2405,7 +2639,7 @@ async function play(browser, url, touch, flipOnly) {
         await routeHocket('Call', 'g');
         await routeHocket('Reply', 'p');
         await routeHocket('Call', 'g');
-        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null;
+        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null;
         const revRecorded = [originalPitches[0], originalPitches[1], originalPitches[2], [], originalPitches[3]];
         const revNames = [originalNames[0], originalNames[1], originalNames[2], [], originalNames[3]];
         for (const [idx, pickIdx, end] of [[0,4,'Last'],[1,3,'Last'],[2,2,'Last'],[3,1,'Last'],[4,0,'First']]) {
@@ -2439,6 +2673,54 @@ async function play(browser, url, touch, flipOnly) {
           assert(audLeadOnly.every(hz => !frequencies(audiblePivot).includes(hz)), 'Audible-partner Pivot drops lead-only pitches');
           assert(audPartner.every(hz => frequencies(audiblePivot).includes(hz)), 'Audible-partner Pivot keeps audible partner pitches');
           assert(audLeadOnly.every(hz => frequencies(audibleKept).includes(hz)), 'Next Kept restores lead-only pitches after audible-partner Pivot');
+        }
+        // Pivot Mirror on [Center, Outer PARTNER, Center] ([4,3,2,1,0]): Mirror on Center plays once, Mirror on PARTNER -> LEAD restores lead-only pitch,
+        // and Kept on wrap preserves PARTNER (dropping lead-only pitch again without mutating voices)!
+        await stepMirror(mirrorModel, true, 'g');
+        const mirrorSwapPartnerToLead = await stepMirror(mirrorModel, true, 'p');
+        await stepMirror(mirrorModel, false, 'g');
+        await stepMirror(mirrorModel, false, 'p');
+        const mirrorKeptPartner = await stepMirror(mirrorModel, false, 'g');
+        if (!touch) {
+          const audLead = revRecorded[4], audPartner = revRecorded[0];
+          const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
+          assert(audLeadOnly.every(hz => frequencies(mirrorSwapPartnerToLead).includes(hz)), 'Mirror Partner -> Lead restores lead-only pitch');
+          assert(audLeadOnly.every(hz => !frequencies(mirrorKeptPartner).includes(hz)), 'Next Kept keeps Partner without mutating voices');
+          assert(audPartner.every(hz => frequencies(mirrorKeptPartner).includes(hz)), 'Next Kept keeps audible Partner pitches');
+          checkedMirrorPartnerToLead = true;
+          checkedMirrorNonMutate = true;
+        }
+        // Leave Mirror cursor at Beat 3 (data-slot="2"), replace Pivot via Beat 3 Refrain while 2 old Pivot passVoices were pending:
+        // stale passVoices reset and Mirror preserves beat 3 + slot 1 PARTNER 1x badge across 1 and 2 fresh Pivot beats, then Beat 3 Pivot resets Mirror to beat 1!
+        const mirrorBeforeMidPass = mirrorModel;
+        const mirrorSlot1Badge = await id('mirrorFig_p').locator('.scoda-card[data-slot="1"] .scoda-badge').textContent();
+        for (const panel of ['g','p']) {
+          assert.equal(await id('mirrorFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '2');
+        }
+        for (const [hush, side] of [[false,'p'],[true,'g'],[false,'p']]) await stepRefrain(refrainModel, hush, side);
+        assert.equal(mirrorModel, mirrorBeforeMidPass, 'Replacing Pivot mid-pass keeps active Pivot Mirror');
+        for (const side of ['g','p']) {
+          await stepPivot(pivotModel, false, side);
+          assert.equal(mirrorModel, mirrorBeforeMidPass, 'Partial fresh Pivot retains Pivot Mirror');
+          for (const panel of ['g','p']) {
+            assert.equal(await id('mirrorFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '2');
+            assert.equal(await id('mirrorFig_'+panel).locator('.scoda-card[data-slot="1"] .scoda-badge').textContent(), mirrorSlot1Badge);
+          }
+        }
+        checkedMirrorMidPassNonLeak = true;
+        await stepPivot(pivotModel, false, 'g');
+        assert.notEqual(mirrorModel, mirrorBeforeMidPass, 'Beat 3 of replacement Pivot replaces Pivot Mirror');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('mirrorFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '0');
+        }
+        await stepMirror(mirrorModel, false, 'p');
+        const mirrorSwapLeadToPartner = await stepMirror(mirrorModel, true, 'g');
+        if (!touch) {
+          const audLead = revRecorded[4], audPartner = revRecorded[0];
+          const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
+          assert(audLeadOnly.every(hz => !frequencies(mirrorSwapLeadToPartner).includes(hz)), 'Mirror Lead -> Partner drops lead-only pitch');
+          assert(audPartner.every(hz => frequencies(mirrorSwapLeadToPartner).includes(hz)), 'Mirror Lead -> Partner keeps audible partner pitch');
+          checkedMirrorLeadToPartner = true;
         }
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
@@ -2476,12 +2758,25 @@ async function play(browser, url, touch, flipOnly) {
         assert(checkedPivotMidPassNonLeak, 'Mid-pass Refrain replacement did not leak old passModes into Pivot');
         assert(checkedPivotRepeatedMixedModes, 'Repeated Outer pair held distinct Together and Solo per-beat modes in Pivot');
         assert(checkedPivotGuest, 'A second page was checked for Refrain Pivot isolation');
+        assert(testedMirrorRestCenter, 'Pivot Mirror handles a silent Rest center');
+        assert(checkedMirrorCenter, 'Mirror on a Center beat still plays it once');
+        assert(checkedMirrorUpcomingPartner, 'Pivot Mirror renders PARTNER 1x on unplayed Partner beats');
+        assert(checkedMirrorFocusPreserve, 'Partial Pivot tap preserved Mirror DOM focus and status');
+        assert(checkedMirrorMidPassNonLeak, 'Mid-pass Pivot replacement did not leak old passVoices into Mirror');
+        assert(checkedMirrorGuest, 'A second page was checked for Pivot Mirror isolation');
+        if (!touch) {
+          assert(checkedMirrorBothSymmetric, 'Mirror on Both keeps Both symmetrically');
+          assert(checkedMirrorPartnerToLead, 'Mirror Partner -> Lead restores lead-only pitches');
+          assert(checkedMirrorLeadToPartner, 'Mirror Lead -> Partner drops lead-only pitches and keeps audible partner');
+          assert(checkedMirrorNonMutate, 'Next Kept preserved captured Partner voice without mutation');
+        }
         console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
         console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card tap/Enter ARIA, partial retention, 3-fold replacement.');
         console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card tap/Enter/Space ARIA, partial retention, 3-step replacement.');
         console.log('PASS Echo Cadence: 3-tap non-linear walk [0, 1, 0], Kept vs Accent, Solo partner non-leak, unison, rest, known participation, card tap/Enter/Space ARIA, partial retention, 3-tap replacement.');
         console.log('PASS Cadence Refrain: 3rd-cadence-beat reverse unlock, per-beat modes, Kept vs Hush non-mutation, unison, rest, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         console.log('PASS Refrain Pivot: 3rd-refrain-beat unlock, per-beat modes, Kept vs Pivot partner isolation without mutation, unison, rest, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
+        console.log('PASS Pivot Mirror: 3rd-pivot-beat unlock, 3-state voices, Kept vs Mirror Lead <-> Partner swap and Both symmetry without mutation, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
@@ -2497,6 +2792,8 @@ async function play(browser, url, touch, flipOnly) {
           assert(await id('refrainBoard_'+panel).isHidden(),'Restarting the flags clears Cadence Refrain on '+panel);
           assert.equal(await id('pivotBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides pivotBoard_'+panel);
           assert(await id('pivotBoard_'+panel).isHidden(),'Restarting the flags clears Refrain Pivot on '+panel);
+          assert.equal(await id('mirrorBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides mirrorBoard_'+panel);
+          assert(await id('mirrorBoard_'+panel).isHidden(),'Restarting the flags clears Pivot Mirror on '+panel);
         }
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
@@ -4380,12 +4677,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Refrain Pivot', exact:true});
+    const button = page.getByRole('link',{name:'Play Pivot Mirror', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/refrain-pivot.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/pivot-mirror.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -4731,6 +5028,24 @@ async function offlineShortcut(browser, origin, width) {
     assert.match(await offline.locator('#pivotStatus_g').textContent(), /^Beat 1 played: Inner pair, Pivot, Partner only, Pick 2 /);
     assert.equal(await offline.locator('#pivotFig_g [aria-current=step]').getAttribute('data-slot'), '1');
     console.log('PASS offline Refrain Pivot at '+width+'px: captured Inner -> Outer -> Center and isolated Partner without mutating.');
+    // Beat 3 of Pivot unlocked Pivot Mirror offline with [Inner PARTNER, Outer LEAD, Center].
+    assert(await offline.locator('#mirrorBoard_p').isVisible(), 'Pivot Mirror unlocks offline after beat 3 of Refrain Pivot');
+    assert.equal(await offline.locator('#mirrorFig_g header span').textContent(), 'Mirror · INNER OUTER CENTER');
+    assert.equal(await offline.locator('#mirrorFig_g .scoda-card[data-slot="0"] .scoda-badge').textContent(), 'PARTNER 1×');
+    for (const [action, cue] of [['Swap',/^Beat 1 played: Inner pair, Mirror, Lead only, Pick 1 \S+\.$/],
+      ['Swap',/^Beat 2 played: Outer pair, Mirror, Partner only, Pick 3 \S+\.$/],
+      ['Swap',/^Beat 3 played: Center, Mirror, Single, Pick 4 \S+\.$/]]) {
+      await offline.locator('#mirror'+action+'_p').click();
+      assert.match(await offline.locator('#mirrorStatus_g').textContent(), cue);
+    }
+    const offlineMirrorCards = await offline.locator('#mirrorFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
+      [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
+    assert.deepEqual(offlineMirrorCards.map(card => card.slice(0, 2)), [['▶1. INNER','active'],['✓2. OUTER','done'],['✓3. CENTER','done']]);
+    assert.deepEqual(offlineMirrorCards.map(card => card[2]), ['PARTNER 1×','PARTNER 1×','CENTER 1×']);
+    await offline.locator('#mirrorFig_p .scoda-card[data-slot="1"]').click();
+    assert.match(await offline.locator('#mirrorStatus_g').textContent(), /^Beat 2 played: Outer pair, Mirror, Partner only, Pick 3 /);
+    assert.equal(await offline.locator('#mirrorFig_g [aria-current=step]').getAttribute('data-slot'), '0');
+    console.log('PASS offline Pivot Mirror at '+width+'px: captured 3-state voices and mirrored Lead <-> Partner without mutating.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
@@ -4813,14 +5128,15 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot') || process.argv.includes('--pivot-mirror');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
+    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot') || process.argv.includes('--pivot-mirror')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Pivot Mirror: 3rd-pivot-beat unlock, 3-state voices, Kept vs Mirror Lead <-> Partner swap and Both symmetry, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
     console.log('PASS Refrain Pivot: 3rd-refrain-beat unlock, per-beat modes, Kept vs Pivot partner isolation, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
     console.log('PASS Cadence Refrain: 3rd-cadence-beat reverse unlock, per-beat modes, Kept vs Hush, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
     console.log('PASS Echo Cadence: 3-tap walk unlock, non-linear steps, Kept vs Accent, retention, walk reset on Echo replacement, 3-tap replacement and clearing.');

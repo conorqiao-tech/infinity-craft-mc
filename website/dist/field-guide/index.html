@@ -807,6 +807,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="pivotFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="pivotKept_g">Play pivot</button><button type="button" class="btn" id="pivotPartner_g">Pivot partner</button></div>
 <p class="status" id="pivotStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="mirrorBoard_g" aria-labelledby="mirrorTitle_g" hidden>
+<div><h2 id="mirrorTitle_g">Pivot Mirror</h2><p>Finishing beat 3 of Refrain Pivot captures that pass with each beat’s Solo, Together, or Partner voice. Replay as captured, or mirror Lead and Partner across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="mirrorFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="mirrorKept_g">Play mirror</button><button type="button" class="btn" id="mirrorSwap_g">Mirror voice</button></div>
+<p class="status" id="mirrorStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1666,6 +1671,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="pivotFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="pivotKept_p">Play pivot</button><button type="button" class="btn" id="pivotPartner_p">Pivot partner</button></div>
 <p class="status" id="pivotStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="mirrorBoard_p" aria-labelledby="mirrorTitle_p" hidden>
+<div><h2 id="mirrorTitle_p">Pivot Mirror</h2><p>Finishing beat 3 of Refrain Pivot captures that pass with each beat’s Solo, Together, or Partner voice. Replay as captured, or mirror Lead and Partner across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="mirrorFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="mirrorKept_p">Play mirror</button><button type="button" class="btn" id="mirrorSwap_p">Mirror voice</button></div>
+<p class="status" id="mirrorStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5207,7 +5217,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, mirror: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5396,7 +5406,7 @@ function codaPairMode(spool, lead, partner, both) {
 function renderCodaCard(spool, title, attr, index, status, entry, lead, partner, summary, centerBadge, known) {
   const center = lead === partner;
   const shown = entry || known;
-  const partnerOnly = !!entry?.partnerOnly;
+  const partnerOnly = !!shown?.partnerOnly;
   const bridged = !partnerOnly && !!shown?.both;
   function node(beatIndex, role, included) {
     const pick = codaPick(spool, beatIndex);
@@ -5593,6 +5603,7 @@ function playCadenceRefrain(hushed) {
       order: refrain.order.slice(),
       steps: refrain.steps.slice(),
       modes: refrain.passModes.slice(),
+      passVoices: [],
       index: 0,
       history: [null, null, null],
       message: 'Beat 1 ready. Play pivot or pivot partner.'
@@ -5652,8 +5663,123 @@ function playRefrainPivot(pivotPartner) {
   if (slot === 0 && pivot.history[0]) pivot.history = [null, null, null];
   pivot.history[slot] = entry;
   pivot.message = audio + entry.summary;
+  if (slot === 0) pivot.passVoices = [];
+  if (!pivot.passVoices) pivot.passVoices = [];
+  pivot.passVoices.push(partnerOnly ? 'partner' : both ? 'both' : 'lead');
+  if (slot === 2 && pivot.passVoices.length === 3) {
+    spool.mirror = {
+      order: pivot.order.slice(),
+      steps: pivot.steps.slice(),
+      voices: pivot.passVoices.slice(),
+      index: 0,
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play mirror or mirror voice.'
+    };
+    pivot.passVoices = [];
+  }
   pivot.index = (slot + 1) % 3;
   FFK.forEach(renderRefrainPivot);
+}
+
+function mirrorCardState(mirror, slot) {
+  return slot === mirror.index ? 'active' : mirror.history[slot] ? 'done' : 'upcoming';
+}
+
+function mirrorVoiceKnown(spool, lead, partner, voice) {
+  const info = codaPairMode(spool, lead, partner, voice === 'both');
+  return {...info, partnerOnly: lead !== partner && voice === 'partner'};
+}
+
+function mirrorSummary(spool, slot, entry, status) {
+  const mirror = spool.mirror;
+  const step = mirror.steps[slot];
+  const {lead, partner} = unfoldFold(mirror.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const secondOne = 'Pick ' + second.pick + ' ' + second.notes;
+  const two = one + ' and ' + secondOne;
+  const name = 'Beat ' + (slot + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  const view = entry || mirrorVoiceKnown(spool, lead, partner, mirror.voices[slot]);
+  if (!entry) {
+    const cue = view.partnerOnly ? 'Partner only' : view.unison ? 'Unison' : view.both ? 'Both' : 'Lead only';
+    return name + cue + ', kept or mirror, ' + two + '.';
+  }
+  const mode = view.partnerOnly ? 'Partner only, ' + secondOne
+    : !view.both ? 'Lead only, ' + one
+    : (view.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function mirrorCardStatus(spool, slot) {
+  const status = mirrorCardState(spool.mirror, slot);
+  const done = status === 'done';
+  return mirrorSummary(spool, slot, done ? spool.mirror.history[slot] : null, done ? 'played' : status);
+}
+
+function playPivotMirror(swapRole) {
+  const spool = hocket?.spool;
+  const mirror = spool?.mirror;
+  if (!mirror) return;
+  const slot = mirror.index;
+  const step = mirror.steps[slot];
+  const {lead, partner} = unfoldFold(mirror.order, step);
+  const center = lead === partner;
+  const recordedVoice = mirror.voices[slot];
+  const playedVoice = center ? 'lead' : swapRole
+    ? (recordedVoice === 'lead' ? 'partner' : recordedVoice === 'partner' ? 'lead' : 'both')
+    : recordedVoice;
+  const partnerOnly = !center && playedVoice === 'partner';
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, !center && playedVoice === 'both');
+  const activeTones = partnerOnly ? partnerVoice.tones : leadVoice.tones;
+  const tones = [...new Set([...activeTones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, partnerOnly, action: swapRole ? 'Mirror' : 'Kept', unison, center, tones};
+  entry.summary = mirrorSummary(spool, slot, entry, 'played');
+  if (slot === 0 && mirror.history[0]) mirror.history = [null, null, null];
+  mirror.history[slot] = entry;
+  mirror.message = audio + entry.summary;
+  mirror.index = (slot + 1) % 3;
+  FFK.forEach(renderPivotMirror);
+}
+
+function announceMirrorCard(slot) {
+  const spool = hocket?.spool;
+  if (!spool?.mirror) return;
+  spool.mirror.message = mirrorCardStatus(spool, slot);
+  FFK.forEach(panel => {
+    $('mirrorBoard_' + panel).dataset.msgKey = spool.mirror.message;
+    $('mirrorStatus_' + panel).textContent = spool.mirror.message;
+  });
+}
+
+function renderPivotMirror(panel) {
+  const spool = hocket?.spool;
+  const mirror = spool?.mirror;
+  const board = $('mirrorBoard_' + panel);
+  const figKey = mirror ? JSON.stringify([mirror.order, mirror.steps, mirror.voices, mirror.index, mirror.history, spool.beats.map(b => b.tones)]) : '';
+  const msgKey = mirror ? mirror.message : '';
+  board.hidden = !mirror;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (mirror) {
+      const cards = mirror.steps.map((step, slot) => {
+        const {lead, partner} = unfoldFold(mirror.order, step);
+        const status = mirrorCardState(mirror, slot);
+        const entry = status === 'done' ? mirror.history[slot] : null;
+        const known = lead === partner ? null : mirrorVoiceKnown(spool, lead, partner, mirror.voices[slot]);
+        return renderCodaCard(spool, (slot + 1) + '. ' + CADENCE_STEPS[step], 'data-slot', slot, status, entry, lead, partner,
+          mirrorCardStatus(spool, slot), 'CENTER 1×', known);
+      });
+      $('mirrorFig_' + panel).innerHTML = '<header><strong>Pivot Mirror</strong><span>Mirror · ' +
+        mirror.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Pivot Mirror beats">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (mirror) $('mirrorStatus_' + panel).textContent = mirror.message;
+  }
 }
 
 function announcePivotCard(slot) {
@@ -5667,6 +5793,7 @@ function announcePivotCard(slot) {
 }
 
 function renderRefrainPivot(panel) {
+  renderPivotMirror(panel);
   const spool = hocket?.spool;
   const pivot = spool?.pivot;
   const board = $('pivotBoard_' + panel);
@@ -9038,6 +9165,9 @@ for (const panel of FFK) {
   $('pivotKept_' + panel).addEventListener('click', () => playRefrainPivot(false));
   $('pivotPartner_' + panel).addEventListener('click', () => playRefrainPivot(true));
   wireCards($('pivotFig_' + panel), 'data-slot', announcePivotCard);
+  $('mirrorKept_' + panel).addEventListener('click', () => playPivotMirror(false));
+  $('mirrorSwap_' + panel).addEventListener('click', () => playPivotMirror(true));
+  wireCards($('mirrorFig_' + panel), 'data-slot', announceMirrorCard);
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
