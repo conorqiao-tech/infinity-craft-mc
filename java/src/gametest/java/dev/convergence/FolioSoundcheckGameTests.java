@@ -2752,37 +2752,57 @@ public class FolioSoundcheckGameTests {
             c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Refrain Pivot")), "Pivot stays on its own frame");
             // Pivot 1 Beat 1: Outer Together (1 + 5).
             check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
-            // Pivoting Beat 2 drops sounding Beat 2 and isolates resting Beat 4 -> completely silent with spark only on partner column (index 3).
+            // Pivoting Beat 2 drops empty Beat 2 and isolates empty Beat 4 -> Rest with spark only on partner column (index 3); cursor is now beat 3 (index 2).
             var silentPartner = signal(g, 2, frame, Items.EMERALD, true);
             check(c, silentPartner, "Refrain Pivot • Beat 2/3 • Pivot (Partner) • Beat 4 • Rest");
-            foldSparks(c, g, 2, frame, silentPartner, List.of(3), "Pivoted resting partner lights only partner column");
-            // Play 2 Refrain beats, then replace Refrain via Beat 3 of Echo Cadence: stale refrainPassModes must reset.
+            foldSparks(c, g, 2, frame, silentPartner, List.of(3), "Pivoted empty partner lights only partner column");
+            // While Pivot cursor sits at beat 3, play 2 Refrain beats starting with Hushed (false != Pivot beat 1's true), then replace Refrain via Echo Cadence:
+            // stale refrainPassModes must reset, and Pivot stays intact on beat 3.
+            signal(g, 2, frame, Items.LAPIS_LAZULI, true);
             signal(g, 2, frame, Items.LAPIS_LAZULI, false);
-            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
-            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
-            // One Lapis tap on the replacement Refrain must not combine with 2 prior beats to replace Pivot.
+            // One fresh Lapis tap preserves old Pivot beat 3; two fresh Lapis taps play Center (cursor -> 0), then Beat 1 (cursor -> 1, non-zero!).
+            signal(g, 2, frame, Items.LAPIS_LAZULI, true);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
             signal(g, 2, frame, Items.LAPIS_LAZULI, false);
             check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
-            // Full Spool [0,1,2,4,3], Spool Coda, Coda Unfold, Unfold Echo, Echo Cadence, and 4 Feather beats retain Pivot 1.
-            for (boolean last : List.of(false, false, false, true, false)) signal(g, 2, frame, Items.FLINT, last);
-            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
-            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 5", a, b);
-            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            // With 2 Refrain beats played on order [0,1,2,3,4], build a new Echo Cadence with order [4,3,0,1,2] (without completing Quartz):
+            // old Pivot still keeps Beat 2, and completing the 3rd Lapis beat captures from refrainOrder [0,1,2,3,4], resetting Pivot cursor to Beat 1!
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
-            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
-            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
             check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Together) • Beat 2 + 4");
-            // Leave Pivot 1 on beat 3, then finish a new Refrain pass: cursor resets to beat 1 with [Outer Solo (1), Inner Together (2 + 5), Center (3)].
-            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            // Cursor sits at Beat 3 (index 2 != 0); completing beat 3 of active Refrain replaces Pivot, resets cursor to Beat 1 with Beat 1 Solo, and keeps Beat 5 partner!
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
             check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
-            // Leave cursor on beat 2, then finish a second Refrain pass with Beat 2 Hushed -> cursor resets to beat 1 with Beat 2 Solo!
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.EMERALD, true), "Refrain Pivot • Beat 1/3 • Pivot (Partner) • Beat 5 • ", a, b);
+            // Now finish 3 Quartz beats + 3 Lapis beats on [4,3,0,1,2] (cursor at Beat 2 -> Beat 3):
+            // captures [Outer Together (5=sound, 3=Rest), Inner Solo (4=Rest, 2=Rest), Center (1=sound)], proving cursor reset,
+            // sounding lead + resting partner going silent on Pivot without fallback, and sounding Center playing on both Kept and Pivot!
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            var restingPartnerFromSoundingLead = signal(g, 2, frame, Items.EMERALD, true);
+            check(c, restingPartnerFromSoundingLead, "Refrain Pivot • Beat 1/3 • Pivot (Partner) • Beat 3 • Rest");
+            foldSparks(c, g, 2, frame, restingPartnerFromSoundingLead, List.of(4), "Sounding lead with resting partner lights only partner column when pivoted");
+            signal(g, 2, frame, Items.EMERALD, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 5 + 3", a, b);
+            signal(g, 2, frame, Items.EMERALD, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, true), "Refrain Pivot • Beat 3/3 • Pivot (Center) • Beat 1", a, b);
+            // Leave cursor on beat 1 -> advance once to Beat 2, then finish a second Refrain pass with Beat 1 Kept, Beat 2 Hushed -> cursor resets to Beat 1!
+            signal(g, 2, frame, Items.EMERALD, false);
             signal(g, 2, frame, Items.LAPIS_LAZULI, false);
             signal(g, 2, frame, Items.LAPIS_LAZULI, true);
             signal(g, 2, frame, Items.LAPIS_LAZULI, false);
-            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
-            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Solo) • Beat 2 • ");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Solo) • Beat 4 • ");
+            // Partial Signal Hocket (4 Feather beats) retains Pivot [4,3,0,1,2].
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
             // Unlock an independent Pivot on the same frame for player 1: [Outer Solo (1), Inner Together (2 + 4), Center (3)].
             finishSignals(g, 1, frame, c);
             for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
@@ -2796,11 +2816,11 @@ public class FolioSoundcheckGameTests {
             for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
             // Interleave both unlocked players, then restart player 1 without disturbing player 2.
             check(c, signal(g, 1, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
-            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 1", a, b);
             check(c, signal(g, 1, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Together) • Beat 2 + 4");
             signal(g, 1, frame, Items.AMETHYST_SHARD, false);
             emeraldLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
-            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 5 + 3", a, b);
             // Finishing beat 5 of Signal Hocket clears Pivot; re-unlocking needs 3 fresh Lapis beats.
             check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
             emeraldLocked(c, g, 2, frame, "after a new five-beat Hocket");
