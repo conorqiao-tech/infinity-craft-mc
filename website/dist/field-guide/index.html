@@ -5510,26 +5510,39 @@ function announceCadenceCard(beat) {
   const spool = hocket?.spool;
   if (!spool?.cadence) return;
   spool.cadence.message = cadenceCardStatus(spool, beat);
-  FFK.forEach(panel => { $('cadenceStatus_' + panel).textContent = spool.cadence.message; });
+  FFK.forEach(panel => {
+    $('cadenceBoard_' + panel).dataset.msgKey = spool.cadence.message;
+    $('cadenceStatus_' + panel).textContent = spool.cadence.message;
+  });
 }
 
 function renderEchoCadence(panel) {
   const spool = hocket?.spool;
   const cadence = spool?.cadence;
-  $('cadenceBoard_' + panel).hidden = !cadence;
-  if (!cadence) return;
-  const cards = cadence.steps.map((step, beat) => {
-    const {lead, partner} = unfoldFold(cadence.order, step);
-    const status = cadenceCardState(cadence, beat);
-    const entry = status === 'done' ? cadence.history[beat] : null;
-    const known = lead === partner ? null : codaPairMode(spool, lead, partner, cadence.modes[step - 1]);
-    return renderCodaCard(spool, (beat + 1) + '. ' + CADENCE_STEPS[step], 'data-beat', beat, status, entry, lead, partner,
-      cadenceCardStatus(spool, beat), 'CENTER 1×', known);
-  });
-  $('cadenceFig_' + panel).innerHTML = '<header><strong>Echo Cadence</strong><span>Walk · ' +
-    cadence.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Echo Cadence beats">' +
-    cards.join('') + '</div>';
-  $('cadenceStatus_' + panel).textContent = cadence.message;
+  const board = $('cadenceBoard_' + panel);
+  const figKey = cadence ? JSON.stringify([cadence.order, cadence.modes, cadence.steps, cadence.index, cadence.history, spool.names]) : '';
+  const msgKey = cadence ? cadence.message : '';
+  board.hidden = !cadence;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (cadence) {
+      const cards = cadence.steps.map((step, beat) => {
+        const {lead, partner} = unfoldFold(cadence.order, step);
+        const status = cadenceCardState(cadence, beat);
+        const entry = status === 'done' ? cadence.history[beat] : null;
+        const known = lead === partner ? null : codaPairMode(spool, lead, partner, cadence.modes[step - 1]);
+        return renderCodaCard(spool, (beat + 1) + '. ' + CADENCE_STEPS[step], 'data-beat', beat, status, entry, lead, partner,
+          cadenceCardStatus(spool, beat), 'CENTER 1×', known);
+      });
+      $('cadenceFig_' + panel).innerHTML = '<header><strong>Echo Cadence</strong><span>Walk · ' +
+        cadence.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Echo Cadence beats">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (cadence) $('cadenceStatus_' + panel).textContent = cadence.message;
+  }
 }
 
 function announceEchoCard(step) {

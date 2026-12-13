@@ -1632,8 +1632,41 @@ async function play(browser, url, touch, flipOnly) {
         assert.equal(await id('cadenceFig_p').locator('.scoda-card').nth(2).locator('.scoda-title').textContent(), '3. CENTER', 'A repeated step gets its own beat card');
         // Kept, Accent, Accent (on Center, which still plays once), then Kept again wraps to beat 1 and clears the old history.
         for (const [accent, side] of [[false,'p'],[true,'g'],[true,'p'],[false,'g']]) await stepCadence(cadenceModel, accent, side);
-        // One more Echo tap starts a new walk without replacing the cadence.
-        await stepEcho(echoModel, true, 'p');
+        // Focus beat 3 of [0, 1, 0], perform a partial Echo tap, and verify the exact focused DOM card stays activeElement and status regions do not rewrite.
+        await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+        await page.evaluate(() => {
+          const card = document.querySelector('#cadenceFig_p .scoda-card[data-beat="2"]');
+          card.focus();
+          window.__focusedCadenceCard = card;
+          window.__cadenceStatusMutations = 0;
+          for (const id of ['cadenceStatus_g', 'cadenceStatus_p']) {
+            new MutationObserver(() => { window.__cadenceStatusMutations++; })
+              .observe(document.getElementById(id), {childList: true, characterData: true, subtree: true});
+          }
+        });
+        assert(await page.evaluate(() => document.activeElement === window.__focusedCadenceCard), 'Beat 3 cadence card is focused before partial Echo tap');
+        // Programmatic click triggers playUnfoldEcho without Playwright pointer-focusing the Echo button, preserving card focus across renderEchoCadence.
+        await page.evaluate(() => { document.getElementById('echoBackward_p').click(); });
+        const echoRes = await tones();
+        const echoStep0 = echoModel.cursor;
+        const echoFold0 = 2 - echoStep0;
+        const echoLead0 = echoModel.order[echoFold0], echoPartner0 = echoModel.order[4 - echoFold0];
+        const echoBoth0 = echoLead0 === echoPartner0 ? false : echoModel.modes[echoStep0 - 1];
+        const echoExp0 = [...new Set([...echoModel.recorded[echoLead0], ...(echoBoth0 ? echoModel.recorded[echoPartner0] : [])])].sort((a,b)=>a-b);
+        if (echoExp0.length) checkChord(echoRes, echoExp0);
+        else assert.deepEqual(echoRes, []);
+        if (echoModel.history[echoStep0]) echoModel.history = [null, null, null];
+        echoModel.history[echoStep0] = {both: echoBoth0, dir: 'Backward', unison: echoBoth0 && sameTones(echoModel.names[echoLead0], echoModel.names[echoPartner0])};
+        echoModel.cursor = (echoStep0 + 2) % 3;
+        echoModel.walk.push(echoStep0);
+        assert.deepEqual(await page.evaluate(() => ({
+          sameFocus: document.activeElement === window.__focusedCadenceCard,
+          connected: window.__focusedCadenceCard.isConnected,
+          sameNode: document.querySelector('#cadenceFig_p .scoda-card[data-beat="2"]') === window.__focusedCadenceCard,
+          mutations: window.__cadenceStatusMutations
+        })), {sameFocus: true, connected: true, sameNode: true, mutations: 0}, 'Partial Echo tap leaves focused Cadence card and status regions untouched');
+        await checkEcho(echoModel);
+        await checkCadence(cadenceModel);
         // Exercise partial 5-pick refill + 2-fold + 3rd-fold replacement of Unfold (while Echo stays retained!), then 3rd-step replacement of Echo with a silent Rest center.
         for (const [n, [i,end]] of [[4,'Last'],[3,'Last'],[0,'First'],[2,'Last'],[1,'First']].entries()) {
           await takeBeat(end, i%2 ? 'g' : 'p', i, previousSpool[i]);
@@ -1689,14 +1722,15 @@ async function play(browser, url, touch, flipOnly) {
         testedUnfoldRestCenter = unfoldModel.recorded[unfoldModel.order[2]].length === 0
           && restCenterNotes.length === 0
           && restCenterLabel === (unfoldModel.order[2] + 1) + ':Rest';
-        // Partial Unfold steps 0 and 1 retain the previous Echo!
+        // Partial Unfold steps 0 and 1 retain the previous Echo! Flip step 1 (Inner -> Solo) and keep step 2 (Outer -> Solo)
+        // so the replacement Echo has [false, false], contrasting with the retained Cadence's [true, true].
         await checkEcho(echoModel);
         await checkCadence(cadenceModel);
-        await stepUnfold(unfoldModel, false, 'p');
+        await stepUnfold(unfoldModel, true, 'p');
         await checkEcho(echoModel);
         await checkCadence(cadenceModel);
-        // Step 2 finishes the new 3-step Unfold pass and replaces Echo (resetting cursor = 0, modes = [true, true], Rest center).
-        await stepUnfold(unfoldModel, true, 'g');
+        // Step 2 finishes the new 3-step Unfold pass and replaces Echo (resetting cursor = 0, modes = [false, false], Rest center).
+        await stepUnfold(unfoldModel, false, 'g');
         echoModel = {
           order: unfoldModel.order.slice(),
           modes: [unfoldModel.history[1].both, unfoldModel.history[2].both],
@@ -1706,12 +1740,15 @@ async function play(browser, url, touch, flipOnly) {
           cursor: 0,
           walk: []
         };
+        assert.deepEqual(echoModel.modes, [false, false], 'Replacement Echo records contrasting Solo modes');
         assert.equal(await id('echoStatus_g').textContent(), 'Center ready. Echo forward or backward.');
         await checkEcho(echoModel);
-        // Replacing Unfold Echo resets its walk but keeps Echo Cadence, which still plays the old walk and order.
+        // Replacing Unfold Echo resets its walk but keeps Echo Cadence, which still plays the old walk, order, and [true, true] modes.
         assert.notDeepEqual(cadenceModel.order, echoModel.order, 'Retained cadence order differs from the replacement Echo order');
+        assert.notDeepEqual(cadenceModel.modes, echoModel.modes, 'Retained cadence modes contrast with replacement Echo modes');
         await checkCadence(cadenceModel);
         await stepCadence(cadenceModel, false, 'g');
+        await stepCadence(cadenceModel, false, 'p');
         const cadenceBeforeReplacement = cadenceModel;
         assert.deepEqual(echoModel.recorded[echoModel.order[2]], [], 'Echo center pick for rest test must have empty recorded pitches');
         const restEchoNotes = await stepEcho(echoModel, true, 'p');
