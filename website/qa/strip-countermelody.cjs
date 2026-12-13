@@ -905,6 +905,8 @@ async function play(browser, url, touch, flipOnly) {
         assert(await id('echoBoard_p').isHidden(), 'Unfold Echo waits for a completed three-step Coda Unfold');
         assert.equal(await id('cadenceBoard_p').count(), 1, 'The guide includes Echo Cadence');
         for (const panel of ['g','p']) assert(await id('cadenceBoard_'+panel).isHidden(), 'Echo Cadence waits for a three-tap Echo walk');
+        assert.equal(await id('refrainBoard_p').count(), 1, 'The guide includes Cadence Refrain');
+        for (const panel of ['g','p']) assert(await id('refrainBoard_'+panel).isHidden(), 'Cadence Refrain waits for beat 3 of Echo Cadence');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
@@ -912,6 +914,7 @@ async function play(browser, url, touch, flipOnly) {
         let unfoldModel = null;
         let echoModel = null;
         let cadenceModel = null;
+        let refrainModel = null;
         const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
         const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
         const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
@@ -932,6 +935,16 @@ async function play(browser, url, touch, flipOnly) {
         let checkedCadenceRestPairAccent = false;
         let heardCadenceAccentUnison = false;
         const cadenceWalks = [];
+        let heardRefrainUnison = false;
+        let testedRefrainRestCenter = false;
+        let checkedRefrainGuest = false;
+        let checkedRefrainHushDrop = false;
+        let checkedRefrainHushCenter = false;
+        let checkedRefrainHushNonMutate = false;
+        let checkedRefrainFocusPreserve = false;
+        let checkedRefrainMidPassNonLeak = false;
+        let checkedRefrainRepeatedMixedModes = false;
+        const refrainPasses = [];
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -1340,6 +1353,22 @@ async function play(browser, url, touch, flipOnly) {
           const modesBefore = model.modes.slice();
           if (beat === 0 && model.history[0]) model.history = [null, null, null];
           model.history[beat] = {both, action: accent ? 'Accent' : 'Kept', unison};
+          if (beat === 0) model.passModes = [];
+          model.passModes.push(both);
+          const unlockedRefrain = beat === 2 && model.passModes.length === 3;
+          if (unlockedRefrain) {
+            refrainModel = {
+              order: model.order.slice(),
+              steps: model.steps.slice().reverse(),
+              modes: model.passModes.slice().reverse(),
+              recorded: model.recorded,
+              names: model.names,
+              history: [null, null, null],
+              index: 0
+            };
+            refrainPasses.push({steps: refrainModel.steps.slice(), modes: refrainModel.modes.slice()});
+            model.passModes = [];
+          }
           model.index = (beat + 1) % 3;
           const played = expectedCadenceCard({...model, index: -1}, beat).summary;
           for (const panel of ['g','p']) {
@@ -1349,6 +1378,161 @@ async function play(browser, url, touch, flipOnly) {
           await checkCadence(model);
           assert.deepEqual(model.modes, modesBefore, 'Accent never changes the recorded cadence modes');
           await readCadenceCard(model, side, (beat + 2) % 3, beat % 2 ? 'Space' : 'Enter');
+          if (unlockedRefrain) {
+            for (const panel of ['g','p']) {
+              assert.equal(await id('refrainStatus_'+panel).textContent(), 'Beat 1 ready. Play refrain or hush pair.');
+            }
+            await checkRefrain(refrainModel);
+            await readRefrainCard(refrainModel, side, 2, 'Enter');
+            if (!checkedRefrainGuest) {
+              checkedRefrainGuest = true;
+              const guest = await page.context().newPage();
+              try {
+                await guest.goto(url);
+                assert.equal(await guest.locator('#refrainBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Cadence Refrain hidden');
+                assert(await guest.locator('#refrainBoard_p').isHidden(), 'Guest page cannot see active Cadence Refrain session');
+              } finally {
+                await guest.close();
+              }
+            }
+          } else if (refrainModel) {
+            await checkRefrain(refrainModel);
+          } else {
+            for (const panel of ['g','p']) assert(await id('refrainBoard_'+panel).isHidden(), 'Cadence Refrain waits for beat 3 of Echo Cadence');
+          }
+          return result;
+        }
+        function expectedRefrainCard(model, slot) {
+          const step = model.steps[slot], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const status = slot === model.index ? 'active' : model.history[slot] ? 'done' : 'upcoming';
+          const entry = status === 'done' ? model.history[slot] : null;
+          const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), two = one+' and Pick '+(partner+1)+' '+pickLabel(model,partner);
+          const recordedBoth = center ? false : model.modes[slot];
+          const shownBoth = center ? false : entry ? entry.both : recordedBoth;
+          const shownUnison = shownBoth && sameTones(model.names[lead], model.names[partner]);
+          const word = !shownBoth ? 'Lead only' : shownUnison ? 'Unison' : 'Both';
+          const head = 'Beat '+(slot+1)+' '+(entry ? 'played' : status)+': '+['Center','Inner pair','Outer pair'][step]+', ';
+          const summary = center ? head+(entry ? entry.action+', ' : '')+'Single, '+one+'.'
+            : !entry ? head+word+', kept or hushed, '+two+'.'
+            : head+entry.action+', '+(shownBoth ? word+', '+two : 'Lead only, '+one)+'.';
+          const rest = i => !model.names[i].length;
+          return {
+            status, center, bridge: shownBoth,
+            title: (slot+1)+'. '+['CENTER','INNER','OUTER'][step],
+            icon: {done:'✓', active:'▶', upcoming:''}[status],
+            border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
+            summary,
+            badge: center ? 'CENTER 1×' : !shownBoth ? 'LEAD 1×' : shownUnison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : shownBoth ? '●' : '○'],
+            labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
+          };
+        }
+        async function checkRefrain(model) {
+          const ret = 'Return · '+model.steps.map(step => ['CENTER','INNER','OUTER'][step]).join(' ');
+          for (const panel of ['g','p']) {
+            assert.equal(await id('refrainBoard_'+panel).getAttribute('hidden'), null, 'Cadence Refrain is unlocked on panel '+panel);
+            assert.equal(await id('refrainFig_'+panel).locator('header span').textContent(), ret, 'Cadence Refrain header names the reversed return');
+            const cards = id('refrainFig_'+panel).locator('.scoda-card');
+            assert.equal(await cards.count(), 3, 'Cadence Refrain shows three beat cards');
+            assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[aria-current=step]').count(), 1, 'Exactly one refrain card is current');
+            for (let slot = 0; slot < 3; slot++) {
+              const want = expectedRefrainCard(model, slot);
+              const seen = await cards.nth(slot).evaluate(el => {
+                const icon = el.querySelector('.scoda-title .scoda-icon'), style = getComputedStyle(el);
+                const marks = [...el.querySelectorAll('.scoda-node i')];
+                return {
+                  slot: el.dataset.slot,
+                  title: el.querySelector('.scoda-title').textContent.slice(icon.textContent.length),
+                  icon: icon.textContent, iconHidden: icon.getAttribute('aria-hidden'),
+                  state: el.dataset.state, current: el.getAttribute('aria-current'), tabindex: el.getAttribute('tabindex'),
+                  role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+                  shapes: marks.map(i => i.textContent), marksHidden: marks.every(i => i.getAttribute('aria-hidden') === 'true'),
+                  roles: [...el.querySelectorAll('.scoda-node')].map(n => n.dataset.role),
+                  labels: [...el.querySelectorAll('.scoda-node b')].map(b => b.textContent),
+                  bridges: [...el.querySelectorAll('.scoda-bridge')].map(b => b.textContent+'|'+b.getAttribute('aria-hidden')),
+                  badge: el.querySelector('.scoda-badge').textContent,
+                  border: style.borderTopStyle+' '+style.borderTopWidth,
+                  columns: getComputedStyle(el.parentElement).gridTemplateColumns.trim().split(/\s+/).length,
+                  row: el.parentElement.children[0].getBoundingClientRect().top === el.getBoundingClientRect().top
+                };
+              });
+              const where = panel+' refrain card '+(slot+1);
+              assert.equal(seen.slot, String(slot), where+' data-slot');
+              assert.equal(seen.title, want.title, where);
+              assert.equal(seen.icon, want.icon, where+' header icon');
+              assert.equal(seen.iconHidden, 'true');
+              assert.equal(seen.state, want.status, where+' state');
+              assert.equal(seen.current, want.status === 'active' ? 'step' : null, where+' aria-current');
+              assert.equal(seen.tabindex, '0');
+              assert.equal(seen.role, 'button');
+              assert.equal(seen.border, want.border, where+' border');
+              assert.equal(seen.columns, 3, 'Refrain cards sit in three columns');
+              assert(seen.row, 'The three refrain cards sit side by side');
+              assert.deepEqual(seen.shapes, want.shapes, where+' node shapes '+JSON.stringify([seen.shapes, want.shapes]));
+              assert(seen.marksHidden, 'Node shapes are decorative');
+              assert.deepEqual(seen.roles, want.center ? ['center'] : ['lead','partner'], 'Lead sits left of partner');
+              assert.deepEqual(seen.labels.map(sortChords), want.labels, where+' pick:pitch '+JSON.stringify([seen.labels, want.labels]));
+              assert.deepEqual(seen.bridges, want.bridge ? ['═══|true'] : [], where+' bridge');
+              assert.equal(seen.badge, want.badge, where+' badge');
+              assert.equal(sortChords(seen.label), sortChords(want.title+'. '+want.summary), where+' accessible label');
+            }
+          }
+        }
+        async function readRefrainCard(model, side, slot, keyName) {
+          const card = id('refrainFig_'+side).locator('.scoda-card').nth(slot);
+          if (touch) await tap(card);
+          else await card.press(keyName);
+          assert.deepEqual(await tones(), [], 'Reading a refrain card plays nothing');
+          const want = sortChords(expectedRefrainCard(model, slot).summary);
+          for (const panel of ['g','p']) {
+            assert.equal(await id('refrainStatus_'+panel).getAttribute('role'), 'status', 'refrainStatus_'+panel+' has role=status');
+            assert.equal(await id('refrainStatus_'+panel).getAttribute('aria-atomic'), 'true', 'refrainStatus_'+panel+' has aria-atomic=true');
+            assert.equal(sortChords(await id('refrainStatus_'+panel).textContent()), want);
+            assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'),
+              String(model.index), 'Reading a refrain card does not advance the beat');
+          }
+          if (!touch) {
+            const ring = await card.evaluate(el => {
+              const s = getComputedStyle(el);
+              return [document.activeElement === el, s.outlineStyle, s.outlineWidth, s.outlineColor];
+            });
+            assert.deepEqual(ring, [true, 'solid', '3px', 'rgb(255, 255, 255)'], 'A focused refrain card shows a high-contrast white ring');
+          }
+        }
+        async function stepRefrain(model, hushed, side) {
+          const slot = model.index, step = model.steps[slot], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const recordedBoth = center ? false : model.modes[slot];
+          const both = center ? false : hushed ? false : recordedBoth;
+          const expected = [...new Set([...model.recorded[lead], ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const result = await musicInput('refrain', hushed ? 'Hush' : 'Kept', side);
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'A refrain rest stays silent');
+          const partnerOnly = center ? [] : model.recorded[partner].filter(hz => !model.recorded[lead].includes(hz));
+          if (!center && hushed && recordedBoth && partnerOnly.length) {
+            assert(frequencies(result).every(hz => !partnerOnly.includes(hz)), 'Hush pair drops partner-only pitches');
+            checkedRefrainHushDrop = true;
+          }
+          if (!center && !hushed && recordedBoth && partnerOnly.length && checkedRefrainHushDrop) {
+            assert(partnerOnly.every(hz => frequencies(result).includes(hz)), 'Next Kept refrain restores partner-only pitches after Hush');
+            checkedRefrainHushNonMutate = true;
+          }
+          if (center && hushed) checkedRefrainHushCenter = true;
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardRefrainUnison ||= unison;
+          const modesBefore = model.modes.slice();
+          if (slot === 0 && model.history[0]) model.history = [null, null, null];
+          model.history[slot] = {both, action: hushed ? 'Hushed' : 'Kept', unison};
+          model.index = (slot + 1) % 3;
+          const played = expectedRefrainCard({...model, index: -1}, slot).summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('refrainStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          await checkRefrain(model);
+          assert.deepEqual(model.modes, modesBefore, 'Hush never mutates recorded per-beat refrain modes');
+          await readRefrainCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
           return result;
         }
         async function stepEcho(model, backward, side) {
@@ -1377,7 +1561,7 @@ async function play(browser, url, touch, flipOnly) {
           if (model.walk.length === 3) {
             // Every third Echo tap replaces Echo Cadence with the steps actually walked and restarts at beat 1.
             cadenceModel = {order: model.order.slice(), modes: model.modes.slice(), steps: model.walk.slice(),
-              recorded: model.recorded, names: model.names, history: [null, null, null], index: 0};
+              recorded: model.recorded, names: model.names, passModes: [], history: [null, null, null], index: 0};
             cadenceWalks.push(cadenceModel.steps.slice());
             model.walk = [];
             for (const panel of ['g','p']) {
@@ -1385,6 +1569,7 @@ async function play(browser, url, touch, flipOnly) {
             }
             await checkCadence(cadenceModel);
             await readCadenceCard(cadenceModel, side, 2, 'Enter');
+            if (refrainModel) await checkRefrain(refrainModel);
             if (!checkedCadenceGuest) {
               checkedCadenceGuest = true;
               const guest = await page.context().newPage();
@@ -1461,6 +1646,10 @@ async function play(browser, url, touch, flipOnly) {
                 await checkCadence(cadenceModel);
                 await readCadenceCard(cadenceModel, 'p', 1, 'Enter');
               }
+              if (refrainModel) {
+                await checkRefrain(refrainModel);
+                await readRefrainCard(refrainModel, 'p', 1, 'Enter');
+              }
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
@@ -1476,6 +1665,10 @@ async function play(browser, url, touch, flipOnly) {
               // With 4 Hocket beats pending, Echo Cadence still plays its retained walk.
               await stepCadence(cadenceModel, true, 'g');
             }
+            if (i === 3 && refrainModel) {
+              // With 4 Hocket beats pending, Cadence Refrain still plays its retained return.
+              await stepRefrain(refrainModel, false, 'p');
+            }
             if (tail) assert(cue.includes('Phrase complete.'));
           }
           for (const panel of ['g','p']) {
@@ -1484,6 +1677,8 @@ async function play(browser, url, touch, flipOnly) {
             assert.equal(await id('echoBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Unfold Echo on '+panel);
             assert.equal(await id('cadenceBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Echo Cadence on '+panel);
             assert(await id('cadenceBoard_'+panel).isHidden(), 'Beat 5 hides Echo Cadence on '+panel);
+            assert.equal(await id('refrainBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Cadence Refrain on '+panel);
+            assert(await id('refrainBoard_'+panel).isHidden(), 'Beat 5 hides Cadence Refrain on '+panel);
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
@@ -1491,6 +1686,7 @@ async function play(browser, url, touch, flipOnly) {
           unfoldModel = null;
           echoModel = null;
           cadenceModel = null;
+          refrainModel = null;
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
@@ -1631,7 +1827,39 @@ async function play(browser, url, touch, flipOnly) {
         assert.deepEqual(cadenceModel.steps, [0,1,0], 'Echo Cadence records the actual non-linear walk');
         assert.equal(await id('cadenceFig_p').locator('.scoda-card').nth(2).locator('.scoda-title').textContent(), '3. CENTER', 'A repeated step gets its own beat card');
         // Kept, Accent, Accent (on Center, which still plays once), then Kept again wraps to beat 1 and clears the old history.
-        for (const [accent, side] of [[false,'p'],[true,'g'],[true,'p'],[false,'g']]) await stepCadence(cadenceModel, accent, side);
+        // Beat 3 unlocked Cadence Refrain in reverse order [0, 1, 0] with per-beat modes [false, true, false].
+        for (const [accent, side] of [[false,'p'],[true,'g'],[true,'p']]) await stepCadence(cadenceModel, accent, side);
+        assert.deepEqual(refrainModel.steps, [0,1,0], 'Cadence Refrain reverses the completed cadence pass');
+        assert.deepEqual(refrainModel.modes, [false,true,false], 'Cadence Refrain captures exact per-beat modes');
+        for (const [hushed, side] of [[true,'g'],[true,'p'],[false,'g'],[false,'p'],[false,'g']]) await stepRefrain(refrainModel, hushed, side);
+        // Focus beat 3 of Cadence Refrain, perform partial Cadence beat 1 (Kept) without pointer-focusing the Cadence button,
+        // and assert the exact focused Refrain card stays activeElement with zero status mutations.
+        await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+        await page.evaluate(() => {
+          const card = document.querySelector('#refrainFig_p .scoda-card[data-slot="2"]');
+          card.focus();
+          window.__focusedRefrainCard = card;
+          window.__refrainStatusMutations = 0;
+          for (const id of ['refrainStatus_g', 'refrainStatus_p']) {
+            new MutationObserver(() => { window.__refrainStatusMutations++; })
+              .observe(document.getElementById(id), {childList: true, characterData: true, subtree: true});
+          }
+        });
+        assert(await page.evaluate(() => document.activeElement === window.__focusedRefrainCard), 'Beat 3 refrain card is focused before partial Cadence tap');
+        await page.evaluate(() => { document.getElementById('cadenceKept_p').click(); });
+        await tones();
+        cadenceModel.history = [{both: false, action: 'Kept', unison: false}, null, null];
+        cadenceModel.passModes = [false];
+        cadenceModel.index = 1;
+        assert.deepEqual(await page.evaluate(() => ({
+          sameFocus: document.activeElement === window.__focusedRefrainCard,
+          connected: window.__focusedRefrainCard.isConnected,
+          sameNode: document.querySelector('#refrainFig_p .scoda-card[data-slot="2"]') === window.__focusedRefrainCard,
+          mutations: window.__refrainStatusMutations
+        })), {sameFocus: true, connected: true, sameNode: true, mutations: 0}, 'Partial Cadence tap leaves focused Refrain card and status regions untouched');
+        checkedRefrainFocusPreserve = true;
+        await checkCadence(cadenceModel);
+        await checkRefrain(refrainModel);
         // Focus beat 3 of [0, 1, 0], perform a partial Echo tap, and verify the exact focused DOM card stays activeElement and status regions do not rewrite.
         await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
         await page.evaluate(() => {
@@ -1768,7 +1996,11 @@ async function play(browser, url, touch, flipOnly) {
         assert.equal(cadenceModel.index, 0, 'Replacement restarts at beat 1');
         assert.deepEqual(cadenceWalks, [[0,1,0],[2,1,2],[0,2,0]], 'Each completed walk replaced the cadence in order');
         assert.deepEqual(cadenceModel.recorded[cadenceModel.order[2]], [], 'Cadence center pick for rest test must have empty recorded pitches');
+        const refrainBeforeMidPass = refrainModel;
         const restCadenceNotes = await stepCadence(cadenceModel, false, 'g');
+        // Two prior beats played on [2,1,2] before Echo replaced Cadence; 1 beat on [0,2,0] must not leak to replace Refrain.
+        assert.equal(refrainModel, refrainBeforeMidPass, 'One Cadence beat after Cadence replacement keeps the old refrain');
+        checkedRefrainMidPassNonLeak = true;
         assert.deepEqual(restCadenceNotes, [], 'Cadence rest center emits zero tones');
         const restCadenceLabel = await id('cadenceFig_g').locator('.scoda-card[data-beat="0"] .scoda-node b').textContent();
         assert.equal(restCadenceLabel, (cadenceModel.order[2] + 1) + ':Rest', 'Cadence rest center renders Pick:Rest label');
@@ -1777,16 +2009,71 @@ async function play(browser, url, touch, flipOnly) {
           && restCadenceLabel === (cadenceModel.order[2] + 1) + ':Rest';
         await stepCadence(cadenceModel, true, 'p');
         await stepCadence(cadenceModel, false, 'g');
+        // Beat 3 replaced Refrain with reversed [0,2,0] and modes [false, true, false], with a silent Rest center at slot 0.
+        assert.notEqual(refrainModel, refrainBeforeMidPass, 'Completing beat 3 of the replacement Cadence replaces Cadence Refrain');
+        assert.deepEqual(refrainModel.steps, [0,2,0], 'Replacement refrain reverses the new cadence steps');
+        assert.deepEqual(refrainModel.modes, [false,true,false], 'Replacement refrain captures the accented Outer mode');
+        assert.equal(refrainModel.index, 0, 'Replacement refrain starts at beat 1');
+        const restRefrainNotes = await stepRefrain(refrainModel, false, 'g');
+        assert.deepEqual(restRefrainNotes, [], 'Refrain rest center emits zero tones');
+        const restRefrainLabel = await id('refrainFig_g').locator('.scoda-card[data-slot="0"] .scoda-node b').textContent();
+        assert.equal(restRefrainLabel, (refrainModel.order[2] + 1) + ':Rest', 'Refrain rest center renders Pick:Rest label');
+        testedRefrainRestCenter = refrainModel.recorded[refrainModel.order[2]].length === 0
+          && restRefrainNotes.length === 0
+          && restRefrainLabel === (refrainModel.order[2] + 1) + ':Rest';
+        await stepRefrain(refrainModel, true, 'p');
+        await stepRefrain(refrainModel, false, 'g');
         await stepUnfold(unfoldModel, false, 'p');
         await checkEcho(echoModel);
         await checkCadence(cadenceModel);
+        await checkRefrain(refrainModel);
         // Accent the Solo Inner pair (two rests: silent but BOTH 2×), keep the Solo Outer pair (no partner leak), wrap to beat 1
         // (stale Accent cleared from the upcoming card), then keep and accent again so the same Outer pair is heard both ways.
         await performHocket(['Call','Reply','Call','Call'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [true, false, true], [false, false, true, true],
           [false, true, false, false, false, true]);
+        // Slot 0 of the resulting Refrain is the Accented Outer pair with a partner-only pitch: hush drops it, next Kept restores it.
+        await stepRefrain(refrainModel, true, 'g');
+        await stepRefrain(refrainModel, false, 'p');
+        await stepRefrain(refrainModel, false, 'g');
+        await stepRefrain(refrainModel, false, 'p');
+        // Finish the pending Echo walk so cursor lands on Outer (2), then walk [Outer, Center, Outer] and play Outer Solo -> Center -> Outer Accent Together.
+        await stepEcho(echoModel, false, 'g');
+        await stepEcho(echoModel, false, 'p');
+        assert.equal(echoModel.cursor, 2, 'Echo cursor starts on Outer for repeated-pair mixed-mode Refrain');
+        await stepEcho(echoModel, false, 'g');
+        await stepEcho(echoModel, true, 'p');
+        await stepEcho(echoModel, false, 'g');
+        assert.deepEqual(cadenceModel.steps, [2, 0, 2], 'Echo walk records Outer -> Center -> Outer');
+        await stepCadence(cadenceModel, false, 'g');
+        await stepCadence(cadenceModel, false, 'p');
+        await stepCadence(cadenceModel, true, 'g');
+        assert.deepEqual(refrainModel.steps, [2, 0, 2], 'Refrain reverses Outer -> Center -> Outer');
+        assert.deepEqual(refrainModel.modes, [true, false, false], 'Refrain captures distinct per-beat modes on the repeated Outer pair');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[data-slot="0"] .scoda-badge').textContent(), 'BOTH 2×');
+          assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[data-slot="1"] .scoda-badge').textContent(), 'CENTER 1×');
+          assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[data-slot="2"] .scoda-badge').textContent(), 'LEAD 1×');
+        }
+        const mixedLead = refrainModel.order[0], mixedPartner = refrainModel.order[4];
+        const mixedPartnerOnly = refrainModel.recorded[mixedPartner].filter(hz => !refrainModel.recorded[mixedLead].includes(hz));
+        const mixedBeat1 = await stepRefrain(refrainModel, false, 'g');
+        await stepRefrain(refrainModel, false, 'p');
+        const mixedBeat3 = await stepRefrain(refrainModel, false, 'g');
+        if (!touch) {
+          assert(mixedPartnerOnly.length > 0, 'Repeated Outer fixture has a partner-only pitch');
+          assert(mixedPartnerOnly.every(hz => frequencies(mixedBeat1).includes(hz)), 'Kept beat 1 includes partner-only pitch');
+          assert(frequencies(mixedBeat3).every(hz => !mixedPartnerOnly.includes(hz)), 'Kept beat 3 omits partner-only pitch on the same repeated Outer pair');
+        }
+        for (const panel of ['g','p']) {
+          assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[data-slot="0"] .scoda-badge').textContent(), 'BOTH 2×');
+          assert.equal(await id('refrainFig_'+panel).locator('.scoda-card[data-slot="2"] .scoda-badge').textContent(), 'LEAD 1×');
+        }
+        checkedRefrainRepeatedMixedModes = true;
         // Printed stitches 2 and 4 hold the same chord, so beat 2 (call) and beat 5 (reply) fold into a unison.
         await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']], [false, false, true], [false, false, true],
           [false, true, true, false, false]);
+        // Play through the unlocked Refrain so its recorded unison pair is heard and verified.
+        for (const side of ['g','p','g']) await stepRefrain(refrainModel, false, side);
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
         assert(testedUnfoldRestCenter, 'Coda Unfold handles a silent Rest center');
@@ -1794,19 +2081,29 @@ async function play(browser, url, touch, flipOnly) {
         assert(testedEchoRestCenter, 'Unfold Echo handles a silent Rest center');
         assert(heardCadenceUnison, 'Echo Cadence labels an identical played pair UNISON 1×');
         assert(testedCadenceRestCenter, 'Echo Cadence handles a silent Rest center');
+        assert(heardRefrainUnison, 'Cadence Refrain labels an identical played pair UNISON 1×');
+        assert(testedRefrainRestCenter, 'Cadence Refrain handles a silent Rest center');
         // Muted touch runs record no tones, so the partner-pitch checks can only run with sound on.
         if (!touch) {
           assert(checkedCadenceSoloNonLeak, 'A kept Solo cadence beat was checked against a partner with its own pitch');
           assert(checkedCadenceAccentOverride, 'Accent pair was checked adding a Solo partner with its own pitch');
+          assert(checkedRefrainHushDrop, 'Hush pair was checked dropping a partner-only pitch');
+          assert(checkedRefrainHushNonMutate, 'Next Kept refrain restored partner-only pitch after Hush');
         }
         assert(checkedCadenceAccentCenter, 'Accent on a Center beat still plays it once');
         assert(checkedCadenceRestPairAccent, 'Accent on two resting picks stays silent with BOTH 2×');
         assert(heardCadenceAccentUnison, 'Accent on shared pitches is labelled UNISON 1×');
         assert(checkedCadenceGuest, 'A second page was checked for Echo Cadence isolation');
+        assert(checkedRefrainHushCenter, 'Hush on a Center beat still plays it once');
+        assert(checkedRefrainFocusPreserve, 'Partial Cadence tap preserved Refrain DOM focus and status');
+        assert(checkedRefrainMidPassNonLeak, 'Mid-pass Cadence replacement did not leak old passModes into Refrain');
+        assert(checkedRefrainRepeatedMixedModes, 'Repeated Outer pair held distinct Together and Solo per-beat modes in Refrain');
+        assert(checkedRefrainGuest, 'A second page was checked for Cadence Refrain isolation');
         console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
         console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card tap/Enter ARIA, partial retention, 3-fold replacement.');
         console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card tap/Enter/Space ARIA, partial retention, 3-step replacement.');
         console.log('PASS Echo Cadence: 3-tap non-linear walk [0, 1, 0], Kept vs Accent, Solo partner non-leak, unison, rest, known participation, card tap/Enter/Space ARIA, partial retention, 3-tap replacement.');
+        console.log('PASS Cadence Refrain: 3rd-cadence-beat reverse unlock, per-beat modes, Kept vs Hush non-mutation, unison, rest, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
@@ -1818,6 +2115,8 @@ async function play(browser, url, touch, flipOnly) {
           assert(await id('echoBoard_'+panel).isHidden(),'Restarting the flags clears Unfold Echo on '+panel);
           assert.equal(await id('cadenceBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides cadenceBoard_'+panel);
           assert(await id('cadenceBoard_'+panel).isHidden(),'Restarting the flags clears Echo Cadence on '+panel);
+          assert.equal(await id('refrainBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides refrainBoard_'+panel);
+          assert(await id('refrainBoard_'+panel).isHidden(),'Restarting the flags clears Cadence Refrain on '+panel);
         }
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
@@ -3701,12 +4000,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Echo Cadence', exact:true});
+    const button = page.getByRole('link',{name:'Play Cadence Refrain', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/echo-cadence.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/cadence-refrain.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -4007,6 +4306,24 @@ async function offlineShortcut(browser, origin, width) {
     assert.match(await offline.locator('#cadenceStatus_g').textContent(), /^Beat 3 played: Inner pair, Accent, /);
     assert.equal(await offline.locator('#cadenceFig_g [aria-current=step]').getAttribute('data-beat'), '0');
     console.log('PASS offline Echo Cadence at '+width+'px: replayed the Center -> Outer -> Inner walk with Kept and Accent.');
+    // Finishing Echo Cadence beat 3 reversed that pass into Cadence Refrain: Inner (Accented Together), Outer (Solo), Center.
+    assert(await offline.locator('#refrainBoard_p').isVisible(), 'Cadence Refrain unlocks offline after beat 3 of Echo Cadence');
+    assert.equal(await offline.locator('#refrainFig_g header span').textContent(), 'Return · INNER OUTER CENTER');
+    for (const [action, cue] of [['Hush',/^Beat 1 played: Inner pair, Hushed, Lead only, Pick 1 \S+\.$/],
+      ['Kept',/^Beat 2 played: Outer pair, Kept, Lead only, Pick 5 \S+\.$/],
+      ['Kept',/^Beat 3 played: Center, Kept, Single, Pick 4 \S+\.$/]]) {
+      await offline.locator('#refrain'+action+'_p').click();
+      assert.match(await offline.locator('#refrainStatus_g').textContent(), cue);
+    }
+    const offlineRefrainCards = await offline.locator('#refrainFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
+      [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
+    assert.deepEqual(offlineRefrainCards.map(card => card.slice(0, 2)), [['▶1. INNER','active'],['✓2. OUTER','done'],['✓3. CENTER','done']]);
+    assert.deepEqual(offlineRefrainCards.slice(1).map(card => card[2]), ['LEAD 1×','CENTER 1×']);
+    assert.match(offlineRefrainCards[0][2], /^(?:BOTH 2×|UNISON 1×)$/, 'Wrapped active beat 1 shows its unmutated recorded Together mode');
+    await offline.locator('#refrainFig_p .scoda-card[data-slot="1"]').click();
+    assert.match(await offline.locator('#refrainStatus_g').textContent(), /^Beat 2 played: Outer pair, Kept, /);
+    assert.equal(await offline.locator('#refrainFig_g [aria-current=step]').getAttribute('data-slot'), '0');
+    console.log('PASS offline Cadence Refrain at '+width+'px: returned Inner -> Outer -> Center with Hushed and Kept.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
@@ -4089,14 +4406,15 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
+    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Cadence Refrain: 3rd-cadence-beat reverse unlock, per-beat modes, Kept vs Hush, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
     console.log('PASS Echo Cadence: 3-tap walk unlock, non-linear steps, Kept vs Accent, retention, walk reset on Echo replacement, 3-tap replacement and clearing.');
     console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card reading, retention, replacement and clearing.');
     console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card reading, retention, replacement and clearing.');

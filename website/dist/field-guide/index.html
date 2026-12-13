@@ -797,6 +797,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="cadenceFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="cadenceKept_g">Play cadence</button><button type="button" class="btn" id="cadenceAccent_g">Accent pair</button></div>
 <p class="status" id="cadenceStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="refrainBoard_g" aria-labelledby="refrainTitle_g" hidden>
+<div><h2 id="refrainTitle_g">Cadence Refrain</h2><p>Finishing beat 3 of Echo Cadence reverses that pass with the exact Solo or Together choice played on each beat. Replay as performed, or hush a pair back to its leading pick.</p></div>
+<div><div class="hocket-score scoda-score" id="refrainFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="refrainKept_g">Play refrain</button><button type="button" class="btn" id="refrainHush_g">Hush pair</button></div>
+<p class="status" id="refrainStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1646,6 +1651,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="cadenceFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="cadenceKept_p">Play cadence</button><button type="button" class="btn" id="cadenceAccent_p">Accent pair</button></div>
 <p class="status" id="cadenceStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="refrainBoard_p" aria-labelledby="refrainTitle_p" hidden>
+<div><h2 id="refrainTitle_p">Cadence Refrain</h2><p>Finishing beat 3 of Echo Cadence reverses that pass with the exact Solo or Together choice played on each beat. Replay as performed, or hush a pair back to its leading pick.</p></div>
+<div><div class="hocket-score scoda-score" id="refrainFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="refrainKept_p">Play refrain</button><button type="button" class="btn" id="refrainHush_p">Hush pair</button></div>
+<p class="status" id="refrainStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5187,7 +5197,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5448,6 +5458,7 @@ function playUnfoldEcho(backward) {
       modes: echo.modes.slice(),
       steps: echo.walk.slice(),
       index: 0,
+      passModes: [],
       history: [null, null, null],
       message: 'Beat 1 ready. Play cadence or accent pair.'
     };
@@ -5502,8 +5513,108 @@ function playEchoCadence(accent) {
   if (beat === 0 && cadence.history[0]) cadence.history = [null, null, null];
   cadence.history[beat] = entry;
   cadence.message = audio + entry.summary;
+  if (beat === 0) cadence.passModes = [];
+  cadence.passModes.push(both);
+  if (beat === 2 && cadence.passModes.length === 3) {
+    spool.refrain = {
+      order: cadence.order.slice(),
+      steps: cadence.steps.slice().reverse(),
+      modes: cadence.passModes.slice().reverse(),
+      index: 0,
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play refrain or hush pair.'
+    };
+    cadence.passModes = [];
+  }
   cadence.index = (beat + 1) % 3;
   FFK.forEach(renderEchoCadence);
+}
+
+function refrainCardState(refrain, slot) {
+  return slot === refrain.index ? 'active' : refrain.history[slot] ? 'done' : 'upcoming';
+}
+
+function refrainSummary(spool, slot, entry, status) {
+  const refrain = spool.refrain;
+  const step = refrain.steps[slot];
+  const {lead, partner} = unfoldFold(refrain.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = 'Beat ' + (slot + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  if (!entry) {
+    const {both, unison} = codaPairMode(spool, lead, partner, refrain.modes[slot]);
+    return name + (!both ? 'Lead only' : unison ? 'Unison' : 'Both') + ', kept or hushed, ' + two + '.';
+  }
+  const mode = !entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function refrainCardStatus(spool, slot) {
+  const status = refrainCardState(spool.refrain, slot);
+  const done = status === 'done';
+  return refrainSummary(spool, slot, done ? spool.refrain.history[slot] : null, done ? 'played' : status);
+}
+
+function playCadenceRefrain(hushed) {
+  const spool = hocket?.spool;
+  const refrain = spool?.refrain;
+  if (!refrain) return;
+  const slot = refrain.index;
+  const step = refrain.steps[slot];
+  const {lead, partner} = unfoldFold(refrain.order, step);
+  const center = lead === partner;
+  const want = center ? false : hushed ? false : refrain.modes[slot];
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, want);
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, action: hushed ? 'Hushed' : 'Kept', unison, center, tones};
+  entry.summary = refrainSummary(spool, slot, entry, 'played');
+  if (slot === 0 && refrain.history[0]) refrain.history = [null, null, null];
+  refrain.history[slot] = entry;
+  refrain.message = audio + entry.summary;
+  refrain.index = (slot + 1) % 3;
+  FFK.forEach(renderCadenceRefrain);
+}
+
+function announceRefrainCard(slot) {
+  const spool = hocket?.spool;
+  if (!spool?.refrain) return;
+  spool.refrain.message = refrainCardStatus(spool, slot);
+  FFK.forEach(panel => {
+    $('refrainBoard_' + panel).dataset.msgKey = spool.refrain.message;
+    $('refrainStatus_' + panel).textContent = spool.refrain.message;
+  });
+}
+
+function renderCadenceRefrain(panel) {
+  const spool = hocket?.spool;
+  const refrain = spool?.refrain;
+  const board = $('refrainBoard_' + panel);
+  const figKey = refrain ? JSON.stringify([refrain.order, refrain.steps, refrain.modes, refrain.index, refrain.history, spool.beats.map(b => b.tones)]) : '';
+  const msgKey = refrain ? refrain.message : '';
+  board.hidden = !refrain;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (refrain) {
+      const cards = refrain.steps.map((step, slot) => {
+        const {lead, partner} = unfoldFold(refrain.order, step);
+        const status = refrainCardState(refrain, slot);
+        const entry = status === 'done' ? refrain.history[slot] : null;
+        const known = lead === partner ? null : codaPairMode(spool, lead, partner, refrain.modes[slot]);
+        return renderCodaCard(spool, (slot + 1) + '. ' + CADENCE_STEPS[step], 'data-slot', slot, status, entry, lead, partner,
+          refrainCardStatus(spool, slot), 'CENTER 1×', known);
+      });
+      $('refrainFig_' + panel).innerHTML = '<header><strong>Cadence Refrain</strong><span>Return · ' +
+        refrain.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Cadence Refrain beats">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (refrain) $('refrainStatus_' + panel).textContent = refrain.message;
+  }
 }
 
 function announceCadenceCard(beat) {
@@ -5517,6 +5628,7 @@ function announceCadenceCard(beat) {
 }
 
 function renderEchoCadence(panel) {
+  renderCadenceRefrain(panel);
   const spool = hocket?.spool;
   const cadence = spool?.cadence;
   const board = $('cadenceBoard_' + panel);
@@ -8802,6 +8914,9 @@ for (const panel of FFK) {
   $('cadenceKept_' + panel).addEventListener('click', () => playEchoCadence(false));
   $('cadenceAccent_' + panel).addEventListener('click', () => playEchoCadence(true));
   wireCards($('cadenceFig_' + panel), 'data-beat', announceCadenceCard);
+  $('refrainKept_' + panel).addEventListener('click', () => playCadenceRefrain(false));
+  $('refrainHush_' + panel).addEventListener('click', () => playCadenceRefrain(true));
+  wireCards($('refrainFig_' + panel), 'data-slot', announceRefrainCard);
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
