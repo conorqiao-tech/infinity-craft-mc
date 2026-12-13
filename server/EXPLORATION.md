@@ -466,3 +466,9 @@ One or two Echo taps, Coda Unfold, Spool Coda, partial spool refills, and an unf
 Finishing beat 3 of Echo Cadence captures that three-beat pass in reverse order, remembering the exact Solo or Together choice you actually played on each beat even if the same step repeated. Tap the same framed ribbon with plain lapis lazuli to replay each returned beat as performed, or sneak-tap to hush a Together pair back to its leading beat alone (Center still plays once). Each tap advances through the three beats and wraps without altering your saved choices. Shared pitches sound once and rests stay silent.
 
 One or two Echo Cadence beats, any Unfold Echo walk (including a third iron tap that replaces Echo Cadence), Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active refrain and its next beat. Completing the third beat of Echo Cadence replaces the refrain and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Refrain Pivot
+
+Finishing beat 3 of Cadence Refrain captures that three-beat pass with the exact Solo, Together, or Center mode actually played on each beat. Tap the same framed ribbon with a plain emerald to replay each beat as captured (`Kept`), or sneak-tap to pivot a pair onto its partner beat alone (`Pivot (Partner)` without altering your saved choices; Center still plays once). Each tap advances through the three beats and wraps. Shared pitches sound once and rests stay silent.
+
+One or two Cadence Refrain beats, any Echo Cadence pass (including beat 3 that replaces Cadence Refrain and resets unfinished pass modes), Unfold Echo, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active pivot and its next beat. Completing beat 3 of Cadence Refrain replaces the pivot and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.

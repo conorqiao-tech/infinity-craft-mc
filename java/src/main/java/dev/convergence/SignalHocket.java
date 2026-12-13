@@ -43,6 +43,11 @@ final class SignalHocket {
     private List<Integer> refrainSteps = List.of();
     private List<Boolean> refrainModes = List.of();
     private int refrainIndex;
+    private final List<Boolean> refrainPassModes = new ArrayList<>(3);
+    private List<Integer> pivotOrder = List.of();
+    private List<Integer> pivotSteps = List.of();
+    private List<Boolean> pivotModes = List.of();
+    private int pivotIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -78,6 +83,11 @@ final class SignalHocket {
             refrainSteps = List.of();
             refrainModes = List.of();
             refrainIndex = 0;
+            refrainPassModes.clear();
+            pivotOrder = List.of();
+            pivotSteps = List.of();
+            pivotModes = List.of();
+            pivotIndex = 0;
             first = 0;
             last = ending;
         }
@@ -231,6 +241,7 @@ final class SignalHocket {
             refrainModes = List.copyOf(cadencePassModes.reversed());
             refrainIndex = 0;
             cadencePassModes.clear();
+            refrainPassModes.clear();
         }
         cadenceIndex = (beatIndex + 1) % cadenceSteps.size();
     }
@@ -250,7 +261,36 @@ final class SignalHocket {
         String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
         emitFold(player, frame, card, refrainOrder, lead, partner, together,
             "Cadence Refrain • Beat " + (slot + 1) + "/" + refrainSteps.size() + " • " + (hushed ? "Hushed" : "Kept") + " (" + mode + ")");
+        if (slot == 0) refrainPassModes.clear();
+        refrainPassModes.add(together);
+        if (slot == refrainSteps.size() - 1 && refrainPassModes.size() == refrainSteps.size()) {
+            pivotOrder = List.copyOf(refrainOrder);
+            pivotSteps = List.copyOf(refrainSteps);
+            pivotModes = List.copyOf(refrainPassModes);
+            pivotIndex = 0;
+            refrainPassModes.clear();
+        }
         refrainIndex = (slot + 1) % refrainSteps.size();
+    }
+
+    boolean hasPivot() {
+        return !pivotSteps.isEmpty();
+    }
+
+    void playPivot(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int slot = pivotIndex;
+        int step = pivotSteps.get(slot);
+        int pairIndex = pivotOrder.size() / 2 - step;
+        int lead = pivotOrder.get(pairIndex);
+        int partner = pivotOrder.get(pivotOrder.size() - 1 - pairIndex);
+        boolean pivot = player.isShiftKeyDown();
+        boolean center = lead == partner;
+        boolean partnerOnly = !center && pivot;
+        boolean together = !center && !pivot && pivotModes.get(slot);
+        String mode = center ? "Center" : partnerOnly ? "Partner" : together ? "Together" : "Solo";
+        emitFold(player, frame, card, pivotOrder, partnerOnly ? partner : lead, partnerOnly ? lead : partner, together,
+            "Refrain Pivot • Beat " + (slot + 1) + "/" + pivotSteps.size() + " • " + (pivot ? "Pivot" : "Kept") + " (" + mode + ")");
+        pivotIndex = (slot + 1) % pivotSteps.size();
     }
 
     private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,

@@ -2629,6 +2629,197 @@ public class FolioSoundcheckGameTests {
         c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Cadence Refrain")), "No Cadence Refrain " + when);
     }
 
+    private static void emeraldLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.EMERALD, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain emerald rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Refrain Pivot")), "No Refrain Pivot " + when);
+    }
+
+    @GameTest public void refrainPivotLocksUntilThirdRefrainBeatCapturesPerBeatModesAndPivotsPartnerWithoutMutating(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "PivotMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var shared = original.get(3).notes().getLast();
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float sharedPitch = NoteBlock.getPitchFromNote(shared.note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            // Pick order 1,5,4,3,2 -> Outer (1,2), Inner (5,3), Center 4. Columns: Outer 0 + 4, Inner 1 + 3, Center 2.
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (boolean flip : List.of(false, true, false)) signal(g, 2, frame, Items.GOLD_INGOT, flip);
+            signal(g, 2, frame, Items.IRON_INGOT, false);
+            signal(g, 2, frame, Items.IRON_INGOT, true);
+            signal(g, 2, frame, Items.IRON_INGOT, true);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", high, low);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 1/3 • Backward (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", high, low);
+            // Play Cadence [Outer, Center, Outer] as Accent Together, Kept Center, Accent Together -> Refrain captures [Together, Center, Together].
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 1/3 • Accent (Together) • Beat 1 + 2", high, low, third);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 3/3 • Accent (Together) • Beat 1 + 2", high, low, third);
+            // Play Refrain [Outer, Center, Outer] as Kept (Together), Kept (Center), Hushed (Solo): holds distinct per-beat modes on repeated Outer.
+            emeraldLocked(c, g, 2, frame, "before any Refrain beat");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            emeraldLocked(c, g, 2, frame, "after one Refrain beat");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Center) • Beat 4");
+            emeraldLocked(c, g, 2, frame, "after two Refrain beats");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, true), "Cadence Refrain • Beat 3/3 • Hushed (Solo) • Beat 1 • ", high, low);
+            // Pivot starts at beat 1 with [Outer Together (1 + 2), Center (4), Outer Solo (1)].
+            int rotation = frame.getRotation();
+            var beat1 = signal(g, 2, frame, Items.EMERALD, false);
+            check(c, beat1, "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked pivot leaves the frame in place");
+            foldSparks(c, g, 2, frame, beat1, List.of(0, 4), "Pivot Beat 1 Kept Together");
+            var beat2 = signal(g, 2, frame, Items.EMERALD, true);
+            check(c, beat2, "Refrain Pivot • Beat 2/3 • Pivot (Center) • Beat 4");
+            c.assertTrue(overlays(beat2).stream().anyMatch(s -> s.contains("Rest")), "A silent pivot center stays a rest");
+            foldSparks(c, g, 2, frame, beat2, List.of(2), "Pivot Beat 2 Center");
+            var beat3 = signal(g, 2, frame, Items.EMERALD, false);
+            check(c, beat3, "Refrain Pivot • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, beat3, List.of(0), "Pivot Beat 3 Kept Solo on repeated Outer");
+            // Sneak-tapping Beat 1 pivots onto partner (Beat 2) alone without mutating its recorded Together mode.
+            var pivoted = signal(g, 2, frame, Items.EMERALD, true);
+            check(c, pivoted, "Refrain Pivot • Beat 1/3 • Pivot (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, pivoted, List.of(4), "Pivoted Beat 1 lights only partner column");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Center) • Beat 4");
+            var pivotedSolo = signal(g, 2, frame, Items.EMERALD, true);
+            check(c, pivotedSolo, "Refrain Pivot • Beat 3/3 • Pivot (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, pivotedSolo, List.of(4), "Pivoted already-Solo Beat 3 plays partner alone");
+            var keptAgain = signal(g, 2, frame, Items.EMERALD, false);
+            check(c, keptAgain, "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, keptAgain, List.of(0, 4), "Next Kept loop restores Together");
+            var observer = g.drain(0);
+            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
+                "Only the performer hears and sees the pivot");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void refrainPivotRetainsMidPassReplacementsResetsPassModesSilencesRestingPartnerAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "PivotScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, i == 2);
+            // Refrain 1: [Outer Together (1 + 5), Inner Together (2 + 4), Center (3)].
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 3");
+            // Visitor without Stitch Signals, off-hand emerald, named emerald, and other frames fall through to vanilla frame rotation.
+            emeraldLocked(c, g, 1, frame, "for a visitor without Stitch Signals");
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.EMERALD));
+            int offHandRot = frame.getRotation();
+            g.drain(2);
+            player.setPos(frame.position().add(0, -1, -1.3));
+            player.connection.handleInteract(new ServerboundInteractPacket(frame.getId(), InteractionHand.OFF_HAND, Vec3.ZERO, false));
+            c.assertValueEqual(frame.getRotation(), (offHandRot + 1) % 8, "Off-hand emerald rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Refrain Pivot")), "Off-hand emerald never plays the pivot");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.EMERALD, 1, "Beryl"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named emerald rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Refrain Pivot")), "Named emerald never plays the pivot");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.EMERALD, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Emerald on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Refrain Pivot")), "Pivot stays on its own frame");
+            // Pivot 1 Beat 1: Outer Together (1 + 5).
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // Pivoting Beat 2 drops sounding Beat 2 and isolates resting Beat 4 -> completely silent with spark only on partner column (index 3).
+            var silentPartner = signal(g, 2, frame, Items.EMERALD, true);
+            check(c, silentPartner, "Refrain Pivot • Beat 2/3 • Pivot (Partner) • Beat 4 • Rest");
+            foldSparks(c, g, 2, frame, silentPartner, List.of(3), "Pivoted resting partner lights only partner column");
+            // Play 2 Refrain beats, then replace Refrain via Beat 3 of Echo Cadence: stale refrainPassModes must reset.
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            // One Lapis tap on the replacement Refrain must not combine with 2 prior beats to replace Pivot.
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // Full Spool [0,1,2,4,3], Spool Coda, Coda Unfold, Unfold Echo, Echo Cadence, and 4 Feather beats retain Pivot 1.
+            for (boolean last : List.of(false, false, false, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 5", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            // Leave Pivot 1 on beat 3, then finish a new Refrain pass: cursor resets to beat 1 with [Outer Solo (1), Inner Together (2 + 5), Center (3)].
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            // Leave cursor on beat 2, then finish a second Refrain pass with Beat 2 Hushed -> cursor resets to beat 1 with Beat 2 Solo!
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.LAPIS_LAZULI, true);
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Solo) • Beat 2 • ");
+            // Unlock an independent Pivot on the same frame for player 1: [Outer Solo (1), Inner Together (2 + 4), Center (3)].
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
+            // Interleave both unlocked players, then restart player 1 without disturbing player 2.
+            check(c, signal(g, 1, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 3/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 1, frame, Items.EMERALD, false), "Refrain Pivot • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            emeraldLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            // Finishing beat 5 of Signal Hocket clears Pivot; re-unlocking needs 3 fresh Lapis beats.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            emeraldLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            emeraldLocked(c, g, 2, frame, "after two fresh Refrain beats");
+            signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, signal(g, 2, frame, Items.EMERALD, false), "Refrain Pivot • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            emeraldLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
+    }
+
     @GameTest public void cadenceRefrainLocksUntilThirdCadenceBeatReversesPerBeatModesAndHushesWithoutMutating(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "RefrainMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
