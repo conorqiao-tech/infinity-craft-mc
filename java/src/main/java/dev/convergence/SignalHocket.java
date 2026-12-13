@@ -32,6 +32,12 @@ final class SignalHocket {
     private boolean echoOuterTogether;
     private boolean echoInnerTogether;
     private int echoCursor;
+    private final List<Integer> echoWalk = new ArrayList<>(3);
+    private List<Integer> cadenceOrder = List.of();
+    private boolean cadenceOuterTogether;
+    private boolean cadenceInnerTogether;
+    private List<Integer> cadenceSteps = List.of();
+    private int cadenceIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -56,6 +62,12 @@ final class SignalHocket {
             echoOuterTogether = false;
             echoInnerTogether = false;
             echoCursor = 0;
+            echoWalk.clear();
+            cadenceOrder = List.of();
+            cadenceOuterTogether = false;
+            cadenceInnerTogether = false;
+            cadenceSteps = List.of();
+            cadenceIndex = 0;
             first = 0;
             last = ending;
         }
@@ -151,6 +163,7 @@ final class SignalHocket {
             echoInnerTogether = unfoldInnerPlayedTogether;
             echoOuterTogether = unfoldOuterPlayedTogether;
             echoCursor = 0;
+            echoWalk.clear();
         }
         unfoldStep = (unfoldStep + 1) % (unfoldOrder.size() / 2 + 1);
     }
@@ -172,6 +185,34 @@ final class SignalHocket {
             "Unfold Echo • Step " + (step + 1) + "/3 • " + dir + " (" + mode + ")");
         int cycle = echoOrder.size() / 2 + 1;
         echoCursor = (step + (backward ? cycle - 1 : 1)) % cycle;
+        echoWalk.add(step);
+        if (echoWalk.size() == cycle) {
+            cadenceOrder = List.copyOf(echoOrder);
+            cadenceInnerTogether = echoInnerTogether;
+            cadenceOuterTogether = echoOuterTogether;
+            cadenceSteps = List.copyOf(echoWalk);
+            cadenceIndex = 0;
+            echoWalk.clear();
+        }
+    }
+
+    boolean hasCadence() {
+        return !cadenceSteps.isEmpty();
+    }
+
+    void playCadence(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int beatIndex = cadenceIndex;
+        int step = cadenceSteps.get(beatIndex);
+        int pairIndex = cadenceOrder.size() / 2 - step;
+        int lead = cadenceOrder.get(pairIndex);
+        int partner = cadenceOrder.get(cadenceOrder.size() - 1 - pairIndex);
+        boolean accent = player.isShiftKeyDown();
+        boolean recordedTogether = pairIndex == 0 ? cadenceOuterTogether : cadenceInnerTogether;
+        boolean together = lead != partner && (accent || recordedTogether);
+        String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
+        emitFold(player, frame, card, cadenceOrder, lead, partner, together,
+            "Echo Cadence • Beat " + (beatIndex + 1) + "/" + cadenceSteps.size() + " • " + (accent ? "Accent" : "Kept") + " (" + mode + ")");
+        cadenceIndex = (beatIndex + 1) % cadenceSteps.size();
     }
 
     private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,

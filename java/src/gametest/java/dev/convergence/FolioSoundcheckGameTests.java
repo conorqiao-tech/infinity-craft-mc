@@ -2614,6 +2614,196 @@ public class FolioSoundcheckGameTests {
         c.assertValueEqual(rods.size(), lit.size(), label + ": end rods only above sounded columns");
     }
 
+    private static void quartzLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.QUARTZ, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain quartz rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Echo Cadence")), "No Echo Cadence " + when);
+    }
+
+    @GameTest public void echoCadenceLocksUntilThirdEchoTapAndReplaysTheWalkKeptOrAccented(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CadenceMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            // Beat 2 shares one pitch with beat 1 and adds a pitch only it plays.
+            var shared = original.get(3).notes().getLast();
+            c.assertTrue(original.get(0).notes().contains(shared), "Beat 2's first pitch is also in beat 1");
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            // Pick order 1,5,4,3,2 -> Outer (1,2), Inner (5,3), Center 4. Columns: Outer 1 + 5, Inner 2 + 4, Center 3.
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", high, low);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 5");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 4");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 4");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Together) • Beat 5 + 3");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Solo) • Beat 1", high, low);
+            // Echo records Inner Together and Outer Solo. Cadence stays locked until a full three-tap walk.
+            quartzLocked(c, g, 2, frame, "before any Echo tap");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 4");
+            quartzLocked(c, g, 2, frame, "after one Echo tap");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 2/3 • Backward (Together) • Beat 5 + 3");
+            quartzLocked(c, g, 2, frame, "after two Echo taps");
+            // Forward -> Backward -> Backward walks Center, Inner, Center.
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 1/3 • Backward (Center) • Beat 4");
+            int rotation = frame.getRotation();
+            var beat1 = signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, beat1, "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 4");
+            c.assertTrue(overlays(beat1).stream().anyMatch(s -> s.contains("Rest")), "A silent center stays a rest");
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked cadence leaves the frame in place");
+            foldSparks(c, g, 2, frame, beat1, List.of(2), "Cadence Center");
+            var beat2 = signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, beat2, "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 5 + 3");
+            foldSparks(c, g, 2, frame, beat2, List.of(1, 3), "Cadence Inner");
+            var beat3 = signal(g, 2, frame, Items.QUARTZ, true);
+            check(c, beat3, "Echo Cadence • Beat 3/3 • Accent (Center) • Beat 4");
+            foldSparks(c, g, 2, frame, beat3, List.of(2), "Accented Center");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 4");
+            // A partial new walk (1 and 2 taps) keeps the current cadence and its next beat.
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", high, low);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 5 + 3");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 3/3 • Accent (Center) • Beat 4");
+            // The third tap of the new walk (Outer, Center, Inner) lands after two picks of a new spool pass.
+            // It still copies the Echo snapshot, so the cadence replays order 1,5,4,3,2 and restarts at beat 1.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, false);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 2/3 • Backward (Together) • Beat 5 + 3");
+            var solo = signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, solo, "Echo Cadence • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, solo, List.of(0), "Kept Solo leaves the partner dark");
+            var center = signal(g, 2, frame, Items.QUARTZ, true);
+            check(c, center, "Echo Cadence • Beat 2/3 • Accent (Center) • Beat 4");
+            foldSparks(c, g, 2, frame, center, List.of(2), "Accented Center plays once");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Together) • Beat 5 + 3");
+            var accent = signal(g, 2, frame, Items.QUARTZ, true);
+            check(c, accent, "Echo Cadence • Beat 1/3 • Accent (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, accent, List.of(0, 4), "Accent joins the Solo partner");
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 2/3 • Accent (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Together) • Beat 5 + 3");
+            // Accent never rewrites the recorded mode: the Outer beat is Solo again when kept.
+            var keptAgain = signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, keptAgain, "Echo Cadence • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, keptAgain, List.of(0), "Kept Solo after an accent");
+            var observer = g.drain(0);
+            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
+                "Only the performer hears and sees the cadence");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void echoCadenceRetainsPartialPassesReplacesOnThirdEchoTapAndClearsOnHocketOrGuest(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CadenceScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            // Pass 1: [0,1,2,3,4] -> Outer Solo (1), Inner Together (2 + 4), Center (3).
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
+            quartzLocked(c, g, 2, frame, "after two Echo taps");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", a, b);
+            // Cadence 1 walks Center, Inner, Outer on order [0,1,2,3,4].
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.QUARTZ, 1, "Souvenir"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named quartz rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Echo Cadence")), "Named quartz never plays the cadence");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.QUARTZ, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Quartz on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Echo Cadence")), "The cadence stays on its own frame");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            // Partial spool refill (2 and 4 picks) keeps the cadence. Its next beat survives each fifth pick.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FLINT, true);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 1/3 • Accent (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.FLINT, false), "Spool complete", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            // A full new pass [4,3,0,1,2] ends on another fifth pick.
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+            // Partial and complete Spool Coda keep the cadence, even when the third fold replaces Coda Unfold.
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 4 + 2");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+            // Partial Coda Unfold keeps the cadence.
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Solo) • Beat 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            // Two taps of a walk on the old Echo also keep the cadence.
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 2/3 • Forward (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+            // The third Unfold step replaces Echo with [4,3,0,1,2] and drops the unfinished walk. The cadence stays.
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Together) • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            // One tap on the new Echo starts a fresh walk; carrying the old two taps would replace the cadence here.
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 1/3 • Forward (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            // Partial Signal Hocket (2 and 4 beats) keeps the cadence.
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 3/3 • Kept (Solo) • Beat 1", a, b);
+            for (int i = 0; i < 2; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 1/3 • Accent (Center) • Beat 3");
+            // Two more Echo taps finish the walk Center, Inner, Center on the new order (Inner Solo, Outer Together).
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 2/3 • Backward (Solo) • Beat 4");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 1/3 • Backward (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Solo) • Beat 4 • ");
+            // Guest isolation: visitor 1 has no cadence, and the owner's next beat is unchanged.
+            int guestRot = frame.getRotation();
+            var guest = signal(g, 1, frame, Items.QUARTZ, false);
+            c.assertValueEqual(frame.getRotation(), (guestRot + 1) % 8, "Guest quartz rotates the frame");
+            c.assertTrue(overlays(guest).stream().noneMatch(s -> s.contains("Echo Cadence")), "Each performer earns their own cadence");
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 3/3 • Accent (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 2/3 • Accent (Together) • Beat 4 + 2");
+            // Finishing the Hocket on beat 5 clears the cadence. Re-unlocking needs a full Echo walk again.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            quartzLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            signal(g, 2, frame, Items.IRON_INGOT, false);
+            signal(g, 2, frame, Items.IRON_INGOT, false);
+            quartzLocked(c, g, 2, frame, "after two taps of a fresh walk");
+            signal(g, 2, frame, Items.IRON_INGOT, false);
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            // A fresh Stitch Signals round clears the cadence.
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            quartzLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
+    }
+
     @GameTest public void unfoldEchoLocksUntilThirdUnfoldStepPlaysRecordedModesBidirectionallyAndDeduplicatesPitches(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "EchoMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
