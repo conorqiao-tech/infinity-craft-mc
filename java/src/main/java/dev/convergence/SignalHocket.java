@@ -38,6 +38,11 @@ final class SignalHocket {
     private boolean cadenceInnerTogether;
     private List<Integer> cadenceSteps = List.of();
     private int cadenceIndex;
+    private final List<Boolean> cadencePassModes = new ArrayList<>(3);
+    private List<Integer> refrainOrder = List.of();
+    private List<Integer> refrainSteps = List.of();
+    private List<Boolean> refrainModes = List.of();
+    private int refrainIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -68,6 +73,11 @@ final class SignalHocket {
             cadenceInnerTogether = false;
             cadenceSteps = List.of();
             cadenceIndex = 0;
+            cadencePassModes.clear();
+            refrainOrder = List.of();
+            refrainSteps = List.of();
+            refrainModes = List.of();
+            refrainIndex = 0;
             first = 0;
             last = ending;
         }
@@ -192,6 +202,7 @@ final class SignalHocket {
             cadenceOuterTogether = echoOuterTogether;
             cadenceSteps = List.copyOf(echoWalk);
             cadenceIndex = 0;
+            cadencePassModes.clear();
             echoWalk.clear();
         }
     }
@@ -212,7 +223,34 @@ final class SignalHocket {
         String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
         emitFold(player, frame, card, cadenceOrder, lead, partner, together,
             "Echo Cadence • Beat " + (beatIndex + 1) + "/" + cadenceSteps.size() + " • " + (accent ? "Accent" : "Kept") + " (" + mode + ")");
+        if (beatIndex == 0) cadencePassModes.clear();
+        cadencePassModes.add(together);
+        if (beatIndex == cadenceSteps.size() - 1 && cadencePassModes.size() == cadenceSteps.size()) {
+            refrainOrder = List.copyOf(cadenceOrder);
+            refrainSteps = List.copyOf(cadenceSteps.reversed());
+            refrainModes = List.copyOf(cadencePassModes.reversed());
+            refrainIndex = 0;
+            cadencePassModes.clear();
+        }
         cadenceIndex = (beatIndex + 1) % cadenceSteps.size();
+    }
+
+    boolean hasRefrain() {
+        return !refrainSteps.isEmpty();
+    }
+
+    void playRefrain(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int slot = refrainIndex;
+        int step = refrainSteps.get(slot);
+        int pairIndex = refrainOrder.size() / 2 - step;
+        int lead = refrainOrder.get(pairIndex);
+        int partner = refrainOrder.get(refrainOrder.size() - 1 - pairIndex);
+        boolean hushed = player.isShiftKeyDown();
+        boolean together = lead != partner && !hushed && refrainModes.get(slot);
+        String mode = lead == partner ? "Center" : together ? "Together" : "Solo";
+        emitFold(player, frame, card, refrainOrder, lead, partner, together,
+            "Cadence Refrain • Beat " + (slot + 1) + "/" + refrainSteps.size() + " • " + (hushed ? "Hushed" : "Kept") + " (" + mode + ")");
+        refrainIndex = (slot + 1) % refrainSteps.size();
     }
 
     private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,

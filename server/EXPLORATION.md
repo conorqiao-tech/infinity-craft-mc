@@ -460,3 +460,9 @@ Partial Coda Unfold passes, partial Spool Coda passes, partial spool refills, or
 Every three Unfold Echo taps make a cadence from the steps you actually visited. A Forward, Backward, Backward walk, for example, records Center, Inner, Center. Tap the same framed ribbon with plain quartz to play the next cadence beat with the Solo or Together choice Echo recorded. Sneak-tap to accent it: a pair plays both beats together, and Center still plays once. Each tap moves to the next of the three beats and loops. Shared pitches sound once and rests stay silent.
 
 One or two Echo taps, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the cadence and its next beat. A third Coda Unfold step starts a fresh Echo walk without removing the cadence. Finishing the next three-tap walk replaces the cadence and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Cadence Refrain
+
+Finishing beat 3 of Echo Cadence captures that three-beat pass in reverse order, remembering the exact Solo or Together choice you actually played on each beat even if the same step repeated. Tap the same framed ribbon with plain lapis lazuli to replay each returned beat as performed, or sneak-tap to hush a Together pair back to its leading beat alone (Center still plays once). Each tap advances through the three beats and wraps without altering your saved choices. Shared pitches sound once and rests stay silent.
+
+One or two Echo Cadence beats, any Unfold Echo walk (including a third iron tap that replaces Echo Cadence), Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active refrain and its next beat. Completing the third beat of Echo Cadence replaces the refrain and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.

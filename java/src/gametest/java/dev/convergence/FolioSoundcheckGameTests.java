@@ -2621,6 +2621,175 @@ public class FolioSoundcheckGameTests {
         c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Echo Cadence")), "No Echo Cadence " + when);
     }
 
+    private static void lapisLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.LAPIS_LAZULI, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain lapis rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Cadence Refrain")), "No Cadence Refrain " + when);
+    }
+
+    @GameTest public void cadenceRefrainLocksUntilThirdCadenceBeatReversesPerBeatModesAndHushesWithoutMutating(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RefrainMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var shared = original.get(3).notes().getLast();
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            // Pick order 1,5,4,3,2 -> Outer (1,2), Inner (5,3), Center 4. Columns: Outer 0 + 4, Inner 1 + 3, Center 2.
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 1/3 • Center • Beat 4");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, true), "Coda Unfold • Step 2/3 • Flipped (Together) • Beat 5 + 3");
+            check(c, signal(g, 2, frame, Items.GOLD_INGOT, false), "Coda Unfold • Step 3/3 • Kept (Solo) • Beat 1", high, low);
+            // Walk 1 ends at cursor = 2 (Outer), then Walk 2 records [2, 0, 2] (Outer, Center, Outer).
+            signal(g, 2, frame, Items.IRON_INGOT, false);
+            signal(g, 2, frame, Items.IRON_INGOT, true);
+            signal(g, 2, frame, Items.IRON_INGOT, true);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", high, low);
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, true), "Unfold Echo • Step 1/3 • Backward (Center) • Beat 4");
+            check(c, signal(g, 2, frame, Items.IRON_INGOT, false), "Unfold Echo • Step 3/3 • Forward (Solo) • Beat 1", high, low);
+            // Play Cadence [Outer, Center, Outer] as Kept (Solo), Kept (Center), Accent (Together).
+            lapisLocked(c, g, 2, frame, "before any Cadence beat");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            lapisLocked(c, g, 2, frame, "after one Cadence beat");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Center) • Beat 4");
+            lapisLocked(c, g, 2, frame, "after two Cadence beats");
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 3/3 • Accent (Together) • Beat 1 + 2", high, low, third);
+            // Refrain reverses the three-beat pass with distinct per-beat modes on the repeated Outer step: [Outer Together, Center, Outer Solo].
+            int rotation = frame.getRotation();
+            var beat1 = signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, beat1, "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked refrain leaves the frame in place");
+            foldSparks(c, g, 2, frame, beat1, List.of(0, 4), "Refrain Beat 1 Kept Together");
+            var beat2 = signal(g, 2, frame, Items.LAPIS_LAZULI, true);
+            check(c, beat2, "Cadence Refrain • Beat 2/3 • Hushed (Center) • Beat 4");
+            c.assertTrue(overlays(beat2).stream().anyMatch(s -> s.contains("Rest")), "A silent refrain center stays a rest");
+            foldSparks(c, g, 2, frame, beat2, List.of(2), "Refrain Beat 2 Hushed Center");
+            var beat3 = signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, beat3, "Cadence Refrain • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, beat3, List.of(0), "Refrain Beat 3 Kept Solo on repeated Outer");
+            // Hushing Beat 1 suppresses the partner pitch and spark without mutating its recorded Together mode.
+            var hushed = signal(g, 2, frame, Items.LAPIS_LAZULI, true);
+            check(c, hushed, "Cadence Refrain • Beat 1/3 • Hushed (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, hushed, List.of(0), "Hushed Beat 1 leaves partner dark");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Center) • Beat 4");
+            var hushedSolo = signal(g, 2, frame, Items.LAPIS_LAZULI, true);
+            check(c, hushedSolo, "Cadence Refrain • Beat 3/3 • Hushed (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, hushedSolo, List.of(0), "Hushed already-Solo Beat 3 stays Solo");
+            var keptAgain = signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, keptAgain, "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, keptAgain, List.of(0, 4), "Next Kept loop restores Together");
+            var observer = g.drain(0);
+            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
+                "Only the performer hears and sees the refrain");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void cadenceRefrainRetainsMidPassReplacementsResetsPassModesAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "RefrainScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            // Cadence 1: [Center (3), Inner Together (2 + 4), Outer Accent Together (1 + 5)].
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 3/3 • Accent (Together) • Beat 1 + 5", a, b);
+            // Named lapis and other frames fall through to vanilla frame rotation.
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.LAPIS_LAZULI, 1, "Azure"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named lapis rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Cadence Refrain")), "Named lapis never plays the refrain");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.LAPIS_LAZULI, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Lapis on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Cadence Refrain")), "Refrain stays on its own frame");
+            // Refrain 1 reversed: Beat 1 Outer Together (1 + 5), Beat 2 Inner Together (2 + 4), Beat 3 Center (3).
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // Play 2 Cadence beats, then replace Echo Cadence via 3 Iron taps; stale cadencePassModes must reset.
+            signal(g, 2, frame, Items.QUARTZ, false);
+            signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            signal(g, 2, frame, Items.IRON_INGOT, false);
+            signal(g, 2, frame, Items.IRON_INGOT, true);
+            signal(g, 2, frame, Items.IRON_INGOT, true);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 3");
+            // One Quartz tap on the replacement Cadence must not carry the 2 prior beats to replace Refrain.
+            signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // Full Spool [4,3,0,1,2], Spool Coda, Coda Unfold, Unfold Echo, and 4 Feather beats retain Refrain 1.
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 4");
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 3");
+            // Completing all 3 Quartz beats on the new Cadence replaces Refrain with [Outer Together (5 + 3), Inner Solo (4), Center (1)].
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 5 + 3", a, b);
+            // Unlock an independent Refrain on the same frame for player 1: [Outer Solo (1), Inner Together (2 + 4), Center (3)].
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 4");
+            check(c, signal(g, 1, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
+            // Interleave both unlocked players, then restart player 1 without disturbing player 2.
+            check(c, signal(g, 1, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Solo) • Beat 4 • ");
+            check(c, signal(g, 1, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            lapisLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 1", a, b);
+            // Finishing beat 5 of Signal Hocket clears Refrain; re-unlocking needs 3 fresh Quartz beats.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            lapisLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            signal(g, 2, frame, Items.QUARTZ, false);
+            signal(g, 2, frame, Items.QUARTZ, false);
+            lapisLocked(c, g, 2, frame, "after two fresh Cadence beats");
+            signal(g, 2, frame, Items.QUARTZ, false);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            lapisLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
+    }
+
     @GameTest public void echoCadenceLocksUntilThirdEchoTapAndReplaysTheWalkKeptOrAccented(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "CadenceMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
