@@ -2761,6 +2761,19 @@ public class FolioSoundcheckGameTests {
             var offFrame = signal(g, 2, other, Items.PRISMARINE_SHARD, false);
             c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Prismarine shard on another frame rotates that frame");
             c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Pivot Mirror")), "Mirror stays on its own frame");
+            // Survival fallback on an empty frame (ribbon == null): mounts one shard cleanly and rotates on the next tap.
+            var empty = g.frames.get(2);
+            empty.setItem(ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PRISMARINE_SHARD, 2));
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, empty, false);
+            c.assertTrue(empty.getItem().is(Items.PRISMARINE_SHARD) && player.getMainHandItem().getCount() == 1,
+                "Plain shard mounts into an empty frame even while Pivot Mirror is unlocked");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Pivot Mirror")), "Empty frame never plays the mirror");
+            int emptyRot = empty.getRotation();
+            GalleryTrailGameTests.visit(player, empty, false);
+            c.assertValueEqual(empty.getRotation(), (emptyRot + 1) % 8, "Tapping a non-ribbon frame rotates it in vanilla Survival");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Pivot Mirror")), "Ordinary frame tap never triggers Pivot Mirror");
             // Advance Mirror 1 to Beat 3 (index = 2, non-zero!) and verify empty Inner Partner sparks on partner column (slot 3).
             check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
             var silentMirrorPartner = signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
