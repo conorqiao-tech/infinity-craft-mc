@@ -903,12 +903,15 @@ async function play(browser, url, touch, flipOnly) {
         assert(await id('unfoldBoard_p').isHidden(), 'Coda Unfold waits for a completed three-fold Spool Coda');
         assert.equal(await id('echoBoard_p').count(), 1, 'The guide includes Unfold Echo');
         assert(await id('echoBoard_p').isHidden(), 'Unfold Echo waits for a completed three-step Coda Unfold');
+        assert.equal(await id('cadenceBoard_p').count(), 1, 'The guide includes Echo Cadence');
+        for (const panel of ['g','p']) assert(await id('cadenceBoard_'+panel).isHidden(), 'Echo Cadence waits for a three-tap Echo walk');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
         let codaModel = null;
         let unfoldModel = null;
         let echoModel = null;
+        let cadenceModel = null;
         const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
         const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
         const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
@@ -920,6 +923,15 @@ async function play(browser, url, touch, flipOnly) {
         let heardEchoUnison = false;
         let testedEchoRestCenter = false;
         let checkedEchoGuest = false;
+        let heardCadenceUnison = false;
+        let testedCadenceRestCenter = false;
+        let checkedCadenceGuest = false;
+        let checkedCadenceSoloNonLeak = false;
+        let checkedCadenceAccentOverride = false;
+        let checkedCadenceAccentCenter = false;
+        let checkedCadenceRestPairAccent = false;
+        let heardCadenceAccentUnison = false;
+        const cadenceWalks = [];
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -1203,6 +1215,142 @@ async function play(browser, url, touch, flipOnly) {
             assert.deepEqual(ring, [true, 'solid', '3px', 'rgb(255, 255, 255)'], 'A focused echo card shows a high-contrast white ring');
           }
         }
+        function expectedCadenceCard(model, beat) {
+          const step = model.steps[beat], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const status = beat === model.index ? 'active' : model.history[beat] ? 'done' : 'upcoming';
+          const entry = status === 'done' ? model.history[beat] : null;
+          const one = 'Pick '+(lead+1)+' '+pickLabel(model,lead), two = one+' and Pick '+(partner+1)+' '+pickLabel(model,partner);
+          const recordedBoth = center ? false : model.modes[step - 1];
+          // Unplayed cards show the recorded participation; played cards show what actually sounded (Kept or Accent).
+          const shownBoth = center ? false : entry ? entry.both : recordedBoth;
+          const shownUnison = shownBoth && sameTones(model.names[lead], model.names[partner]);
+          const word = !shownBoth ? 'Lead only' : shownUnison ? 'Unison' : 'Both';
+          const head = 'Beat '+(beat+1)+' '+(entry ? 'played' : status)+': '+['Center','Inner pair','Outer pair'][step]+', ';
+          const summary = center ? head+(entry ? entry.action+', ' : '')+'Single, '+one+'.'
+            : !entry ? head+word+', kept or accent, '+two+'.'
+            : head+entry.action+', '+(shownBoth ? word+', '+two : 'Lead only, '+one)+'.';
+          const rest = i => !model.names[i].length;
+          return {
+            status, center, bridge: shownBoth,
+            title: (beat+1)+'. '+['CENTER','INNER','OUTER'][step],
+            icon: {done:'✓', active:'▶', upcoming:''}[status],
+            border: {done:'solid 1px', active:'double 4px', upcoming:'dotted 1px'}[status],
+            summary,
+            badge: center ? 'CENTER 1×' : !shownBoth ? 'LEAD 1×' : shownUnison ? 'UNISON 1×' : 'BOTH 2×',
+            shapes: center ? [rest(lead) ? '◇' : '▶●◀'] : [rest(lead) ? '◇' : '●', rest(partner) ? '◇' : shownBoth ? '●' : '○'],
+            labels: (center ? [lead] : [lead, partner]).map(i => sortChords((i+1)+':'+pickLabel(model,i)))
+          };
+        }
+        async function checkCadence(model) {
+          const walk = 'Walk · '+model.steps.map(step => ['CENTER','INNER','OUTER'][step]).join(' ');
+          for (const panel of ['g','p']) {
+            assert.equal(await id('cadenceBoard_'+panel).getAttribute('hidden'), null, 'Echo Cadence is unlocked on panel '+panel);
+            assert.equal(await id('cadenceFig_'+panel).locator('header span').textContent(), walk, 'Echo Cadence header names the recorded walk');
+            const cards = id('cadenceFig_'+panel).locator('.scoda-card');
+            assert.equal(await cards.count(), 3, 'Echo Cadence shows three beat cards');
+            assert.equal(await id('cadenceFig_'+panel).locator('.scoda-card[aria-current=step]').count(), 1, 'Exactly one cadence card is current');
+            for (let beat = 0; beat < 3; beat++) {
+              const want = expectedCadenceCard(model, beat);
+              const seen = await cards.nth(beat).evaluate(el => {
+                const icon = el.querySelector('.scoda-title .scoda-icon'), style = getComputedStyle(el);
+                const marks = [...el.querySelectorAll('.scoda-node i')];
+                return {
+                  beat: el.dataset.beat,
+                  title: el.querySelector('.scoda-title').textContent.slice(icon.textContent.length),
+                  icon: icon.textContent, iconHidden: icon.getAttribute('aria-hidden'),
+                  state: el.dataset.state, current: el.getAttribute('aria-current'), tabindex: el.getAttribute('tabindex'),
+                  role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+                  shapes: marks.map(i => i.textContent), marksHidden: marks.every(i => i.getAttribute('aria-hidden') === 'true'),
+                  roles: [...el.querySelectorAll('.scoda-node')].map(n => n.dataset.role),
+                  labels: [...el.querySelectorAll('.scoda-node b')].map(b => b.textContent),
+                  bridges: [...el.querySelectorAll('.scoda-bridge')].map(b => b.textContent+'|'+b.getAttribute('aria-hidden')),
+                  badge: el.querySelector('.scoda-badge').textContent,
+                  border: style.borderTopStyle+' '+style.borderTopWidth,
+                  columns: getComputedStyle(el.parentElement).gridTemplateColumns.trim().split(/\s+/).length,
+                  row: el.parentElement.children[0].getBoundingClientRect().top === el.getBoundingClientRect().top
+                };
+              });
+              const where = panel+' cadence card '+(beat+1);
+              assert.equal(seen.beat, String(beat), where+' data-beat');
+              assert.equal(seen.title, want.title, where);
+              assert.equal(seen.icon, want.icon, where+' header icon');
+              assert.equal(seen.iconHidden, 'true');
+              assert.equal(seen.state, want.status, where+' state');
+              assert.equal(seen.current, want.status === 'active' ? 'step' : null, where+' aria-current');
+              assert.equal(seen.tabindex, '0');
+              assert.equal(seen.role, 'button');
+              assert.equal(seen.border, want.border, where+' border');
+              assert.equal(seen.columns, 3, 'Cadence cards sit in three columns');
+              assert(seen.row, 'The three cadence cards sit side by side');
+              assert.deepEqual(seen.shapes, want.shapes, where+' node shapes '+JSON.stringify([seen.shapes, want.shapes]));
+              assert(seen.marksHidden, 'Node shapes are decorative');
+              assert.deepEqual(seen.roles, want.center ? ['center'] : ['lead','partner'], 'Lead sits left of partner');
+              assert.deepEqual(seen.labels.map(sortChords), want.labels, where+' pick:pitch '+JSON.stringify([seen.labels, want.labels]));
+              assert.deepEqual(seen.bridges, want.bridge ? ['═══|true'] : [], where+' bridge');
+              assert.equal(seen.badge, want.badge, where+' badge');
+              assert.equal(sortChords(seen.label), sortChords(want.title+'. '+want.summary), where+' accessible label');
+            }
+          }
+        }
+        async function readCadenceCard(model, side, beat, keyName) {
+          const card = id('cadenceFig_'+side).locator('.scoda-card').nth(beat);
+          if (touch) await tap(card);
+          else await card.press(keyName);
+          assert.deepEqual(await tones(), [], 'Reading a cadence card plays nothing');
+          const want = sortChords(expectedCadenceCard(model, beat).summary);
+          for (const panel of ['g','p']) {
+            assert.equal(await id('cadenceStatus_'+panel).getAttribute('role'), 'status', 'cadenceStatus_'+panel+' has role=status');
+            assert.equal(await id('cadenceStatus_'+panel).getAttribute('aria-atomic'), 'true', 'cadenceStatus_'+panel+' has aria-atomic=true');
+            assert.equal(sortChords(await id('cadenceStatus_'+panel).textContent()), want);
+            assert.equal(await id('cadenceFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-beat'),
+              String(model.index), 'Reading a cadence card does not advance the beat');
+          }
+          if (!touch) {
+            const ring = await card.evaluate(el => {
+              const s = getComputedStyle(el);
+              return [document.activeElement === el, s.outlineStyle, s.outlineWidth, s.outlineColor];
+            });
+            assert.deepEqual(ring, [true, 'solid', '3px', 'rgb(255, 255, 255)'], 'A focused cadence card shows a high-contrast white ring');
+          }
+        }
+        async function stepCadence(model, accent, side) {
+          const beat = model.index, step = model.steps[beat], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const recordedBoth = center ? false : model.modes[step - 1];
+          const both = center ? false : accent ? true : recordedBoth;
+          const expected = [...new Set([...model.recorded[lead], ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const result = await musicInput('cadence', accent ? 'Accent' : 'Kept', side);
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'A cadence rest stays silent');
+          const partnerOnly = center ? [] : model.recorded[partner].filter(hz => !model.recorded[lead].includes(hz));
+          if (!center && !both && partnerOnly.length) {
+            assert(frequencies(result).every(hz => !partnerOnly.includes(hz)), 'A kept Solo cadence beat never leaks its partner');
+            checkedCadenceSoloNonLeak = true;
+          }
+          if (!center && accent && !recordedBoth && partnerOnly.length) {
+            assert(partnerOnly.every(hz => frequencies(result).includes(hz)), 'Accent pair adds the Solo partner');
+            checkedCadenceAccentOverride = true;
+          }
+          if (center && accent) checkedCadenceAccentCenter = true;
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardCadenceUnison ||= unison;
+          if (accent && unison) heardCadenceAccentUnison = true;
+          if (accent && !center && !model.recorded[lead].length && !model.recorded[partner].length) checkedCadenceRestPairAccent = true;
+          const modesBefore = model.modes.slice();
+          if (beat === 0 && model.history[0]) model.history = [null, null, null];
+          model.history[beat] = {both, action: accent ? 'Accent' : 'Kept', unison};
+          model.index = (beat + 1) % 3;
+          const played = expectedCadenceCard({...model, index: -1}, beat).summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('cadenceStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          await checkCadence(model);
+          assert.deepEqual(model.modes, modesBefore, 'Accent never changes the recorded cadence modes');
+          await readCadenceCard(model, side, (beat + 2) % 3, beat % 2 ? 'Space' : 'Enter');
+          return result;
+        }
         async function stepEcho(model, backward, side) {
           const step = model.cursor;
           const fold = 2 - step;
@@ -1225,6 +1373,35 @@ async function play(browser, url, touch, flipOnly) {
           }
           await checkEcho(model);
           await readEchoCard(model, side, (step + 2) % 3, step % 2 ? 'Space' : 'Enter');
+          model.walk.push(step);
+          if (model.walk.length === 3) {
+            // Every third Echo tap replaces Echo Cadence with the steps actually walked and restarts at beat 1.
+            cadenceModel = {order: model.order.slice(), modes: model.modes.slice(), steps: model.walk.slice(),
+              recorded: model.recorded, names: model.names, history: [null, null, null], index: 0};
+            cadenceWalks.push(cadenceModel.steps.slice());
+            model.walk = [];
+            for (const panel of ['g','p']) {
+              assert.equal(await id('cadenceStatus_'+panel).textContent(), 'Beat 1 ready. Play cadence or accent pair.');
+            }
+            await checkCadence(cadenceModel);
+            await readCadenceCard(cadenceModel, side, 2, 'Enter');
+            if (!checkedCadenceGuest) {
+              checkedCadenceGuest = true;
+              const guest = await page.context().newPage();
+              try {
+                await guest.goto(url);
+                assert.equal(await guest.locator('#cadenceBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Echo Cadence hidden');
+                assert(await guest.locator('#cadenceBoard_p').isHidden(), 'Guest page cannot see active Echo Cadence session');
+              } finally {
+                await guest.close();
+              }
+            }
+          } else if (cadenceModel) {
+            // A partial Echo walk (1-2 taps) keeps the current cadence and its beat.
+            await checkCadence(cadenceModel);
+          } else {
+            for (const panel of ['g','p']) assert(await id('cadenceBoard_'+panel).isHidden(), 'Echo Cadence waits for the third Echo tap');
+          }
           return result;
         }
         async function takeBeat(end, side, index, expected) {
@@ -1236,7 +1413,7 @@ async function play(browser, url, touch, flipOnly) {
             assert.equal(await id('spoolFig_'+panel).locator('li').nth(index).getAttribute('data-spent'), 'true');
           }
         }
-        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], unfoldFlips = [false, true, false], echoDirs = []) {
+        async function performHocket(choices, folds = [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], unfoldFlips = [false, true, false], echoDirs = [], cadenceActions = []) {
           const recorded = [];
           const recordedNames = [];
           for (let i=0;i<=4;i++) {
@@ -1279,6 +1456,11 @@ async function play(browser, url, touch, flipOnly) {
                 await checkEcho(echoModel);
                 await readEchoCard(echoModel, 'p', 2, 'Enter');
               }
+              if (cadenceModel) {
+                // Hocket beat 1 and a refill pick keep Echo Cadence.
+                await checkCadence(cadenceModel);
+                await readCadenceCard(cadenceModel, 'p', 1, 'Enter');
+              }
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
@@ -1290,18 +1472,25 @@ async function play(browser, url, touch, flipOnly) {
               // All 4 pending beats have now been routed: Unfold Echo must also remain active and playable before beat 5 completes.
               await stepEcho(echoModel, true, 'p');
             }
+            if (i === 3 && cadenceModel) {
+              // With 4 Hocket beats pending, Echo Cadence still plays its retained walk.
+              await stepCadence(cadenceModel, true, 'g');
+            }
             if (tail) assert(cue.includes('Phrase complete.'));
           }
           for (const panel of ['g','p']) {
             assert.equal(await id('scodaBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears the old coda on '+panel);
             assert.equal(await id('unfoldBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Coda Unfold on '+panel);
             assert.equal(await id('echoBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Unfold Echo on '+panel);
+            assert.equal(await id('cadenceBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Echo Cadence on '+panel);
+            assert(await id('cadenceBoard_'+panel).isHidden(), 'Beat 5 hides Echo Cadence on '+panel);
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
           assert(await id('echoBoard_p').isHidden(),'A new complete Hocket clears Unfold Echo');
           unfoldModel = null;
           echoModel = null;
+          cadenceModel = null;
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
@@ -1377,7 +1566,8 @@ async function play(browser, url, touch, flipOnly) {
                 recorded: unfoldModel.recorded,
                 names: unfoldModel.names,
                 history: [null, null, null],
-                cursor: 0
+                cursor: 0,
+                walk: []
               };
               for (const panel of ['g','p']) {
                 assert.equal(await id('echoStatus_'+panel).textContent(), 'Center ready. Echo forward or backward.');
@@ -1400,6 +1590,9 @@ async function play(browser, url, touch, flipOnly) {
           for (const [idx, backward] of echoDirs.entries()) {
             await stepEcho(echoModel, backward, idx % 2 ? 'g' : 'p');
           }
+          for (const [idx, accent] of cadenceActions.entries()) {
+            await stepCadence(cadenceModel, accent, idx % 2 ? 'g' : 'p');
+          }
           codaModel = model;
           previousSpool = recorded;
         }
@@ -1412,7 +1605,8 @@ async function play(browser, url, touch, flipOnly) {
           recorded: unfoldModel.recorded,
           names: unfoldModel.names,
           history: [null, null, null],
-          cursor: 0
+          cursor: 0,
+          walk: []
         };
         for (const panel of ['g','p']) {
           assert.equal(await id('echoStatus_'+panel).textContent(), 'Center ready. Echo forward or backward.');
@@ -1430,15 +1624,30 @@ async function play(browser, url, touch, flipOnly) {
             await guest.close();
           }
         }
-        // Step backward 0 -> 2 -> 1 -> 0, then forward 0 -> 1.
-        for (const [backward, side] of [[true,'g'],[true,'p'],[true,'g'],[false,'p']]) {
+        // Forward, Backward, Backward walks Center -> Inner -> Center, so the first Echo Cadence records the non-linear steps [0, 1, 0].
+        for (const [backward, side] of [[false,'g'],[true,'p'],[true,'g']]) {
           await stepEcho(echoModel, backward, side);
         }
+        assert.deepEqual(cadenceModel.steps, [0,1,0], 'Echo Cadence records the actual non-linear walk');
+        assert.equal(await id('cadenceFig_p').locator('.scoda-card').nth(2).locator('.scoda-title').textContent(), '3. CENTER', 'A repeated step gets its own beat card');
+        // Kept, Accent, Accent (on Center, which still plays once), then Kept again wraps to beat 1 and clears the old history.
+        for (const [accent, side] of [[false,'p'],[true,'g'],[true,'p'],[false,'g']]) await stepCadence(cadenceModel, accent, side);
+        // One more Echo tap starts a new walk without replacing the cadence.
+        await stepEcho(echoModel, true, 'p');
         // Exercise partial 5-pick refill + 2-fold + 3rd-fold replacement of Unfold (while Echo stays retained!), then 3rd-step replacement of Echo with a silent Rest center.
-        for (const [i,end] of [[4,'Last'],[3,'Last'],[0,'First'],[2,'Last'],[1,'First']]) {
+        for (const [n, [i,end]] of [[4,'Last'],[3,'Last'],[0,'First'],[2,'Last'],[1,'First']].entries()) {
           await takeBeat(end, i%2 ? 'g' : 'p', i, previousSpool[i]);
           await checkUnfold(unfoldModel);
           await checkEcho(echoModel);
+          await checkCadence(cadenceModel);
+          if (n === 1) {
+            // Finishing a 3-tap walk after two refill picks snapshots the intact Echo order and modes, not the half-refilled spool.
+            await stepEcho(echoModel, false, 'g');
+            await stepEcho(echoModel, true, 'p');
+            assert.deepEqual(cadenceModel.steps, [2,1,2], 'A mid-refill walk replaces Echo Cadence');
+            assert.deepEqual(cadenceModel.order, echoModel.order, 'Mid-refill cadence copies the Echo order');
+            assert.deepEqual(cadenceModel.modes, echoModel.modes, 'Mid-refill cadence copies the Echo modes');
+          }
         }
         codaModel = {order: [4,3,0,2,1], recorded: previousSpool, names: unfoldModel.names, history: [null, null, null], next: 0};
         for (const [fold, mode, side] of [[0,'Solo','p'],[1,'Both','g']]) {
@@ -1449,6 +1658,7 @@ async function play(browser, url, touch, flipOnly) {
           codaModel.next = (fold + 1) % 3;
           await checkUnfold(unfoldModel);
           await checkEcho(echoModel);
+          await checkCadence(cadenceModel);
         }
         await musicInput('scoda', 'Both', 'p');
         codaModel.history[2] = {both: false, unison: false};
@@ -1466,7 +1676,11 @@ async function play(browser, url, touch, flipOnly) {
         // Echo from the previous Unfold must still be retained at cursor 1 after Spool Coda replaced Unfold, and play the old retained Echo order/pitches!
         await checkEcho(echoModel);
         assert.notDeepEqual(echoModel.order, unfoldModel.order, 'Retained Echo order differs from newly installed Unfold order');
+        await checkCadence(cadenceModel);
         await stepEcho(echoModel, false, 'p');
+        // A second tap leaves exactly two steps in the walk before the Echo snapshot is replaced.
+        await stepEcho(echoModel, true, 'g');
+        assert.equal(echoModel.walk.length, 2, 'Two Echo taps are pending when Unfold replaces Echo');
         assert.deepEqual(unfoldModel.recorded[unfoldModel.order[2]], [], 'Center pick for rest test must have empty recorded pitches');
         const restCenterNotes = await stepUnfold(unfoldModel, true, 'g');
         assert.deepEqual(restCenterNotes, [], 'Rest center emits zero tones');
@@ -1477,8 +1691,10 @@ async function play(browser, url, touch, flipOnly) {
           && restCenterLabel === (unfoldModel.order[2] + 1) + ':Rest';
         // Partial Unfold steps 0 and 1 retain the previous Echo!
         await checkEcho(echoModel);
+        await checkCadence(cadenceModel);
         await stepUnfold(unfoldModel, false, 'p');
         await checkEcho(echoModel);
+        await checkCadence(cadenceModel);
         // Step 2 finishes the new 3-step Unfold pass and replaces Echo (resetting cursor = 0, modes = [true, true], Rest center).
         await stepUnfold(unfoldModel, true, 'g');
         echoModel = {
@@ -1487,12 +1703,21 @@ async function play(browser, url, touch, flipOnly) {
           recorded: unfoldModel.recorded,
           names: unfoldModel.names,
           history: [null, null, null],
-          cursor: 0
+          cursor: 0,
+          walk: []
         };
         assert.equal(await id('echoStatus_g').textContent(), 'Center ready. Echo forward or backward.');
         await checkEcho(echoModel);
+        // Replacing Unfold Echo resets its walk but keeps Echo Cadence, which still plays the old walk and order.
+        assert.notDeepEqual(cadenceModel.order, echoModel.order, 'Retained cadence order differs from the replacement Echo order');
+        await checkCadence(cadenceModel);
+        await stepCadence(cadenceModel, false, 'g');
+        const cadenceBeforeReplacement = cadenceModel;
         assert.deepEqual(echoModel.recorded[echoModel.order[2]], [], 'Echo center pick for rest test must have empty recorded pitches');
         const restEchoNotes = await stepEcho(echoModel, true, 'p');
+        // One tap after the replacement must not combine with the two pending taps from the old Echo.
+        assert.equal(cadenceModel, cadenceBeforeReplacement, 'One Echo tap after replacement keeps the old cadence');
+        assert.deepEqual(cadenceModel.steps, [2,1,2]);
         assert.deepEqual(restEchoNotes, [], 'Echo rest center emits zero tones');
         const restEchoLabel = await id('echoFig_p').locator('.scoda-card[data-step="0"] .scoda-node b').textContent();
         assert.equal(restEchoLabel, (echoModel.order[2] + 1) + ':Rest', 'Echo rest center renders Pick:Rest label');
@@ -1501,19 +1726,50 @@ async function play(browser, url, touch, flipOnly) {
           && restEchoLabel === (echoModel.order[2] + 1) + ':Rest';
         await stepEcho(echoModel, false, 'g');
         await stepEcho(echoModel, false, 'p');
+        // That third tap (Center -> Outer -> Center) replaced Echo Cadence with a contrasting walk, a new order, and a silent Rest center.
+        assert.deepEqual(cadenceModel.steps, [0,2,0], 'A new three-tap walk replaces Echo Cadence');
+        assert.equal(cadenceModel.index, 0, 'Replacement restarts at beat 1');
+        assert.deepEqual(cadenceWalks, [[0,1,0],[2,1,2],[0,2,0]], 'Each completed walk replaced the cadence in order');
+        assert.deepEqual(cadenceModel.recorded[cadenceModel.order[2]], [], 'Cadence center pick for rest test must have empty recorded pitches');
+        const restCadenceNotes = await stepCadence(cadenceModel, false, 'g');
+        assert.deepEqual(restCadenceNotes, [], 'Cadence rest center emits zero tones');
+        const restCadenceLabel = await id('cadenceFig_g').locator('.scoda-card[data-beat="0"] .scoda-node b').textContent();
+        assert.equal(restCadenceLabel, (cadenceModel.order[2] + 1) + ':Rest', 'Cadence rest center renders Pick:Rest label');
+        testedCadenceRestCenter = cadenceModel.recorded[cadenceModel.order[2]].length === 0
+          && restCadenceNotes.length === 0
+          && restCadenceLabel === (cadenceModel.order[2] + 1) + ':Rest';
+        await stepCadence(cadenceModel, true, 'p');
+        await stepCadence(cadenceModel, false, 'g');
         await stepUnfold(unfoldModel, false, 'p');
         await checkEcho(echoModel);
-        await performHocket(['Call','Reply','Call','Call'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [true, false, true], [false, false, true, true]);
+        await checkCadence(cadenceModel);
+        // Accent the Solo Inner pair (two rests: silent but BOTH 2×), keep the Solo Outer pair (no partner leak), wrap to beat 1
+        // (stale Accent cleared from the upcoming card), then keep and accent again so the same Outer pair is heard both ways.
+        await performHocket(['Call','Reply','Call','Call'], [[0,'Both','p'],[1,'Solo','g'],[2,'Both','p'],[0,'Solo','g']], [true, false, true], [false, false, true, true],
+          [false, true, false, false, false, true]);
         // Printed stitches 2 and 4 hold the same chord, so beat 2 (call) and beat 5 (reply) fold into a unison.
-        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']], [false, false, true], [false, false, true]);
+        await performHocket(['Call','Call','Call','Reply'], [[0,'Both','p'],[1,'Both','g'],[2,'Solo','p']], [false, false, true], [false, false, true],
+          [false, true, true, false, false]);
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
         assert(testedUnfoldRestCenter, 'Coda Unfold handles a silent Rest center');
         assert(heardEchoUnison, 'Unfold Echo labels an identical played pair UNISON 1×');
         assert(testedEchoRestCenter, 'Unfold Echo handles a silent Rest center');
+        assert(heardCadenceUnison, 'Echo Cadence labels an identical played pair UNISON 1×');
+        assert(testedCadenceRestCenter, 'Echo Cadence handles a silent Rest center');
+        // Muted touch runs record no tones, so the partner-pitch checks can only run with sound on.
+        if (!touch) {
+          assert(checkedCadenceSoloNonLeak, 'A kept Solo cadence beat was checked against a partner with its own pitch');
+          assert(checkedCadenceAccentOverride, 'Accent pair was checked adding a Solo partner with its own pitch');
+        }
+        assert(checkedCadenceAccentCenter, 'Accent on a Center beat still plays it once');
+        assert(checkedCadenceRestPairAccent, 'Accent on two resting picks stays silent with BOTH 2×');
+        assert(heardCadenceAccentUnison, 'Accent on shared pitches is labelled UNISON 1×');
+        assert(checkedCadenceGuest, 'A second page was checked for Echo Cadence isolation');
         console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
         console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card tap/Enter ARIA, partial retention, 3-fold replacement.');
         console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card tap/Enter/Space ARIA, partial retention, 3-step replacement.');
+        console.log('PASS Echo Cadence: 3-tap non-linear walk [0, 1, 0], Kept vs Accent, Solo partner non-leak, unison, rest, known participation, card tap/Enter/Space ARIA, partial retention, 3-tap replacement.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         await signal('Listen','g');
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
@@ -1523,6 +1779,8 @@ async function play(browser, url, touch, flipOnly) {
         for (const panel of ['g','p']) {
           assert.equal(await id('echoBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides echoBoard_'+panel);
           assert(await id('echoBoard_'+panel).isHidden(),'Restarting the flags clears Unfold Echo on '+panel);
+          assert.equal(await id('cadenceBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides cadenceBoard_'+panel);
+          assert(await id('cadenceBoard_'+panel).isHidden(),'Restarting the flags clears Echo Cadence on '+panel);
         }
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
@@ -3406,12 +3664,12 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Unfold Echo', exact:true});
+    const button = page.getByRole('link',{name:'Play Echo Cadence', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/unfold-echo.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/echo-cadence.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -3694,6 +3952,24 @@ async function offlineShortcut(browser, origin, width) {
     assert.match(await offline.locator('#echoStatus_g').textContent(), /^Inner pair played: Forward, Lead only, Pick 1 \S+\.$/);
     assert.equal(await offline.locator('#echoFig_g [aria-current=step]').getAttribute('data-step'), '2');
     console.log('PASS offline Unfold Echo at '+width+'px: echoed Center -> Outer -> Inner across backward and forward wrap.');
+    // Those three Echo taps (Center, Outer, Inner) unlocked Echo Cadence offline. Unfold played both pairs Solo.
+    assert(await offline.locator('#cadenceBoard_p').isVisible(), 'Echo Cadence unlocks offline after three Echo taps');
+    assert.equal(await offline.locator('#cadenceFig_g header span').textContent(), 'Walk · CENTER OUTER INNER');
+    for (const [action, cue] of [['Accent',/^Beat 1 played: Center, Accent, Single, Pick 4 \S+\.$/],
+      ['Kept',/^Beat 2 played: Outer pair, Kept, Lead only, Pick 5 \S+\.$/],
+      ['Accent',/^Beat 3 played: Inner pair, Accent, (?:Both|Unison), Pick 1 \S+ and Pick 2 \S+\.$/]]) {
+      await offline.locator('#cadence'+action+'_p').click();
+      assert.match(await offline.locator('#cadenceStatus_g').textContent(), cue);
+    }
+    const offlineCadenceCards = await offline.locator('#cadenceFig_g .scoda-card').evaluateAll(cards => cards.map(card =>
+      [card.querySelector('.scoda-title').textContent, card.dataset.state, card.querySelector('.scoda-badge').textContent]));
+    assert.deepEqual(offlineCadenceCards.map(card => card.slice(0, 2)), [['▶1. CENTER','active'],['✓2. OUTER','done'],['✓3. INNER','done']]);
+    assert.deepEqual(offlineCadenceCards.slice(0, 2).map(card => card[2]), ['CENTER 1×','LEAD 1×']);
+    assert.match(offlineCadenceCards[2][2], /^(?:BOTH 2×|UNISON 1×)$/, 'The accented Solo pair shows both picks once played');
+    await offline.locator('#cadenceFig_p .scoda-card[data-beat="2"]').click();
+    assert.match(await offline.locator('#cadenceStatus_g').textContent(), /^Beat 3 played: Inner pair, Accent, /);
+    assert.equal(await offline.locator('#cadenceFig_g [aria-current=step]').getAttribute('data-beat'), '0');
+    console.log('PASS offline Echo Cadence at '+width+'px: replayed the Center -> Outer -> Inner walk with Kept and Accent.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
@@ -3776,14 +4052,15 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
+    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Echo Cadence: 3-tap walk unlock, non-linear steps, Kept vs Accent, retention, walk reset on Echo replacement, 3-tap replacement and clearing.');
     console.log('PASS Unfold Echo: 3rd-step unlock, forward/backward wrap, recorded modes, unison, rest, card reading, retention, replacement and clearing.');
     console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card reading, retention, replacement and clearing.');
     console.log('PASS Spool Coda: five picks unlock three folds, solo and together use original tones, center plays once, refill retains the old score and a replacement clears it.');

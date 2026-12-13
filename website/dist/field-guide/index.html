@@ -792,6 +792,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="echoFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="echoForward_g">Echo forward</button><button type="button" class="btn" id="echoBackward_g">Echo backward</button></div>
 <p class="status" id="echoStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="cadenceBoard_g" aria-labelledby="cadenceTitle_g" hidden>
+<div><h2 id="cadenceTitle_g">Echo Cadence</h2><p>Every three Echo taps leave a three-beat cadence. Replay the walk with its recorded modes, or accent each pair to sound both picks.</p></div>
+<div><div class="hocket-score scoda-score" id="cadenceFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="cadenceKept_g">Play cadence</button><button type="button" class="btn" id="cadenceAccent_g">Accent pair</button></div>
+<p class="status" id="cadenceStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1265,6 +1270,7 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>Spool Coda: after all five flint picks, tap the same frame with a copper ingot for solo or sneak-tap for both beats of a fold.</li>
 <li>Coda Unfold: after all three Spool Coda folds, tap the same frame with a gold ingot to unfold kept modes or sneak-tap for flipped modes, from center to outer pair.</li>
 <li>Unfold Echo: after all three gold ingot steps, tap the same frame with an iron ingot to echo forward or sneak-tap to echo backward.</li>
+<li>Echo Cadence: after three iron ingot Echo taps, tap the same frame with plain quartz to play the cadence or sneak-tap to accent pairs.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1635,6 +1641,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="echoFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="echoForward_p">Echo forward</button><button type="button" class="btn" id="echoBackward_p">Echo backward</button></div>
 <p class="status" id="echoStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="cadenceBoard_p" aria-labelledby="cadenceTitle_p" hidden>
+<div><h2 id="cadenceTitle_p">Echo Cadence</h2><p>Every three Echo taps leave a three-beat cadence. Replay the walk with its recorded modes, or accent each pair to sound both picks.</p></div>
+<div><div class="hocket-score scoda-score" id="cadenceFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="cadenceKept_p">Play cadence</button><button type="button" class="btn" id="cadenceAccent_p">Accent pair</button></div>
+<p class="status" id="cadenceStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5176,7 +5187,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5348,6 +5359,7 @@ function playCodaUnfold(flipped) {
       modes: [unfold.history[1].both, unfold.history[2].both],
       cursor: 0,
       history: [null, null, null],
+      walk: [],
       message: 'Center ready. Echo forward or backward.'
     };
   }
@@ -5429,7 +5441,95 @@ function playUnfoldEcho(backward) {
   echo.history[step] = entry;
   echo.message = audio + entry.summary;
   echo.cursor = (step + (backward ? 2 : 1)) % 3;
+  echo.walk.push(step);
+  if (echo.walk.length === 3) {
+    spool.cadence = {
+      order: echo.order.slice(),
+      modes: echo.modes.slice(),
+      steps: echo.walk.slice(),
+      index: 0,
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play cadence or accent pair.'
+    };
+    echo.walk = [];
+  }
   FFK.forEach(renderUnfoldEcho);
+}
+
+const CADENCE_STEPS = ['CENTER', 'INNER', 'OUTER'];
+
+function cadenceCardState(cadence, beat) {
+  return beat === cadence.index ? 'active' : cadence.history[beat] ? 'done' : 'upcoming';
+}
+
+function cadenceSummary(spool, beat, entry, status) {
+  const cadence = spool.cadence;
+  const step = cadence.steps[beat];
+  const {lead, partner} = unfoldFold(cadence.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = 'Beat ' + (beat + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  if (!entry) {
+    const {both, unison} = codaPairMode(spool, lead, partner, cadence.modes[step - 1]);
+    return name + (!both ? 'Lead only' : unison ? 'Unison' : 'Both') + ', kept or accent, ' + two + '.';
+  }
+  const mode = !entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function cadenceCardStatus(spool, beat) {
+  const status = cadenceCardState(spool.cadence, beat);
+  const done = status === 'done';
+  return cadenceSummary(spool, beat, done ? spool.cadence.history[beat] : null, done ? 'played' : status);
+}
+
+function playEchoCadence(accent) {
+  const spool = hocket?.spool;
+  const cadence = spool?.cadence;
+  if (!cadence) return;
+  const beat = cadence.index;
+  const step = cadence.steps[beat];
+  const {lead, partner} = unfoldFold(cadence.order, step);
+  const center = lead === partner;
+  const want = center ? false : accent ? true : cadence.modes[step - 1];
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, want);
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, action: accent ? 'Accent' : 'Kept', unison, center, tones};
+  entry.summary = cadenceSummary(spool, beat, entry, 'played');
+  if (beat === 0 && cadence.history[0]) cadence.history = [null, null, null];
+  cadence.history[beat] = entry;
+  cadence.message = audio + entry.summary;
+  cadence.index = (beat + 1) % 3;
+  FFK.forEach(renderEchoCadence);
+}
+
+function announceCadenceCard(beat) {
+  const spool = hocket?.spool;
+  if (!spool?.cadence) return;
+  spool.cadence.message = cadenceCardStatus(spool, beat);
+  FFK.forEach(panel => { $('cadenceStatus_' + panel).textContent = spool.cadence.message; });
+}
+
+function renderEchoCadence(panel) {
+  const spool = hocket?.spool;
+  const cadence = spool?.cadence;
+  $('cadenceBoard_' + panel).hidden = !cadence;
+  if (!cadence) return;
+  const cards = cadence.steps.map((step, beat) => {
+    const {lead, partner} = unfoldFold(cadence.order, step);
+    const status = cadenceCardState(cadence, beat);
+    const entry = status === 'done' ? cadence.history[beat] : null;
+    const known = lead === partner ? null : codaPairMode(spool, lead, partner, cadence.modes[step - 1]);
+    return renderCodaCard(spool, (beat + 1) + '. ' + CADENCE_STEPS[step], 'data-beat', beat, status, entry, lead, partner,
+      cadenceCardStatus(spool, beat), 'CENTER 1×', known);
+  });
+  $('cadenceFig_' + panel).innerHTML = '<header><strong>Echo Cadence</strong><span>Walk · ' +
+    cadence.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Echo Cadence beats">' +
+    cards.join('') + '</div>';
+  $('cadenceStatus_' + panel).textContent = cadence.message;
 }
 
 function announceEchoCard(step) {
@@ -5440,6 +5540,7 @@ function announceEchoCard(step) {
 }
 
 function renderUnfoldEcho(panel) {
+  renderEchoCadence(panel);
   const spool = hocket?.spool;
   const echo = spool?.echo;
   $('echoBoard_' + panel).hidden = !echo;
@@ -8685,6 +8786,9 @@ for (const panel of FFK) {
   $('echoForward_' + panel).addEventListener('click', () => playUnfoldEcho(false));
   $('echoBackward_' + panel).addEventListener('click', () => playUnfoldEcho(true));
   wireCards($('echoFig_' + panel), 'data-step', announceEchoCard);
+  $('cadenceKept_' + panel).addEventListener('click', () => playEchoCadence(false));
+  $('cadenceAccent_' + panel).addEventListener('click', () => playEchoCadence(true));
+  wireCards($('cadenceFig_' + panel), 'data-beat', announceCadenceCard);
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
