@@ -10,6 +10,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
@@ -2715,8 +2716,18 @@ public class FolioSoundcheckGameTests {
             check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 1/3 • Kept (Center) • Beat 3");
             check(c, signal(g, 2, frame, Items.QUARTZ, false), "Echo Cadence • Beat 2/3 • Kept (Together) • Beat 2 + 4");
             check(c, signal(g, 2, frame, Items.QUARTZ, true), "Echo Cadence • Beat 3/3 • Accent (Together) • Beat 1 + 5", a, b);
-            // Named lapis and other frames fall through to vanilla frame rotation.
+            // Visitor without Stitch Signals, off-hand lapis, named lapis, and other frames fall through to vanilla frame rotation.
+            lapisLocked(c, g, 1, frame, "for a visitor without Stitch Signals");
             var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.LAPIS_LAZULI));
+            int offHandRot = frame.getRotation();
+            g.drain(2);
+            player.setPos(frame.position().add(0, -1, -1.3));
+            player.connection.handleInteract(new ServerboundInteractPacket(frame.getId(), InteractionHand.OFF_HAND, Vec3.ZERO, false));
+            c.assertValueEqual(frame.getRotation(), (offHandRot + 1) % 8, "Off-hand lapis rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Cadence Refrain")), "Off-hand lapis never plays the refrain");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
             player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.LAPIS_LAZULI, 1, "Azure"));
             int rotation = frame.getRotation();
             g.drain(2);
@@ -2742,19 +2753,27 @@ public class FolioSoundcheckGameTests {
             // One Quartz tap on the replacement Cadence must not carry the 2 prior beats to replace Refrain.
             signal(g, 2, frame, Items.QUARTZ, false);
             check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 5", a, b);
-            // Full Spool [4,3,0,1,2], Spool Coda, Coda Unfold, Unfold Echo, and 4 Feather beats retain Refrain 1.
-            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
-            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 1/3 • Together • Beat 5 + 3", a, b);
-            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 2/3 • Solo • Beat 4");
-            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 1", a, b);
+            // Full Spool [0,1,2,4,3], Spool Coda, Coda Unfold, Unfold Echo, and 4 Feather beats retain Refrain 1.
+            for (boolean last : List.of(false, false, false, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 1/3 • Solo • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, true), "Fold 2/3 • Together • Beat 2 + 5", a, b);
+            check(c, signal(g, 2, frame, Items.COPPER_INGOT, false), "Fold 3/3 • Center • Beat 3");
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
             for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
             check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 4");
-            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 3");
-            // Completing all 3 Quartz beats on the new Cadence replaces Refrain with [Outer Together (5 + 3), Inner Solo (4), Center (1)].
+            // Leave Refrain 1 on beat 3, then finish a new Quartz pass: cursor resets to beat 1 with [Outer Solo (1), Inner Together (2 + 5), Center (3)].
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
-            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 5 + 3", a, b);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
+            // Hushing a resting lead paired with a sounding partner silences the partner completely.
+            var hushedRestLead = signal(g, 2, frame, Items.LAPIS_LAZULI, true);
+            check(c, hushedRestLead, "Cadence Refrain • Beat 2/3 • Hushed (Solo) • Beat 2 • Rest");
+            foldSparks(c, g, 2, frame, hushedRestLead, List.of(1), "Hushed resting lead leaves sounding partner dark");
+            // Leave cursor on beat 3 and complete a second Quartz pass on the same Echo Cadence with Beat 3 accented: resets to beat 1 with new mode.
+            signal(g, 2, frame, Items.QUARTZ, false);
+            signal(g, 2, frame, Items.QUARTZ, false);
+            signal(g, 2, frame, Items.QUARTZ, true);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Together) • Beat 1 + 4", a, b);
             // Unlock an independent Refrain on the same frame for player 1: [Outer Solo (1), Inner Together (2 + 4), Center (3)].
             finishSignals(g, 1, frame, c);
             for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
@@ -2767,11 +2786,11 @@ public class FolioSoundcheckGameTests {
             for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
             // Interleave both unlocked players, then restart player 1 without disturbing player 2.
             check(c, signal(g, 1, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 1/3 • Kept (Solo) • Beat 1 • ", a, b);
-            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Solo) • Beat 4 • ");
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 5", a, b);
             check(c, signal(g, 1, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 2/3 • Kept (Together) • Beat 2 + 4");
             signal(g, 1, frame, Items.AMETHYST_SHARD, false);
             lapisLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
-            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 1", a, b);
+            check(c, signal(g, 2, frame, Items.LAPIS_LAZULI, false), "Cadence Refrain • Beat 3/3 • Kept (Center) • Beat 3");
             // Finishing beat 5 of Signal Hocket clears Refrain; re-unlocking needs 3 fresh Quartz beats.
             check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
             lapisLocked(c, g, 2, frame, "after a new five-beat Hocket");
