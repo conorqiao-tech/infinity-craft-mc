@@ -2708,6 +2708,10 @@ public class FolioSoundcheckGameTests {
             var keptPartnerAfterCycle = signal(g, 2, frame, Items.DIAMOND, false);
             check(c, keptPartnerAfterCycle, "Mirror Bloom • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
             foldSparks(c, g, 2, frame, keptPartnerAfterCycle, List.of(4), "Next Kept preserves Partner without mutation");
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Center) • Beat 4");
+            var keptLeadAfterCycle = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, keptLeadAfterCycle, "Mirror Bloom • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, keptLeadAfterCycle, List.of(0), "Next Kept at same slot preserves Solo after LEAD -> BOTH cycle");
             // Second Pivot -> Mirror pass captures [Outer BOTH, Center, Outer PARTNER] -> reversed Bloom [PARTNER, Center, BOTH] tests BOTH -> PARTNER cycle!
             signal(g, 2, frame, Items.EMERALD, false);
             signal(g, 2, frame, Items.EMERALD, false);
@@ -2720,12 +2724,16 @@ public class FolioSoundcheckGameTests {
             foldSparks(c, g, 2, frame, bothToPartner, List.of(4), "Bloom Together -> Partner lights only partner column");
             check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
             check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Center) • Beat 4");
+            g.drain(0);
             var keptTogetherAfterCycle = signal(g, 2, frame, Items.DIAMOND, false);
             check(c, keptTogetherAfterCycle, "Mirror Bloom • Beat 3/3 • Kept (Together) • Beat 1 + 2", high, low, third);
             foldSparks(c, g, 2, frame, keptTogetherAfterCycle, List.of(0, 4), "Next Kept preserves Together after Bloom cycle");
             var observer = g.drain(0);
-            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
-                "Only the performer hears and sees the bloom");
+            c.assertTrue(overlays(observer).isEmpty() && notes(observer).isEmpty()
+                && particles(observer, ParticleTypes.END_ROD).isEmpty()
+                && particles(observer, ParticleTypes.WAX_OFF).isEmpty()
+                && particles(observer, ParticleTypes.DUST).isEmpty(),
+                "Only the performer hears and sees the bloom (zero bystander notes, particles, or overlays)");
         }
         c.succeed();
     }
@@ -2807,21 +2815,13 @@ public class FolioSoundcheckGameTests {
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
             check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
             signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
-            // Cursor reset from Beat 3 back to Beat 1 on [0,1,2,3,4] -> Beat 1 is Kept (Center) • Beat 3 (Rest).
+            // Cursor reset from Beat 3 back to Beat 1 on [0,1,2,3,4] -> Beat 1 is Center (Beat 3), Beat 2 is Together (Beat 2 + 4, cols 1 & 3) proving stale Inner PARTNER did not leak.
             check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
-            // Complete 3 Emerald + 3 Mirror beats on [4,3,0,1,2] ([Outer PARTNER, Inner Rest, Center 1=sound]): reversed Bloom [Center (1=a,b), Inner Rest, Outer PARTNER (3=Rest)].
+            var staleCleanBeat2 = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, staleCleanBeat2, "Mirror Bloom • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            foldSparks(c, g, 2, frame, staleCleanBeat2, List.of(1, 3), "Cleared mirrorPassVoices gives Together Beat 2 + 4 instead of stale Partner Beat 4");
+            // Advance player 2 through Emerald on [4,3,0,1,2], advance player 1 through Emerald on [0,1,2,3,4], then INTERLEAVE both players' Prismarine taps before Bloom!
             for (boolean piv : List.of(true, false, false)) signal(g, 2, frame, Items.EMERALD, piv);
-            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, i == 0);
-            var soundBloomCenter = signal(g, 2, frame, Items.DIAMOND, true);
-            check(c, soundBloomCenter, "Mirror Bloom • Beat 1/3 • Bloom (Center) • Beat 1", a, b);
-            foldSparks(c, g, 2, frame, soundBloomCenter, List.of(2), "Bloom Center plays sounding Beat 1 once");
-            signal(g, 2, frame, Items.DIAMOND, false);
-            var restingLeadLoop = signal(g, 2, frame, Items.DIAMOND, true);
-            check(c, restingLeadLoop, "Mirror Bloom • Beat 3/3 • Bloom (Together) • Beat 5 + 3", a, b);
-            foldSparks(c, g, 2, frame, restingLeadLoop, List.of(0, 4), "Bloom resting Partner -> Together lights both columns");
-            // Partial Signal Hocket retains Bloom [4,3,0,1,2].
-            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
-            // Unlock independent Bloom on same frame for player 1: [Center (3=Rest), Inner Together (2+4), Outer Solo (1)].
             finishSignals(g, 1, frame, c);
             for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
             for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
@@ -2831,8 +2831,23 @@ public class FolioSoundcheckGameTests {
             for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
             for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
             for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.EMERALD, false);
-            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            // Interleave Prismarine taps: P2 unlocks [Center(1=a,b), Inner Rest, Outer PARTNER(3=Rest)] while P1 unlocks [Center(3=Rest), Inner Together(2+4), Outer Solo(1)].
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, true);
+            signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            var soundBloomCenter = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, soundBloomCenter, "Mirror Bloom • Beat 1/3 • Bloom (Center) • Beat 1", a, b);
+            foldSparks(c, g, 2, frame, soundBloomCenter, List.of(2), "Bloom Center plays sounding Beat 1 once");
             check(c, signal(g, 1, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
+            signal(g, 2, frame, Items.DIAMOND, false);
+            var restingLeadLoop = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, restingLeadLoop, "Mirror Bloom • Beat 3/3 • Bloom (Together) • Beat 5 + 3", a, b);
+            foldSparks(c, g, 2, frame, restingLeadLoop, List.of(0, 4), "Bloom resting Partner -> Together lights both columns");
+            // Partial Signal Hocket retains player 2's Bloom [4,3,0,1,2]; finish interleaved player 1 + restart checks.
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
             check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 1", a, b);
             check(c, signal(g, 1, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Together) • Beat 2 + 4");
             signal(g, 1, frame, Items.AMETHYST_SHARD, false);
