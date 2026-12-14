@@ -969,6 +969,7 @@ async function play(browser, url, touch, flipOnly) {
         let checkedMirrorCenter = false;
         let checkedMirrorPartnerToLead = false;
         let checkedMirrorLeadToPartner = false;
+        let checkedMirrorLeadNonMutate = false;
         let checkedMirrorBothSymmetric = false;
         let checkedMirrorNonMutate = false;
         let checkedMirrorFocusPreserve = false;
@@ -1904,7 +1905,7 @@ async function play(browser, url, touch, flipOnly) {
           if (expected.length) checkChord(result, expected);
           else assert.deepEqual(result, [], 'A mirror rest stays silent');
           if (center && model.recorded[lead].length === 0) testedMirrorRestCenter = true;
-          if (center && swapRole) checkedMirrorCenter = true;
+          if (center && swapRole && model.recorded[lead].length > 0) checkedMirrorCenter = true;
           const unison = both && sameTones(model.names[lead], model.names[partner]);
           heardMirrorUnison ||= unison;
           const voicesBefore = model.voices.slice();
@@ -2623,25 +2624,20 @@ async function play(browser, url, touch, flipOnly) {
         // Play through the unlocked Refrain so its recorded unison pair is heard and verified, then advance Refrain through Pivot (including Pivot -> Kept non-mutation when Together)!
         for (const side of ['g','p','g']) await stepRefrain(refrainModel, false, side);
         for (const [piv, side] of [[false,'g'],[false,'p'],[true,'g'],[true,'p'],[false,'g'],[false,'p'],[false,'g']]) await stepPivot(pivotModel, piv, side);
-        // That Pivot pass unlocked Mirror on [2, 0, 2] with Outer Both at Beat 1 -> Mirror stays Both symmetrically!
-        const mirrorBothSwap = await stepMirror(mirrorModel, true, 'g');
-        if (!touch) {
-          const mLead = mirrorModel.order[0], mPartner = mirrorModel.order[4];
-          const expectedBoth = [...new Set([...mirrorModel.recorded[mLead], ...mirrorModel.recorded[mPartner]])].sort((a,b)=>a-b);
-          assert.deepEqual(frequencies(mirrorBothSwap), expectedBoth, 'Mirror on Both keeps Both symmetrically');
-          checkedMirrorBothSymmetric = true;
-        }
-        // Route Call,Call,Call,Reply (+tail Call) so Beat 1 = originalPitches[0] (beats[1]) and Beat 5 = originalPitches[3] (beats[2]),
-        // then pick Last,Last,Last,Last,First ([4,3,2,1,0]) so Outer puts lead=Beat 5 (has pitch not in beats[1]) and partner=Beat 1 (audible beats[1]).
-        // On Pivot, lead-only pitch must drop while partner stays audible; on next Kept, lead-only pitch must be restored!
+        // That Pivot pass unlocked Mirror on [2, 0, 2] with Outer Both (Unison!) at Beat 1 -> play all 3 beats to exercise Unison & Both Mirror!
+        await stepMirror(mirrorModel, true, 'g');
+        await stepMirror(mirrorModel, false, 'p');
+        await stepMirror(mirrorModel, false, 'g');
+        // Route Call,Reply,Call,Reply (+tail Call) so Beat 1 = orig[0] (Ember), Beat 3 = orig[1] (Half Moon+Ember — audible Center!), Beat 5 = orig[3] (Half Moon+Ember),
+        // then pick Last,Last,Last,Last,First ([4,3,2,1,0]) so Outer puts lead=Beat 5 (Half Moon+Ember) and partner=Beat 1 (Ember) while Center=Beat 3 (Half Moon+Ember)!
         await routeHocket('Call', 'g');
-        await routeHocket('Call', 'p');
+        await routeHocket('Reply', 'p');
         await routeHocket('Call', 'g');
         await routeHocket('Reply', 'p');
         await routeHocket('Call', 'g');
         unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null;
-        const revRecorded = [originalPitches[0], originalPitches[1], originalPitches[2], [], originalPitches[3]];
-        const revNames = [originalNames[0], originalNames[1], originalNames[2], [], originalNames[3]];
+        const revRecorded = [originalPitches[0], [], originalPitches[1], [], originalPitches[3]];
+        const revNames = [originalNames[0], [], originalNames[1], [], originalNames[3]];
         for (const [idx, pickIdx, end] of [[0,4,'Last'],[1,3,'Last'],[2,2,'Last'],[3,1,'Last'],[4,0,'First']]) {
           await takeBeat(end, idx % 2 ? 'g' : 'p', pickIdx, revRecorded[pickIdx]);
         }
@@ -2660,6 +2656,23 @@ async function play(browser, url, touch, flipOnly) {
         for (const side of ['g','p','g']) await stepRefrain(refrainModel, false, side);
         assert.deepEqual(pivotModel.steps, [0,2,0], 'Audible-partner Pivot holds [Center, Outer, Center]');
         assert.deepEqual(pivotModel.modes, [false,true,false], 'Audible-partner Pivot records Outer as Together');
+        // Play Pivot Kept x 3 -> unlocks Mirror with [Center (Half Moon+Ember!), Outer Both, Center (Half Moon+Ember!)], testing Mirror BOTH symmetry first!
+        await stepPivot(pivotModel, false, 'g');
+        const audibleKeptFromBoth = await stepPivot(pivotModel, false, 'p');
+        await stepPivot(pivotModel, false, 'g');
+        await stepMirror(mirrorModel, false, 'g');
+        const mirrorBothDistinct = await stepMirror(mirrorModel, true, 'p');
+        await stepMirror(mirrorModel, false, 'g');
+        if (!touch) {
+          const audLead = revRecorded[4], audPartner = revRecorded[0];
+          const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
+          const expectedBoth = [...new Set([...audLead, ...audPartner])].sort((a,b)=>a-b);
+          assert(audLeadOnly.length > 0 && audPartner.length > 0, 'Both-symmetry fixture has distinct lead-only and partner pitches');
+          assert.deepEqual(frequencies(mirrorBothDistinct), expectedBoth, 'Mirror on audible Both preserves both Lead and Partner symmetrically');
+          assert.deepEqual(frequencies(audibleKeptFromBoth), expectedBoth);
+          checkedMirrorBothSymmetric = true;
+        }
+        // Now play Pivot [Kept Center, Pivot PARTNER, Kept Center] -> checks audible-partner Pivot AND unlocks Mirror with [Center (Half Moon+Ember!), Outer PARTNER, Center]!
         await stepPivot(pivotModel, false, 'g');
         const audiblePivot = await stepPivot(pivotModel, true, 'p');
         await stepPivot(pivotModel, false, 'g');
@@ -2674,9 +2687,13 @@ async function play(browser, url, touch, flipOnly) {
           assert(audPartner.every(hz => frequencies(audiblePivot).includes(hz)), 'Audible-partner Pivot keeps audible partner pitches');
           assert(audLeadOnly.every(hz => frequencies(audibleKept).includes(hz)), 'Next Kept restores lead-only pitches after audible-partner Pivot');
         }
-        // Pivot Mirror on [Center, Outer PARTNER, Center] ([4,3,2,1,0]): Mirror on Center plays once, Mirror on PARTNER -> LEAD restores lead-only pitch,
+        // Pivot Mirror on [Center (Half Moon+Ember!), Outer PARTNER, Center]: Mirror on audible Center plays once, Mirror on PARTNER -> LEAD restores lead-only pitch,
         // and Kept on wrap preserves PARTNER (dropping lead-only pitch again without mutating voices)!
-        await stepMirror(mirrorModel, true, 'g');
+        const audibleCenterMirror = await stepMirror(mirrorModel, true, 'g');
+        if (!touch) {
+          assert.deepEqual(frequencies(audibleCenterMirror), revRecorded[2], 'Audible Mirror Center plays once');
+          assert.equal(new Set(audibleCenterMirror.map(n => n.time)).size, 1, 'Audible Mirror Center shares one onset');
+        }
         const mirrorSwapPartnerToLead = await stepMirror(mirrorModel, true, 'p');
         await stepMirror(mirrorModel, false, 'g');
         await stepMirror(mirrorModel, false, 'p');
@@ -2715,12 +2732,18 @@ async function play(browser, url, touch, flipOnly) {
         }
         await stepMirror(mirrorModel, false, 'p');
         const mirrorSwapLeadToPartner = await stepMirror(mirrorModel, true, 'g');
+        // Wrap around back to Beat 2 with Kept to prove Lead -> Partner Mirror did not mutate captured LEAD voice!
+        await stepMirror(mirrorModel, false, 'p');
+        await stepMirror(mirrorModel, false, 'g');
+        const mirrorKeptAfterLeadSwap = await stepMirror(mirrorModel, false, 'p');
         if (!touch) {
           const audLead = revRecorded[4], audPartner = revRecorded[0];
           const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
           assert(audLeadOnly.every(hz => !frequencies(mirrorSwapLeadToPartner).includes(hz)), 'Mirror Lead -> Partner drops lead-only pitch');
           assert(audPartner.every(hz => frequencies(mirrorSwapLeadToPartner).includes(hz)), 'Mirror Lead -> Partner keeps audible partner pitch');
+          assert(audLeadOnly.every(hz => frequencies(mirrorKeptAfterLeadSwap).includes(hz)), 'Next Kept after Lead -> Partner swap restores lead-only pitch');
           checkedMirrorLeadToPartner = true;
+          checkedMirrorLeadNonMutate = true;
         }
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
@@ -2758,17 +2781,19 @@ async function play(browser, url, touch, flipOnly) {
         assert(checkedPivotMidPassNonLeak, 'Mid-pass Refrain replacement did not leak old passModes into Pivot');
         assert(checkedPivotRepeatedMixedModes, 'Repeated Outer pair held distinct Together and Solo per-beat modes in Pivot');
         assert(checkedPivotGuest, 'A second page was checked for Refrain Pivot isolation');
+        assert(heardMirrorUnison, 'Pivot Mirror labels an identical played pair UNISON 1×');
         assert(testedMirrorRestCenter, 'Pivot Mirror handles a silent Rest center');
-        assert(checkedMirrorCenter, 'Mirror on a Center beat still plays it once');
         assert(checkedMirrorUpcomingPartner, 'Pivot Mirror renders PARTNER 1x on unplayed Partner beats');
         assert(checkedMirrorFocusPreserve, 'Partial Pivot tap preserved Mirror DOM focus and status');
         assert(checkedMirrorMidPassNonLeak, 'Mid-pass Pivot replacement did not leak old passVoices into Mirror');
         assert(checkedMirrorGuest, 'A second page was checked for Pivot Mirror isolation');
         if (!touch) {
+          assert(checkedMirrorCenter, 'Mirror on an audible Center beat plays once');
           assert(checkedMirrorBothSymmetric, 'Mirror on Both keeps Both symmetrically');
           assert(checkedMirrorPartnerToLead, 'Mirror Partner -> Lead restores lead-only pitches');
           assert(checkedMirrorLeadToPartner, 'Mirror Lead -> Partner drops lead-only pitches and keeps audible partner');
           assert(checkedMirrorNonMutate, 'Next Kept preserved captured Partner voice without mutation');
+          assert(checkedMirrorLeadNonMutate, 'Next Kept preserved captured Lead voice after Mirror swap without mutation');
         }
         console.log('PASS Spool Coda visual grammar: three side-by-side cards, done/active/upcoming borders and icons, lead/partner nodes, rest diamonds, double bridge, LEAD/BOTH/UNISON/FINAL badges, card reading without advancing.');
         console.log('PASS Coda Unfold: 3rd-fold unlock, Center -> Inner -> Outer kept/flipped, unison, rest, card tap/Enter ARIA, partial retention, 3-fold replacement.');
