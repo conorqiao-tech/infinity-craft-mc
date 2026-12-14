@@ -992,6 +992,8 @@ async function play(browser, url, touch, flipOnly) {
         let checkedBloomFocusPreserve = false;
         let checkedBloomMidPassNonLeak = false;
         let checkedBloomUpcomingPartner = false;
+        let checkedBloomVoiceReversal = false;
+        let checkedBloomHocketBoundary = false;
         const bloomPasses = [];
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
@@ -2979,6 +2981,52 @@ async function play(browser, url, touch, flipOnly) {
           checkedBloomLeadToBoth = true;
           checkedBloomLeadNonMutate = true;
         }
+        // Asymmetric voice reversal check (P2): finish a dummy 3-tap Echo [1, 2, 0] so cursor lands on 2 (Outer) with walk = [],
+        // then walk [2, 0, 2] and capture Mirror [Outer LEAD, Center, Outer PARTNER] on [0,1,2,3,4] -> reversed Bloom MUST play [Outer PARTNER, Center, Outer LEAD]!
+        await stepEcho(echoModel, false, 'p');
+        await stepEcho(echoModel, false, 'g');
+        await stepEcho(echoModel, true, 'p');
+        await stepEcho(echoModel, false, 'g');
+        await stepEcho(echoModel, true, 'p');
+        await stepEcho(echoModel, false, 'g');
+        for (const side of ['g','p','g']) await stepCadence(cadenceModel, false, side);
+        for (const side of ['g','p','g']) await stepRefrain(refrainModel, false, side);
+        for (const [piv, side] of [[false,'g'],[false,'p'],[true,'g']]) await stepPivot(pivotModel, piv, side);
+        for (const side of ['p','g','p']) await stepMirror(mirrorModel, false, side);
+        assert.deepEqual(bloomModel.steps, [2, 0, 2]);
+        assert.deepEqual(bloomModel.voices, ['partner', 'lead', 'lead'], 'Bloom reverses asymmetric Mirror [LEAD, Center, PARTNER] into [PARTNER, Center, LEAD]');
+        const asymBeat1 = await stepBloom(bloomModel, false, 'g');
+        await stepBloom(bloomModel, false, 'p');
+        const asymBeat3 = await stepBloom(bloomModel, false, 'g');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('bloomFig_'+panel).locator('.scoda-card[data-slot="0"] .scoda-badge').textContent(), 'PARTNER 1×');
+          assert.equal(await id('bloomFig_'+panel).locator('.scoda-card[data-slot="2"] .scoda-badge').textContent(), 'LEAD 1×');
+        }
+        if (!touch) {
+          const audLead = revRecorded[0], audPartner = revRecorded[4];
+          const audPartnerOnly = audPartner.filter(hz => !audLead.includes(hz));
+          assert(audPartnerOnly.every(hz => frequencies(asymBeat1).includes(hz)), 'Reversed Bloom beat 1 plays former Mirror beat 3 partner pitches');
+          assert(audPartnerOnly.every(hz => !frequencies(asymBeat3).includes(hz)), 'Reversed Bloom beat 3 plays former Mirror beat 1 lead pitches');
+        }
+        checkedBloomVoiceReversal = true;
+        // Hocket 1-4 beat retention & Beat-5 clearing check while Bloom is unlocked at Beat 2 (data-slot="1")!
+        await stepBloom(bloomModel, false, 'p');
+        for (const [choice, side] of [['Call','g'],['Reply','p'],['Call','g'],['Reply','p']]) {
+          await routeHocket(choice, side);
+          assert(await id('bloomBoard_'+side).isVisible(), 'Partial Hocket ('+choice+') keeps Mirror Bloom visible on active tab '+side);
+          for (const panel of ['g','p']) {
+            assert.equal(await id('bloomBoard_'+panel).getAttribute('hidden'), null, 'Partial Hocket ('+choice+') retains active Mirror Bloom on '+panel);
+            assert.equal(await id('bloomFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
+          }
+        }
+        await stepBloom(bloomModel, false, 'g');
+        await routeHocket('Call', 'g');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('bloomBoard_'+panel).getAttribute('hidden'), '', 'Beat 5 Hocket sets hidden on bloomBoard_'+panel);
+          assert(await id('bloomBoard_'+panel).isHidden(), 'Beat 5 Hocket clears active Mirror Bloom on '+panel);
+        }
+        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null;
+        checkedBloomHocketBoundary = true;
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
         assert(testedUnfoldRestCenter, 'Coda Unfold handles a silent Rest center');
@@ -3035,6 +3083,8 @@ async function play(browser, url, touch, flipOnly) {
         assert(checkedBloomFocusPreserve, 'Partial Mirror tap preserved Bloom DOM focus and status');
         assert(checkedBloomMidPassNonLeak, 'Mid-pass Mirror replacement did not leak old passVoices into Bloom');
         assert(checkedBloomGuest, 'A second page was checked for Mirror Bloom isolation');
+        assert(checkedBloomVoiceReversal, 'Asymmetric Mirror [LEAD, Center, PARTNER] reversed into [PARTNER, Center, LEAD] in Bloom');
+        assert(checkedBloomHocketBoundary, 'Beats 1-4 of Signal Hocket retained Mirror Bloom cursor and Beat 5 cleared it');
         if (!touch) {
           assert(checkedBloomCenter, 'Bloom on an audible Center beat plays once');
           assert(checkedBloomPartnerToLead, 'Bloom Partner -> Lead restores lead-only pitches');
@@ -4957,6 +5007,8 @@ async function offlineShortcut(browser, origin, width) {
     const button = page.getByRole('link',{name:'Play Mirror Bloom', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
+    const homeArt = await page.locator('.chord-seal-preview img').evaluate(img => ({src: img.getAttribute('src'), w: img.naturalWidth, h: img.naturalHeight}));
+    assert.deepEqual(homeArt, {src: 'assets/mirror-bloom.png', w: 802, h: 540}, 'Homepage renders precached 802x540 mirror-bloom.png');
     await context.setOffline(true);
     const offline = await context.newPage();
     const drawing = await offline.goto(new URL('/assets/mirror-bloom.png',origin).href);
@@ -5340,6 +5392,9 @@ async function offlineShortcut(browser, origin, width) {
     await offline.locator('#bloomFig_p .scoda-card[data-slot="1"]').click();
     assert.match(await offline.locator('#bloomStatus_g').textContent(), /^Beat 2 played: Outer pair, Bloom, Lead only, Pick 5 /);
     assert.equal(await offline.locator('#bloomFig_g [aria-current=step]').getAttribute('data-slot'), '0');
+    await offline.locator('#bloomKept_p').click();
+    await offline.locator('#bloomKept_p').click();
+    assert.match(await offline.locator('#bloomStatus_g').textContent(), /^Beat 2 played: Outer pair, Kept, Partner only, Pick 3 \S+\.$/);
     console.log('PASS offline Mirror Bloom at '+width+'px: captured reversed 3-state voices and cycled Lead -> Both -> Partner without mutating.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
