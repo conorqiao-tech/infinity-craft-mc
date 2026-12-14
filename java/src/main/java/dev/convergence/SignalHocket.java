@@ -54,6 +54,11 @@ final class SignalHocket {
     private List<Integer> mirrorSteps = List.of();
     private List<Voice> mirrorVoices = List.of();
     private int mirrorIndex;
+    private final List<Voice> mirrorPassVoices = new ArrayList<>(3);
+    private List<Integer> bloomOrder = List.of();
+    private List<Integer> bloomSteps = List.of();
+    private List<Voice> bloomVoices = List.of();
+    private int bloomIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -99,6 +104,11 @@ final class SignalHocket {
             mirrorSteps = List.of();
             mirrorVoices = List.of();
             mirrorIndex = 0;
+            mirrorPassVoices.clear();
+            bloomOrder = List.of();
+            bloomSteps = List.of();
+            bloomVoices = List.of();
+            bloomIndex = 0;
             first = 0;
             last = ending;
         }
@@ -310,6 +320,7 @@ final class SignalHocket {
             mirrorVoices = List.copyOf(pivotPassVoices);
             mirrorIndex = 0;
             pivotPassVoices.clear();
+            mirrorPassVoices.clear();
         }
         pivotIndex = (slot + 1) % pivotSteps.size();
     }
@@ -320,24 +331,57 @@ final class SignalHocket {
 
     void playMirror(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         int slot = mirrorIndex;
-        int step = mirrorSteps.get(slot);
-        int pairIndex = mirrorOrder.size() / 2 - step;
-        int lead = mirrorOrder.get(pairIndex);
-        int partner = mirrorOrder.get(mirrorOrder.size() - 1 - pairIndex);
-        boolean mirror = player.isShiftKeyDown();
-        boolean center = lead == partner;
-        Voice recordedVoice = mirrorVoices.get(slot);
-        Voice playedVoice = center ? Voice.LEAD : mirror ? switch (recordedVoice) {
+        Voice nextVoice = switch (mirrorVoices.get(slot)) {
             case LEAD -> Voice.PARTNER;
             case PARTNER -> Voice.LEAD;
             case BOTH -> Voice.BOTH;
-        } : recordedVoice;
+        };
+        Voice playedVoice = emitVoiceBeat(player, frame, card, mirrorOrder, mirrorSteps, mirrorVoices,
+            slot, player.isShiftKeyDown(), "Pivot Mirror", "Mirror", nextVoice);
+        if (slot == 0) mirrorPassVoices.clear();
+        mirrorPassVoices.add(playedVoice);
+        if (slot == mirrorSteps.size() - 1 && mirrorPassVoices.size() == mirrorSteps.size()) {
+            bloomOrder = List.copyOf(mirrorOrder);
+            bloomSteps = List.copyOf(mirrorSteps.reversed());
+            bloomVoices = List.copyOf(mirrorPassVoices.reversed());
+            bloomIndex = 0;
+            mirrorPassVoices.clear();
+        }
+        mirrorIndex = (slot + 1) % mirrorSteps.size();
+    }
+
+    boolean hasBloom() {
+        return !bloomSteps.isEmpty();
+    }
+
+    void playBloom(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int slot = bloomIndex;
+        Voice nextVoice = switch (bloomVoices.get(slot)) {
+            case LEAD -> Voice.BOTH;
+            case BOTH -> Voice.PARTNER;
+            case PARTNER -> Voice.LEAD;
+        };
+        emitVoiceBeat(player, frame, card, bloomOrder, bloomSteps, bloomVoices,
+            slot, player.isShiftKeyDown(), "Mirror Bloom", "Bloom", nextVoice);
+        bloomIndex = (slot + 1) % bloomSteps.size();
+    }
+
+    private Voice emitVoiceBeat(ServerPlayer player, ItemFrame frame, RibbonKeepsake card,
+                                List<Integer> order, List<Integer> steps, List<Voice> voices,
+                                int slot, boolean shifted, String title, String shiftVerb,
+                                Voice nextVoice) {
+        int step = steps.get(slot);
+        int pairIndex = order.size() / 2 - step;
+        int lead = order.get(pairIndex);
+        int partner = order.get(order.size() - 1 - pairIndex);
+        boolean center = lead == partner;
+        Voice playedVoice = center ? Voice.LEAD : shifted ? nextVoice : voices.get(slot);
         boolean partnerOnly = !center && playedVoice == Voice.PARTNER;
         boolean together = !center && playedVoice == Voice.BOTH;
         String mode = center ? "Center" : partnerOnly ? "Partner" : together ? "Together" : "Solo";
-        emitFold(player, frame, card, mirrorOrder, partnerOnly ? partner : lead, partnerOnly ? lead : partner, together,
-            "Pivot Mirror • Beat " + (slot + 1) + "/" + mirrorSteps.size() + " • " + (mirror ? "Mirror" : "Kept") + " (" + mode + ")");
-        mirrorIndex = (slot + 1) % mirrorSteps.size();
+        emitFold(player, frame, card, order, partnerOnly ? partner : lead, partnerOnly ? lead : partner, together,
+            title + " • Beat " + (slot + 1) + "/" + steps.size() + " • " + (shifted ? shiftVerb : "Kept") + " (" + mode + ")");
+        return playedVoice;
     }
 
     private void emitFold(ServerPlayer player, ItemFrame frame, RibbonKeepsake card, List<Integer> order,

@@ -2643,6 +2643,222 @@ public class FolioSoundcheckGameTests {
         c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Pivot Mirror")), "No Pivot Mirror " + when);
     }
 
+    private static void diamondLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.DIAMOND, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain diamond rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Mirror Bloom")), "No Mirror Bloom " + when);
+    }
+
+    @GameTest public void mirrorBloomLocksUntilThirdMirrorBeatCapturesReversedVoicesAndCyclesTriadWithoutMutating(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "BloomMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var shared = original.get(3).notes().getLast();
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float sharedPitch = NoteBlock.getPitchFromNote(shared.note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (boolean flip : List.of(false, true, false)) signal(g, 2, frame, Items.GOLD_INGOT, flip);
+            for (boolean back : List.of(false, true, true, false, true, false)) signal(g, 2, frame, Items.IRON_INGOT, back);
+            for (boolean accent : List.of(true, false, true)) signal(g, 2, frame, Items.QUARTZ, accent);
+            for (boolean hush : List.of(false, false, true)) signal(g, 2, frame, Items.LAPIS_LAZULI, hush);
+            for (boolean piv : List.of(true, false, false)) signal(g, 2, frame, Items.EMERALD, piv);
+            // Mirror Pass 1 plays [Mirror(PARTNER->LEAD), Kept(Center), Mirror(LEAD->PARTNER)],
+            // locking Bloom only on Beat 3/3 and capturing reversed [Outer PARTNER, Center, Outer LEAD].
+            diamondLocked(c, g, 2, frame, "before any Mirror beat");
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, true), "Pivot Mirror • Beat 1/3 • Mirror (Solo) • Beat 1 • ", high, low);
+            diamondLocked(c, g, 2, frame, "after one Mirror beat");
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, false), "Pivot Mirror • Beat 2/3 • Kept (Center) • Beat 4");
+            diamondLocked(c, g, 2, frame, "after two Mirror beats");
+            check(c, signal(g, 2, frame, Items.PRISMARINE_SHARD, true), "Pivot Mirror • Beat 3/3 • Mirror (Partner) • Beat 2 • ", sharedPitch, third);
+            // Bloom Kept replays reversed [Outer PARTNER (Beat 2), Center (Beat 4), Outer LEAD (Beat 1)].
+            int rotation = frame.getRotation();
+            var bBeat1 = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, bBeat1, "Mirror Bloom • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked bloom leaves the frame in place");
+            foldSparks(c, g, 2, frame, bBeat1, List.of(4), "Bloom Beat 1 Kept Partner lights only partner column");
+            var bBeat2 = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, bBeat2, "Mirror Bloom • Beat 2/3 • Bloom (Center) • Beat 4");
+            c.assertTrue(overlays(bBeat2).stream().anyMatch(s -> s.contains("Rest")), "A silent bloom center stays a rest");
+            foldSparks(c, g, 2, frame, bBeat2, List.of(2), "Bloom Beat 2 Center");
+            var bBeat3 = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, bBeat3, "Mirror Bloom • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, bBeat3, List.of(0), "Bloom Beat 3 Kept Solo lights only lead column");
+            // Sneak-tap cycles PARTNER -> LEAD and LEAD -> BOTH without mutating captured bloomVoices.
+            var partnerToLead = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, partnerToLead, "Mirror Bloom • Beat 1/3 • Bloom (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, partnerToLead, List.of(0), "Bloom Partner -> Solo lights lead column");
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Center) • Beat 4");
+            var leadToBoth = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, leadToBoth, "Mirror Bloom • Beat 3/3 • Bloom (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, leadToBoth, List.of(0, 4), "Bloom Solo -> Together lights both columns");
+            var keptPartnerAfterCycle = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, keptPartnerAfterCycle, "Mirror Bloom • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, keptPartnerAfterCycle, List.of(4), "Next Kept preserves Partner without mutation");
+            // Second Pivot -> Mirror pass captures [Outer BOTH, Center, Outer PARTNER] -> reversed Bloom [PARTNER, Center, BOTH] tests BOTH -> PARTNER cycle!
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Center) • Beat 4");
+            var bothToPartner = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, bothToPartner, "Mirror Bloom • Beat 3/3 • Bloom (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, bothToPartner, List.of(4), "Bloom Together -> Partner lights only partner column");
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Center) • Beat 4");
+            var keptTogetherAfterCycle = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, keptTogetherAfterCycle, "Mirror Bloom • Beat 3/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, keptTogetherAfterCycle, List.of(0, 4), "Next Kept preserves Together after Bloom cycle");
+            var observer = g.drain(0);
+            c.assertTrue(notes(observer).isEmpty() && particles(observer, ParticleTypes.END_ROD).isEmpty(),
+                "Only the performer hears and sees the bloom");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void mirrorBloomRetainsMidPassReplacementsResetsPassVoicesSilencesRestingPicksAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "BloomScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, i == 1);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, i == 2);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            // Pivot [Outer Together (1+5), Inner Partner (4=Rest), Center (3=Rest)] -> Mirror Kept x3 -> Bloom captures reversed [Center (3=Rest), Inner Partner (4=Rest), Outer Together (1+5)].
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            // Visitor, off-hand diamond, named diamond, other frame, and empty/ordinary vanilla frame fall back cleanly.
+            diamondLocked(c, g, 1, frame, "for a visitor without Stitch Signals");
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.DIAMOND));
+            int offHandRot = frame.getRotation();
+            g.drain(2);
+            player.setPos(frame.position().add(0, -1, -1.3));
+            player.connection.handleInteract(new ServerboundInteractPacket(frame.getId(), InteractionHand.OFF_HAND, Vec3.ZERO, false));
+            c.assertValueEqual(frame.getRotation(), (offHandRot + 1) % 8, "Off-hand diamond rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Mirror Bloom")), "Off-hand diamond never plays the bloom");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.DIAMOND, 1, "Gem"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named diamond rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Mirror Bloom")), "Named diamond never plays the bloom");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.DIAMOND, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Diamond on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Mirror Bloom")), "Bloom stays on its own frame");
+            var empty = g.frames.get(2);
+            empty.setItem(ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND, 2));
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, empty, false);
+            c.assertTrue(empty.getItem().is(Items.DIAMOND) && player.getMainHandItem().getCount() == 1,
+                "Plain diamond mounts into an empty frame even while Mirror Bloom is unlocked");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Mirror Bloom")), "Empty frame never plays the bloom");
+            int emptyRot = empty.getRotation();
+            GalleryTrailGameTests.visit(player, empty, false);
+            c.assertValueEqual(empty.getRotation(), (emptyRot + 1) % 8, "Tapping a non-ribbon frame rotates it in vanilla Survival");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Mirror Bloom")), "Ordinary frame tap never triggers Mirror Bloom");
+            // Beat 1 Center Rest + Beat 2 Inner Partner (Beat 4 = Rest, lights partner col 3) -> cursor sits at Beat 3 (index = 2, non-zero!).
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
+            var silentBloomPartner = signal(g, 2, frame, Items.DIAMOND, false);
+            check(c, silentBloomPartner, "Mirror Bloom • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            foldSparks(c, g, 2, frame, silentBloomPartner, List.of(3), "Bloom Beat 2 Partner lights only partner column");
+            // Play 2 Mirror beats, then replace Mirror via Beat 3 Pivot: stale mirrorPassVoices clear while Bloom keeps Beat 3 (index = 2).
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 3/3 • Kept (Together) • Beat 1 + 5", a, b);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
+            // With 2 Mirror beats played on [0,1,2,3,4], build [4,3,0,1,2] through Lapis while Bloom sits at Beat 2, then Beat 3 Mirror replaces & resets Bloom to Beat 1!
+            for (boolean last : List.of(true, true, false, false, false)) signal(g, 2, frame, Items.FLINT, last);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, i == 0);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            // Cursor reset from Beat 3 back to Beat 1 on [0,1,2,3,4] -> Beat 1 is Kept (Center) • Beat 3 (Rest).
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
+            // Complete 3 Emerald + 3 Mirror beats on [4,3,0,1,2] ([Outer PARTNER, Inner Rest, Center 1=sound]): reversed Bloom [Center (1=a,b), Inner Rest, Outer PARTNER (3=Rest)].
+            for (boolean piv : List.of(true, false, false)) signal(g, 2, frame, Items.EMERALD, piv);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, i == 0);
+            var soundBloomCenter = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, soundBloomCenter, "Mirror Bloom • Beat 1/3 • Bloom (Center) • Beat 1", a, b);
+            foldSparks(c, g, 2, frame, soundBloomCenter, List.of(2), "Bloom Center plays sounding Beat 1 once");
+            signal(g, 2, frame, Items.DIAMOND, false);
+            var restingLeadLoop = signal(g, 2, frame, Items.DIAMOND, true);
+            check(c, restingLeadLoop, "Mirror Bloom • Beat 3/3 • Bloom (Together) • Beat 5 + 3", a, b);
+            foldSparks(c, g, 2, frame, restingLeadLoop, List.of(0, 4), "Bloom resting Partner -> Together lights both columns");
+            // Partial Signal Hocket retains Bloom [4,3,0,1,2].
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            // Unlock independent Bloom on same frame for player 1: [Center (3=Rest), Inner Together (2+4), Outer Solo (1)].
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.COPPER_INGOT, i == 1);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            check(c, signal(g, 1, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 1", a, b);
+            check(c, signal(g, 1, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Together) • Beat 2 + 4");
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            diamondLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 2/3 • Kept (Solo) • Beat 4");
+            // Beat 5 of Signal Hocket clears Bloom; re-unlocking needs 3 fresh Prismarine beats.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            diamondLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            diamondLocked(c, g, 2, frame, "after two fresh Mirror beats");
+            signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            check(c, signal(g, 2, frame, Items.DIAMOND, false), "Mirror Bloom • Beat 1/3 • Kept (Center) • Beat 3");
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            diamondLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
+    }
+
     @GameTest public void pivotMirrorLocksUntilThirdPivotBeatCapturesVoicesAndMirrorsWithoutMutating(GameTestHelper c) {
         try (var g = new EncoreDuetGameTests.Gallery(c, "MirrorMode")) {
             var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
