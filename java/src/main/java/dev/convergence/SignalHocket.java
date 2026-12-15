@@ -59,6 +59,11 @@ final class SignalHocket {
     private List<Integer> bloomSteps = List.of();
     private List<Voice> bloomVoices = List.of();
     private int bloomIndex;
+    private final List<Voice> bloomPassVoices = new ArrayList<>(3);
+    private List<Integer> spiralOrder = List.of();
+    private List<Integer> spiralSteps = List.of();
+    private List<Voice> spiralVoices = List.of();
+    private int spiralIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -109,6 +114,11 @@ final class SignalHocket {
             bloomSteps = List.of();
             bloomVoices = List.of();
             bloomIndex = 0;
+            bloomPassVoices.clear();
+            spiralOrder = List.of();
+            spiralSteps = List.of();
+            spiralVoices = List.of();
+            spiralIndex = 0;
             first = 0;
             last = ending;
         }
@@ -346,6 +356,7 @@ final class SignalHocket {
             bloomVoices = List.copyOf(mirrorPassVoices.reversed());
             bloomIndex = 0;
             mirrorPassVoices.clear();
+            bloomPassVoices.clear();
         }
         mirrorIndex = (slot + 1) % mirrorSteps.size();
     }
@@ -361,9 +372,34 @@ final class SignalHocket {
             case BOTH -> Voice.PARTNER;
             case PARTNER -> Voice.LEAD;
         };
-        emitVoiceBeat(player, frame, card, bloomOrder, bloomSteps, bloomVoices,
+        Voice playedVoice = emitVoiceBeat(player, frame, card, bloomOrder, bloomSteps, bloomVoices,
             slot, player.isShiftKeyDown(), "Mirror Bloom", "Bloom", nextVoice);
+        if (slot == 0) bloomPassVoices.clear();
+        bloomPassVoices.add(playedVoice);
+        if (slot == bloomSteps.size() - 1 && bloomPassVoices.size() == bloomSteps.size()) {
+            spiralOrder = List.copyOf(bloomOrder);
+            spiralSteps = List.of(bloomSteps.get(1), bloomSteps.get(2), bloomSteps.get(0));
+            spiralVoices = List.of(bloomPassVoices.get(1), bloomPassVoices.get(2), bloomPassVoices.get(0));
+            spiralIndex = 0;
+            bloomPassVoices.clear();
+        }
         bloomIndex = (slot + 1) % bloomSteps.size();
+    }
+
+    boolean hasSpiral() {
+        return !spiralSteps.isEmpty();
+    }
+
+    void playSpiral(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int slot = spiralIndex;
+        Voice nextVoice = switch (spiralVoices.get(slot)) {
+            case LEAD -> Voice.PARTNER;
+            case PARTNER -> Voice.BOTH;
+            case BOTH -> Voice.LEAD;
+        };
+        emitVoiceBeat(player, frame, card, spiralOrder, spiralSteps, spiralVoices,
+            slot, player.isShiftKeyDown(), "Bloom Spiral", "Spiral", nextVoice);
+        spiralIndex = (slot + 1) % spiralSteps.size();
     }
 
     private Voice emitVoiceBeat(ServerPlayer player, ItemFrame frame, RibbonKeepsake card,
