@@ -3334,7 +3334,32 @@ async function play(browser, url, touch, flipOnly) {
         console.log('PASS Mirror Bloom: 3rd-mirror-beat reverse unlock, 3-state voices, Kept vs Bloom Lead -> Both -> Partner cycle without mutation, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         console.log('PASS Bloom Spiral: 3rd-bloom-beat rotated unlock, 3-state voices, Kept vs Spiral Lead -> Partner -> Both cycle without mutation, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
+        // Re-unlock through Mirror Bloom so Bloom Spiral is visibly active immediately before restarting Stitch Signals.
+        for (const [idx, pickIdx, end] of [[0,0,'First'],[1,1,'First'],[2,2,'First'],[3,3,'First'],[4,4,'Last']]) {
+          await takeBeat(end, idx % 2 ? 'g' : 'p', pickIdx, revRecorded[pickIdx]);
+        }
+        codaModel = {order: [0,1,2,3,4], recorded: revRecorded, names: revNames, history: [null,null,null], next: 0};
+        for (const [fold, mode, side] of [[0,'Solo','p'],[1,'Solo','g'],[2,'Solo','p']]) {
+          await musicInput('scoda', mode, side);
+          codaModel.history[fold] = {both: false, unison: false};
+          codaModel.next = (fold + 1) % 3;
+        }
+        unfoldModel = {order: [0,1,2,3,4], modes: [false, false], recorded: revRecorded, names: revNames, history: [null,null,null], step: 0};
+        for (const side of ['g','p','g']) await stepUnfold(unfoldModel, false, side);
+        echoModel = {order: [0,1,2,3,4], modes: [false, false], recorded: revRecorded, names: revNames, history: [null,null,null], cursor: 0, walk: []};
+        for (const [b, side] of [[true,'p'],[false,'g'],[false,'p']]) await stepEcho(echoModel, b, side);
+        for (const side of ['g','p','g']) await stepCadence(cadenceModel, false, side);
+        for (const side of ['g','p','g']) await stepRefrain(refrainModel, false, side);
+        for (const side of ['g','p','g']) await stepPivot(pivotModel, false, side);
+        for (const side of ['g','p','g']) await stepMirror(mirrorModel, false, side);
+        for (const side of ['g','p','g']) await stepBloom(bloomModel, false, side);
+        await stepSpiral(spiralModel, false, 'g');
+        assert(await id('spiralBoard_g').isVisible(), 'Bloom Spiral is visibly active immediately before Stitch Signals restart');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('spiralBoard_'+panel).getAttribute('hidden'), null, 'spiralBoard_'+panel+' is unlocked before Stitch Signals restart');
+        }
         await signal('Listen','g');
+        codaModel = null; unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null;
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
         assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
         assert(await id('scodaBoard_g').isHidden(),'Restarting the flags clears the coda');
