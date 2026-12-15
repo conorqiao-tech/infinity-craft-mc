@@ -817,6 +817,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="bloomFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="bloomKept_g">Play bloom</button><button type="button" class="btn" id="bloomCycle_g">Bloom voice</button></div>
 <p class="status" id="bloomStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spiralBoard_g" aria-labelledby="spiralTitle_g" hidden>
+<div><h2 id="spiralTitle_g">Bloom Spiral</h2><p>Finishing beat 3 of Mirror Bloom captures that pass rotated one beat forward (2, 3, 1) with each beat’s Solo, Together, or Partner voice. Replay as captured, or cycle Lead → Partner → Together across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="spiralFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spiralKept_g">Play spiral</button><button type="button" class="btn" id="spiralCycle_g">Spiral voice</button></div>
+<p class="status" id="spiralStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1686,6 +1691,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="bloomFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="bloomKept_p">Play bloom</button><button type="button" class="btn" id="bloomCycle_p">Bloom voice</button></div>
 <p class="status" id="bloomStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spiralBoard_p" aria-labelledby="spiralTitle_p" hidden>
+<div><h2 id="spiralTitle_p">Bloom Spiral</h2><p>Finishing beat 3 of Mirror Bloom captures that pass rotated one beat forward (2, 3, 1) with each beat’s Solo, Together, or Partner voice. Replay as captured, or cycle Lead → Partner → Together across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="spiralFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spiralKept_p">Play spiral</button><button type="button" class="btn" id="spiralCycle_p">Spiral voice</button></div>
+<p class="status" id="spiralStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5227,7 +5237,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, mirror: null, bloom: null, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, mirror: null, bloom: null, spiral: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5801,6 +5811,7 @@ function playPivotMirror(swapRole) {
           order: mirror.order.slice(),
           steps: mirror.steps.slice().reverse(),
           voices: mirror.passVoices.slice().reverse(),
+          passVoices: [],
           index: 0,
           history: [null, null, null],
           message: 'Beat 1 ready. Play bloom or bloom voice.'
@@ -5823,7 +5834,23 @@ function renderPivotMirror(panel) {
 
 function playMirrorBloom(cycleRole) {
   playVoiceStep(hocket?.spool?.bloom, cycleRole, 'Bloom', 'bloom',
-    v => v === 'lead' ? 'both' : v === 'both' ? 'partner' : 'lead');
+    v => v === 'lead' ? 'both' : v === 'both' ? 'partner' : 'lead',
+    (spool, bloom, slot, playedVoice) => {
+      if (slot === 0) bloom.passVoices = [];
+      if (!bloom.passVoices) bloom.passVoices = [];
+      bloom.passVoices.push(playedVoice);
+      if (slot === 2 && bloom.passVoices.length === 3) {
+        spool.spiral = {
+          order: bloom.order.slice(),
+          steps: [bloom.steps[1], bloom.steps[2], bloom.steps[0]],
+          voices: [bloom.passVoices[1], bloom.passVoices[2], bloom.passVoices[0]],
+          index: 0,
+          history: [null, null, null],
+          message: 'Beat 1 ready. Play spiral or spiral voice.'
+        };
+        bloom.passVoices = [];
+      }
+    });
   FFK.forEach(renderMirrorBloom);
 }
 
@@ -5832,8 +5859,24 @@ function announceBloomCard(slot) {
 }
 
 function renderMirrorBloom(panel) {
+  renderBloomSpiral(panel);
   renderVoiceBoard(panel, 'bloom', 'Mirror Bloom', 'Bloom', 'Mirror Bloom beats',
     'bloomBoard_', 'bloomFig_', 'bloomStatus_', 'bloom');
+}
+
+function playBloomSpiral(cycleRole) {
+  playVoiceStep(hocket?.spool?.spiral, cycleRole, 'Spiral', 'spiral',
+    v => v === 'lead' ? 'partner' : v === 'partner' ? 'both' : 'lead');
+  FFK.forEach(renderBloomSpiral);
+}
+
+function announceSpiralCard(slot) {
+  announceVoiceCard('spiral', 'spiralBoard_', 'spiralStatus_', 'spiral', slot);
+}
+
+function renderBloomSpiral(panel) {
+  renderVoiceBoard(panel, 'spiral', 'Bloom Spiral', 'Spiral', 'Bloom Spiral beats',
+    'spiralBoard_', 'spiralFig_', 'spiralStatus_', 'spiral');
 }
 
 function announcePivotCard(slot) {
@@ -9225,6 +9268,9 @@ for (const panel of FFK) {
   $('bloomKept_' + panel).addEventListener('click', () => playMirrorBloom(false));
   $('bloomCycle_' + panel).addEventListener('click', () => playMirrorBloom(true));
   wireCards($('bloomFig_' + panel), 'data-slot', announceBloomCard);
+  $('spiralKept_' + panel).addEventListener('click', () => playBloomSpiral(false));
+  $('spiralCycle_' + panel).addEventListener('click', () => playBloomSpiral(true));
+  wireCards($('spiralFig_' + panel), 'data-slot', announceSpiralCard);
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
