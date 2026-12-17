@@ -127,6 +127,9 @@ legend small{font:400 14px Figtree,sans-serif;color:var(--soft)}
 .gctl .row{display:flex;flex-wrap:wrap;gap:8px}
 .btn{flex:1 1 130px;font:600 16px Figtree,sans-serif;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);cursor:pointer}
 .btn:hover{border-color:var(--lav)}
+.trio-controls .btn:enabled{background:var(--mint);border-color:var(--mint);color:#06281d}
+.trio-controls .btn:disabled{background:var(--bg2);border:1px dashed var(--soft);color:var(--soft);cursor:not-allowed}
+.trio-controls .btn:enabled:hover{background:#acffdc}
 .btn.main{background:var(--lav);color:#1d1240;border-color:var(--lav);font-weight:700}
 .gctl p.how{margin:0;font-size:15px;color:var(--soft)}
 .ghostOn .stamp{animation:glow .9s ease-out}
@@ -409,6 +412,58 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 @media(max-width:600px){.scm-board{grid-template-columns:1fr;gap:8px;padding:14px}}
 .waypoint-markers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}.waypoint-markers .btn{min-width:0;padding-inline:.15em}
 .mosaic-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;margin-top:.6rem}
+.spool-score ol{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:0;padding:0}
+.spool-score li{display:grid;text-align:center;justify-items:center;gap:3px;padding:7px 1px;border:1px solid #ecc88a;border-radius:14px;background:#493747;color:#ffe8be}
+.spool-score li[data-spent=true]{border:1px dashed #bca7bb;background:transparent;color:#d9cdd9}
+.spool-score li i{color:#a4e0d8;font-style:normal}.spool-score li small{font-size:11px;line-height:1.2}
+.hocket-score{box-sizing:border-box;max-width:530px;padding:15px 12px 12px;border:1px solid #897998;border-radius:12px;background:linear-gradient(145deg,#30253e,#211d34 68%,#262438);color:#f7eddf}
+.hocket-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:0;background:none;border:0;color:inherit}
+.hocket-score header strong{font:600 22px Georgia,serif}.hocket-score header span{color:#eed292;font-size:12px}
+.hocket-score table{width:100%;table-layout:fixed;border-collapse:collapse;color:inherit;text-align:center}
+.hocket-score th,.hocket-score td{box-sizing:border-box;text-align:center;padding:2px;overflow-wrap:anywhere}
+.hocket-score thead th{height:23px;color:#d8ccd8;font-size:11px;font-weight:600;border-bottom:1px solid #736675}
+.hocket-score thead [aria-current=step]{color:#fff4cf;background:#514455;border-bottom:3px solid #f2ca86}
+.hocket-score tbody th{text-align:left;font-size:12px}.hocket-score tbody td{height:50px;border:1px solid #544654;font-size:12px}
+.hocket-score [data-lane=Call]{color:#f1c37f}.hocket-score [data-lane=Reply]{color:#9de4db}
+.hocket-score td[data-phase=played]{background:#413446}.hocket-score td[data-phase=queued]{border:2px dashed #9de4db}
+.hocket-score td b,.hocket-score td small{display:block;line-height:1.15}.hocket-score td b{font-size:17px}.hocket-score td small{font-size:10px;color:#f5e6d5}
+.signal-score{box-sizing:border-box;width:100%;max-width:440px;padding:15px 14px 12px;color:#f4eee1;border:1px solid #426165;border-radius:9px;background:repeating-linear-gradient(90deg,transparent 0 7px,#ffffff04 7px 8px),#183b43}
+.signal-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0;padding:0 0 13px;background:none;border:0;color:inherit}
+.signal-score header strong{font:600 22px Georgia,serif}.signal-score header span{font-size:12px;color:#f5d78c}
+.signal-score ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;margin:0;padding:0;border-top:2px solid #c7a873}
+.signal-score li{display:flex;min-width:0;align-items:center;flex-direction:column;gap:4px;text-align:center;padding:0 2px 4px}
+.signal-score .signal-flag{display:grid;place-items:center;box-sizing:border-box;width:33px;height:39px;padding-bottom:6px;background:#49636a;color:#fff9ef;font-weight:bold;clip-path:polygon(0 0,100% 0,100% 100%,50% 84%,0 100%)}
+.signal-score [data-phase=current] .signal-flag{background:#f4cf88;color:#282b33}.signal-score [data-phase=matched] .signal-flag{background:#a8dac9;color:#173f3c}
+.signal-score li small{color:#e7e6d8;font-size:11px}.signal-score li b{color:#f2d598;line-height:1.1}.signal-score li>span:last-child{font-size:11px;overflow-wrap:anywhere}
+.keepsake-score{max-width:420px;color:#342b2e;border:1px solid #ab9379;border-radius:7px;background:repeating-linear-gradient(0deg,#f3e4c8 0 2px,#f7ebd7 2px 4px);box-shadow:inset 0 0 0 4px #ebd4ac;padding:12px 13px}
+.keepsake-score[hidden]{display:none}
+.keepsake-score header{position:static;display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0;padding:0 0 8px;background:none;color:#47303a;border:0;border-bottom:1px dashed #a6886a}
+.keepsake-score header strong{font:600 22px Georgia,serif}
+.keepsake-score header span,.keepsake-score small{font-size:11px;line-height:1.35}
+.keepsake-score ol{list-style:none;padding:0;margin:6px 0 0}
+.keepsake-score li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:9px;align-items:center;position:relative;padding:7px 2px;border-bottom:1px dashed #ba9e80}
+.keepsake-score li:last-child{border-bottom:0}
+.keepsake-score .stitch-number{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#68505e;color:#fff2d7;border:2px dotted #f5dec1;font-weight:bold}
+.keepsake-score [data-phase=next] .stitch-number{background:#275e56}
+.keepsake-score [data-phase=last] .stitch-number{background:#924c35}
+.keepsake-score .stitch-notes,.keepsake-score .stitch-cue{display:grid;gap:1px}
+.keepsake-score .stitch-notes strong{font-size:14px;line-height:1.2}
+.keepsake-score .stitch-cue{text-align:right;font-size:11px;color:#593c39}
+.scoda-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.6rem 0 0}
+.scoda-card{box-sizing:border-box;display:flex;flex-direction:column;gap:.35rem;min-width:0;border:1px dotted #8fa6a8;border-radius:.45rem;background:#152b34;padding:.4rem .3rem;overflow-wrap:anywhere;cursor:pointer;font-size:12px}
+.scoda-card[data-state=done]{border:1px solid #c9d8d4}
+.scoda-card[data-state=active]{border:4px double #f0c987;padding:.25rem .15rem}
+.scoda-card:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.scoda-title{display:flex;align-items:center;gap:.25rem;color:#f4d9a0;font-size:12px;letter-spacing:.04em}
+.scoda-icon{display:inline-block;min-width:1em;text-align:center}
+.scoda-pair{display:flex;align-items:center;justify-content:space-between;gap:.1rem;min-height:2.6em}
+.scoda-pair[data-center]{justify-content:center}
+.scoda-node{display:flex;flex-direction:column;align-items:center;min-width:0;flex:0 1 auto;text-align:center}
+.scoda-node i{font-style:normal;font-size:16px;line-height:1.1;color:#92e3d1;white-space:nowrap}
+.scoda-node b{font-size:11px;font-weight:600}
+.scoda-bridge{flex:1 1 auto;min-width:1em;overflow:hidden;text-align:center;font-weight:bold;letter-spacing:-.12em;color:#f0c987;white-space:nowrap;font-size:16px;line-height:1}
+.scoda-badge{display:block;margin-top:auto;text-align:center;font-weight:700;letter-spacing:.06em;color:#f8dcae}
+.scoda-card[data-state=upcoming] .scoda-badge,.scoda-card[data-state=active] .scoda-badge[data-pending]{font-weight:400;opacity:.75}
 </style>
 </head>
 <body>
@@ -589,6 +644,184 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p class="status" id="encoreStatus_g" role="status"></p>
 </section>
 </section></div></section>
+<section class="scm-board" id="roseBoard_g" aria-labelledby="roseTitle_g" hidden>
+<div><h2 id="roseTitle_g">Encore Rosette</h2>
+<p>Keep your encore as a three-petal rosette. Each petal holds a stamp and its chord, in the order you answered.</p>
+<p>In Minecraft, press plain paper onto the top of the finished lectern to claim a rosette. Give it to a friend or use it in the air to play each petal. Sneak-use it to rewind silently.</p>
+<button type="button" class="btn" id="roseKeep_g" disabled>Keep rosette</button></div>
+<div><div class="orbit-map" id="roseFig_g" role="img" hidden></div>
+<div class="row" role="group" aria-label="Rosette controls">
+<button type="button" class="btn" id="rosePlay_g" disabled>Play petal</button>
+<button type="button" class="btn" id="roseRewind_g" disabled>Rewind rosette</button>
+</div><p class="status" id="roseStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="roundBoard_g" aria-labelledby="roundTitle_g" hidden>
+<div><h2 id="roundTitle_g">Rosette Round</h2>
+<p>Play two neighboring petals together. Three steps in one direction complete the wreath. Turning back starts a new lap.</p>
+<p>In Minecraft, tap the top of an empty lectern with your rosette. Tap its east or west face to play.</p></div>
+<div><div class="orbit-map" id="roundFig_g" role="img" hidden></div>
+<div class="row" role="group" aria-label="Rosette Round controls">
+<button type="button" class="btn" id="roundStart_g" disabled>Start round · Top</button>
+<button type="button" class="btn" id="roundWest_g" disabled>Counterclockwise · West</button>
+<button type="button" class="btn" id="roundEast_g" disabled>Clockwise · East</button>
+</div><p class="status" id="roundStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="wcBoard_g" aria-labelledby="wcTitle_g" hidden>
+<div><h2 id="wcTitle_g">Wreath Cadence</h2>
+<p>Listen to both ends of each edge in your closed lap. Choose Echo when the pitches match, or Harmony when any pitch differs.</p>
+<p>At the lectern, sneak-tap the top to begin. Use north and south to listen, then sneak-tap west for Echo or east for Harmony.</p></div>
+<div><div class="orbit-map" id="wcFig_g" role="img" hidden></div>
+<div class="row" role="group" aria-label="Wreath Cadence controls">
+<button type="button" class="btn" id="wcStart_g" disabled>Start cadence · Sneak-top</button>
+<button type="button" class="btn" id="wcDeparture_g" disabled>Hear departure · North</button>
+<button type="button" class="btn" id="wcArrival_g" disabled>Hear arrival · South</button>
+<button type="button" class="btn" id="wcEcho_g" disabled>Echo · Sneak-west</button>
+<button type="button" class="btn" id="wcHarmony_g" disabled>Harmony · Sneak-east</button>
+</div><p class="status" id="wcStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="wtBoard_g" aria-labelledby="wtTitle_g" hidden>
+<div><h2 id="wtTitle_g">Wreath Trio</h2>
+<p>Arrange your three petal pairs. Give each beat the departure chord, the arrival chord or both together. Then play your score one beat at a time.</p></div>
+<div><div class="orbit-map" id="wtFig_g" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Wreath Trio controls">
+<button type="button" class="btn" id="wtStart_g" disabled>Open trio · Sneak-south</button>
+<button type="button" class="btn" id="wtDeparture_g" disabled>Departure · North</button>
+<button type="button" class="btn" id="wtArrival_g" disabled>Arrival · South</button>
+<button type="button" class="btn" id="wtBoth_g" disabled>Both · Sneak-east</button>
+<button type="button" class="btn" id="wtPlay_g" disabled>Play next beat · Sneak-north</button>
+</div><p class="status" id="wtStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="pcBoard_g" aria-labelledby="pcTitle_g" hidden>
+<div><h2 id="pcTitle_g">Petal Canon</h2>
+<p>Play your trio as a round. The lead starts alone, the echo follows one pulse later, and the echo finishes alone. Matching pitches sound together.</p></div>
+<div><div class="orbit-map" id="pcFig_g" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="pcPlay_g" disabled>Play canon pulse · Sneak-west</button></div>
+<p class="status" id="pcStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="cfBoard_g" aria-labelledby="cfTitle_g" hidden>
+<div><h2 id="cfTitle_g">Canon Cutoff</h2>
+<p>Keep one voice from each canon pulse. The echo rests on the first pulse and the lead rests on the last. Keeping either rest leaves a silent beat in your take.</p></div>
+<div><div class="orbit-map" id="cfFig_g" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Canon Cutoff controls">
+<button type="button" class="btn" id="cfEast_g" disabled>Open cutoff · Sneak-east</button>
+<button type="button" class="btn" id="cfLead_g" disabled>Keep lead · North</button>
+<button type="button" class="btn" id="cfEcho_g" disabled>Keep echo · South</button>
+</div><p class="status" id="cfStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="flipBoard_g" aria-labelledby="flipTitle_g" hidden>
+<div><h2 id="flipTitle_g">Cutoff Flip</h2>
+<p>Play the voice you left out of each pulse. Compare the two columns as you go. A rest takes up one pulse in either part.</p></div>
+<div><div class="orbit-map" id="flipFig_g" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="flipPlay_g" disabled>Play flipped pulse · South</button></div>
+<p class="status" id="flipStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="weaveBoard_g" aria-labelledby="weaveTitle_g" hidden>
+<div><h2 id="weaveTitle_g">Flip Weave</h2>
+<p>West starts with your kept voice. East starts with its flip. Both switch voices on every pulse. Follow one side or cross mid-phrase to choose a different part.</p></div>
+<div><div class="orbit-map" id="weaveFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Play the next weave pulse">
+<button type="button" class="btn" id="weaveWest_g" disabled>Play west weave · West</button>
+<button type="button" class="btn" id="weaveEast_g" disabled>Play east weave · East</button></div>
+<p class="status" id="weaveStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="shuttleBoard_g" aria-labelledby="shuttleTitle_g" hidden>
+<div><h2 id="shuttleTitle_g">Shuttle Return</h2>
+<p>Retrace your last full weave lap from pulse four back to one. Each stop sounds the lane you actually played. Your route holds until you finish another lap.</p></div>
+<div><div class="orbit-map" id="shuttleFig_g" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="shuttlePlay_g" disabled>Play return pulse</button></div>
+<p class="status" id="shuttleStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="samplerBoard_g" aria-labelledby="samplerTitle_g" hidden>
+<div><h2 id="samplerTitle_g">Shuttle Sampler</h2>
+<p>Pick a pulse from either end of your saved lap. Each pick uses up that pulse, even a rest. Sample all four to refill the set.</p></div>
+<div><div class="orbit-map" id="samplerFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Sample from the remaining pulses">
+<button type="button" class="btn" id="samplerFirst_g" disabled>Sample first</button>
+<button type="button" class="btn" id="samplerLast_g" disabled>Sample last</button></div>
+<p class="status" id="samplerStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="traceBoard_g" aria-labelledby="traceTitle_g" hidden>
+<div><h2 id="traceTitle_g">Sampler Ribbon</h2>
+<p>Trace the four source pulses in the order you sampled them. Choose the end that holds the highlighted target. When one pulse remains, either end plays it.</p></div>
+<div><div class="orbit-map" id="traceFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Trace the next source pulse">
+<button type="button" class="btn" id="traceFirst_g" disabled>Trace first</button>
+<button type="button" class="btn" id="traceLast_g" disabled>Trace last</button></div>
+<p class="status" id="traceStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="rotationBoard_g" aria-labelledby="rotationTitle_g" hidden>
+<div><h2 id="rotationTitle_g">Ribbon Rotation</h2>
+<p>Turn the dial to choose where your saved ribbon begins. Play one slot at a time, clockwise. Turning again returns playback to your new start.</p></div>
+<div><div class="orbit-map" id="rotationFig_g" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Rotate and play the ribbon">
+<button type="button" class="btn" id="rotationLeft_g" disabled>Turn left</button>
+<button type="button" class="btn" id="rotationRight_g" disabled>Turn right</button>
+<button type="button" class="btn" id="rotationPlay_g" disabled>Play rotated pulse</button></div>
+<p class="status" id="rotationStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="keepsakeBoard_g" aria-labelledby="keepsakeTitle_g" hidden>
+<div><h2 id="keepsakeTitle_g">Ribbon Keepsake</h2>
+<p>Play four stitches from one start, then print the ribbon. Play or rewind your saved score here, even after the dial changes.</p></div>
+<div><div class="keepsake-score" id="keepsakeFig_g" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Print and read your ribbon">
+<button type="button" class="btn" id="keepsakePrint_g" disabled>Print ribbon</button>
+<button type="button" class="btn" id="keepsakePlay_g" disabled>Play stitch</button>
+<button type="button" class="btn" id="keepsakeRewind_g" disabled>Rewind ribbon</button></div>
+<p class="status" id="keepsakeStatus_g" role="status"></p></div></section>
+<section class="scm-board" id="signalBoard_g" aria-labelledby="signalTitle_g" hidden>
+<div><h2 id="signalTitle_g">Stitch Signals</h2>
+<p>Listen to each stitch on your printed ribbon, then signal notes or rest. The flags show the same cue when sound is off.</p></div>
+<div><div class="signal-score" id="signalFig_g"></div>
+<div class="row trio-controls" role="group" aria-label="Listen and answer">
+<button type="button" class="btn" id="signalListen_g">Listen to stitch 1</button>
+<button type="button" class="btn" id="signalNotes_g" disabled>Signal notes</button>
+<button type="button" class="btn" id="signalRest_g" disabled>Signal rest</button></div>
+<p class="status" id="signalStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="hocketBoard_g" aria-labelledby="hocketTitle_g" hidden>
+<div><h2 id="hocketTitle_g">Signal Hocket</h2><p>Play each stitch now or pass it to the reply one beat later. On beat five, play the ending to hear the last reply.</p></div>
+<div><div class="hocket-score" id="hocketFig_g"></div>
+<div class="row trio-controls" role="group" aria-label="Route this stitch">
+<button type="button" class="btn" id="hocketCall_g">Play call now</button>
+<button type="button" class="btn" id="hocketReply_g">Pass to reply</button></div>
+<p class="status" id="hocketStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spoolBoard_g" aria-labelledby="spoolTitle_g" hidden>
+<div><h2 id="spoolTitle_g">Hocket Spool</h2><p>Unwind your last finished phrase from either end. After five picks the spool is ready to play again.</p></div>
+<div><div class="hocket-score spool-score" id="spoolFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spoolFirst_g">Take first beat</button><button type="button" class="btn" id="spoolLast_g">Take last beat</button></div>
+<p class="status" id="spoolStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="scodaBoard_g" aria-labelledby="scodaTitle_g" hidden>
+<div><h2 id="scodaTitle_g">Spool Coda</h2><p>Your five picks fold from the outside in. Play the first beat of each pair solo or sound both together. The middle beat plays once.</p></div>
+<div><div class="hocket-score scoda-score" id="scodaFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="scodaSolo_g">Play solo</button><button type="button" class="btn" id="scodaBoth_g">Play together</button></div>
+<p class="status" id="scodaStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="unfoldBoard_g" aria-labelledby="unfoldTitle_g" hidden>
+<div><h2 id="unfoldTitle_g">Coda Unfold</h2><p>Unfold the finished coda from the center outward. Replay the saved modes with Unfold kept, or invert the pair choices with Unfold flipped.</p></div>
+<div><div class="hocket-score scoda-score" id="unfoldFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="unfoldKept_g">Unfold kept</button><button type="button" class="btn" id="unfoldFlip_g">Unfold flipped</button></div>
+<p class="status" id="unfoldStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="echoBoard_g" aria-labelledby="echoTitle_g" hidden>
+<div><h2 id="echoTitle_g">Unfold Echo</h2><p>Echo the finished unfold pass using the modes you actually played. Step forward or backward from the center.</p></div>
+<div><div class="hocket-score scoda-score" id="echoFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="echoForward_g">Echo forward</button><button type="button" class="btn" id="echoBackward_g">Echo backward</button></div>
+<p class="status" id="echoStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="cadenceBoard_g" aria-labelledby="cadenceTitle_g" hidden>
+<div><h2 id="cadenceTitle_g">Echo Cadence</h2><p>Every three Echo taps leave a three-beat cadence. Replay the walk with its recorded modes, or accent each pair to sound both picks.</p></div>
+<div><div class="hocket-score scoda-score" id="cadenceFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="cadenceKept_g">Play cadence</button><button type="button" class="btn" id="cadenceAccent_g">Accent pair</button></div>
+<p class="status" id="cadenceStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="refrainBoard_g" aria-labelledby="refrainTitle_g" hidden>
+<div><h2 id="refrainTitle_g">Cadence Refrain</h2><p>Finishing beat 3 of Echo Cadence reverses that pass with the exact Solo or Together choice played on each beat. Replay as performed, or hush a pair back to its leading pick.</p></div>
+<div><div class="hocket-score scoda-score" id="refrainFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="refrainKept_g">Play refrain</button><button type="button" class="btn" id="refrainHush_g">Hush pair</button></div>
+<p class="status" id="refrainStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="pivotBoard_g" aria-labelledby="pivotTitle_g" hidden>
+<div><h2 id="pivotTitle_g">Refrain Pivot</h2><p>Finishing beat 3 of Cadence Refrain captures that pass with the exact Solo or Together choice played on each beat. Replay as captured, or pivot a pair onto its partner pick alone.</p></div>
+<div><div class="hocket-score scoda-score" id="pivotFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="pivotKept_g">Play pivot</button><button type="button" class="btn" id="pivotPartner_g">Pivot partner</button></div>
+<p class="status" id="pivotStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="mirrorBoard_g" aria-labelledby="mirrorTitle_g" hidden>
+<div><h2 id="mirrorTitle_g">Pivot Mirror</h2><p>Finishing beat 3 of Refrain Pivot captures that pass with each beat’s Solo, Together, or Partner voice. Replay as captured, or mirror Lead and Partner across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="mirrorFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="mirrorKept_g">Play mirror</button><button type="button" class="btn" id="mirrorSwap_g">Mirror voice</button></div>
+<p class="status" id="mirrorStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="bloomBoard_g" aria-labelledby="bloomTitle_g" hidden>
+<div><h2 id="bloomTitle_g">Mirror Bloom</h2><p>Finishing beat 3 of Pivot Mirror captures that pass in reverse with each beat’s Solo, Together, or Partner voice. Replay as captured, or cycle Lead → Together → Partner across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="bloomFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="bloomKept_g">Play bloom</button><button type="button" class="btn" id="bloomCycle_g">Bloom voice</button></div>
+<p class="status" id="bloomStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spiralBoard_g" aria-labelledby="spiralTitle_g" hidden>
+<div><h2 id="spiralTitle_g">Bloom Spiral</h2><p>Finishing beat 3 of Mirror Bloom captures that pass rotated one beat forward (2, 3, 1) with each beat’s Solo, Together, or Partner voice. Replay as captured, or cycle Lead → Partner → Together across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="spiralFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spiralKept_g">Play spiral</button><button type="button" class="btn" id="spiralCycle_g">Spiral voice</button></div>
+<p class="status" id="spiralStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1045,6 +1278,24 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <li>After the third lamp lights, Spotlight Marquee lets you revisit any winning cue. Tap the lectern’s north face to move forward or its south face to move back. The framed lamp plays its printed chord. Tap the top to start another show.</li>
 <li>Marquee Medley: after selecting a lit stamp, tap west on the lectern to pin that stamp. Once you have three pins, tap east to play one slot at a time. The order loops, and repeated stamps keep their own slots.</li>
 <li>Medley Encore: after playing all three pinned slots, sneak-tap the top of the lectern to start. Answer slots three, two and one. Browse to each pinned stamp with north or south, then tap west to submit it. A match plays the saved chord and lights a pennant.</li>
+<li>Encore Rosette: after matching all three encore slots, tap the top of the same empty lectern with plain paper. Carry or gift the rosette, use it in the air to play the three petals, or sneak-use it for a quiet rewind.</li>
+<li>Wreath Trio: close a Rosette Round at the lectern and finish its Wreath Cadence. With the same rosette, sneak-tap south to arrange. For each petal pair, tap north for departure, south for arrival or sneak-east for both. Sneak-north plays the next beat of your finished score.</li>
+<li>Petal Canon: play all three beats of your arranged Wreath Trio once. Sneak-tap the west face of the lectern with that rosette for each canon pulse. Sneak-north still plays the original trio.</li>
+<li>Canon Cutoff: finish all four Petal Canon pulses at the lectern. Sneak-east opens your take. Tap north to keep the lead or south to keep the echo for each pulse, including rests. Sneak-east replays a finished take one pulse at a time. North begins a fresh take.</li>
+<li>Cutoff Flip: replay all four pulses of your finished Cutoff take. Tap south at the lectern to hear the voice you left out, one pulse at a time. North starts a fresh take.</li>
+<li>Flip Weave: play all four Cutoff Flip pulses. Tap the west or east side of the original empty lectern with a plain stick. West alternates kept, flip, kept, flip. East plays the opposite on each pulse. Switch sides to change the next note.</li>
+<li>Shuttle Return: finish a four-pulse Flip Weave lap. Use a plain stick on top of the same empty lectern to replay your actual west and east choices backwards. A new complete lap replaces that return route.</li>
+<li>Shuttle Sampler: play all four return pulses of the saved lap. Use a plain stick on the north side of the same empty lectern to sample the lowest remaining source pulse or the south side for the highest. The fourth sample refills the set. A replacement lap needs a new full return.</li>
+<li>Sampler Ribbon: finish a set of four sampler picks. Sneak-tap north on the same empty lectern with a plain stick to trace the lowest remaining pulse, or south for the highest. Match the source pulses in your saved pick order. Either side works when one pulse remains.</li>
+<li>Ribbon Rotation: finish four correct Sampler Ribbon traces. Sneak-tap west or east with a plain stick on the same empty lectern to choose a starting slot. Sneak-tap the top to play forward one recorded pulse at a time.</li>
+<li>Ribbon Keepsake: finish a full lap from your chosen start. Sneak-tap the top of the same empty lectern with plain paper to print the ribbon. Give it to a friend or use it in the air to play a stitch. Sneak-use in the air to rewind.</li>
+<li>Stitch Signals: put your printed ribbon in an item frame. Tap it with a plain amethyst shard to hear one stitch. Tap with a plain stick for notes or sneak-tap for a rest. Match all four.</li>
+<li>Signal Hocket: after matching all four flags, use a feather on the same frame. Tap for a call now or sneak-tap for a reply one beat later. The fifth tap plays the ending.</li>
+<li>Hocket Spool: finish the fifth beat, then use flint on the frame for the first remaining beat, or sneak-use it for the last.</li>
+<li>Spool Coda: after all five flint picks, tap the same frame with a copper ingot for solo or sneak-tap for both beats of a fold.</li>
+<li>Coda Unfold: after all three Spool Coda folds, tap the same frame with a gold ingot to unfold kept modes or sneak-tap for flipped modes, from center to outer pair.</li>
+<li>Unfold Echo: after all three gold ingot steps, tap the same frame with an iron ingot to echo forward or sneak-tap to echo backward.</li>
+<li>Echo Cadence: after three iron ingot Echo taps, tap the same frame with plain quartz to play the cadence or sneak-tap to accent pairs.</li>
 </ol>
 </div>
 <p class="exline">In this guide, Play call and Play answer do the same with your kept pennant: the solo first, then the two stripe instruments together, left and right.</p>
@@ -1267,6 +1518,184 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <p class="status" id="encoreStatus_p" role="status"></p>
 </section>
 </section></div></section>
+<section class="scm-board" id="roseBoard_p" aria-labelledby="roseTitle_p" hidden>
+<div><h2 id="roseTitle_p">Encore Rosette</h2>
+<p>Keep your encore as a three-petal rosette. Each petal holds a stamp and its chord, in the order you answered.</p>
+<p>In Minecraft, press plain paper onto the top of the finished lectern to claim a rosette. Give it to a friend or use it in the air to play each petal. Sneak-use it to rewind silently.</p>
+<button type="button" class="btn" id="roseKeep_p" disabled>Keep rosette</button></div>
+<div><div class="orbit-map" id="roseFig_p" role="img" hidden></div>
+<div class="row" role="group" aria-label="Rosette controls">
+<button type="button" class="btn" id="rosePlay_p" disabled>Play petal</button>
+<button type="button" class="btn" id="roseRewind_p" disabled>Rewind rosette</button>
+</div><p class="status" id="roseStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="roundBoard_p" aria-labelledby="roundTitle_p" hidden>
+<div><h2 id="roundTitle_p">Rosette Round</h2>
+<p>Play two neighboring petals together. Three steps in one direction complete the wreath. Turning back starts a new lap.</p>
+<p>In Minecraft, tap the top of an empty lectern with your rosette. Tap its east or west face to play.</p></div>
+<div><div class="orbit-map" id="roundFig_p" role="img" hidden></div>
+<div class="row" role="group" aria-label="Rosette Round controls">
+<button type="button" class="btn" id="roundStart_p" disabled>Start round · Top</button>
+<button type="button" class="btn" id="roundWest_p" disabled>Counterclockwise · West</button>
+<button type="button" class="btn" id="roundEast_p" disabled>Clockwise · East</button>
+</div><p class="status" id="roundStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="wcBoard_p" aria-labelledby="wcTitle_p" hidden>
+<div><h2 id="wcTitle_p">Wreath Cadence</h2>
+<p>Listen to both ends of each edge in your closed lap. Choose Echo when the pitches match, or Harmony when any pitch differs.</p>
+<p>At the lectern, sneak-tap the top to begin. Use north and south to listen, then sneak-tap west for Echo or east for Harmony.</p></div>
+<div><div class="orbit-map" id="wcFig_p" role="img" hidden></div>
+<div class="row" role="group" aria-label="Wreath Cadence controls">
+<button type="button" class="btn" id="wcStart_p" disabled>Start cadence · Sneak-top</button>
+<button type="button" class="btn" id="wcDeparture_p" disabled>Hear departure · North</button>
+<button type="button" class="btn" id="wcArrival_p" disabled>Hear arrival · South</button>
+<button type="button" class="btn" id="wcEcho_p" disabled>Echo · Sneak-west</button>
+<button type="button" class="btn" id="wcHarmony_p" disabled>Harmony · Sneak-east</button>
+</div><p class="status" id="wcStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="wtBoard_p" aria-labelledby="wtTitle_p" hidden>
+<div><h2 id="wtTitle_p">Wreath Trio</h2>
+<p>Arrange your three petal pairs. Give each beat the departure chord, the arrival chord or both together. Then play your score one beat at a time.</p></div>
+<div><div class="orbit-map" id="wtFig_p" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Wreath Trio controls">
+<button type="button" class="btn" id="wtStart_p" disabled>Open trio · Sneak-south</button>
+<button type="button" class="btn" id="wtDeparture_p" disabled>Departure · North</button>
+<button type="button" class="btn" id="wtArrival_p" disabled>Arrival · South</button>
+<button type="button" class="btn" id="wtBoth_p" disabled>Both · Sneak-east</button>
+<button type="button" class="btn" id="wtPlay_p" disabled>Play next beat · Sneak-north</button>
+</div><p class="status" id="wtStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="pcBoard_p" aria-labelledby="pcTitle_p" hidden>
+<div><h2 id="pcTitle_p">Petal Canon</h2>
+<p>Play your trio as a round. The lead starts alone, the echo follows one pulse later, and the echo finishes alone. Matching pitches sound together.</p></div>
+<div><div class="orbit-map" id="pcFig_p" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="pcPlay_p" disabled>Play canon pulse · Sneak-west</button></div>
+<p class="status" id="pcStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="cfBoard_p" aria-labelledby="cfTitle_p" hidden>
+<div><h2 id="cfTitle_p">Canon Cutoff</h2>
+<p>Keep one voice from each canon pulse. The echo rests on the first pulse and the lead rests on the last. Keeping either rest leaves a silent beat in your take.</p></div>
+<div><div class="orbit-map" id="cfFig_p" role="img" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Canon Cutoff controls">
+<button type="button" class="btn" id="cfEast_p" disabled>Open cutoff · Sneak-east</button>
+<button type="button" class="btn" id="cfLead_p" disabled>Keep lead · North</button>
+<button type="button" class="btn" id="cfEcho_p" disabled>Keep echo · South</button>
+</div><p class="status" id="cfStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="flipBoard_p" aria-labelledby="flipTitle_p" hidden>
+<div><h2 id="flipTitle_p">Cutoff Flip</h2>
+<p>Play the voice you left out of each pulse. Compare the two columns as you go. A rest takes up one pulse in either part.</p></div>
+<div><div class="orbit-map" id="flipFig_p" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="flipPlay_p" disabled>Play flipped pulse · South</button></div>
+<p class="status" id="flipStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="weaveBoard_p" aria-labelledby="weaveTitle_p" hidden>
+<div><h2 id="weaveTitle_p">Flip Weave</h2>
+<p>West starts with your kept voice. East starts with its flip. Both switch voices on every pulse. Follow one side or cross mid-phrase to choose a different part.</p></div>
+<div><div class="orbit-map" id="weaveFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Play the next weave pulse">
+<button type="button" class="btn" id="weaveWest_p" disabled>Play west weave · West</button>
+<button type="button" class="btn" id="weaveEast_p" disabled>Play east weave · East</button></div>
+<p class="status" id="weaveStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="shuttleBoard_p" aria-labelledby="shuttleTitle_p" hidden>
+<div><h2 id="shuttleTitle_p">Shuttle Return</h2>
+<p>Retrace your last full weave lap from pulse four back to one. Each stop sounds the lane you actually played. Your route holds until you finish another lap.</p></div>
+<div><div class="orbit-map" id="shuttleFig_p" role="img"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="shuttlePlay_p" disabled>Play return pulse</button></div>
+<p class="status" id="shuttleStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="samplerBoard_p" aria-labelledby="samplerTitle_p" hidden>
+<div><h2 id="samplerTitle_p">Shuttle Sampler</h2>
+<p>Pick a pulse from either end of your saved lap. Each pick uses up that pulse, even a rest. Sample all four to refill the set.</p></div>
+<div><div class="orbit-map" id="samplerFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Sample from the remaining pulses">
+<button type="button" class="btn" id="samplerFirst_p" disabled>Sample first</button>
+<button type="button" class="btn" id="samplerLast_p" disabled>Sample last</button></div>
+<p class="status" id="samplerStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="traceBoard_p" aria-labelledby="traceTitle_p" hidden>
+<div><h2 id="traceTitle_p">Sampler Ribbon</h2>
+<p>Trace the four source pulses in the order you sampled them. Choose the end that holds the highlighted target. When one pulse remains, either end plays it.</p></div>
+<div><div class="orbit-map" id="traceFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Trace the next source pulse">
+<button type="button" class="btn" id="traceFirst_p" disabled>Trace first</button>
+<button type="button" class="btn" id="traceLast_p" disabled>Trace last</button></div>
+<p class="status" id="traceStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="rotationBoard_p" aria-labelledby="rotationTitle_p" hidden>
+<div><h2 id="rotationTitle_p">Ribbon Rotation</h2>
+<p>Turn the dial to choose where your saved ribbon begins. Play one slot at a time, clockwise. Turning again returns playback to your new start.</p></div>
+<div><div class="orbit-map" id="rotationFig_p" role="img"></div>
+<div class="row trio-controls" role="group" aria-label="Rotate and play the ribbon">
+<button type="button" class="btn" id="rotationLeft_p" disabled>Turn left</button>
+<button type="button" class="btn" id="rotationRight_p" disabled>Turn right</button>
+<button type="button" class="btn" id="rotationPlay_p" disabled>Play rotated pulse</button></div>
+<p class="status" id="rotationStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="keepsakeBoard_p" aria-labelledby="keepsakeTitle_p" hidden>
+<div><h2 id="keepsakeTitle_p">Ribbon Keepsake</h2>
+<p>Play four stitches from one start, then print the ribbon. Play or rewind your saved score here, even after the dial changes.</p></div>
+<div><div class="keepsake-score" id="keepsakeFig_p" hidden></div>
+<div class="row trio-controls" role="group" aria-label="Print and read your ribbon">
+<button type="button" class="btn" id="keepsakePrint_p" disabled>Print ribbon</button>
+<button type="button" class="btn" id="keepsakePlay_p" disabled>Play stitch</button>
+<button type="button" class="btn" id="keepsakeRewind_p" disabled>Rewind ribbon</button></div>
+<p class="status" id="keepsakeStatus_p" role="status"></p></div></section>
+<section class="scm-board" id="signalBoard_p" aria-labelledby="signalTitle_p" hidden>
+<div><h2 id="signalTitle_p">Stitch Signals</h2>
+<p>Listen to each stitch on your printed ribbon, then signal notes or rest. The flags show the same cue when sound is off.</p></div>
+<div><div class="signal-score" id="signalFig_p"></div>
+<div class="row trio-controls" role="group" aria-label="Listen and answer">
+<button type="button" class="btn" id="signalListen_p">Listen to stitch 1</button>
+<button type="button" class="btn" id="signalNotes_p" disabled>Signal notes</button>
+<button type="button" class="btn" id="signalRest_p" disabled>Signal rest</button></div>
+<p class="status" id="signalStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="hocketBoard_p" aria-labelledby="hocketTitle_p" hidden>
+<div><h2 id="hocketTitle_p">Signal Hocket</h2><p>Play each stitch now or pass it to the reply one beat later. On beat five, play the ending to hear the last reply.</p></div>
+<div><div class="hocket-score" id="hocketFig_p"></div>
+<div class="row trio-controls" role="group" aria-label="Route this stitch">
+<button type="button" class="btn" id="hocketCall_p">Play call now</button>
+<button type="button" class="btn" id="hocketReply_p">Pass to reply</button></div>
+<p class="status" id="hocketStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spoolBoard_p" aria-labelledby="spoolTitle_p" hidden>
+<div><h2 id="spoolTitle_p">Hocket Spool</h2><p>Unwind your last finished phrase from either end. After five picks the spool is ready to play again.</p></div>
+<div><div class="hocket-score spool-score" id="spoolFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spoolFirst_p">Take first beat</button><button type="button" class="btn" id="spoolLast_p">Take last beat</button></div>
+<p class="status" id="spoolStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="scodaBoard_p" aria-labelledby="scodaTitle_p" hidden>
+<div><h2 id="scodaTitle_p">Spool Coda</h2><p>Your five picks fold from the outside in. Play the first beat of each pair solo or sound both together. The middle beat plays once.</p></div>
+<div><div class="hocket-score scoda-score" id="scodaFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="scodaSolo_p">Play solo</button><button type="button" class="btn" id="scodaBoth_p">Play together</button></div>
+<p class="status" id="scodaStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="unfoldBoard_p" aria-labelledby="unfoldTitle_p" hidden>
+<div><h2 id="unfoldTitle_p">Coda Unfold</h2><p>Unfold the finished coda from the center outward. Replay the saved modes with Unfold kept, or invert the pair choices with Unfold flipped.</p></div>
+<div><div class="hocket-score scoda-score" id="unfoldFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="unfoldKept_p">Unfold kept</button><button type="button" class="btn" id="unfoldFlip_p">Unfold flipped</button></div>
+<p class="status" id="unfoldStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="echoBoard_p" aria-labelledby="echoTitle_p" hidden>
+<div><h2 id="echoTitle_p">Unfold Echo</h2><p>Echo the finished unfold pass using the modes you actually played. Step forward or backward from the center.</p></div>
+<div><div class="hocket-score scoda-score" id="echoFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="echoForward_p">Echo forward</button><button type="button" class="btn" id="echoBackward_p">Echo backward</button></div>
+<p class="status" id="echoStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="cadenceBoard_p" aria-labelledby="cadenceTitle_p" hidden>
+<div><h2 id="cadenceTitle_p">Echo Cadence</h2><p>Every three Echo taps leave a three-beat cadence. Replay the walk with its recorded modes, or accent each pair to sound both picks.</p></div>
+<div><div class="hocket-score scoda-score" id="cadenceFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="cadenceKept_p">Play cadence</button><button type="button" class="btn" id="cadenceAccent_p">Accent pair</button></div>
+<p class="status" id="cadenceStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="refrainBoard_p" aria-labelledby="refrainTitle_p" hidden>
+<div><h2 id="refrainTitle_p">Cadence Refrain</h2><p>Finishing beat 3 of Echo Cadence reverses that pass with the exact Solo or Together choice played on each beat. Replay as performed, or hush a pair back to its leading pick.</p></div>
+<div><div class="hocket-score scoda-score" id="refrainFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="refrainKept_p">Play refrain</button><button type="button" class="btn" id="refrainHush_p">Hush pair</button></div>
+<p class="status" id="refrainStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="pivotBoard_p" aria-labelledby="pivotTitle_p" hidden>
+<div><h2 id="pivotTitle_p">Refrain Pivot</h2><p>Finishing beat 3 of Cadence Refrain captures that pass with the exact Solo or Together choice played on each beat. Replay as captured, or pivot a pair onto its partner pick alone.</p></div>
+<div><div class="hocket-score scoda-score" id="pivotFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="pivotKept_p">Play pivot</button><button type="button" class="btn" id="pivotPartner_p">Pivot partner</button></div>
+<p class="status" id="pivotStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="mirrorBoard_p" aria-labelledby="mirrorTitle_p" hidden>
+<div><h2 id="mirrorTitle_p">Pivot Mirror</h2><p>Finishing beat 3 of Refrain Pivot captures that pass with each beat’s Solo, Together, or Partner voice. Replay as captured, or mirror Lead and Partner across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="mirrorFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="mirrorKept_p">Play mirror</button><button type="button" class="btn" id="mirrorSwap_p">Mirror voice</button></div>
+<p class="status" id="mirrorStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="bloomBoard_p" aria-labelledby="bloomTitle_p" hidden>
+<div><h2 id="bloomTitle_p">Mirror Bloom</h2><p>Finishing beat 3 of Pivot Mirror captures that pass in reverse with each beat’s Solo, Together, or Partner voice. Replay as captured, or cycle Lead → Together → Partner across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="bloomFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="bloomKept_p">Play bloom</button><button type="button" class="btn" id="bloomCycle_p">Bloom voice</button></div>
+<p class="status" id="bloomStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="spiralBoard_p" aria-labelledby="spiralTitle_p" hidden>
+<div><h2 id="spiralTitle_p">Bloom Spiral</h2><p>Finishing beat 3 of Mirror Bloom captures that pass rotated one beat forward (2, 3, 1) with each beat’s Solo, Together, or Partner voice. Replay as captured, or cycle Lead → Partner → Together across the fold.</p></div>
+<div><div class="hocket-score scoda-score" id="spiralFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="spiralKept_p">Play spiral</button><button type="button" class="btn" id="spiralCycle_p">Spiral voice</button></div>
+<p class="status" id="spiralStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -4154,6 +4583,15 @@ function validPlaybill(print) {
 }
 
 if (validPlaybill(store.playbill)) state.playbill = store.playbill;
+const storedRosette = store.rosette;
+if (storedRosette && storedRosette.ver === 1 && validPlaybill(storedRosette.playbill)
+    && Array.isArray(storedRosette.pins) && storedRosette.pins.length === 3
+    && storedRosette.pins.every(stamp => Number.isInteger(stamp) && stamp >= 1 && stamp <= 3)) {
+  state.rosette = storedRosette;
+}
+let rosettePlayed = 0;
+let rosetteClaimed = false;
+let rosetteMessage = '';
 let playbillEdition = 'locked';
 let playbillPlayed = 0;
 let playbillMessage = '';
@@ -4280,6 +4718,8 @@ function stepMarquee(direction) {
 }
 
 function clearMedley() {
+  rosetteClaimed = false;
+  if (!state.rosette) rosetteMessage = '';
   encoreUnlocked = false;
   encoreStep = -1;
   encoreMessage = '';
@@ -4315,6 +4755,8 @@ function playMedleySlot() {
 
 function startEncore() {
   if (!encoreUnlocked) return;
+  rosetteClaimed = false;
+  if (!state.rosette) rosetteMessage = '';
   encoreStep = 0;
   encoreMessage = '';
   FFK.forEach(renderEncore);
@@ -4335,7 +4777,2217 @@ function submitEncoreStamp() {
   FFK.forEach(renderEncore);
 }
 
+function rosetteNotes(card) {
+  const beats = rewindBeats(card.playbill.folio, card.playbill.callers);
+  return card.pins.slice().reverse().map(stamp => beats[spotlightBeats[stamp - 1]]);
+}
+
+let wreathCadence = null;
+
+function startCadence() {
+  if (!state.rosette || rosetteRound?.steps !== 3) return;
+  const [from, to] = cadenceEdge(0);
+  wreathCadence = {marks: [], heard: [false, false], trio: null,
+    message: 'Edge 1/3 · Petals ' + (from + 1) + ' → ' + (to + 1) + '. Listen to the departure and arrival chords.'};
+  FFK.forEach(renderWreathCadence);
+}
+
+function cadenceEdge(index) {
+  const from = (rosetteRound.current + rosetteRound.direction * index + 6) % 3;
+  return [from, (from + rosetteRound.direction + 3) % 3];
+}
+
+function cadenceChord(petal) {
+  const card = state.rosette;
+  const panel = rosetteNotes(card)[petal].panel;
+  const tones = dialPanelTones(card.playbill.folio.fold, panel);
+  // Keep the same chart order for reading and comparison, regardless of how the voices entered.
+  return NOTES.filter(note => tones.includes(note.id));
+}
+
+function hearCadence(voice) {
+  const run = wreathCadence;
+  if (!run || run.marks.length === 3) return;
+  const petal = cadenceEdge(run.marks.length)[voice];
+  const chord = cadenceChord(petal);
+  const sound = soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch, {tones: chord.map(note => note.id)});
+  run.heard[voice] = true;
+  run.message = sound + (voice ? 'Arrival' : 'Departure') + ' · Petal ' + (petal + 1) + ' · ' + chord.map(note => note.name).join(' + ') + '.';
+  FFK.forEach(renderWreathCadence);
+}
+
+function answerCadence(answer) {
+  const run = wreathCadence;
+  if (!run || run.marks.length === 3 || !run.heard.every(Boolean)) return;
+  const petals = cadenceEdge(run.marks.length);
+  const [first, second] = petals.map(cadenceChord);
+  const echo = first.length === second.length && first.every((note, i) => note.id === second[i].id);
+  if ((answer === 'Echo') !== echo) {
+    run.message = 'Try again. Compare both chords on this edge.';
+  } else {
+    const card = state.rosette;
+    const notes = rosetteNotes(card);
+    const sound = soundDialPair(card.playbill.folio.fold, petals.map(petal => notes[petal].panel));
+    run.marks.push(answer);
+    run.heard = [false, false];
+    run.message = sound + answer + ' marked. ' + (run.marks.length === 3 ? 'Cadence complete.' : 'Listen to the next edge.');
+  }
+  FFK.forEach(renderWreathCadence);
+}
+
+function renderWreathCadence(panel) {
+  renderTrio(panel);
+  const board = $('wcBoard_' + panel);
+  board.hidden = !state.rosette || rosetteRound?.steps !== 3;
+  const run = wreathCadence;
+  const active = !!run && run.marks.length < 3;
+  const start = $('wcStart_' + panel);
+  start.disabled = board.hidden;
+  start.textContent = run ? 'Replay cadence · Sneak-top' : 'Start cadence · Sneak-top';
+  $('wcDeparture_' + panel).disabled = $('wcArrival_' + panel).disabled = !active;
+  $('wcEcho_' + panel).disabled = $('wcHarmony_' + panel).disabled = !active || !run.heard.every(Boolean);
+  const fig = $('wcFig_' + panel);
+  fig.hidden = !run;
+  $('wcStatus_' + panel).textContent = run?.message || '';
+  if (!run) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['solved','from','to','direction']) delete fig.dataset[key];
+    return;
+  }
+  const solved = run.marks.length;
+  const petals = active ? cadenceEdge(solved) : [];
+  const direction = rosetteRound.direction === 1 ? 'clockwise' : 'counterclockwise';
+  Object.assign(fig.dataset, {solved, from: active ? petals[0]+1 : '', to: active ? petals[1]+1 : '', direction});
+  const edgeLabels = [];
+  const marks = [0,1,2].map(i => {
+    const [a,b] = cadenceEdge(i);
+    const mark = run.marks[i] || '';
+    const phase = mark ? 'earned' : i === solved ? 'current' : 'waiting';
+    const x = 8 + i*106;
+    const ink = mark === 'Echo' ? '#a0e2cd' : mark === 'Harmony' ? '#ffc493' : '#d8e4ed';
+    edgeLabels.push('Petal ' + (a+1) + ' to ' + (b+1) + ', ' + (mark || phase));
+    const y = mark === 'Harmony' ? 73 : 82;
+    const staff = [62,69,76,83].map(row => '<path d="M9 '+row+'H87" stroke="#496269" stroke-width=".8"/>').join('');
+    const motif = mark
+      ? `<path d="M35 82V68L60 ${y-14}V${y}" stroke="${ink}" stroke-width="2" fill="none"/>
+        <g fill="${ink}"><ellipse cx="31" cy="82" rx="5" ry="3.5" transform="rotate(-18 31 82)"/>
+        <ellipse cx="56" cy="${y}" rx="5" ry="3.5" transform="rotate(-18 56 ${y})"/></g>`
+      : '<path d="M27 73H68" stroke="#aabcd1" stroke-width="2" stroke-dasharray="2 5"/>';
+    return `<g transform="translate(${x} 0)" data-cadence-edge="${i+1}" data-from="${a+1}" data-to="${b+1}" data-mark="${mark}" data-phase="${phase}">
+      <rect x="0" y="37" width="92" height="69" rx="8" fill="#243a40" stroke="${phase === 'current' ? '#ffe2a3' : '#51676c'}" stroke-width="${phase === 'current' ? 2.5 : 1}"/>
+      <text x="46" y="49" text-anchor="middle" font-size="10" fill="#dce7dc">Petal ${a+1} → ${b+1}</text>
+      ${staff}${motif}<text x="46" y="99" text-anchor="middle" font-size="12" font-weight="bold" fill="${ink}">${mark || (phase === 'current' ? 'Your cue' : 'Waiting')}</text></g>`;
+  }).join('');
+  const voices = ['departure','arrival'].map((side, i) => {
+    const heard = active && run.heard[i];
+    const label = heard ? cadenceChord(petals[i]).map(note => note.name).join(' + ') : '';
+    const x = i ? 163 : 10;
+    return `<g data-cadence-voice="${side}" data-heard="${heard}" data-pitches="${label}">
+      <text x="${x}" y="126" font-size="9" letter-spacing=".5" fill="#c7dbcf">${side.toUpperCase()}</text>
+      <text x="${x}" y="144" font-size="11" fill="#fff0c8">${label || (active ? 'Listen' : 'Complete')}</text></g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 156" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="156" rx="9" fill="#192c33"/>
+    <text x="10" y="25" font-family="Georgia,serif" font-size="21" fill="#ffe1ae">Wreath Cadence</text>
+    <text x="311" y="23" text-anchor="end" font-size="10" fill="#d2e8da">${solved}/3 ${active ? 'MARKS' : 'COMPLETE'}</text>
+    ${marks}${voices}</svg>`;
+  const heardLabels = active ? run.heard.map((heard,i) => (i ? 'Arrival' : 'Departure') + ': ' +
+    (heard ? cadenceChord(petals[i]).map(note => note.name).join(' + ') : 'unheard')).join('. ') : '';
+  fig.setAttribute('aria-label', ['Wreath Cadence, ' + direction, ...edgeLabels, heardLabels, run.message].filter(Boolean).join('. '));
+}
+
+function startTrio() {
+  if (wreathCadence?.marks.length !== 3) return;
+  const [from, to] = cadenceEdge(0);
+  wreathCadence.trio = {choices: [], played: 0, message: 'Beat 1/3 · Petals ' + (from + 1) + ' → ' + (to + 1) + '. Choose a voice.'};
+  FFK.forEach(renderTrio);
+}
+
+function trioChord(beat, choice) {
+  const [from, to] = cadenceEdge(beat);
+  if (choice === 'Departure') return cadenceChord(from);
+  if (choice === 'Arrival') return cadenceChord(to);
+  const voices = [...cadenceChord(from), ...cadenceChord(to)];
+  return NOTES.filter(note => voices.includes(note));
+}
+
+function soundTrioBeat(beat, choice, action) {
+  const chord = trioChord(beat, choice);
+  const sound = soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch, {tones: chord.map(note => note.id)});
+  const shared = choice === 'Both' && chord.length === 1 ? '1 shared pitch: ' : '';
+  return sound + action + ' beat ' + (beat + 1) + '/3 · ' + choice + ' · ' + shared + chord.map(note => note.name).join(' + ') + '.';
+}
+
+function chooseTrioVoice(choice) {
+  const trio = wreathCadence?.trio;
+  if (!trio || trio.choices.length === 3) return;
+  const beat = trio.choices.length;
+  trio.message = soundTrioBeat(beat, choice, 'Recorded');
+  trio.choices.push(choice);
+  if (trio.choices.length === 3) {
+    trio.message += ' Trio ready. Play beat 1.';
+  } else {
+    const [from, to] = cadenceEdge(beat + 1);
+    trio.message += ' Next: petals ' + (from + 1) + ' → ' + (to + 1) + '.';
+  }
+  FFK.forEach(renderTrio);
+}
+
+function playTrioBeat() {
+  const trio = wreathCadence?.trio;
+  if (trio?.choices.length !== 3) return;
+  const beat = trio.played % 3;
+  trio.played = beat + 1;
+  trio.message = soundTrioBeat(beat, trio.choices[beat], 'Replayed') + ' Next: beat ' + (trio.played % 3 + 1) + '.';
+  if (trio.played === 3 && !trio.canon) {
+    trio.canon = {played: 0, message: 'Ready for pulse 1. The lead plays first.'};
+    trio.message += ' Petal Canon unlocked. Sneak-west plays the first pulse.';
+  }
+  FFK.forEach(renderTrio);
+}
+
+function petalCanonPulse(trio, index) {
+  const lead = index < 3 ? index + 1 : null;
+  const echo = index > 0 ? index : null;
+  const voices = [lead, echo].filter(Boolean);
+  const chords = voices.flatMap(beat => trioChord(beat - 1, trio.choices[beat - 1]));
+  const pitches = NOTES.filter(note => chords.includes(note));
+  return {lead, echo, pitches};
+}
+
+function canonParts({lead, echo}) {
+  return [lead && 'Lead beat ' + lead, echo && 'Echo beat ' + echo].filter(Boolean).join(' + ');
+}
+
+function playCanonPulse() {
+  const trio = wreathCadence?.trio;
+  if (!trio?.canon) return;
+  const canon = trio.canon;
+  const index = canon.played % 4;
+  const pulse = petalCanonPulse(trio, index);
+  const sound = soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch, {tones: pulse.pitches.map(note => note.id)});
+  canon.played = index + 1;
+  canon.message = sound + 'Pulse ' + canon.played + '/4 · ' + canonParts(pulse) + ' · ' +
+    pulse.pitches.map(note => note.name).join(' + ') + '. Next: pulse ' + (canon.played % 4 + 1) + '.';
+  if (canon.played === 4 && !canon.cutoffReady) {
+    canon.cutoffReady = true;
+    canon.message += ' Canon Cutoff unlocked. Sneak-east opens your take.';
+  }
+  FFK.forEach(renderPetalCanon);
+}
+
+function cutoffPart(trio, pulse, voice) {
+  const parts = petalCanonPulse(trio, pulse);
+  const beat = voice === 'Lead' ? parts.lead : parts.echo;
+  return beat ? trioChord(beat - 1, trio.choices[beat - 1]) : [];
+}
+
+function cutoffSound(trio, pulse, voice, action) {
+  const notes = cutoffPart(trio, pulse, voice);
+  const sound = notes.length ? soundSwatchPin(state.rosette.playbill.folio.fold.strip.swatch,
+    {tones: notes.map(note => note.id)}) : '';
+  const label = notes.length ? notes.map(note => note.name).join(' + ') : 'Rest';
+  return sound + action + ' pulse ' + (pulse + 1) + '/4 · ' + voice + ' · ' + label + '.';
+}
+
+function openCutoff() {
+  const trio = wreathCadence?.trio;
+  const canon = trio?.canon;
+  if (!canon?.cutoffReady) return;
+  if (!canon.cutoff) {
+    canon.cutoff = {voices: [], played: 0, message: 'Choose a voice for pulse 1/4. Echo rests here.'};
+  } else {
+    const take = canon.cutoff;
+    if (take.voices.length === 4) {
+      const pulse = take.played % 4;
+      take.message = cutoffSound(trio, pulse, take.voices[pulse], 'Replayed');
+      take.played = pulse + 1;
+      take.message += ' Next: pulse ' + (take.played % 4 + 1) + '.';
+      if (take.played === 4 && !take.flip) {
+        take.flip = {played: 0, message: 'Ready. Play the flipped voice on pulse 1/4.'};
+        take.message += ' Cutoff Flip unlocked. Tap south to play the other voice.';
+      }
+    } else {
+      const pulse = take.voices.length;
+      const cue = ['The echo rests.', 'Lead beat 2 or echo beat 1.', 'Lead beat 3 or echo beat 2.', 'The lead rests.'][pulse];
+      take.message = 'Cue for pulse ' + (pulse + 1) + '/4. ' + cue;
+    }
+  }
+  FFK.forEach(renderCutoff);
+}
+
+function keepCutoff(voice, panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  if (!take) return;
+  if (take.voices.length === 4) {
+    if (voice === 'Lead') {
+      trio.canon.cutoff = null;
+      openCutoff();
+    }
+    return;
+  }
+  const pulse = take.voices.length;
+  const moveFocus = pulse === 3 && document.activeElement === $('cf' + voice + '_' + panel);
+  take.message = cutoffSound(trio, pulse, voice, 'Kept');
+  take.voices.push(voice);
+  take.message += take.voices.length === 4 ? ' Take complete. Replay from pulse 1.' : ' Choose pulse ' + (pulse + 2) + '.';
+  FFK.forEach(renderCutoff);
+  if (moveFocus) $('cfEast_' + panel).focus();
+}
+
+function oppositeCutoffVoice(voice) {
+  return voice === 'Lead' ? 'Echo' : 'Lead';
+}
+
+function playCutoffFlip() {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const flip = take?.flip;
+  if (!flip) return;
+  const pulse = flip.played % 4;
+  const voice = oppositeCutoffVoice(take.voices[pulse]);
+  flip.played = pulse + 1;
+  flip.message = cutoffSound(trio, pulse, voice, 'Flipped') + ' Next: pulse ' + (flip.played % 4 + 1) + '.';
+  if (flip.played === 4 && !flip.weave) {
+    flip.weave = {played: 0, lane: '', lap: [], message: 'Ready. Choose west or east for pulse 1/4.'};
+    flip.message += ' Flip Weave unlocked. Choose Play west weave or Play east weave for pulse 1.';
+  }
+  FFK.forEach(renderCutoffFlip);
+}
+
+function weavePart(kept, pulse, lane) {
+  const useKept = (pulse % 2 === 0) === (lane === 'West');
+  return {source: useKept ? 'Kept' : 'Flip', voice: useKept ? kept : oppositeCutoffVoice(kept)};
+}
+
+function playFlipWeave(lane) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const weave = take?.flip?.weave;
+  if (!weave) return;
+  const pulse = weave.played % 4;
+  const {voice, source} = weavePart(take.voices[pulse], pulse, lane);
+  weave.played = pulse + 1;
+  weave.lane = lane;
+  weave.message = cutoffSound(trio, pulse, voice, lane + ' · ' + source) + ' Next: pulse ' + (weave.played % 4 + 1) + '.';
+  weave.lap.push(lane);
+  if (weave.lap.length === 4) {
+    weave.shuttle = {lanes: weave.lap, played: 0, message: 'Lap saved. Play return pulse to start at source pulse 4.'};
+    weave.lap = [];
+    weave.message += ' Lap saved. Choose Play return pulse to hear it backwards.';
+  }
+  FFK.forEach(renderFlipWeave);
+}
+
+function playShuttleReturn() {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  if (!shuttle) return;
+  const step = shuttle.played % 4;
+  const pulse = 3 - step, lane = shuttle.lanes[pulse];
+  const {source, voice} = weavePart(take.voices[pulse], pulse, lane);
+  shuttle.played = step + 1;
+  const action = 'Return ' + shuttle.played + '/4 · ' + lane + ' · ' + source + ' · source';
+  shuttle.message = cutoffSound(trio, pulse, voice, action) + ' Next: source pulse ' + (4 - shuttle.played % 4) + '.';
+  if (shuttle.played === 4 && !shuttle.sampler) {
+    shuttle.sampler = {low: 1, high: 4, last: '', pick: '', picks: [], message: 'Ready. Sample first plays pulse 1. Sample last plays pulse 4.'};
+    shuttle.message += ' Shuttle Sampler unlocked. Choose Sample first or Sample last.';
+  }
+  FFK.forEach(renderShuttleReturn);
+}
+
+function playShuttleSample(pick) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const sampler = shuttle?.sampler;
+  if (!sampler) return;
+  const pulse = pick === 'First' ? sampler.low++ : sampler.high--;
+  const lane = shuttle.lanes[pulse - 1];
+  const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
+  sampler.last = pulse;
+  sampler.pick = pick;
+  sampler.message = cutoffSound(trio, pulse - 1, voice, 'Sample ' + pick.toLowerCase() + ' · ' + lane + ' · ' + source);
+  sampler.picks.push(pulse);
+  if (sampler.high < sampler.low) {
+    sampler.ribbon = {order: sampler.picks, played: 0, low: 1, high: 4, retries: 0,
+      message: 'Ribbon ready. Target: pulse ' + sampler.picks[0] + '. Choose Trace first or Trace last.'};
+    sampler.picks = [];
+    sampler.low = 1;
+    sampler.high = 4;
+    sampler.message += ' Set complete. All four pulses are available again. Choose Trace first or Trace last to retrace this ribbon.';
+  }
+  sampler.message += sampler.low === sampler.high ? ' Both choices now play pulse ' + sampler.low + '.' :
+    ' First: pulse ' + sampler.low + '. Last: pulse ' + sampler.high + '.';
+  FFK.forEach(renderShuttleSampler);
+}
+
+function traceSamplerRibbon(end) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  if (!ribbon) return;
+  const step = ribbon.played % 4;
+  const target = ribbon.order[step];
+  const candidate = end === 'First' ? ribbon.low : ribbon.high;
+  if (candidate !== target) {
+    ribbon.retries++;
+    const control = target === ribbon.low ? 'Trace first' : 'Trace last';
+    ribbon.message = 'Retry ' + ribbon.retries + '. Target: pulse ' + target + '. First: pulse ' + ribbon.low +
+      '. Last: pulse ' + ribbon.high + '. Choose ' + control + '.';
+  } else {
+    const lane = shuttle.lanes[target - 1];
+    const {source, voice} = weavePart(take.voices[target - 1], target - 1, lane);
+    ribbon.retries = 0;
+    const action = 'Traced ' + (step + 1) + '/4 · ' + lane + ' · ' + source + ' · source';
+    ribbon.message = cutoffSound(trio, target - 1, voice, action);
+    if (end === 'First') ribbon.low++;
+    else ribbon.high--;
+    ribbon.played = step + 1;
+    if (ribbon.played === 4) {
+      ribbon.low = 1;
+      ribbon.high = 4;
+      ribbon.message += ' Ribbon complete. Trace it again.';
+      if (!ribbon.rotation) {
+        ribbon.rotation = {start: 0, played: 0, message: 'Ready at slot 1, source pulse ' + ribbon.order[0] + '. Choose Play rotated pulse or turn the dial.'};
+        ribbon.message += ' Ribbon Rotation unlocked. Use Turn left, Turn right or Play rotated pulse.';
+      }
+    }
+    ribbon.message += ' Next target: pulse ' + ribbon.order[ribbon.played % 4] + '.';
+  }
+  FFK.forEach(renderSamplerRibbon);
+}
+
+function ribbonScore(trio, take, shuttle, order) {
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  return order.map(pulse => {
+    const lane = shuttle.lanes[pulse - 1];
+    const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
+    const notes = cutoffPart(trio, pulse - 1, voice);
+    return {pulse, lane, source, voice, tones: notes.map(n => n.id), names: notes.map(n => n.name).join(' + ') || 'Rest',
+      pitches: notes.map(n => chVoice(role, n.id).p).join(' · ')};
+  });
+}
+
+function turnRibbonRotation(direction) {
+  const ribbon = wreathCadence?.trio?.canon?.cutoff?.flip?.weave?.shuttle?.sampler?.ribbon;
+  const rotation = ribbon?.rotation;
+  if (!rotation) return;
+  rotation.start = (rotation.start + direction + 4) % 4;
+  rotation.played = 0;
+  rotation.printReady = false;
+  rotation.message = 'Start and next: slot ' + (rotation.start + 1) + ', source pulse ' + ribbon.order[rotation.start] + '. Choose Play rotated pulse.';
+  FFK.forEach(renderRibbonRotation);
+}
+
+function playRibbonRotation() {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  const rotation = ribbon?.rotation;
+  if (!rotation) return;
+  const slot = (rotation.start + rotation.played) % 4;
+  const pulse = ribbon.order[slot];
+  const lane = shuttle.lanes[pulse - 1];
+  const {source, voice} = weavePart(take.voices[pulse - 1], pulse - 1, lane);
+  rotation.played = rotation.played % 4 + 1;
+  if (rotation.played === 4) rotation.printReady = true;
+  const action = 'Rotated ' + rotation.played + '/4 · slot ' + (slot + 1) + ' · ' + lane + ' · ' + source + ' · source';
+  const following = (slot + 1) % 4;
+  rotation.message = cutoffSound(trio, pulse - 1, voice, action) +
+    ' Next: slot ' + (following + 1) + ', source pulse ' + ribbon.order[following] + '.';
+  FFK.forEach(renderRibbonRotation);
+}
+
+function validRibbonKeepsake(card) {
+  if (card?.ver !== 1 || !ROLES.includes(card.role) || !Number.isInteger(card.start)
+      || card.start < 0 || card.start > 3 || !Array.isArray(card.stitches) || card.stitches.length !== 4) return false;
+  return card.stitches.every(stitch => stitch && Number.isInteger(stitch.pulse)
+    && stitch.pulse >= 1 && stitch.pulse <= 4 && ['West', 'East'].includes(stitch.lane)
+    && ['Lead', 'Echo'].includes(stitch.voice) && Array.isArray(stitch.tones)
+    && stitch.tones.length <= NOTES.length && stitch.tones.every(tone => NOTE_IDS.includes(tone))
+    && new Set(stitch.tones).size === stitch.tones.length
+    && (stitch.tones.length === 0) === ((stitch.voice === 'Echo' && stitch.pulse === 1)
+      || (stitch.voice === 'Lead' && stitch.pulse === 4)))
+    && new Set(card.stitches.map(stitch => stitch.pulse)).size === 4;
+}
+
+if (validRibbonKeepsake(store.ribbonKeepsake)) state.ribbonKeepsake = store.ribbonKeepsake;
+let keepsakePlayed = 0;
+let keepsakeMessage = '';
+
+let hocket = null;
+
+function playHocket(panel, defer) {
+  if (!hocket || !state.ribbonKeepsake) return;
+  const card = state.ribbonKeepsake;
+  const ending = card.stitches.length;
+  if (hocket.beat === ending) hocket.choices = [];
+  const beat = hocket.choices.length;
+  if (beat < ending) hocket.choices.push(defer);
+  hocket.beat = beat;
+
+  const {tones, names, sources} = hocketVoices(beat, hocket.choices);
+  const audio = tones.length ? soundRibbonTones(card.role, tones) : '';
+  let next = '';
+  if (beat === ending) {
+    const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, mirror: null, bloom: null, spiral: null, message: 'Choose either end of the five-beat phrase.'};
+    next = ' Phrase complete. Hocket Spool is ready.';
+  }
+  else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
+  hocket.message = audio + 'Beat ' + (beat + 1) + '/5 · ' + sources + ' · ' + names + '.' + next;
+  FFK.forEach(renderHocket);
+  if (beat === ending - 1) $('hocketCall_' + panel).focus();
+}
+
+function hocketPart(column, reply, choices = hocket.choices) {
+  const slot = reply ? column - 1 : column;
+  if (choices[slot] !== reply) return null;
+  return state.ribbonKeepsake.stitches[slot];
+}
+
+function hocketVoices(column, choices) {
+  const call = hocketPart(column, false, choices);
+  const reply = hocketPart(column, true, choices);
+  const tones = [...new Set([...(reply?.tones || []), ...(call?.tones || [])])];
+  const names = tones.map(id => byId(id).name).join(' + ') || 'Rest';
+  const sources = 'Call ' + (call?.pulse ?? '–') + ' · Reply ' + (reply?.pulse ?? '–');
+  return {tones, names, sources};
+}
+
+function unwindSpool(fromLast) {
+  const spool = hocket?.spool;
+  if (!spool) return;
+  if (spool.first > spool.last) {
+    spool.picks = [];
+    spool.first = 0;
+    spool.last = spool.beats.length - 1;
+  }
+  const index = fromLast ? spool.last-- : spool.first++;
+  spool.picks.push(index);
+  if (spool.first > spool.last) {
+    spool.coda = {order: spool.picks.slice(), next: 0, played: -1, both: false, history: [null, null, null],
+      message: 'Outer pair ready. Choose solo or together.'};
+  }
+  const voice = spool.beats[index];
+  const audio = voice.tones.length ? soundRibbonTones(state.ribbonKeepsake.role, voice.tones) : '';
+  const next = spool.first > spool.last ? 'Spool complete. Spool Coda is ready.' : 'Remaining ' + (spool.first + 1) + '–' + (spool.last + 1) + '.';
+  spool.message = audio + 'Beat ' + (index + 1) + ' · ' + voice.sources + ' · ' + voice.names + '. ' + next;
+  FFK.forEach(renderSpool);
+}
+
+function codaFold(order, fold) {
+  const lead = order[fold];
+  return {lead, partner: order[order.length - 1 - fold]};
+}
+
+const SCODA_FOLDS = ['Outer pair', 'Inner pair', 'Center'];
+const SCODA_TITLES = ['1. OUTER', '2. INNER', '3. CENTER'];
+
+function codaPick(spool, index) {
+  const voice = spool.beats[index];
+  const notes = voice.tones.map(id => pitch(byId(id).n)).join('/') || 'Rest';
+  return {pick: index + 1, notes, rest: !voice.tones.length};
+}
+
+function codaSummary(spool, fold, entry, status) {
+  const {lead, partner} = codaFold(spool.coda.order, fold);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = SCODA_FOLDS[fold] + ' ' + status + ': ';
+  if (lead === partner) return name + 'Final, ' + one + '.';
+  if (!entry) return name + 'Lead or both, ' + two + '.';
+  if (!entry.both) return name + 'Lead only, ' + one + '.';
+  return name + (entry.unison ? 'Unison, ' : 'Both, ') + two + '.';
+}
+
+function codaCardState(coda, fold) {
+  return fold === coda.next ? 'active' : coda.history[fold] ? 'done' : 'upcoming';
+}
+
+function codaCardStatus(spool, fold) {
+  const status = codaCardState(spool.coda, fold);
+  const done = status === 'done';
+  return codaSummary(spool, fold, done ? spool.coda.history[fold] : null, done ? 'played' : status);
+}
+
+function playSpoolCoda(together) {
+  const spool = hocket?.spool;
+  if (!spool?.coda) return;
+  const coda = spool.coda;
+  const fold = coda.next;
+  const {lead, partner} = codaFold(coda.order, fold);
+  const center = lead === partner;
+  const both = together && !center;
+  const leadVoice = spool.beats[lead], partnerVoice = spool.beats[partner];
+  const unison = both && leadVoice.tones.length > 0 && partnerVoice.tones.length === leadVoice.tones.length &&
+    leadVoice.tones.every(t => partnerVoice.tones.includes(t));
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, unison, center, tones};
+  entry.summary = codaSummary(spool, fold, entry, 'played');
+  if (fold === 0 && coda.history[0]) coda.history = [null, null, null];
+  coda.history[fold] = entry;
+  coda.message = audio + entry.summary;
+  coda.played = fold;
+  coda.both = both;
+  coda.next = (fold + 1) % 3;
+  if (fold === 2) {
+    spool.unfold = {
+      order: coda.order.slice(),
+      modes: [coda.history[0].both, coda.history[1].both],
+      step: 0,
+      history: [null, null, null],
+      message: 'Center ready. Unfold kept or flipped.'
+    };
+  }
+  FFK.forEach(renderSpoolCoda);
+}
+
+const UNFOLD_FOLDS = ['Center', 'Inner pair', 'Outer pair'];
+const UNFOLD_TITLES = ['1. CENTER', '2. INNER', '3. OUTER'];
+
+function unfoldFold(order, step) {
+  return codaFold(order, 2 - step);
+}
+
+function unfoldCardState(unfold, step) {
+  return step === unfold.step ? 'active' : unfold.history[step] ? 'done' : 'upcoming';
+}
+
+function unfoldSummary(spool, step, entry, status) {
+  const unfold = spool.unfold;
+  const {lead, partner} = unfoldFold(unfold.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = UNFOLD_FOLDS[step] + ' ' + status + ': ';
+  if (lead === partner) return name + 'Single, ' + one + '.';
+  const savedBoth = unfold.modes[2 - step];
+  if (!entry) return name + 'Kept ' + (savedBoth ? 'both' : 'lead') + ' or flipped, ' + two + '.';
+  const mode = entry.flipped ? 'Flipped' : 'Kept';
+  if (!entry.both) return name + mode + ', Lead only, ' + one + '.';
+  return name + mode + ', ' + (entry.unison ? 'Unison, ' : 'Both, ') + two + '.';
+}
+
+function unfoldCardStatus(spool, step) {
+  const status = unfoldCardState(spool.unfold, step);
+  const done = status === 'done';
+  return unfoldSummary(spool, step, done ? spool.unfold.history[step] : null, done ? 'played' : status);
+}
+
+function playCodaUnfold(flipped) {
+  const spool = hocket?.spool;
+  const unfold = spool?.unfold;
+  if (!unfold) return;
+  const step = unfold.step;
+  const {lead, partner} = unfoldFold(unfold.order, step);
+  const center = lead === partner;
+  const savedBoth = center ? false : unfold.modes[2 - step];
+  const both = center ? false : (flipped ? !savedBoth : savedBoth);
+  const leadVoice = spool.beats[lead], partnerVoice = spool.beats[partner];
+  const unison = both && leadVoice.tones.length > 0 && partnerVoice.tones.length === leadVoice.tones.length &&
+    leadVoice.tones.every(t => partnerVoice.tones.includes(t));
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, flipped: !center && flipped, unison, center, tones};
+  entry.summary = unfoldSummary(spool, step, entry, 'played');
+  if (step === 0 && unfold.history[0]) unfold.history = [null, null, null];
+  unfold.history[step] = entry;
+  unfold.message = audio + entry.summary;
+  unfold.step = (step + 1) % 3;
+  if (step === 2) {
+    spool.echo = {
+      order: unfold.order.slice(),
+      modes: [unfold.history[1].both, unfold.history[2].both],
+      cursor: 0,
+      history: [null, null, null],
+      walk: [],
+      message: 'Center ready. Echo forward or backward.'
+    };
+  }
+  FFK.forEach(renderCodaUnfold);
+}
+
+function codaPairMode(spool, lead, partner, both) {
+  const leadVoice = spool.beats[lead], partnerVoice = spool.beats[partner];
+  const unison = both && leadVoice.tones.length > 0 && partnerVoice.tones.length === leadVoice.tones.length &&
+    leadVoice.tones.every(t => partnerVoice.tones.includes(t));
+  return {both, unison, leadVoice, partnerVoice};
+}
+
+function renderCodaCard(spool, title, attr, index, status, entry, lead, partner, summary, centerBadge, known) {
+  const center = lead === partner;
+  const shown = entry || known;
+  const partnerOnly = !!shown?.partnerOnly;
+  const bridged = !partnerOnly && !!shown?.both;
+  function node(beatIndex, role, included) {
+    const pick = codaPick(spool, beatIndex);
+    const shape = pick.rest ? '◇' : center ? '▶●◀' : included ? '●' : '○';
+    const kind = pick.rest ? 'rest' : included ? 'filled' : 'ring';
+    return '<span class="scoda-node" data-role="' + role + '" data-shape="' + kind + '"><i aria-hidden="true">' +
+      shape + '</i><b>' + pick.pick + ':' + pick.notes + '</b></span>';
+  }
+  const pair = center ? node(lead, 'center', true) : node(lead, 'lead', !partnerOnly) +
+    (bridged ? '<span class="scoda-bridge" aria-hidden="true">═══</span>' : '') + node(partner, 'partner', bridged || partnerOnly);
+  const badge = center ? centerBadge : shown ? (partnerOnly ? 'PARTNER 1×' : !shown.both ? 'LEAD 1×' : shown.unison ? 'UNISON 1×' : 'BOTH 2×')
+    : status === 'active' ? 'NEXT' : 'READY';
+  const icon = status === 'done' ? '✓' : status === 'active' ? '▶' : '';
+  return '<div class="scoda-card" role="button" tabindex="0" ' + attr + '="' + index + '" data-state="' + status + '"' +
+    (status === 'active' ? ' aria-current="step"' : '') + ' aria-label="' + title + '. ' + summary +
+    '"><strong class="scoda-title"><span class="scoda-icon" aria-hidden="true">' + icon + '</span>' + title +
+    '</strong><div class="scoda-pair" data-bridge="' + bridged + '"' + (center ? ' data-center' : '') + '>' + pair +
+    '</div><small class="scoda-badge"' + (entry || center ? '' : ' data-pending') + '>' + badge + '</small></div>';
+}
+
+function echoCardState(echo, step) {
+  return step === echo.cursor ? 'active' : echo.history[step] ? 'done' : 'upcoming';
+}
+
+function echoSummary(spool, step, entry, status) {
+  const echo = spool.echo;
+  const {lead, partner} = unfoldFold(echo.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = UNFOLD_FOLDS[step] + ' ' + status + ': ';
+  if (lead === partner) {
+    return entry ? name + entry.dir + ', Single, ' + one + '.' : name + 'Single, ' + one + '.';
+  }
+  const {both: recordedBoth, unison} = codaPairMode(spool, lead, partner, echo.modes[step - 1]);
+  if (!entry) {
+    const modeWord = !recordedBoth ? 'Lead only' : unison ? 'Unison' : 'Both';
+    return name + modeWord + ', forward or backward, ' + two + '.';
+  }
+  const mode = !entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.dir + ', ' + mode + '.';
+}
+
+function echoCardStatus(spool, step) {
+  const status = echoCardState(spool.echo, step);
+  const done = status === 'done';
+  return echoSummary(spool, step, done ? spool.echo.history[step] : null, done ? 'played' : status);
+}
+
+function playUnfoldEcho(backward) {
+  const spool = hocket?.spool;
+  const echo = spool?.echo;
+  if (!echo) return;
+  const step = echo.cursor;
+  const {lead, partner} = unfoldFold(echo.order, step);
+  const center = lead === partner;
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, center ? false : echo.modes[step - 1]);
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, dir: backward ? 'Backward' : 'Forward', unison, center, tones};
+  entry.summary = echoSummary(spool, step, entry, 'played');
+  if (echo.history[step]) echo.history = [null, null, null];
+  echo.history[step] = entry;
+  echo.message = audio + entry.summary;
+  echo.cursor = (step + (backward ? 2 : 1)) % 3;
+  echo.walk.push(step);
+  if (echo.walk.length === 3) {
+    spool.cadence = {
+      order: echo.order.slice(),
+      modes: echo.modes.slice(),
+      steps: echo.walk.slice(),
+      index: 0,
+      passModes: [],
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play cadence or accent pair.'
+    };
+    echo.walk = [];
+  }
+  FFK.forEach(renderUnfoldEcho);
+}
+
+const CADENCE_STEPS = ['CENTER', 'INNER', 'OUTER'];
+
+function cadenceCardState(cadence, beat) {
+  return beat === cadence.index ? 'active' : cadence.history[beat] ? 'done' : 'upcoming';
+}
+
+function cadenceSummary(spool, beat, entry, status) {
+  const cadence = spool.cadence;
+  const step = cadence.steps[beat];
+  const {lead, partner} = unfoldFold(cadence.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = 'Beat ' + (beat + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  if (!entry) {
+    const {both, unison} = codaPairMode(spool, lead, partner, cadence.modes[step - 1]);
+    return name + (!both ? 'Lead only' : unison ? 'Unison' : 'Both') + ', kept or accent, ' + two + '.';
+  }
+  const mode = !entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function cadenceCardStatus(spool, beat) {
+  const status = cadenceCardState(spool.cadence, beat);
+  const done = status === 'done';
+  return cadenceSummary(spool, beat, done ? spool.cadence.history[beat] : null, done ? 'played' : status);
+}
+
+function playEchoCadence(accent) {
+  const spool = hocket?.spool;
+  const cadence = spool?.cadence;
+  if (!cadence) return;
+  const beat = cadence.index;
+  const step = cadence.steps[beat];
+  const {lead, partner} = unfoldFold(cadence.order, step);
+  const center = lead === partner;
+  const want = center ? false : accent ? true : cadence.modes[step - 1];
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, want);
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, action: accent ? 'Accent' : 'Kept', unison, center, tones};
+  entry.summary = cadenceSummary(spool, beat, entry, 'played');
+  if (beat === 0 && cadence.history[0]) cadence.history = [null, null, null];
+  cadence.history[beat] = entry;
+  cadence.message = audio + entry.summary;
+  if (beat === 0) cadence.passModes = [];
+  cadence.passModes.push(both);
+  if (beat === 2 && cadence.passModes.length === 3) {
+    spool.refrain = {
+      order: cadence.order.slice(),
+      steps: cadence.steps.slice().reverse(),
+      modes: cadence.passModes.slice().reverse(),
+      index: 0,
+      passModes: [],
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play refrain or hush pair.'
+    };
+    cadence.passModes = [];
+  }
+  cadence.index = (beat + 1) % 3;
+  FFK.forEach(renderEchoCadence);
+}
+
+function refrainCardState(refrain, slot) {
+  return slot === refrain.index ? 'active' : refrain.history[slot] ? 'done' : 'upcoming';
+}
+
+function refrainSummary(spool, slot, entry, status) {
+  const refrain = spool.refrain;
+  const step = refrain.steps[slot];
+  const {lead, partner} = unfoldFold(refrain.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const two = one + ' and Pick ' + second.pick + ' ' + second.notes;
+  const name = 'Beat ' + (slot + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  if (!entry) {
+    const {both, unison} = codaPairMode(spool, lead, partner, refrain.modes[slot]);
+    return name + (!both ? 'Lead only' : unison ? 'Unison' : 'Both') + ', kept or hushed, ' + two + '.';
+  }
+  const mode = !entry.both ? 'Lead only, ' + one : (entry.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function refrainCardStatus(spool, slot) {
+  const status = refrainCardState(spool.refrain, slot);
+  const done = status === 'done';
+  return refrainSummary(spool, slot, done ? spool.refrain.history[slot] : null, done ? 'played' : status);
+}
+
+function playCadenceRefrain(hushed) {
+  const spool = hocket?.spool;
+  const refrain = spool?.refrain;
+  if (!refrain) return;
+  const slot = refrain.index;
+  const step = refrain.steps[slot];
+  const {lead, partner} = unfoldFold(refrain.order, step);
+  const center = lead === partner;
+  const want = center ? false : hushed ? false : refrain.modes[slot];
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, want);
+  const tones = [...new Set([...leadVoice.tones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, action: hushed ? 'Hushed' : 'Kept', unison, center, tones};
+  entry.summary = refrainSummary(spool, slot, entry, 'played');
+  if (slot === 0 && refrain.history[0]) refrain.history = [null, null, null];
+  refrain.history[slot] = entry;
+  refrain.message = audio + entry.summary;
+  if (slot === 0) refrain.passModes = [];
+  refrain.passModes.push(both);
+  if (slot === 2 && refrain.passModes.length === 3) {
+    spool.pivot = {
+      order: refrain.order.slice(),
+      steps: refrain.steps.slice(),
+      modes: refrain.passModes.slice(),
+      passVoices: [],
+      index: 0,
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play pivot or pivot partner.'
+    };
+    refrain.passModes = [];
+  }
+  refrain.index = (slot + 1) % 3;
+  FFK.forEach(renderCadenceRefrain);
+}
+
+function pivotCardState(pivot, slot) {
+  return slot === pivot.index ? 'active' : pivot.history[slot] ? 'done' : 'upcoming';
+}
+
+function pivotSummary(spool, slot, entry, status) {
+  const pivot = spool.pivot;
+  const step = pivot.steps[slot];
+  const {lead, partner} = unfoldFold(pivot.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const secondOne = 'Pick ' + second.pick + ' ' + second.notes;
+  const two = one + ' and ' + secondOne;
+  const name = 'Beat ' + (slot + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  if (!entry) {
+    const {both, unison} = codaPairMode(spool, lead, partner, pivot.modes[slot]);
+    return name + (!both ? 'Lead only' : unison ? 'Unison' : 'Both') + ', kept or pivot, ' + two + '.';
+  }
+  const mode = entry.partnerOnly ? 'Partner only, ' + secondOne
+    : !entry.both ? 'Lead only, ' + one
+    : (entry.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function pivotCardStatus(spool, slot) {
+  const status = pivotCardState(spool.pivot, slot);
+  const done = status === 'done';
+  return pivotSummary(spool, slot, done ? spool.pivot.history[slot] : null, done ? 'played' : status);
+}
+
+function playRefrainPivot(pivotPartner) {
+  const spool = hocket?.spool;
+  const pivot = spool?.pivot;
+  if (!pivot) return;
+  const slot = pivot.index;
+  const step = pivot.steps[slot];
+  const {lead, partner} = unfoldFold(pivot.order, step);
+  const center = lead === partner;
+  const partnerOnly = !center && pivotPartner;
+  const both = !center && !pivotPartner && pivot.modes[slot];
+  const {unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, both);
+  const activeTones = partnerOnly ? partnerVoice.tones : leadVoice.tones;
+  const tones = [...new Set([...activeTones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, partnerOnly, action: pivotPartner ? 'Pivot' : 'Kept', unison, center, tones};
+  entry.summary = pivotSummary(spool, slot, entry, 'played');
+  if (slot === 0 && pivot.history[0]) pivot.history = [null, null, null];
+  pivot.history[slot] = entry;
+  pivot.message = audio + entry.summary;
+  if (slot === 0) pivot.passVoices = [];
+  if (!pivot.passVoices) pivot.passVoices = [];
+  pivot.passVoices.push(partnerOnly ? 'partner' : both ? 'both' : 'lead');
+  if (slot === 2 && pivot.passVoices.length === 3) {
+    spool.mirror = {
+      order: pivot.order.slice(),
+      steps: pivot.steps.slice(),
+      voices: pivot.passVoices.slice(),
+      passVoices: [],
+      index: 0,
+      history: [null, null, null],
+      message: 'Beat 1 ready. Play mirror or mirror voice.'
+    };
+    pivot.passVoices = [];
+  }
+  pivot.index = (slot + 1) % 3;
+  FFK.forEach(renderRefrainPivot);
+}
+
+function mirrorVoiceKnown(spool, lead, partner, voice) {
+  const info = codaPairMode(spool, lead, partner, voice === 'both');
+  return {...info, partnerOnly: lead !== partner && voice === 'partner'};
+}
+
+function voiceSummary(spool, board, slot, entry, status, verb) {
+  const step = board.steps[slot];
+  const {lead, partner} = unfoldFold(board.order, step);
+  const first = codaPick(spool, lead), second = codaPick(spool, partner);
+  const one = 'Pick ' + first.pick + ' ' + first.notes;
+  const secondOne = 'Pick ' + second.pick + ' ' + second.notes;
+  const two = one + ' and ' + secondOne;
+  const name = 'Beat ' + (slot + 1) + ' ' + status + ': ' + UNFOLD_FOLDS[step] + ', ';
+  if (lead === partner) return name + (entry ? entry.action + ', ' : '') + 'Single, ' + one + '.';
+  const view = entry || mirrorVoiceKnown(spool, lead, partner, board.voices[slot]);
+  if (!entry) {
+    const cue = view.partnerOnly ? 'Partner only' : view.unison ? 'Unison' : view.both ? 'Both' : 'Lead only';
+    return name + cue + ', kept or ' + verb + ', ' + two + '.';
+  }
+  const mode = view.partnerOnly ? 'Partner only, ' + secondOne
+    : !view.both ? 'Lead only, ' + one
+    : (view.unison ? 'Unison, ' : 'Both, ') + two;
+  return name + entry.action + ', ' + mode + '.';
+}
+
+function voiceCardStatus(spool, board, slot, verb) {
+  const status = pivotCardState(board, slot);
+  const done = status === 'done';
+  return voiceSummary(spool, board, slot, done ? board.history[slot] : null, done ? 'played' : status, verb);
+}
+
+function playVoiceStep(board, shiftRole, actionLabel, verb, shiftFn, onPassDone) {
+  const spool = hocket?.spool;
+  if (!board) return;
+  const slot = board.index;
+  const step = board.steps[slot];
+  const {lead, partner} = unfoldFold(board.order, step);
+  const center = lead === partner;
+  const playedVoice = center ? 'lead' : shiftRole ? shiftFn(board.voices[slot]) : board.voices[slot];
+  const partnerOnly = !center && playedVoice === 'partner';
+  const {both, unison, leadVoice, partnerVoice} = codaPairMode(spool, lead, partner, !center && playedVoice === 'both');
+  const activeTones = partnerOnly ? partnerVoice.tones : leadVoice.tones;
+  const tones = [...new Set([...activeTones, ...(both ? partnerVoice.tones : [])])];
+  const audio = tones.length ? soundRibbonTones(state.ribbonKeepsake.role, tones) : '';
+  const entry = {both, partnerOnly, action: shiftRole ? actionLabel : 'Kept', unison, center, tones};
+  entry.summary = voiceSummary(spool, board, slot, entry, 'played', verb);
+  if (slot === 0 && board.history[0]) board.history = [null, null, null];
+  board.history[slot] = entry;
+  board.message = audio + entry.summary;
+  if (onPassDone) onPassDone(spool, board, slot, playedVoice);
+  board.index = (slot + 1) % 3;
+}
+
+function announceVoiceCard(key, boardPrefix, statusPrefix, verb, slot) {
+  const spool = hocket?.spool;
+  const board = spool?.[key];
+  if (!board) return;
+  board.message = voiceCardStatus(spool, board, slot, verb);
+  FFK.forEach(panel => {
+    $(boardPrefix + panel).dataset.msgKey = board.message;
+    $(statusPrefix + panel).textContent = board.message;
+  });
+}
+
+function renderVoiceBoard(panel, key, title, subLabel, groupLabel, boardPrefix, figPrefix, statusPrefix, verb) {
+  const spool = hocket?.spool;
+  const boardObj = spool?.[key];
+  const board = $(boardPrefix + panel);
+  const figKey = boardObj ? JSON.stringify([boardObj.order, boardObj.steps, boardObj.voices, boardObj.index, boardObj.history, spool.beats.map(b => b.tones)]) : '';
+  const msgKey = boardObj ? boardObj.message : '';
+  board.hidden = !boardObj;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (boardObj) {
+      const cards = boardObj.steps.map((step, slot) => {
+        const {lead, partner} = unfoldFold(boardObj.order, step);
+        const status = pivotCardState(boardObj, slot);
+        const entry = status === 'done' ? boardObj.history[slot] : null;
+        const known = lead === partner ? null : mirrorVoiceKnown(spool, lead, partner, boardObj.voices[slot]);
+        return renderCodaCard(spool, (slot + 1) + '. ' + CADENCE_STEPS[step], 'data-slot', slot, status, entry, lead, partner,
+          voiceCardStatus(spool, boardObj, slot, verb), 'CENTER 1×', known);
+      });
+      $(figPrefix + panel).innerHTML = '<header><strong>' + title + '</strong><span>' + subLabel + ' · ' +
+        boardObj.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="' + groupLabel + '">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (boardObj) $(statusPrefix + panel).textContent = boardObj.message;
+  }
+}
+
+function mirrorCardStatus(spool, slot) {
+  return voiceCardStatus(spool, spool.mirror, slot, 'mirror');
+}
+
+function playPivotMirror(swapRole) {
+  playVoiceStep(hocket?.spool?.mirror, swapRole, 'Mirror', 'mirror',
+    v => v === 'lead' ? 'partner' : v === 'partner' ? 'lead' : 'both',
+    (spool, mirror, slot, playedVoice) => {
+      if (slot === 0) mirror.passVoices = [];
+      if (!mirror.passVoices) mirror.passVoices = [];
+      mirror.passVoices.push(playedVoice);
+      if (slot === 2 && mirror.passVoices.length === 3) {
+        spool.bloom = {
+          order: mirror.order.slice(),
+          steps: mirror.steps.slice().reverse(),
+          voices: mirror.passVoices.slice().reverse(),
+          passVoices: [],
+          index: 0,
+          history: [null, null, null],
+          message: 'Beat 1 ready. Play bloom or bloom voice.'
+        };
+        mirror.passVoices = [];
+      }
+    });
+  FFK.forEach(renderPivotMirror);
+}
+
+function announceMirrorCard(slot) {
+  announceVoiceCard('mirror', 'mirrorBoard_', 'mirrorStatus_', 'mirror', slot);
+}
+
+function renderPivotMirror(panel) {
+  renderMirrorBloom(panel);
+  renderVoiceBoard(panel, 'mirror', 'Pivot Mirror', 'Mirror', 'Pivot Mirror beats',
+    'mirrorBoard_', 'mirrorFig_', 'mirrorStatus_', 'mirror');
+}
+
+function playMirrorBloom(cycleRole) {
+  playVoiceStep(hocket?.spool?.bloom, cycleRole, 'Bloom', 'bloom',
+    v => v === 'lead' ? 'both' : v === 'both' ? 'partner' : 'lead',
+    (spool, bloom, slot, playedVoice) => {
+      if (slot === 0) bloom.passVoices = [];
+      if (!bloom.passVoices) bloom.passVoices = [];
+      bloom.passVoices.push(playedVoice);
+      if (slot === 2 && bloom.passVoices.length === 3) {
+        spool.spiral = {
+          order: bloom.order.slice(),
+          steps: [bloom.steps[1], bloom.steps[2], bloom.steps[0]],
+          voices: [bloom.passVoices[1], bloom.passVoices[2], bloom.passVoices[0]],
+          index: 0,
+          history: [null, null, null],
+          message: 'Beat 1 ready. Play spiral or spiral voice.'
+        };
+        bloom.passVoices = [];
+      }
+    });
+  FFK.forEach(renderMirrorBloom);
+}
+
+function announceBloomCard(slot) {
+  announceVoiceCard('bloom', 'bloomBoard_', 'bloomStatus_', 'bloom', slot);
+}
+
+function renderMirrorBloom(panel) {
+  renderBloomSpiral(panel);
+  renderVoiceBoard(panel, 'bloom', 'Mirror Bloom', 'Bloom', 'Mirror Bloom beats',
+    'bloomBoard_', 'bloomFig_', 'bloomStatus_', 'bloom');
+}
+
+function playBloomSpiral(cycleRole) {
+  playVoiceStep(hocket?.spool?.spiral, cycleRole, 'Spiral', 'spiral',
+    v => v === 'lead' ? 'partner' : v === 'partner' ? 'both' : 'lead');
+  FFK.forEach(renderBloomSpiral);
+}
+
+function announceSpiralCard(slot) {
+  announceVoiceCard('spiral', 'spiralBoard_', 'spiralStatus_', 'spiral', slot);
+}
+
+function renderBloomSpiral(panel) {
+  renderVoiceBoard(panel, 'spiral', 'Bloom Spiral', 'Spiral', 'Bloom Spiral beats',
+    'spiralBoard_', 'spiralFig_', 'spiralStatus_', 'spiral');
+}
+
+function announcePivotCard(slot) {
+  const spool = hocket?.spool;
+  if (!spool?.pivot) return;
+  spool.pivot.message = pivotCardStatus(spool, slot);
+  FFK.forEach(panel => {
+    $('pivotBoard_' + panel).dataset.msgKey = spool.pivot.message;
+    $('pivotStatus_' + panel).textContent = spool.pivot.message;
+  });
+}
+
+function renderRefrainPivot(panel) {
+  renderPivotMirror(panel);
+  const spool = hocket?.spool;
+  const pivot = spool?.pivot;
+  const board = $('pivotBoard_' + panel);
+  const figKey = pivot ? JSON.stringify([pivot.order, pivot.steps, pivot.modes, pivot.index, pivot.history, spool.beats.map(b => b.tones)]) : '';
+  const msgKey = pivot ? pivot.message : '';
+  board.hidden = !pivot;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (pivot) {
+      const cards = pivot.steps.map((step, slot) => {
+        const {lead, partner} = unfoldFold(pivot.order, step);
+        const status = pivotCardState(pivot, slot);
+        const entry = status === 'done' ? pivot.history[slot] : null;
+        const known = lead === partner ? null : codaPairMode(spool, lead, partner, pivot.modes[slot]);
+        return renderCodaCard(spool, (slot + 1) + '. ' + CADENCE_STEPS[step], 'data-slot', slot, status, entry, lead, partner,
+          pivotCardStatus(spool, slot), 'CENTER 1×', known);
+      });
+      $('pivotFig_' + panel).innerHTML = '<header><strong>Refrain Pivot</strong><span>Pivot · ' +
+        pivot.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Refrain Pivot beats">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (pivot) $('pivotStatus_' + panel).textContent = pivot.message;
+  }
+}
+
+function announceRefrainCard(slot) {
+  const spool = hocket?.spool;
+  if (!spool?.refrain) return;
+  spool.refrain.message = refrainCardStatus(spool, slot);
+  FFK.forEach(panel => {
+    $('refrainBoard_' + panel).dataset.msgKey = spool.refrain.message;
+    $('refrainStatus_' + panel).textContent = spool.refrain.message;
+  });
+}
+
+function renderCadenceRefrain(panel) {
+  renderRefrainPivot(panel);
+  const spool = hocket?.spool;
+  const refrain = spool?.refrain;
+  const board = $('refrainBoard_' + panel);
+  const figKey = refrain ? JSON.stringify([refrain.order, refrain.steps, refrain.modes, refrain.index, refrain.history, spool.beats.map(b => b.tones)]) : '';
+  const msgKey = refrain ? refrain.message : '';
+  board.hidden = !refrain;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (refrain) {
+      const cards = refrain.steps.map((step, slot) => {
+        const {lead, partner} = unfoldFold(refrain.order, step);
+        const status = refrainCardState(refrain, slot);
+        const entry = status === 'done' ? refrain.history[slot] : null;
+        const known = lead === partner ? null : codaPairMode(spool, lead, partner, refrain.modes[slot]);
+        return renderCodaCard(spool, (slot + 1) + '. ' + CADENCE_STEPS[step], 'data-slot', slot, status, entry, lead, partner,
+          refrainCardStatus(spool, slot), 'CENTER 1×', known);
+      });
+      $('refrainFig_' + panel).innerHTML = '<header><strong>Cadence Refrain</strong><span>Return · ' +
+        refrain.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Cadence Refrain beats">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (refrain) $('refrainStatus_' + panel).textContent = refrain.message;
+  }
+}
+
+function announceCadenceCard(beat) {
+  const spool = hocket?.spool;
+  if (!spool?.cadence) return;
+  spool.cadence.message = cadenceCardStatus(spool, beat);
+  FFK.forEach(panel => {
+    $('cadenceBoard_' + panel).dataset.msgKey = spool.cadence.message;
+    $('cadenceStatus_' + panel).textContent = spool.cadence.message;
+  });
+}
+
+function renderEchoCadence(panel) {
+  renderCadenceRefrain(panel);
+  const spool = hocket?.spool;
+  const cadence = spool?.cadence;
+  const board = $('cadenceBoard_' + panel);
+  const figKey = cadence ? JSON.stringify([cadence.order, cadence.modes, cadence.steps, cadence.index, cadence.history, spool.names]) : '';
+  const msgKey = cadence ? cadence.message : '';
+  board.hidden = !cadence;
+  if (board.dataset.figKey !== figKey) {
+    board.dataset.figKey = figKey;
+    if (cadence) {
+      const cards = cadence.steps.map((step, beat) => {
+        const {lead, partner} = unfoldFold(cadence.order, step);
+        const status = cadenceCardState(cadence, beat);
+        const entry = status === 'done' ? cadence.history[beat] : null;
+        const known = lead === partner ? null : codaPairMode(spool, lead, partner, cadence.modes[step - 1]);
+        return renderCodaCard(spool, (beat + 1) + '. ' + CADENCE_STEPS[step], 'data-beat', beat, status, entry, lead, partner,
+          cadenceCardStatus(spool, beat), 'CENTER 1×', known);
+      });
+      $('cadenceFig_' + panel).innerHTML = '<header><strong>Echo Cadence</strong><span>Walk · ' +
+        cadence.steps.map(step => CADENCE_STEPS[step]).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Echo Cadence beats">' +
+        cards.join('') + '</div>';
+    }
+  }
+  if (board.dataset.msgKey !== msgKey) {
+    board.dataset.msgKey = msgKey;
+    if (cadence) $('cadenceStatus_' + panel).textContent = cadence.message;
+  }
+}
+
+function announceEchoCard(step) {
+  const spool = hocket?.spool;
+  if (!spool?.echo) return;
+  spool.echo.message = echoCardStatus(spool, step);
+  FFK.forEach(panel => { $('echoStatus_' + panel).textContent = spool.echo.message; });
+}
+
+function renderUnfoldEcho(panel) {
+  renderEchoCadence(panel);
+  const spool = hocket?.spool;
+  const echo = spool?.echo;
+  $('echoBoard_' + panel).hidden = !echo;
+  if (!echo) return;
+  const cards = UNFOLD_TITLES.map((title, step) => {
+    const {lead, partner} = unfoldFold(echo.order, step);
+    const status = echoCardState(echo, step);
+    const entry = status === 'done' ? echo.history[step] : null;
+    const known = lead === partner ? null : codaPairMode(spool, lead, partner, echo.modes[step - 1]);
+    return renderCodaCard(spool, title, 'data-step', step, status, entry, lead, partner, echoCardStatus(spool, step), 'CENTER 1×', known);
+  });
+  $('echoFig_' + panel).innerHTML = '<header><strong>Unfold Echo</strong><span>Pick order · ' +
+    echo.order.map(index => index + 1).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Unfold Echo steps">' +
+    cards.join('') + '</div>';
+  $('echoStatus_' + panel).textContent = echo.message;
+}
+
+function announceUnfoldCard(step) {
+  const spool = hocket?.spool;
+  if (!spool?.unfold) return;
+  spool.unfold.message = unfoldCardStatus(spool, step);
+  FFK.forEach(panel => { $('unfoldStatus_' + panel).textContent = spool.unfold.message; });
+}
+
+function renderCodaUnfold(panel) {
+  renderUnfoldEcho(panel);
+  const spool = hocket?.spool;
+  const unfold = spool?.unfold;
+  $('unfoldBoard_' + panel).hidden = !unfold;
+  if (!unfold) return;
+  const cards = UNFOLD_TITLES.map((title, step) => {
+    const {lead, partner} = unfoldFold(unfold.order, step);
+    const status = unfoldCardState(unfold, step);
+    const entry = status === 'done' ? unfold.history[step] : null;
+    return renderCodaCard(spool, title, 'data-step', step, status, entry, lead, partner, unfoldCardStatus(spool, step), 'CENTER 1×');
+  });
+  $('unfoldFig_' + panel).innerHTML = '<header><strong>Coda Unfold</strong><span>Pick order · ' +
+    unfold.order.map(index => index + 1).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Coda Unfold steps">' +
+    cards.join('') + '</div>';
+  $('unfoldStatus_' + panel).textContent = unfold.message;
+}
+
+function announceSpoolCard(fold) {
+  const spool = hocket?.spool;
+  if (!spool?.coda) return;
+  spool.coda.message = codaCardStatus(spool, fold);
+  FFK.forEach(panel => { $('scodaStatus_' + panel).textContent = spool.coda.message; });
+}
+
+function renderSpoolCoda(panel) {
+  renderCodaUnfold(panel);
+  const spool = hocket?.spool;
+  const coda = spool?.coda;
+  $('scodaBoard_' + panel).hidden = !coda;
+  if (!coda) return;
+  const cards = SCODA_TITLES.map((title, fold) => {
+    const {lead, partner} = codaFold(coda.order, fold);
+    const status = codaCardState(coda, fold);
+    const entry = status === 'done' ? coda.history[fold] : null;
+    const center = lead === partner;
+    const bridged = !!entry?.both;
+    function node(index, role, included) {
+      const pick = codaPick(spool, index);
+      const shape = pick.rest ? '◇' : center ? '▶●◀' : included ? '●' : '○';
+      const kind = pick.rest ? 'rest' : included ? 'filled' : 'ring';
+      return '<span class="scoda-node" data-role="' + role + '" data-shape="' + kind + '"><i aria-hidden="true">' +
+        shape + '</i><b>' + pick.pick + ':' + pick.notes + '</b></span>';
+    }
+    const pair = center ? node(lead, 'center', true) : node(lead, 'lead', true) +
+      (bridged ? '<span class="scoda-bridge" aria-hidden="true">═══</span>' : '') + node(partner, 'partner', bridged);
+    const badge = center ? 'FINAL 1×' : entry ? (!entry.both ? 'LEAD 1×' : entry.unison ? 'UNISON 1×' : 'BOTH 2×')
+      : status === 'active' ? 'NEXT' : 'READY';
+    const icon = status === 'done' ? '✓' : status === 'active' ? '▶' : '';
+    return '<div class="scoda-card" role="button" tabindex="0" data-fold="' + fold + '" data-state="' + status + '"' +
+      (status === 'active' ? ' aria-current="step"' : '') + ' aria-label="' + title + '. ' + codaCardStatus(spool, fold) +
+      '"><strong class="scoda-title"><span class="scoda-icon" aria-hidden="true">' + icon + '</span>' + title +
+      '</strong><div class="scoda-pair" data-bridge="' + bridged + '"' + (center ? ' data-center' : '') + '>' + pair +
+      '</div><small class="scoda-badge"' + (entry || center ? '' : ' data-pending') + '>' + badge + '</small></div>';
+  });
+  $('scodaFig_' + panel).innerHTML = '<header><strong>Spool Coda</strong><span>Pick order · ' +
+    coda.order.map(index => index + 1).join(' ') + '</span></header><div class="scoda-cards" role="group" aria-label="Spool Coda folds">' +
+    cards.join('') + '</div>';
+  $('scodaStatus_' + panel).textContent = coda.message;
+}
+
+function renderSpool(panel) {
+  renderSpoolCoda(panel);
+  const spool = hocket?.spool;
+  $('spoolBoard_' + panel).hidden = !spool;
+  if (!spool) return;
+  const cells = spool.beats.map((voice, i) => {
+    const spent = i < spool.first || i > spool.last;
+    const first = i === spool.first, last = i === spool.last;
+    const label = spent ? 'Taken' : first && last ? 'Either end' : first ? 'First' : last ? 'Last' : 'Waiting';
+    const mark = spent ? '✓' : first && last ? '▸ ◂' : first ? '▸' : last ? '◂' : '━';
+    return '<li data-spent="' + spent + '"><b>' + (i + 1) + '</b><i aria-hidden="true">' + mark + '</i><small>' + label + '</small></li>';
+  });
+  $('spoolFig_' + panel).innerHTML = '<header><strong>Hocket Spool</strong><span>' + (spool.last - spool.first + 1) + ' left</span></header><ol aria-label="Recorded beats">' + cells.join('') + '</ol>';
+  $('spoolStatus_' + panel).textContent = spool.message;
+}
+
+function renderHocket(panel) {
+  renderSpool(panel);
+  const board = $('hocketBoard_' + panel);
+  board.hidden = !hocket;
+  if (!hocket) return;
+  const ending = state.ribbonKeepsake.stitches.length;
+  const tailReady = hocket.choices.length === ending && hocket.beat < ending;
+  $('hocketCall_' + panel).textContent = tailReady ? 'Play final reply' : 'Play call now';
+  $('hocketReply_' + panel).disabled = tailReady;
+  $('hocketStatus_' + panel).textContent = hocket.message;
+  const columns = Array.from({length: ending + 1}, (_, i) => i);
+  const heads = columns.map(i => {
+    const active = i === hocket.beat ? ' aria-current="step"' : '';
+    return '<th scope="col"' + active + '>' + (i === ending ? '5 · End' : i + 1) + '</th>';
+  }).join('');
+  function lane(reply) {
+    const name = reply ? 'Reply' : 'Call';
+    const cells = columns.map(i => {
+      const stitch = hocketPart(i, reply);
+      if (!stitch) return '<td><span aria-label="No stitch">·</span></td>';
+      const sound = stitch.tones.length ? stitch.tones.map(id => byId(id).name).join(' + ') : 'Rest';
+      const phase = i > hocket.beat ? 'queued' : 'played';
+      const mark = stitch.tones.length ? '♪'.repeat(stitch.tones.length) : 'Rest';
+      const label = 'Source ' + stitch.pulse + ', ' + sound + ', ' + phase;
+      return '<td data-pulse="' + stitch.pulse + '" data-phase="' + phase + '" aria-label="' + label + '"><b aria-hidden="true">' + mark + '</b><small>Source ' + stitch.pulse + '</small>' + (phase === 'queued' ? '<small>Queued</small>' : '') + '</td>';
+    }).join('');
+    return '<tr data-lane="' + name + '"><th scope="row">' + name + '</th>' + cells + '</tr>';
+  }
+  const beatLabel = hocket.beat < 0 ? 'Ready' : hocket.beat === ending ? 'Complete' : 'Beat ' + (hocket.beat + 1) + ' of 5';
+  $('hocketFig_' + panel).innerHTML = '<header><strong>Signal Hocket</strong><span>' + beatLabel + '</span></header><table aria-label="Call and Reply score"><thead><tr><th scope="col">Beat</th>' + heads + '</tr></thead><tbody>' + lane(false) + lane(true) + '</tbody></table>';
+}
+
+let signalStep = 0;
+let signalHeard = false;
+let signalMessage = '';
+let signalRetries = 0;
+
+function listenSignal() {
+  const card = state.ribbonKeepsake;
+  if (!card) return;
+  if (signalStep === card.stitches.length) {
+    signalStep = 0;
+    hocket = null;
+  }
+  const stitch = card.stitches[signalStep];
+  const notes = stitch.tones.map(id => byId(id).name).join(' + ') || 'Rest';
+  const audio = stitch.tones.length ? soundRibbonTones(card.role, stitch.tones) : '';
+  signalHeard = true;
+  signalMessage = audio + 'Stitch ' + (signalStep + 1) + '/4 · source ' + stitch.pulse + ' · ' + notes + '. Signal notes or rest.';
+  FFK.forEach(renderSignals);
+}
+
+function answerSignal(panel, rest) {
+  const card = state.ribbonKeepsake;
+  if (!card || !signalHeard) return;
+  const stitch = card.stitches[signalStep];
+  if (rest !== (stitch.tones.length === 0)) {
+    signalRetries++;
+    signalMessage = 'Retry ' + signalRetries + '. Stitch ' + (signalStep + 1) + ' is still open. Listen again or change your signal.';
+  } else {
+    signalStep++;
+    signalHeard = false;
+    signalRetries = 0;
+    if (signalStep === card.stitches.length) hocket = {choices: [], beat: -1, message: 'Choose Call or Reply for stitch 1.'};
+    signalMessage = signalStep === card.stitches.length
+      ? '4/4 signals matched. Round complete. Signal Hocket is open. Listen to start the flags again.'
+      : 'Matched ' + signalStep + '/4. Listen to stitch ' + (signalStep + 1) + '.';
+  }
+  FFK.forEach(renderSignals);
+  if (!signalHeard) $('signalListen_' + panel).focus();
+}
+
+function renderSignals(panel) {
+  renderHocket(panel);
+  const card = state.ribbonKeepsake;
+  const board = $('signalBoard_' + panel);
+  board.hidden = !card;
+  if (!card) return;
+  const complete = signalStep === card.stitches.length;
+  $('signalListen_' + panel).textContent = complete ? 'Listen again from stitch 1' : signalHeard ? 'Replay stitch' : 'Listen to stitch ' + (signalStep + 1);
+  $('signalNotes_' + panel).disabled = $('signalRest_' + panel).disabled = !signalHeard;
+  $('signalStatus_' + panel).textContent = signalMessage || 'Listen to the first stitch.';
+  const rows = card.stitches.map((stitch, i) => {
+    const current = i === signalStep;
+    const revealed = i < signalStep || (current && signalHeard);
+    const phase = i < signalStep ? 'matched' : current ? 'current' : 'waiting';
+    const caption = i < signalStep ? 'Matched' : current ? 'Your turn' : 'Waiting';
+    const mark = !revealed ? '·' : stitch.tones.length ? '◆'.repeat(stitch.tones.length) : '—';
+    const name = revealed ? stitch.tones.map(id => byId(id).name).join(' + ') || 'Rest' : '';
+    return `<li data-phase="${phase}" data-pulse="${stitch.pulse}"><span class="signal-flag">${i + 1}</span><small>${caption}</small><b aria-hidden="true">${mark}</b><span>${name}</span></li>`;
+  }).join('');
+  $('signalFig_' + panel).innerHTML = `<header><strong>Stitch Signals</strong><span>${signalStep} / 4 matched</span></header><ol aria-label="Four ribbon signals in printed order">${rows}</ol>`;
+}
+
+
+function printRibbonKeepsake(panel) {
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  if (!ribbon?.rotation?.printReady) return;
+  const start = ribbon.rotation.start;
+  const order = ribbon.order.slice(start).concat(ribbon.order.slice(0, start));
+  const previous = state.ribbonKeepsake;
+  const stitches = ribbonScore(trio, take, shuttle, order).map(({pulse, lane, voice, tones}) => ({pulse, lane, voice, tones}));
+  state.ribbonKeepsake = {ver: 1, role: state.rosette.playbill.folio.fold.strip.swatch.mark.score.role, start, stitches};
+  if (save()) {
+    ribbon.rotation.printReady = false;
+    keepsakePlayed = 0;
+    signalStep = 0;
+    signalHeard = false;
+    signalRetries = 0;
+    signalMessage = '';
+    hocket = null;
+    keepsakeMessage = 'Ribbon printed. Play the first stitch or keep it for later.';
+  } else {
+    if (previous) state.ribbonKeepsake = previous;
+    else delete state.ribbonKeepsake;
+    keepsakeMessage = 'Could not save the ribbon.';
+  }
+  FFK.forEach(renderRibbonKeepsake);
+  if (!ribbon.rotation.printReady) $('keepsakePlay_' + panel).focus();
+}
+
+function readRibbonKeepsake(rewind) {
+  const card = state.ribbonKeepsake;
+  if (!card) return;
+  if (rewind) {
+    keepsakePlayed = 0;
+    keepsakeMessage = 'Rewound to stitch 1 · source ' + card.stitches[0].pulse + '.';
+  } else {
+    const index = keepsakePlayed % 4;
+    const stitch = card.stitches[index];
+    const sound = stitch.tones.length ? soundRibbonTones(card.role, stitch.tones) : '';
+    keepsakePlayed = index + 1;
+    const names = stitch.tones.map(id => byId(id).name).join(' + ') || 'Rest';
+    keepsakeMessage = sound + 'Stitch ' + keepsakePlayed + '/4 · source ' + stitch.pulse + ' · ' + names
+      + '. Next: stitch ' + (keepsakePlayed % 4 + 1) + '.';
+  }
+  FFK.forEach(renderRibbonKeepsake);
+}
+
+function renderRibbonKeepsake(panel) {
+  renderSignals(panel);
+  const card = state.ribbonKeepsake;
+  const rotation = wreathCadence?.trio?.canon?.cutoff?.flip?.weave?.shuttle?.sampler?.ribbon?.rotation;
+  const ready = Boolean(rotation?.printReady);
+  const board = $('keepsakeBoard_' + panel);
+  board.hidden = !rotation && !card;
+  const print = $('keepsakePrint_' + panel);
+  print.textContent = card ? 'Replace printed ribbon' : 'Print ribbon';
+  print.disabled = !ready;
+  $('keepsakePlay_' + panel).disabled = !card;
+  $('keepsakeRewind_' + panel).disabled = !card;
+  const status = $('keepsakeStatus_' + panel);
+  const offer = ready ? 'A full lap is ready to print.' : '';
+  status.textContent = [keepsakeMessage, offer].filter(Boolean).join(' ');
+  const score = $('keepsakeFig_' + panel);
+  score.hidden = !card;
+  if (!card) { score.replaceChildren(); return; }
+  const stitches = card.stitches.map(({pulse, lane, voice, tones}, i) => {
+    const next = i === keepsakePlayed % 4;
+    const last = i === keepsakePlayed - 1;
+    const label = next ? 'Next' : last ? 'Played' : '';
+    const source = (lane === 'West') === (pulse % 2 === 1) ? 'Kept' : 'Flip';
+    const notes = tones.map(id => byId(id).name).join(' + ') || 'Rest';
+    const pitches = tones.map(id => chVoice(card.role, id).p).join(' · ');
+    return `<li data-stitch="${i+1}" data-pulse="${pulse}" data-phase="${next ? 'next' : last ? 'last' : 'ready'}">
+      <span class="stitch-number" aria-label="Stitch ${i+1}">${i+1}</span>
+      <span class="stitch-notes"><strong>${notes}</strong><small>Source ${pulse} · ${lane} · ${source} ${voice}</small></span>
+      <span class="stitch-cue"><b>${label}</b><small>${pitches || '—'}</small></span></li>`;
+  }).join('');
+  score.innerHTML = `<header><strong>Ribbon Keepsake</strong><span>${CAP[card.role]} · start slot ${card.start+1}</span></header>
+    <ol aria-label="Four stitches in printed order">${stitches}</ol>`;
+}
+
+function renderRibbonRotation(panel) {
+  renderRibbonKeepsake(panel);
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  const rotation = ribbon?.rotation;
+  const fig = $('rotationFig_' + panel);
+  $('rotationBoard_' + panel).hidden = !rotation;
+  for (const name of ['Left','Right','Play']) $('rotation' + name + '_' + panel).disabled = !rotation;
+  $('rotationStatus_' + panel).textContent = rotation?.message || '';
+  if (!rotation) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['start','next','last','played','order']) delete fig.dataset[key];
+    return;
+  }
+  const {start, played} = rotation;
+  const next = (start + played) % 4, last = played ? (next + 3) % 4 : -1;
+  Object.assign(fig.dataset, {start:start+1, next:next+1, last:last < 0 ? '' : last+1, played, order:ribbon.order.join(',')});
+  const notes = ribbonScore(trio, take, shuttle, ribbon.order);
+  const description = ['Ribbon Rotation', 'Start: slot ' + (start + 1),
+    'Next: slot ' + (next + 1) + ', source pulse ' + notes[next].pulse,
+    last < 0 ? 'No pulse played yet' : 'Last played: slot ' + (last + 1) + ', source pulse ' + notes[last].pulse];
+  const positions = [[92,68],[151,126],[92,184],[33,126]];
+  const slots = notes.map(({pulse,lane,source,voice,names,pitches}, i) => {
+    const [x,y] = positions[i];
+    const markers = [i === start && 'Start', i === last && 'Played', i === next && 'Next'].filter(Boolean);
+    description.push('Slot ' + (i + 1) + ', source pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice +
+      ', ' + names + (pitches ? ', ' + pitches : '') + (markers.length ? ', ' + markers.join(', ') : ''));
+    const fill = i === next ? '#ffe7a1' : i === last ? '#efc2a6' : '#e0eee9';
+    return `<g transform="translate(${x} ${y})" data-rotation-slot="${i+1}" data-source-pulse="${pulse}" data-lane="${lane}"
+      data-source="${source}" data-voice="${voice}" data-pitches="${names}" data-start="${i===start}" data-next="${i===next}" data-last="${i===last}">
+      <rect x="-29" y="-22" width="58" height="46" rx="7" fill="${fill}" stroke="${i===start ? '#f8cb76' : '#7d9c99'}" stroke-width="${i===start ? 3 : 1}"/>
+      <text x="0" y="-9" text-anchor="middle" fill="#35484d" font-size="9">Slot ${i+1}</text>
+      <text x="0" y="6" text-anchor="middle" fill="#243f42" font-weight="bold" font-size="13">Pulse ${pulse}</text>
+      <text x="0" y="18" text-anchor="middle" fill="#523e2c" font-size="8" font-weight="bold">${markers.join(' + ')}</text></g>`;
+  }).join('');
+  const detail = (index, title, y) => {
+    if (index < 0) return `<text x="192" y="${y}" fill="#e1e9e2" font-size="11">No pulse played yet</text>`;
+    const step = notes[index];
+    return `<g transform="translate(192 ${y})">
+      <text font-size="11" font-weight="bold" fill="#f0dcaa">${title}</text>
+      <text y="17" font-size="13" font-weight="bold" fill="#fbf2e2">Slot ${index+1} · Pulse ${step.pulse}</text>
+      <text y="32" font-size="11" fill="#f0f4e9">${step.lane} · ${step.source} ${step.voice}</text>
+      <text y="47" font-size="10" fill="#f0f4e9">${step.names}</text>
+      <text y="61" font-size="10" fill="#d4e4db">${step.pitches}</text></g>`;
+  };
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 354 218" aria-hidden="true" font-family="sans-serif">
+    <rect width="354" height="218" rx="8" fill="#254248"/>
+    <text x="11" y="27" fill="#ffebc2" font-family="Georgia,serif" font-size="22">Ribbon Rotation</text>
+    <text x="343" y="24" text-anchor="end" fill="#ecf1e4" font-size="11">Start: slot ${start+1}</text>
+    <circle cx="92" cy="126" r="58" fill="none" stroke="#96bbb5" stroke-width="3"/>
+    <path d="m129 77 11 8-13-1m12 83-11 7 5-12m-80 11-7-10 12 4m-12-81 12-7-5 12" fill="#ecca87"/>
+    <text x="92" y="130" text-anchor="middle" fill="#f4e5bc" font-size="12">${played}/4</text>
+    ${slots}${detail(next,'Next',57)}${detail(last,'Last played',142)}</svg>`;
+}
+
+function renderSamplerRibbon(panel) {
+  renderRibbonRotation(panel);
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const ribbon = shuttle?.sampler?.ribbon;
+  const fig = $('traceFig_' + panel);
+  $('traceBoard_' + panel).hidden = !ribbon;
+  $('traceFirst_' + panel).disabled = !ribbon;
+  $('traceLast_' + panel).disabled = !ribbon;
+  $('traceStatus_' + panel).textContent = ribbon?.message || '';
+  if (!ribbon) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['played','target','low','high','order']) delete fig.dataset[key];
+    return;
+  }
+  const {played, low, high, order} = ribbon;
+  const next = played % 4, target = order[next];
+  Object.assign(fig.dataset, {played, target, low, high, order: order.join(',')});
+  const description = ['Sampler Ribbon', 'Next: step ' + (next + 1) + '/4, source pulse ' + target,
+    'First: pulse ' + low, 'Last: pulse ' + high];
+  const steps = ribbonScore(trio, take, shuttle, order);
+  const tabs = steps.map(({pulse,lane,source,voice,names,pitches}, i) => {
+    const current = i + 1 === played, pending = i === next;
+    const traced = played !== 4 && i < played;
+    const phase = current ? 'playing' : traced ? 'traced' : 'ready';
+    const marker = current ? 'PLAYED' : pending ? 'NEXT' : traced ? 'TRACED' : '';
+    description.push('Step ' + (i+1) + ', pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice +
+      ', ' + names + (pitches ? ', ' + pitches : '') + (marker ? ', ' + marker.toLowerCase() : ''));
+    const fill = pending ? '#fff1ae' : current ? '#efb19b' : traced ? '#dacbc8' : '#eeddd0';
+    return `<g transform="translate(${9 + 85 * i} 44)" data-ribbon-step="${i+1}" data-source-pulse="${pulse}" data-lane="${lane}"
+      data-source="${source}" data-voice="${voice}" data-pitches="${names}" data-next="${pending}" data-phase="${phase}">
+      <path d="M0 0H83V75L42 66 0 75Z" fill="${fill}"/>
+      <text x="41" y="14" text-anchor="middle" fill="#5a4342" font-size="10">Step ${i+1}</text>
+      <text x="41" y="44" text-anchor="middle" fill="#432f3b" font-family="Georgia,serif" font-size="30">${pulse}</text>
+      <text x="41" y="59" text-anchor="middle" fill="#433235" font-size="9" font-weight="bold">${marker}</text></g>`;
+  }).join('');
+  const cue = steps[next];
+  const last = played ? steps[played - 1] : null;
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 356 199" aria-hidden="true" font-family="sans-serif">
+    <rect width="356" height="199" rx="8" fill="#483642"/>
+    <text x="10" y="26" fill="#fff0c2" font-family="Georgia,serif" font-size="23">Sampler Ribbon</text>
+    <text x="347" y="24" text-anchor="end" fill="#f9eadb" font-size="11">${played}/4 traced</text>
+    <path d="M3 39H353" stroke="#dfad8f" stroke-width="3"/>${tabs}
+    <text x="11" y="136" font-weight="bold" font-size="13" fill="#fff1b3">Target: pulse ${target} · ${cue.lane} · ${cue.source} ${cue.voice}</text>
+    <text x="11" y="151" font-size="11" fill="#fff4e4">${cue.names}${cue.pitches ? ' · ' + cue.pitches : ''}</text>
+    <text x="11" y="170" font-size="11" fill="#fff4e4">First: pulse ${low} · Last: pulse ${high}</text>
+    <text x="11" y="186" font-size="11" fill="#f2d2c5">${last ? 'Last played: pulse ' + last.pulse + ' · ' + last.names : 'Choose an end to trace the first step.'}</text></svg>`;
+}
+
+function renderShuttleSampler(panel) {
+  renderSamplerRibbon(panel);
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const sampler = shuttle?.sampler;
+  const fig = $('samplerFig_' + panel);
+  $('samplerBoard_' + panel).hidden = !sampler;
+  $('samplerFirst_' + panel).disabled = !sampler;
+  $('samplerLast_' + panel).disabled = !sampler;
+  $('samplerStatus_' + panel).textContent = sampler?.message || '';
+  if (!sampler) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['low','high','last','pick']) delete fig.dataset[key];
+    return;
+  }
+  const {low, high, last, pick} = sampler;
+  Object.assign(fig.dataset, {low, high, last, pick});
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const description = ['Shuttle Sampler', 'First: pulse ' + low, 'Last: pulse ' + high];
+  if (last) description.push('Last played: pulse ' + last + ', ' + pick);
+  const cards = shuttle.lanes.map((lane, index) => {
+    const pulse = index + 1;
+    const {source, voice} = weavePart(take.voices[index], index, lane);
+    const notes = cutoffPart(trio, index, voice);
+    const names = notes.map(note => note.name).join(' + ') || 'Rest';
+    const pitches = notes.map(note => chVoice(role, note.id).p).join(' · ');
+    const available = pulse >= low && pulse <= high;
+    const endpoint = pulse === low && pulse === high ? 'both' : pulse === low ? 'first' : pulse === high ? 'last' : '';
+    const label = {both: 'FIRST + LAST', first: 'FIRST', last: 'LAST'}[endpoint] || (available ? 'IN SET' : 'SAMPLED');
+    const recent = last === pulse;
+    description.push('Pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice + ', ' + names +
+      (pitches ? ', ' + pitches : '') + ', ' + label.toLowerCase() + (recent ? ', last played' : ''));
+    return `<g transform="translate(${8 + index % 2 * 173} ${49 + Math.floor(index / 2) * 88})"
+      data-sample-pulse="${pulse}" data-lane="${lane}" data-source="${source}" data-voice="${voice}" data-pitches="${names}"
+      data-phase="${available ? 'available' : 'sampled'}" data-endpoint="${endpoint}" data-last="${recent}">
+      <rect width="165" height="81" rx="5" fill="${available ? '#eff4e9' : '#d4d1c5'}" stroke="${recent ? '#ffcf83' : '#9bab9f'}" stroke-width="${recent ? 3 : 1}"/>
+      <rect x="5" y="5" width="23" height="19" rx="3" fill="#354b41"/>
+      <text x="16.5" y="19" text-anchor="middle" fill="#fff2c9" font-size="13" font-weight="bold">${pulse}</text>
+      <text x="157" y="18" text-anchor="end" fill="#335743" font-size="10" font-weight="bold">${label}</text>
+      <text x="8" y="40" font-size="12" font-weight="bold" fill="#253830">${lane} · ${source} ${voice}</text>
+      <text x="8" y="56" font-size="11" fill="#26342f">${names}</text>
+      <text x="8" y="72" fill="#37453b" font-size="9">${pitches}</text>
+      ${recent ? '<text x="157" y="73" text-anchor="end" fill="#723d18" font-weight="bold" font-size="8">LAST PLAYED</text>' : ''}</g>`;
+  }).join('');
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 354 225" aria-hidden="true" font-family="sans-serif">
+    <rect width="354" height="225" rx="8" fill="#30453d"/>
+    <text x="10" y="26" fill="#ffe9b2" font-family="Georgia,serif" font-size="23">Shuttle Sampler</text>
+    <text x="342" y="23" text-anchor="end" fill="#faf1d8" font-size="11">${high - low + 1} available</text>
+    <text x="10" y="42" fill="#d5e6d8" font-size="10">First: pulse ${low} · Last: pulse ${high}</text>${cards}</svg>`;
+}
+
+function renderShuttleReturn(panel) {
+  renderShuttleSampler(panel);
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const shuttle = take?.flip?.weave?.shuttle;
+  const fig = $('shuttleFig_' + panel);
+  $('shuttleBoard_' + panel).hidden = !shuttle;
+  $('shuttlePlay_' + panel).disabled = !shuttle;
+  $('shuttleStatus_' + panel).textContent = shuttle?.message || '';
+  if (!shuttle) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    return;
+  }
+  fig.dataset.played = shuttle.played;
+  const next = shuttle.played % 4 + 1;
+  const description = ['Shuttle Return', 'Next: return ' + next + '/4, source pulse ' + (5 - next)];
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const stops = [...shuttle.lanes].reverse().map((lane, step) => {
+    const pulse = 3 - step;
+    const {source, voice} = weavePart(take.voices[pulse], pulse, lane);
+    const notes = cutoffPart(trio, pulse, voice);
+    return {lane, source, voice, pulse: pulse + 1, names: notes.map(note => note.name).join(' + ') || 'Rest',
+      pitches: notes.map(note => chVoice(role, note.id).p).join(' · '), x: lane === 'West' ? 27 : 67, y: 67 + step * 53};
+  });
+  const thread = stops.map((stop, i) => {
+    if (i === 0) return 'M' + stop.x + ' ' + stop.y;
+    const prev = stops[i - 1], half = (prev.y + stop.y) / 2;
+    return 'C' + prev.x + ' ' + half + ' ' + stop.x + ' ' + half + ' ' + stop.x + ' ' + stop.y;
+  }).join(' ');
+  const rows = stops.map(({lane,source,voice,pulse,names,pitches,x,y}, i) => {
+    const step = i + 1, active = step === shuttle.played, pending = step === next;
+    description.push('Return ' + step + ', source pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice + ', ' + names +
+      (pitches ? ', ' + pitches : '') + (active ? ', playing' : '') + (pending ? ', next' : ''));
+    return `<g data-return-step="${step}" data-source-pulse="${pulse}" data-lane="${lane}" data-source="${source}" data-voice="${voice}"
+      data-pitches="${names}" data-next="${pending}" data-phase="${active ? 'playing' : 'ready'}">
+      <circle cx="${x}" cy="${y}" r="11" stroke="#f6d796" stroke-width="2" fill="${active ? '#73351d' : '#30445b'}"/>
+      <text x="${x}" y="${y+4}" fill="#ffefc8" font-size="12" font-weight="bold" text-anchor="middle">${pulse}</text>
+      <g transform="translate(89 ${y-18})">
+        <rect width="252" height="47" rx="4" fill="${active ? '#ffde9e' : '#f5f0df'}"/>
+        <text x="8" y="15" fill="#493b36" font-size="11" font-weight="bold">Pulse ${pulse} · ${lane} · ${source} ${voice}</text>
+        <text x="8" y="32" fill="#263346" font-size="12">${names}</text>
+        <text x="243" y="41" text-anchor="end" fill="#374252" font-size="9">${pitches}</text>
+        <text x="244" y="14" text-anchor="end" font-weight="bold" fill="#65371e" font-size="9">${active ? 'PLAYING' : pending ? 'NEXT' : ''}</text>
+      </g></g>`;
+  }).join('');
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 350 261" aria-hidden="true" font-family="sans-serif">
+    <rect width="350" height="261" rx="8" fill="#253747"/>
+    <text x="9" y="25" fill="#ffe2ad" font-family="Georgia,serif" font-size="23">Shuttle Return</text>
+    <text x="340" y="22" text-anchor="end" fill="#fff2cf" font-size="11">${shuttle.played ? 'Return ' + shuttle.played + '/4' : 'Ready'}</text>
+    <text x="27" y="44" text-anchor="middle" fill="#f9ddb4" font-size="9">West</text>
+    <text x="67" y="44" text-anchor="middle" fill="#f9ddb4" font-size="9">East</text>
+    <text x="96" y="44" fill="#f9ddb4" font-size="10">Saved lap · 4 → 3 → 2 → 1</text>
+    <path d="${thread}" fill="none" stroke="#f2bc73" stroke-width="4"/>${rows}</svg>`;
+}
+
+function renderFlipWeave(panel) {
+  renderShuttleReturn(panel);
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const weave = take?.flip?.weave;
+  const fig = $('weaveFig_' + panel);
+  $('weaveBoard_' + panel).hidden = !weave;
+  $('weaveWest_' + panel).disabled = !weave;
+  $('weaveEast_' + panel).disabled = !weave;
+  $('weaveStatus_' + panel).textContent = weave?.message || '';
+  if (!weave) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    delete fig.dataset.lane;
+    return;
+  }
+  fig.dataset.played = weave.played;
+  fig.dataset.lane = weave.lane;
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const nextPulse = weave.played % 4 + 1;
+  const description = ['Flip Weave', 'Next: pulse ' + nextPulse + '/4'];
+  const rows = take.voices.map((kept, index) => {
+    const pulse = index + 1;
+    const y = 54 + 52 * index;
+    const cells = ['West', 'East'].map((lane, side) => {
+      const {source, voice} = weavePart(kept, index, lane);
+      const notes = cutoffPart(trio, index, voice);
+      const names = notes.map(note => note.name).join(' + ') || 'Rest';
+      const pitches = notes.map(note => chVoice(role, note.id).p).join(' · ');
+      const active = weave.played === pulse && weave.lane === lane;
+      description.push('Pulse ' + pulse + ', ' + lane + ', ' + source + ', ' + voice + ', ' + names +
+        (pitches ? ', ' + pitches : '') + (active ? ', playing' : ''));
+      const tint = source === 'Kept' ? '#7c392e' : '#244e67';
+      const x = side ? 198 : 8;
+      return `<g transform="translate(${x} ${y})" data-weave-lane="${lane}" data-source="${source}" data-voice="${voice}"
+        data-pitches="${names}" data-phase="${active ? 'playing' : 'ready'}">
+        <rect width="144" height="46" rx="4" fill="${active ? '#fff0a3' : '#faf5e7'}" stroke="${active ? '#f8cf6b' : '#a8a291'}"/>
+        <text x="7" y="14" font-weight="bold" font-size="11" fill="${tint}">${source} · ${voice}</text>
+        ${active ? '<path d="M133 6l6 5-6 5Z" fill="#47364d"/>' : ''}
+        <text x="7" y="29" font-size="10" fill="#262c37">${names}</text>
+        <text x="7" y="41" font-size="9" fill="#434956">${pitches}</text></g>`;
+    }).join('');
+    const leftColor = index % 2 ? '#9fdaea' : '#f3ad83';
+    const rightColor = index % 2 ? '#f3ad83' : '#9fdaea';
+    const cross = index === 3 ? '' : `<g fill="none" stroke-linecap="round" stroke-width="3">
+      <path d="M157 ${y+24}C157 ${y+48} 193 ${y+52} 193 ${y+76}" stroke="${leftColor}"/>
+      <path d="M193 ${y+24}C193 ${y+48} 157 ${y+52} 157 ${y+76}" stroke="#263044" stroke-width="7"/>
+      <path d="M193 ${y+24}C193 ${y+48} 157 ${y+52} 157 ${y+76}" stroke="${rightColor}"/></g>`;
+    return `<g data-weave-pulse="${pulse}" data-next="${pulse === nextPulse}">${cross}${cells}
+      <circle cx="157" cy="${y+24}" r="3" fill="${leftColor}"/><circle cx="193" cy="${y+24}" r="3" fill="${rightColor}"/>
+      <text x="175" y="${y+28}" text-anchor="middle" fill="#fff3cf" font-size="12" font-weight="bold">${pulse}</text>
+      ${pulse === nextPulse ? `<text x="175" y="${y+39}" text-anchor="middle" font-weight="bold" font-size="8" fill="#fff3cf" stroke="#263044" stroke-width="3" paint-order="stroke">NEXT</text>` : ''}</g>`;
+  }).join('');
+  fig.setAttribute('aria-label', description.join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 350 264" aria-hidden="true" font-family="sans-serif">
+    <rect width="350" height="264" rx="8" fill="#263044"/>
+    <text x="9" y="26" fill="#fff1c2" font-family="Georgia,serif" font-size="23">Flip Weave</text>
+    <text x="340" y="23" fill="#e6e9ee" text-anchor="end" font-size="11">${weave.played ? weave.lane + ' · Pulse ' + weave.played + '/4' : 'Ready'}</text>
+    <text x="13" y="47" fill="#fff3cf" font-size="11" font-weight="bold">West</text>
+    <text x="204" y="47" fill="#fff3cf" font-size="11" font-weight="bold">East</text>${rows}</svg>`;
+}
+
+function renderCutoffFlip(panel) {
+  renderFlipWeave(panel);
+  const trio = wreathCadence?.trio;
+  const take = trio?.canon?.cutoff;
+  const flip = take?.flip;
+  const board = $('flipBoard_' + panel), fig = $('flipFig_' + panel);
+  board.hidden = !flip;
+  $('flipPlay_' + panel).disabled = !flip;
+  $('flipStatus_' + panel).textContent = flip?.message || '';
+  if (!flip) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    return;
+  }
+  const role = state.rosette.playbill.folio.fold.strip.swatch.mark.score.role;
+  const description = [];
+  const rows = take.voices.map((kept, index) => {
+    const pulse = index + 1, flipped = oppositeCutoffVoice(kept);
+    const active = pulse === flip.played;
+    function lane(voice, x) {
+      const notes = cutoffPart(trio, index, voice);
+      const names = notes.map(note => note.name).join(' + ') || 'Rest';
+      const pitches = notes.map(note => chVoice(role, note.id).p).join(' · ');
+      const glyph = !notes.length ? '<path d="M0 0h10" stroke="currentColor" stroke-width="2.2"/>'
+        : voice === 'Lead' ? '<circle cx="5" r="4" fill="currentColor"/>'
+        : '<path d="m5 -5 5 5 -5 5 -5 -5Z" fill="currentColor"/>';
+      const ink = voice === 'Lead' ? '#68391e' : '#214f54';
+      const svg = `<g transform="translate(${x} 0)">
+        <g transform="translate(1 12)" color="${ink}">${glyph}</g>
+        <text x="17" y="16" font-weight="bold" font-size="12" fill="${ink}">${voice}</text>
+        <text x="0" y="30" font-size="10" fill="#243137">${names}</text>
+        <text x="0" y="42" font-size="9" fill="#465859">${pitches}</text></g>`;
+      return {names, pitches, svg};
+    }
+    const left = lane(kept, 36), right = lane(flipped, 197);
+    description.push('Pulse ' + pulse + ', kept ' + kept + ', ' + left.names + ', flipped ' +
+      flipped + ', ' + right.names + (active ? ', playing' : '') +
+      (left.pitches ? '. Kept notes: ' + left.pitches : '') +
+      (right.pitches ? '. Flipped notes: ' + right.pitches : ''));
+    return `<g transform="translate(0 ${54 + 51 * index})" data-flip-pulse="${pulse}" data-kept="${kept}"
+      data-flipped="${flipped}" data-pitches="${right.names}" data-phase="${active ? 'playing' : 'ready'}">
+      <rect x="6" y="0" width="338" height="47" rx="4" fill="${active ? '#fff0be' : '#eaf1e8'}"/>
+      <path d="M182 5v37" stroke="#9aa9a2"/>
+      ${active ? '<path d="M10 17l5 6-5 6Z" fill="#533052"/>' : ''}
+      <text x="22" y="27" text-anchor="middle" fill="#30484a" font-size="13" font-weight="bold">${pulse}</text>
+      ${left.svg}${right.svg}</g>`;
+  }).join('');
+  fig.dataset.played = flip.played;
+  fig.setAttribute('aria-label', ['Cutoff Flip', ...description].join('. '));
+  fig.innerHTML = `<svg viewBox="0 0 350 259" font-family="sans-serif" aria-hidden="true">
+    <rect width="350" height="259" rx="8" fill="#203e43"/>
+    <text x="12" y="25" font-family="Georgia,serif" font-size="23" fill="#ffe8b0">Cutoff Flip</text>
+    <text x="337" y="22" text-anchor="end" font-size="11" fill="#f1f5e9">${flip.played ? 'Pulse ' + flip.played + ' / 4' : 'Ready'}</text>
+    <text x="36" y="46" font-size="11" font-weight="bold" fill="#f6e5c6">Kept voice</text>
+    <text x="197" y="46" font-size="11" font-weight="bold" fill="#d4eee7">Flipped voice</text>${rows}</svg>`;
+}
+
+function renderCutoff(panel) {
+  renderCutoffFlip(panel);
+  const trio = wreathCadence?.trio;
+  const canon = trio?.canon;
+  const take = canon?.cutoff;
+  const complete = take?.voices.length === 4;
+  const board = $('cfBoard_' + panel), fig = $('cfFig_' + panel);
+  board.hidden = !canon?.cutoffReady;
+  const east = $('cfEast_' + panel);
+  east.disabled = !canon?.cutoffReady;
+  east.textContent = (complete ? 'Replay next pulse' : take ? 'Show pulse cue' : 'Open cutoff') + ' · Sneak-east';
+  const north = $('cfLead_' + panel);
+  north.disabled = !take;
+  north.textContent = (complete ? 'Start fresh take' : 'Keep lead') + ' · North';
+  $('cfEcho_' + panel).disabled = !take || complete;
+  $('cfStatus_' + panel).textContent = take?.message || '';
+  fig.hidden = !take;
+  if (!take) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    delete fig.dataset.recorded;
+    return;
+  }
+  fig.dataset.played = take.played;
+  fig.dataset.recorded = take.voices.length;
+  const description = [];
+  const rows = [0,1,2,3].map(index => {
+    const voice = take.voices[index] || '';
+    const notes = voice ? cutoffPart(trio, index, voice) : [];
+    const pitches = notes.map(note => note.name).join(' + ') || (voice ? 'Rest' : '');
+    const pulse = index + 1;
+    const active = take.played === pulse;
+    const editing = !complete && index === take.voices.length;
+    const phase = active ? 'playing' : voice ? 'kept' : 'empty';
+    const marker = active ? 'PLAYING' : editing ? 'CHOOSE' : '';
+    description.push('Pulse ' + pulse + ', ' + (voice ? voice + ', ' + pitches : 'empty') +
+      (active ? ', playing' : editing ? ', choose' : ''));
+    const mark = !voice ? '' : !notes.length
+      ? '<path d="M18 14h14" stroke="#602f54" stroke-width="3"/>'
+      : voice === 'Lead' ? '<circle cx="25" cy="14" r="5" fill="#96522e"/>'
+      : '<path d="M25 8l6 6 -6 6 -6 -6Z" fill="#317770"/>';
+    return `<g transform="translate(8 ${38 + 40 * index})" data-cutoff-pulse="${pulse}" data-voice="${voice}" data-pitches="${pitches}" data-phase="${phase}">
+      <rect x="0" y="0" width="304" height="36" rx="4" fill="${active?'#ffedb5':editing?'#fff8e9':'#ece2d4'}" stroke="${active||editing?'#b98e6c':'#685363'}"/>
+      <text x="7" y="19" font-size="13" fill="#4e3343">${pulse}</text>${mark}
+      <text x="42" y="14" font-size="12" font-weight="bold" fill="#402b38">${voice||'—'}</text>
+      <text x="42" y="29" font-size="12" fill="#403440">${pitches}</text>
+      <text x="295" y="15" text-anchor="end" font-size="9" font-weight="bold" fill="#5d3b4c">${marker}</text></g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 203" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="203" rx="8" fill="#412e40"/>
+    <text x="10" y="26" font-family="Georgia,serif" font-size="22" fill="#fff2d3">Canon Cutoff</text>
+    <text x="310" y="24" text-anchor="end" font-size="11" fill="#fce3cf">${take.voices.length}/4 kept</text>${rows}</svg>`;
+  fig.setAttribute('aria-label', ['Canon Cutoff', ...description].join('. '));
+}
+
+function renderPetalCanon(panel) {
+  renderCutoff(panel);
+  const trio = wreathCadence?.trio;
+  const canon = trio?.canon;
+  const board = $('pcBoard_' + panel);
+  const fig = $('pcFig_' + panel);
+  board.hidden = !canon;
+  $('pcPlay_' + panel).disabled = !canon;
+  $('pcStatus_' + panel).textContent = canon?.message || '';
+  if (!canon) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    delete fig.dataset.played;
+    delete fig.dataset.next;
+    return;
+  }
+  const played = canon.played;
+  const next = played % 4 + 1;
+  Object.assign(fig.dataset, {played, next});
+  const descriptions = [];
+  const columns = [0,1,2,3].map(index => {
+    const pulse = petalCanonPulse(trio, index);
+    const pitches = pulse.pitches.map(note => note.name).join(' + ');
+    const number = index + 1;
+    const active = number === played;
+    const x = 91 + 63 * index;
+    descriptions.push('Pulse ' + number + ', ' + canonParts(pulse) + ', ' + pitches + (active ? ', playing' : ''));
+    const leadMark = pulse.lead
+      ? `<circle cx="0" cy="81" r="12" fill="#ffd099"/><text y="85" fill="#3c2723">${pulse.lead}</text>`
+      : '<path d="M-5 81H5" stroke="#aebdc9" stroke-width="2"/>';
+    const echoMark = pulse.echo
+      ? `<path d="M0 103l14 14 -14 14 -14 -14Z" fill="#95e7dd"/><text y="121" fill="#12383b">${pulse.echo}</text>`
+      : '<path d="M-5 117H5" stroke="#aebdc9" stroke-width="2"/>';
+    return `<g transform="translate(${x} 0)" text-anchor="middle" data-canon-pulse="${number}" data-lead="${pulse.lead || ''}" data-echo="${pulse.echo || ''}" data-pitches="${pitches}" data-phase="${active ? 'playing' : 'ready'}">
+      <rect x="-24" y="37" width="48" height="105" rx="7" fill="${active?'#384959':'#243441'}" stroke="${active?'#ffedc5':'#4c606d'}" stroke-width="${active?2:1}"/>
+      <text y="55" fill="#f2f1e5" font-size="12" font-weight="bold">${number}</text>
+      <g font-size="12" font-weight="bold">${leadMark}${echoMark}</g>
+      ${active ? '<path d="M-6 137H6" stroke="#ffedc5" stroke-width="3"/>' : ''}</g>`;
+  }).join('');
+  const current = played ? petalCanonPulse(trio, played - 1) : null;
+  const caption = current ? canonParts(current) : 'Lead enters on pulse 1';
+  const notes = current ? current.pitches.map(note=>note.name).join(' + ') : 'Echo enters on pulse 2';
+  fig.innerHTML = `<svg viewBox="0 0 320 197" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="197" rx="9" fill="#172632"/>
+    <text x="11" y="26" font-family="Georgia,serif" font-size="22" fill="#ffe6b6">Petal Canon</text>
+    <text x="308" y="23" text-anchor="end" font-size="10" font-weight="bold" fill="#cce8e4">${played?'PULSE '+played+'/4':'READY'}</text>
+    <text x="13" y="55" fill="#c4d1dc" font-size="10">PULSE</text>
+    <text x="13" y="85" fill="#ffd099" font-size="13" font-weight="bold">Lead</text>
+    <text x="13" y="121" fill="#95e7dd" font-size="13" font-weight="bold">Echo</text>
+    ${columns}
+    <text x="12" y="163" fill="#fff0d2" font-size="14" font-weight="bold">${caption}</text>
+    <text x="12" y="183" fill="#d2e7e8" font-size="13">${notes}</text></svg>`;
+  fig.setAttribute('aria-label', ['Petal Canon', ...descriptions, 'Next: pulse ' + next].join('. '));
+}
+
+function renderTrio(panel) {
+  renderPetalCanon(panel);
+  const board = $('wtBoard_' + panel);
+  board.hidden = wreathCadence?.marks.length !== 3;
+  const trio = wreathCadence?.trio;
+  const complete = trio?.choices.length === 3;
+  const start = $('wtStart_' + panel);
+  start.disabled = board.hidden;
+  start.textContent = trio ? 'Restart trio · Sneak-south' : 'Open trio · Sneak-south';
+  for (const voice of ['Departure','Arrival','Both']) $('wt' + voice + '_' + panel).disabled = !trio || complete;
+  $('wtPlay_' + panel).disabled = !complete;
+  $('wtStatus_' + panel).textContent = trio?.message || '';
+  const fig = $('wtFig_' + panel);
+  fig.hidden = !trio;
+  if (!trio) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['count','direction','played','next']) delete fig.dataset[key];
+    return;
+  }
+  const count = trio.choices.length;
+  const direction = rosetteRound.direction === 1 ? 'clockwise' : 'counterclockwise';
+  const next = complete ? trio.played % 3 + 1 : '';
+  Object.assign(fig.dataset, {count, direction, played: trio.played, next});
+  const descriptions = [];
+  const rows = [0,1,2].map(i => {
+    const [from, to] = cadenceEdge(i).map(petal => petal + 1);
+    const choice = trio.choices[i] || '';
+    const pitches = choice ? trioChord(i, choice).map(note => note.name).join(' + ') : '';
+    const playing = trio.played === i + 1;
+    const phase = playing ? 'playing' : choice ? 'recorded' : i === count ? 'current' : 'waiting';
+    const edge = 'Petals ' + from + ' → ' + to;
+    const phaseText = {playing:'PLAYING', recorded:'', current:'CHOOSE', waiting:'WAITING'}[phase];
+    const call = choice === 'Departure' || choice === 'Both';
+    const reply = choice === 'Arrival' || choice === 'Both';
+    descriptions.push('Beat ' + (i + 1) + ', petals ' + from + ' to ' + to + ', ' +
+      (choice ? choice + ', ' + pitches + ', ' + phase : phase));
+    return `<g transform="translate(0 ${42 + 51*i})" data-trio-beat="${i+1}" data-choice="${choice}" data-from="${from}" data-to="${to}" data-pitches="${pitches}" data-phase="${phase}">
+      <rect x="7" width="306" height="47" rx="5" fill="${playing ? '#fff2c9' : '#f6edda'}"/>
+      <path d="M37 6V40" stroke="#c4b79d"/>
+      <text x="22" y="29" text-anchor="middle" font-family="Georgia,serif" font-size="20" fill="#2f4245">${i+1}</text>
+      <text x="46" y="15" font-size="10" fill="#3b4c50">${edge}</text>
+      <path d="M49 33Q67 14 87 33" stroke="#ab8e74" stroke-width="1.2" fill="none"/>
+      <circle cx="49" cy="33" r="4" stroke="#924626" stroke-width="1.5" fill="${call ? '#a6542b' : '#f6edda'}"/>
+      <path d="M87 28l5 5-5 5-5-5z" stroke="#51477c" stroke-width="1.5" fill="${reply ? '#65558e' : '#f6edda'}"/>
+      <text x="116" y="18" fill="#273937" font-size="14" font-weight="bold">${choice || '—'}</text>
+      <text x="116" y="37" fill="#344945" font-size="11">${pitches}</text>
+      <text x="302" y="16" text-anchor="end" fill="#634e29" font-size="9" font-weight="bold">${phaseText}</text>
+    </g>`;
+  }).join('');
+  fig.innerHTML = `<svg viewBox="0 0 320 198" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="198" rx="9" fill="#263d3c"/>
+    <text x="11" y="27" fill="#fff0c6" font-family="Georgia,serif" font-size="22">Wreath Trio</text>
+    <text x="308" y="25" fill="#e0e9de" text-anchor="end" font-size="11">${count}/3 beats</text>${rows}</svg>`;
+  fig.setAttribute('aria-label', ['Wreath Trio, ' + direction, ...descriptions, trio.message].join('. '));
+}
+
+let rosetteRound = null;
+
+function startRound() {
+  if (!state.rosette) return;
+  wreathCadence = null;
+  rosetteRound = {current: 0, direction: 0, steps: 0, message: 'Seated at petal 1. Choose a direction.'};
+  FFK.forEach(renderRound);
+}
+
+function stepRound(direction) {
+  const card = state.rosette;
+  if (!card || !rosetteRound) return;
+  const from = rosetteRound.current;
+  const current = (from + direction + 3) % 3;
+  const continueLap = direction === rosetteRound.direction && rosetteRound.steps < 3;
+  const steps = continueLap ? rosetteRound.steps + 1 : 1;
+  const notes = rosetteNotes(card);
+  const played = soundDialPair(card.playbill.folio.fold, [notes[from].panel, notes[current].panel]);
+  const way = direction === 1 ? 'clockwise' : 'counterclockwise';
+  const progress = steps === 3 ? 'Round complete. Choose either direction for a new lap.' : steps + '/3 ' + way + '.';
+  const reversed = rosetteRound.direction === -direction;
+  wreathCadence = null;
+  rosetteRound = {current, direction, steps, message: played + (reversed ? 'Reversed. ' : '') + 'Petal ' + (from + 1) + ' → ' + (current + 1) + '. ' + progress};
+  FFK.forEach(renderRound);
+}
+
+function renderRound(panel) {
+  renderWreathCadence(panel);
+  const card = state.rosette;
+  const round = rosetteRound;
+  $('roundBoard_' + panel).hidden = !card;
+  const start = $('roundStart_' + panel);
+  start.disabled = !card;
+  start.textContent = round ? 'Reset round · Top' : 'Start round · Top';
+  $('roundWest_' + panel).disabled = $('roundEast_' + panel).disabled = !round;
+  const fig = $('roundFig_' + panel);
+  fig.hidden = !round;
+  $('roundStatus_' + panel).textContent = round ? round.message : '';
+  if (!round || !card) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    for (const key of ['current','from','direction','steps','closed']) delete fig.dataset[key];
+    return;
+  }
+
+  const {current, direction, steps} = round;
+  const closed = steps === 3;
+  const from = (current - direction + 3) % 3;
+  const way = direction === 1 ? 'clockwise' : direction === -1 ? 'counterclockwise' : '';
+  Object.assign(fig.dataset, {current: current + 1, from: steps ? from + 1 : '', direction: way, steps, closed});
+  // Edges are indexed by their clockwise departure petal, even on a westward lap.
+  const traced = [];
+  for (let i = 0; i < steps; i++) traced.push((current - direction * i - (direction === 1 ? 1 : 0) + 6) % 3);
+  const routes = ['M76 49A49 49 0 0 1 118.4 122.5','M118.4 122.5A49 49 0 0 1 33.6 122.5','M33.6 122.5A49 49 0 0 1 76 49'];
+  const arcs = routes.map((path, i) => {
+    const label = (i + 1) + '-' + ((i + 1) % 3 + 1);
+    const joined = traced[0] === i;
+    const lit = traced.includes(i);
+    return `<g data-round-edge="${label}" data-traced="${lit}" data-joined="${joined}">
+      <path d="${path}" fill="none" stroke="${joined ? '#ffdc8e' : lit ? '#a8dbbe' : '#75838a'}" stroke-width="${joined ? 6 : 2.5}" ${lit ? '' : 'stroke-dasharray="2 5"'}/>
+      ${joined ? `<path d="${path}" fill="none" stroke="#68502c" stroke-width="1.3"/>` : ''}</g>`;
+  }).join('');
+  const points = [[76,49],[118.4,122.5],[33.6,122.5]];
+  const notes = rosetteNotes(card);
+  const petals = notes.map((note, i) => {
+    const [x,y] = points[i];
+    const active = i === current;
+    const ink = ['#f8bfb3','#a8dbbe','#cebbf2'][i];
+    const label = active ? 'HERE' : i === from && steps ? 'FROM' : '';
+    const row = 57 + i * 37;
+    return `<g data-round-petal="${i+1}" data-stamp="${note.stamp}" data-panel="${note.panel+1}" data-current="${active}">
+      <g transform="translate(${x} ${y})">
+        <path d="M0 -18C8 -16 16 -9 16 0C16 11 5 16 0 19C-5 16 -16 11 -16 0C-16 -9 -8 -16 0 -18Z" fill="#27363a" stroke="${active ? '#ffe5a1' : ink}" stroke-width="${active ? 3.5 : 1.7}"/>
+        <text y="5" text-anchor="middle" font-size="15" font-weight="bold" fill="${ink}">${i+1}</text>
+      </g>
+      <path d="M151 ${row-8}H307" stroke="${ink}" opacity=".5"/>
+      <text x="152" y="${row+5}" font-size="11" fill="${ink}">Petal ${i+1} · Stamp ${note.stamp}</text>
+      <text x="307" y="${row+5}" text-anchor="end" font-size="9" font-weight="bold" fill="#ffe5a1">${label}</text>
+      <text x="152" y="${row+19}" font-size="10" fill="#e0e5d9">${note.voice} · Panel ${note.panel+1}</text></g>`;
+  }).join('');
+  const wreath = closed ? Array.from({length: 18}, (_, i) =>
+    `<path transform="rotate(${20*i} 76 98)" d="M76 37q-9 -2 -10 -9q9 1 10 9Z" fill="#e6c778"/>`).join('') : '';
+  const heading = closed ? 'ROUND COMPLETE' : steps ? way.toUpperCase() : 'AT THE LECTERN';
+  fig.innerHTML = `<svg viewBox="0 0 320 170" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="170" rx="8" fill="#19282d"/>
+    <text x="12" y="24" font-family="Georgia,serif" fill="#ffe5b9" font-size="21">Rosette Round</text>
+    <text x="306" y="23" text-anchor="end" fill="#d9dbbc" font-size="9" letter-spacing=".7">${heading}</text>
+    ${wreath}${arcs}
+    <text x="76" y="96" text-anchor="middle" fill="#ffe5a1" font-size="18" font-family="Georgia,serif">${steps} / 3</text>
+    <text x="76" y="109" text-anchor="middle" fill="#d9dbbc" font-size="8">${closed ? 'CLOSED' : 'STEPS'}</text>
+    ${petals}</svg>`;
+  const entries = notes.map((note, i) => 'Petal ' + (i+1) + ', ' + medleyLabel(note));
+  fig.setAttribute('aria-label', 'Rosette Round. ' + entries.join('. ') + '. At petal ' + (current+1) + '. ' + round.message);
+}
+
+function keepRosette() {
+  if (encoreStep !== 3 || rosetteClaimed || !state.playbill) return;
+  const previous = state.rosette;
+  state.rosette = {ver: 1, playbill: JSON.parse(JSON.stringify(state.playbill)),
+    pins: medleyPins.map(note => note.stamp)};
+  if (save()) {
+    wreathCadence = null;
+    rosetteRound = null;
+    rosetteClaimed = true;
+    rosettePlayed = 0;
+    rosetteMessage = 'Rosette kept on this device. ';
+  } else {
+    if (previous) state.rosette = previous;
+    else delete state.rosette;
+    rosetteMessage = 'Could not save this rosette. Please try again. ';
+  }
+  FFK.forEach(renderRosette);
+}
+
+function playRosettePetal() {
+  const card = state.rosette;
+  if (!card) return;
+  const index = rosettePlayed % 3;
+  const note = rosetteNotes(card)[index];
+  rosettePlayed = index + 1;
+  rosetteMessage = soundDialPair(card.playbill.folio.fold, [note.panel]) + 'Played petal '
+    + rosettePlayed + '/3 · Slot ' + (3 - index) + ' · ' + medleyLabel(note) + '. ';
+  FFK.forEach(renderRosette);
+}
+
+function rewindRosette() {
+  if (!state.rosette) return;
+  rosettePlayed = 0;
+  rosetteMessage = 'Rosette rewound. ';
+  FFK.forEach(renderRosette);
+}
+
+function renderRosette(panel) {
+  renderRound(panel);
+  const card = state.rosette;
+  const earned = encoreStep === 3 && !rosetteClaimed;
+  $('roseBoard_' + panel).hidden = !card && !earned;
+  const keep = $('roseKeep_' + panel);
+  keep.textContent = card ? 'Replace rosette' : 'Keep rosette';
+  keep.disabled = !earned;
+  $('rosePlay_' + panel).disabled = !card;
+  $('roseRewind_' + panel).disabled = !card;
+  const fig = $('roseFig_' + panel);
+  const status = $('roseStatus_' + panel);
+  fig.hidden = !card;
+  if (!card) {
+    fig.replaceChildren();
+    fig.removeAttribute('aria-label');
+    status.textContent = earned ? rosetteMessage || 'Your encore is ready to keep.' : '';
+    return;
+  }
+  const notes = rosetteNotes(card);
+  const next = rosettePlayed % notes.length;
+  const labels = [];
+  const petals = notes.map((note, index) => {
+    const playing = index + 1 === rosettePlayed;
+    const phase = index < rosettePlayed ? 'played' : index === next ? 'next' : 'waiting';
+    const ink = playing ? '#ffe5a0' : ['#f0abb0','#afd8cd','#d6c5f2'][index];
+    const fill = ['#934555','#37645e','#615073'][index];
+    const y = 53 + index * 39;
+    const cue = playing ? 'Just played' : index === next ? 'Next' : phase === 'played' ? 'Played' : 'Waiting';
+    const part = note.part === 'Call' ? 'caller' : 'reply';
+    labels.push('Petal ' + (index + 1) + ', slot ' + (3 - index) + ', ' + medleyLabel(note) + ', ' + cue);
+    return `<g data-petal="${index + 1}" data-slot="${3 - index}" data-stamp="${note.stamp}" data-panel="${note.panel + 1}"
+      data-voice="${note.voice}" data-part="${note.part}" data-phase="${phase}" ${playing ? 'data-playing="true"' : ''}>
+      <g transform="translate(66 100) rotate(${index * 120})">
+        <path d="M0 1C-13-7-29-22-23-39Q-18-55 0-57Q18-55 23-39C29-22 13-7 0 1Z" fill="${fill}" stroke="${ink}" stroke-width="${playing ? 3.5 : 1.6}"/>
+        <path d="M-17-37Q-10-47 0-48Q10-47 17-37M-14-26Q-7-31 0-43Q7-31 14-26" fill="none" stroke="${ink}" opacity=".67"/>
+        <text transform="translate(0 -23) rotate(${-index * 120})" text-anchor="middle" y="4" font-size="13" font-weight="bold" fill="#fff8d9">${note.stamp}</text>
+      </g>
+      <path d="M136 ${y-10}h170" stroke="${ink}" opacity=".6"/>
+      <text x="137" y="${y+2}" font-size="9" letter-spacing=".6" fill="${ink}">SLOT ${3-index} · PANEL ${note.panel+1} · ${cue.toUpperCase()}</text>
+      <text x="137" y="${y+18}" fill="#fff1dc" font-size="12">Stamp ${note.stamp} · ${note.voice} ${part}</text>
+    </g>`;
+  });
+  fig.setAttribute('aria-label', 'Encore Rosette. ' + labels.join('. ') + '.');
+  fig.innerHTML = `<svg viewBox="0 0 320 165" aria-hidden="true" font-family="sans-serif">
+    <rect width="320" height="165" rx="8" fill="#231d2b"/>
+    <text x="12" y="25" font-family="Georgia,serif" fill="#ffe9c7" font-size="22">Encore Rosette</text>
+    <text x="306" y="24" text-anchor="end" font-size="10" fill="#e5c9c2">PETALS · 3–2–1</text>
+    <path d="m61 101-17 50 12-6 7 9 9-48m-2-3 6 52 8-9 10 5-18-49" fill="#a85565" stroke="#e6b785"/>
+    ${petals.join('')}
+    <circle cx="66" cy="100" r="8" fill="#e7bd78" stroke="#593d48" stroke-width="2"/>
+    <path d="m66 96 3 4-3 4-3-4Z" fill="#5d3d4b"/>
+  </svg>`;
+  status.textContent = rosetteMessage + 'Next: petal ' + (next + 1) + '/3 · Slot ' + (3 - next) + ' · ' + medleyLabel(notes[next]) + '.'
+    + (earned ? ' Replace rosette keeps the new encore over this one.' : '');
+}
+
 function renderEncore(panel) {
+  renderRosette(panel);
   const board = $('encoreBoard_' + panel);
   const start = $('encoreStart_' + panel);
   const submit = $('encoreSubmit_' + panel);
@@ -5004,8 +7656,12 @@ function renderRondo(panel) {
   fig.setAttribute('aria-label','Five beats: '+rondoSteps.map((_,i)=>rondoMotion(refrain,i)).join(', ')+'. '+status);
 }
 
+function dialPanelTones(card, panel) {
+  return foldPulse(card, card.tiles[pendulumPhrase[panel]]).tones;
+}
+
 function soundDialPair(card,pair) {
-  const notes=pair.map(i=>foldPulse(card,card.tiles[pendulumPhrase[i]]).tones);
+  const notes=pair.map(i=>dialPanelTones(card,i));
   return soundSwatchPin(card.strip.swatch,{tones:[...new Set(notes.flat())]});
 }
 
@@ -5795,9 +8451,13 @@ function renderReel(panel,swatch) {
 
 
 function soundSwatchPin(swatch,pin) {
+  return soundRibbonTones(swatch.mark.score.role, pin.tones);
+}
+
+function soundRibbonTones(role, tones) {
   return sounded(() => {
     const time = ensureCtx();
-    for (const tone of pin.tones) playVoice(chVoice(swatch.mark.score.role,tone),time);
+    for (const tone of tones) playVoice(chVoice(role,tone),time);
   });
 }
 
@@ -6549,6 +9209,88 @@ for (const panel of FFK) {
   $('medleyPlay_' + panel).addEventListener('click', playMedleySlot);
   $('encoreStart_' + panel).addEventListener('click', startEncore);
   $('encoreSubmit_' + panel).addEventListener('click', submitEncoreStamp);
+  $('wtStart_' + panel).addEventListener('click', startTrio);
+  for (const choice of ['Departure','Arrival','Both']) {
+    $('wt' + choice + '_' + panel).addEventListener('click', () => chooseTrioVoice(choice));
+  }
+  $('wtPlay_' + panel).addEventListener('click', playTrioBeat);
+  $('pcPlay_' + panel).addEventListener('click', playCanonPulse);
+  $('cfEast_' + panel).addEventListener('click', openCutoff);
+  $('flipPlay_' + panel).addEventListener('click', playCutoffFlip);
+  $('shuttlePlay_' + panel).addEventListener('click', playShuttleReturn);
+  $('rotationLeft_' + panel).addEventListener('click', () => turnRibbonRotation(-1));
+  $('rotationRight_' + panel).addEventListener('click', () => turnRibbonRotation(1));
+  $('rotationPlay_' + panel).addEventListener('click', playRibbonRotation);
+  $('keepsakePrint_' + panel).addEventListener('click', () => printRibbonKeepsake(panel));
+  $('keepsakePlay_' + panel).addEventListener('click', () => readRibbonKeepsake(false));
+  $('keepsakeRewind_' + panel).addEventListener('click', () => readRibbonKeepsake(true));
+  $('signalListen_' + panel).addEventListener('click', listenSignal);
+  $('signalNotes_' + panel).addEventListener('click', () => answerSignal(panel, false));
+  $('signalRest_' + panel).addEventListener('click', () => answerSignal(panel, true));
+  $('hocketCall_' + panel).addEventListener('click', () => playHocket(panel, false));
+  $('hocketReply_' + panel).addEventListener('click', () => playHocket(panel, true));
+  $('spoolFirst_' + panel).addEventListener('click', () => unwindSpool(false));
+  $('spoolLast_' + panel).addEventListener('click', () => unwindSpool(true));
+  $('scodaSolo_' + panel).addEventListener('click', () => playSpoolCoda(false));
+  $('scodaBoth_' + panel).addEventListener('click', () => playSpoolCoda(true));
+  const wireCards = (fig, attr, handler) => {
+    const findCard = event => event.target.closest('.scoda-card[' + attr + ']');
+    fig.addEventListener('click', event => {
+      const card = findCard(event);
+      if (card) handler(Number(card.getAttribute(attr)));
+    });
+    fig.addEventListener('keydown', event => {
+      const card = findCard(event);
+      if (!card || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+      handler(Number(card.getAttribute(attr)));
+    });
+  };
+  wireCards($('scodaFig_' + panel), 'data-fold', announceSpoolCard);
+  $('unfoldKept_' + panel).addEventListener('click', () => playCodaUnfold(false));
+  $('unfoldFlip_' + panel).addEventListener('click', () => playCodaUnfold(true));
+  wireCards($('unfoldFig_' + panel), 'data-step', announceUnfoldCard);
+  $('echoForward_' + panel).addEventListener('click', () => playUnfoldEcho(false));
+  $('echoBackward_' + panel).addEventListener('click', () => playUnfoldEcho(true));
+  wireCards($('echoFig_' + panel), 'data-step', announceEchoCard);
+  $('cadenceKept_' + panel).addEventListener('click', () => playEchoCadence(false));
+  $('cadenceAccent_' + panel).addEventListener('click', () => playEchoCadence(true));
+  wireCards($('cadenceFig_' + panel), 'data-beat', announceCadenceCard);
+  $('refrainKept_' + panel).addEventListener('click', () => playCadenceRefrain(false));
+  $('refrainHush_' + panel).addEventListener('click', () => playCadenceRefrain(true));
+  wireCards($('refrainFig_' + panel), 'data-slot', announceRefrainCard);
+  $('pivotKept_' + panel).addEventListener('click', () => playRefrainPivot(false));
+  $('pivotPartner_' + panel).addEventListener('click', () => playRefrainPivot(true));
+  wireCards($('pivotFig_' + panel), 'data-slot', announcePivotCard);
+  $('mirrorKept_' + panel).addEventListener('click', () => playPivotMirror(false));
+  $('mirrorSwap_' + panel).addEventListener('click', () => playPivotMirror(true));
+  wireCards($('mirrorFig_' + panel), 'data-slot', announceMirrorCard);
+  $('bloomKept_' + panel).addEventListener('click', () => playMirrorBloom(false));
+  $('bloomCycle_' + panel).addEventListener('click', () => playMirrorBloom(true));
+  wireCards($('bloomFig_' + panel), 'data-slot', announceBloomCard);
+  $('spiralKept_' + panel).addEventListener('click', () => playBloomSpiral(false));
+  $('spiralCycle_' + panel).addEventListener('click', () => playBloomSpiral(true));
+  wireCards($('spiralFig_' + panel), 'data-slot', announceSpiralCard);
+  for (const pick of ['First', 'Last']) {
+    $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
+    $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
+  }
+  for (const lane of ['West', 'East']) {
+    $('weave' + lane + '_' + panel).addEventListener('click', () => playFlipWeave(lane));
+  }
+  $('cfLead_' + panel).addEventListener('click', () => keepCutoff('Lead', panel));
+  $('cfEcho_' + panel).addEventListener('click', () => keepCutoff('Echo', panel));
+  $('wcStart_' + panel).addEventListener('click', startCadence);
+  $('wcDeparture_' + panel).addEventListener('click', () => hearCadence(0));
+  $('wcArrival_' + panel).addEventListener('click', () => hearCadence(1));
+  $('wcEcho_' + panel).addEventListener('click', () => answerCadence('Echo'));
+  $('wcHarmony_' + panel).addEventListener('click', () => answerCadence('Harmony'));
+  $('roundStart_' + panel).addEventListener('click', startRound);
+  $('roundWest_' + panel).addEventListener('click', () => stepRound(-1));
+  $('roundEast_' + panel).addEventListener('click', () => stepRound(1));
+  $('roseKeep_' + panel).addEventListener('click', keepRosette);
+  $('rosePlay_' + panel).addEventListener('click', playRosettePetal);
+  $('roseRewind_' + panel).addEventListener('click', rewindRosette);
   $('rdReset_' + panel).addEventListener('click', () => { clearRepriseDuet(); FFK.forEach(renderRepriseDuet); });
   for (const choice of duetChoices) {
     $('rd' + choice + '_' + panel).addEventListener('click', () => answerDuet(choice, false));
