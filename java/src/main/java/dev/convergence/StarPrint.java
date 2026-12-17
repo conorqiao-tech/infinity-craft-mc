@@ -64,6 +64,28 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             if (!(entity instanceof ItemFrame frame) || !(player instanceof ServerPlayer p)
                 || hand != InteractionHand.MAIN_HAND || p.isSpectator()) return InteractionResult.PASS;
             var held = p.getMainHandItem();
+            boolean listenSignal = held.is(Items.AMETHYST_SHARD);
+            boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
+            boolean flint = held.is(Items.FLINT);
+            boolean copper = held.is(Items.COPPER_INGOT);
+            boolean gold = held.is(Items.GOLD_INGOT);
+            boolean iron = held.is(Items.IRON_INGOT);
+            boolean quartz = held.is(Items.QUARTZ);
+            boolean lapis = held.is(Items.LAPIS_LAZULI);
+            boolean emerald = held.is(Items.EMERALD);
+            boolean prismarine = held.is(Items.PRISMARINE_SHARD);
+            boolean diamond = held.is(Items.DIAMOND);
+            boolean nautilus = held.is(Items.NAUTILUS_SHELL);
+            boolean hocketTool = feather || flint || copper || gold || iron || quartz || lapis || emerald || prismarine || diamond || nautilus;
+            if ((listenSignal || held.is(Items.STICK) || hocketTool) && held.getComponentsPatch().isEmpty()) {
+                var ribbon = RibbonKeepsake.read(frame.getItem());
+                if (ribbon != null && hocketTool && StitchSignals.playHocket(p, frame, ribbon, held.getItem()))
+                    return InteractionResult.SUCCESS_SERVER;
+                if (ribbon != null && !hocketTool) {
+                    StitchSignals.use(p, frame, ribbon, listenSignal);
+                    return InteractionResult.SUCCESS_SERVER;
+                }
+            }
             if (held.is(Items.CLAY_BALL) && held.getComponentsPatch().isEmpty() && CircuitCounterpoint.stamp(p, frame))
                 return InteractionResult.SUCCESS_SERVER;
             if ((held.is(Items.AMETHYST_SHARD) || held.is(Items.ECHO_SHARD)
@@ -100,7 +122,6 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean boneMeal = held.is(Items.BONE_MEAL) && held.getComponentsPatch().isEmpty();
             boolean honeycomb = held.is(Items.HONEYCOMB) && held.getComponentsPatch().isEmpty();
             boolean ink = held.is(Items.INK_SAC) && held.getComponentsPatch().isEmpty();
-            boolean feather = held.is(Items.FEATHER) && held.getComponentsPatch().isEmpty();
             boolean string = held.is(Items.STRING) && held.getComponentsPatch().isEmpty();
             boolean wall = frame.getDirection().getAxis() != Direction.Axis.Y;
             if (wall && (feather || string)) {
@@ -153,6 +174,13 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             var seal = ChordSeal.read(p.getMainHandItem());
             if (seal != null) {
                 seal.play(p);
+                return InteractionResult.SUCCESS_SERVER;
+            }
+            var keepsake = RibbonKeepsake.read(p.getMainHandItem());
+            if (keepsake != null && keepsake.play(p)) return InteractionResult.SUCCESS_SERVER;
+            var rosette = EncoreRosette.read(p.getMainHandItem());
+            if (rosette != null) {
+                rosette.play(p);
                 return InteractionResult.SUCCESS_SERVER;
             }
             var bill = RewindPlaybill.read(p.getMainHandItem());

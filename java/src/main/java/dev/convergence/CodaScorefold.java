@@ -31,15 +31,24 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         return panes.get(PendulumCoda.phraseIndex(swing));
     }
 
+    List<StarLoom.Chart> panelPitches(int swing) {
+        return strip.canonNotes(3 - pane(swing));
+    }
+
     void soundPanel(ServerPlayer player, int swing) {
-        strip.soundCanon(player, 3 - pane(swing));
+        strip.swatch().soundNotes(player, panelPitches(swing));
+    }
+
+    static List<StarLoom.Chart> joinedPitches(List<StarLoom.Chart> leadNotes, List<StarLoom.Chart> answerNotes) {
+        var pitches = new LinkedHashSet<>(leadNotes);
+        pitches.addAll(answerNotes);
+        return List.copyOf(pitches);
     }
 
     String playDuet(ServerPlayer player, int lead, int answer) {
-        var leadNotes = strip.canonNotes(3 - pane(lead));
-        var answerNotes = strip.canonNotes(3 - pane(answer));
-        var pitches = new LinkedHashSet<>(leadNotes);
-        pitches.addAll(answerNotes);
+        var leadNotes = panelPitches(lead);
+        var answerNotes = panelPitches(answer);
+        var pitches = joinedPitches(leadNotes, answerNotes);
         strip.swatch().soundNotes(player, pitches);
         if (lead == answer) return "Meet";
         // Each source chord is already unique. Equal sizes with the union imply equal pitch sets in any order.
@@ -123,6 +132,6 @@ record CodaScorefold(ReelStrip strip, boolean dusk, List<Integer> panes) {
         String light = dusk ? "Dusk" : "Dawn";
         ConcertStage.overlay(player, quiet ? light + " • Silent view • Next " + position + " • " + panelCorners()
             : "Coda Scorefold • Panel " + position + " • " + String.join(" + ",
-                strip.canonNotes(3 - pane(active)).stream().map(pitch -> pitch.label).toList()));
+                panelPitches(active).stream().map(pitch -> pitch.label).toList()));
     }
 }

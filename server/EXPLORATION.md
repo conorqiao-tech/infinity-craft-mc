@@ -332,3 +332,161 @@ After filling all three slots, tap the **east face** once per chord. A green spa
 Play all three slots of your Marquee Medley, then **sneak-tap the lectern top** with the same playbill to start an Encore. Recall which stamp you pinned in slot **3**, then **2**, then **1**. Tap north or south to browse stamps and tap **west to submit**. Match the stamp number even if two stamps share a chord. Two sparks bracket the requested slot; each correct answer sounds the original panel and leaves a bright mark over that slot. A miss is silent.
 
 East still plays the ordinary medley at its own pace. Sneak-tap the top to start the Encore again, or tap the top normally to clear the stage and start Spotlight.
+
+### Encore Rosette
+
+After matching all three Encore slots, tap the **top of the same empty lectern with plain paper**. One sheet becomes an Encore Rosette. If you hold a stack, leave one inventory slot free for the spare sheets. Finish another encore to earn another rosette.
+
+Carry the rosette or hand it to a friend. Use it in the air to play one petal of the saved setlist, in slot order **3, 2, 1**. Repeated stamps keep their places. The spark on the flower and the caption identify the petal you just played. Sneak-use it in the air to display the flower and rewind silently.
+
+### Rosette Round
+
+Hold an Encore Rosette and tap the **top of an empty lectern** to start at petal 1. Tap **east** to step clockwise or **west** to step counterclockwise. Each step sounds the two neighboring petals together. Pitches shared by both petals sound once. The gold arc shows the latest pair and the sparks mark your current petal.
+
+Take three steps in one direction to close the circle and light a wreath. Reversing starts a fresh count from your current petal. Tap the top to reset silently. The lectern has its own position, so you can still play your portable rosette from where you left off.
+
+### Wreath Cadence
+
+After closing a Rosette Round, keep holding the rosette and sneak-tap the **top** of the same empty lectern. The cadence follows your completed lap from its closing petal, in the direction you played it. For each edge, tap **north** to hear its departure chord and **south** to hear its arrival chord. You can listen in either order or replay either chord. Their pitch names appear as you listen.
+
+After hearing both, sneak-tap **west for Echo** if both chords contain exactly the same pitches, or **east for Harmony** if their pitches differ. A miss is silent and lets you try again. Each match plays the joined chord and lights one mark above your wreath. Three marks finish the cadence. Sneak-top replays it; ordinary top resets the round, and ordinary east or west begins the next lap.
+
+### Wreath Trio
+
+After earning all three Wreath Cadence marks, sneak-tap **south** on the same empty lectern with your rosette. Arrange one beat for each edge of the lap you just played. Tap **north** to choose its departure chord, **south** for its arrival chord, or sneak-tap **east** to join both. Each choice plays immediately. The caption names the petals and pitches. A glow on the left marks departure, a gold spark on the right marks arrival, and a pair marks both.
+
+Once you have chosen three beats, sneak-tap **north** to play them one at a time. A fourth tap returns to beat one. Sneak-south to arrange a different trio on the same lap. Sneak-top restarts the cadence. Moving into another lap or resetting the round clears the trio.
+
+### Petal Canon
+
+Play all three beats of your arranged Wreath Trio with **sneak-north**. Then sneak-tap **west** on the same empty lectern, once per pulse. The lead plays your three choices in order. The echo plays the same choices one pulse later. You hear **lead 1**, **lead 2 with echo 1**, **lead 3 with echo 2**, then **echo 3** alone. When the voices share a pitch it sounds once. A fifth tap starts the canon again.
+
+The caption names the voices, beat numbers, pitches, and next pulse. Above the Trio, four columns show the lead across the top and the delayed echo below. A white spark marks the next pulse. You can switch between sneak-north for Trio and sneak-west for Canon without losing your place in either. Rearranging the trio, restarting the cadence, or starting a new lap clears the canon.
+
+### Canon Cutoff
+
+After all four Petal Canon pulses, sneak-tap **east** on the same empty lectern to open a blank score. On each pulse, tap **north** to keep the lead or **south** to keep the echo. You hear that voice on its own. Choosing the echo on pulse one or the lead on pulse four records a silent rest. Four marks above the canon show your choices: high for lead, low for echo, and two silver sparks for a rest. A white spark points to the next pulse.
+
+While choosing, sneak-east shows your next pulse silently. Once all four choices are in, sneak-east replays one pulse per tap and loops on the fifth. Tap north on a finished score to compose again. You can still play the original canon with sneak-west and the trio with sneak-north; each remembers its own place. Restarting the trio or cadence, or moving into a new lap, clears the cutoff.
+
+### Cutoff Flip
+
+Keep holding your rosette at the same empty lectern. Replay all four Canon Cutoff pulses with **sneak-east**, then tap **south** to hear the voice you left out. Each south tap plays one pulse. Keeping lead gives you the delayed echo on the flip, and keeping echo gives you the lead. If you kept lead on pulse one, its echo has yet to enter. If you kept echo on pulse four, its lead has already ended. Both flip pulses are silent rests.
+
+Compare the two rows above your score. Each upper mark sits over the choice it flips. High glows mark lead, low gold sparks mark echo, and two silver sparks mark a rest. The upper white spark points to the next flip pulse. The caption names the kept voice and the flipped voice with its beat and pitches or rest. After pulse four, south starts again at one. Sneak-east plays the kept score from its own place. Starting a new cutoff or restarting its trio, cadence, or lap clears the flip.
+
+### Flip Weave
+
+Play all four Cutoff Flip pulses with your rosette, then hold a **plain stick** and tap the **west** or **east** face of the same empty lectern. West plays **Kept, Flip, Kept, Flip**. East plays **Flip, Kept, Flip, Kept**. Both follow the same four pulses. Try west for pulse one, then east for pulse two to hear two kept voices in a row. A rest still takes one pulse, and a fifth tap starts at one again.
+
+The two strands cross between pulses. West begins high, east begins low, and the high position always plays the kept voice. A spark marks the strand and pulse you just played. The white notch points to the next pulse. Read the caption to see the strand, pulse, kept or flipped voice, and its pitches or rest. Switching back to the rosette lets you compare the original scores from their own places. Starting a new cutoff, trio, cadence, or lap clears the weave.
+
+### Shuttle Return
+
+Finish four west or east **Flip Weave** taps, choosing either face at each pulse. With the same plain stick, tap the **top** of that empty lectern to play the phrase back one pulse at a time in order **4, 3, 2, 1**. Each tap recalls the lane you actually chose on that source pulse, including silent rests. A fifth top tap loops back to source four.
+
+Four beads above the lectern follow the return order. High glows are west taps and low gold sparks are east taps. A flash marks the bead you just played and a white spark points to the next one. The caption gives the return step, original source pulse, lane, voice, pitches or rest, and the next return step.
+
+You can keep tapping the top while composing another lap. Up to three new side taps leave the previous phrase and its return position intact. The fourth side tap saves the new phrase and sends the top tap back to source four. Starting a new cutoff, trio, cadence, or lap of the Rosette Round clears the saved phrase.
+
+### Shuttle Sampler
+
+Play all four **Shuttle Return** steps with top taps. Keep holding the plain stick at the same empty lectern. Tap **north** for the lowest remaining source pulse or **south** for the highest. For example, north, south, south, north plays source pulses **1, 4, 3, 2**. Each one plays its saved lane and voice at the original pulse. A silent rest uses its place just like a chord. The fourth pick opens a fresh set of four.
+
+Read the four beads left to right in source order. Available beads glow, spent beads turn silver, and the source you just picked flashes. A gold pin below marks the next north choice. A spark above marks the next south choice. Both pins point to the same bead when only one remains. The caption names your direction, source, lane, kept or flipped voice, pitches or rest, and the next two choices.
+
+Top taps still play the return in order. Neither top taps nor the first three side taps of a new weave refill the sampler. The fourth side tap replaces the saved phrase. Play four return steps on that new phrase to unlock its sampler.
+
+### Sampler Ribbon
+
+Finish four ordinary **Shuttle Sampler** picks. The ribbon remembers the four original source numbers in the order you picked them. Keep the plain stick at the same empty lectern, then **sneak-tap north or south** to retrace the route. North offers the lowest remaining source and south offers the highest. For a route of **4, 1, 3, 2**, start south, north, south. Both faces now offer source two, so either finishes the ribbon.
+
+A match plays the saved lane and voice for that exact source, including rests. A miss is silent. Its caption gives the target number, the face to use, and the two available endpoints. Four knots read left to right in recorded order. Higher knots represent higher source numbers. Matched knots glow, unplayed knots are silver, and a white spark marks the target. A gold pin below marks north’s source and a spark above marks south’s. When only one source remains, both pins mark the same knot.
+
+After a match, read the caption for the lane, notes or rest, and next target. Finishing the ribbon starts the same trace over. Ordinary sampler picks still use their own pool: its first three picks preserve the current ribbon and the fourth replaces it. Completing another outbound weave clears the ribbon. Play the new phrase’s four return steps and finish a sampler set to earn its ribbon.
+
+### Ribbon Rotation
+
+Finish a correct **Sampler Ribbon** trace. A private chat cue introduces the controls. With the plain stick at the same empty lectern, **sneak-tap the top** to play one recorded slot at a time. The circle starts at slot one and follows the four original sampler picks in order. Each slot recalls its original source, lane, voice and pitches or rest, and the fifth tap loops.
+
+**Sneak-west** silently moves the chosen start one slot back; **sneak-east** moves it one forward. Either turn sets the next top tap to the new start, wherever playback had reached. For example, on a ribbon recorded as **4, 1, 3, 2**, west from slot one selects slot four. Your next top taps play sources **2, 4, 1, 3**.
+
+Four glowing knots circle clockwise from the top. The gold mark sits to the left of the chosen start, a white spark to the right of the next slot, and a flash on the most recently played knot. Turning clears the flash. Sneak-north and sneak-south continue tracing the ribbon independently. Finishing the same trace again preserves your rotation. Three picks into another sampler set also preserve it; the fourth pick replaces the ribbon, and completing that new trace unlocks a fresh rotation.
+
+### Ribbon Keepsake
+
+Play all four consecutive **Ribbon Rotation** top beats from your chosen start without turning. A private chat cue lets you know a print is ready. Hold ordinary plain paper in your main hand and **sneak-tap the top of that empty lectern** to trade one sheet for a portable **Ribbon Keepsake**. With a stack of paper, leave one inventory slot free for the spare sheets. Turning the dial, replacing the ribbon, or resetting the stage clears an unclaimed print. After printing, the next return to your chosen start earns another print. Extra laps never accumulate spare prints.
+
+Carry the keepsake away or hand it to a friend. Aim into open air and use it to play the four saved stitches in their rotated order, one per tap, keeping each original source, lane, kept or flipped role, instrument, and chord or silent rest. Four embroidered stitches show the phrase with a flash on the stitch you just played and a white spark beneath the next. Sneak-use in the air to rewind silently. Each reader keeps their own place, even if the original lectern changes.
+
+### Stitch Signals
+
+Put a **Ribbon Keepsake** in an item frame. Tap it with a plain amethyst shard to hear the next stitch. Read its source and pitch names in the caption, or look for the colored note sparks. A gap between two silver marks is a rest. Listening again repeats the same stitch.
+
+Tap with a plain stick to signal **notes**, or sneak-tap with it to signal **rest**. A miss leaves that stitch open. Listen before each answer. Match all four flags to finish, then tap with the shard to play again. Each visitor has their own round. Switching to another display or a different printed score starts at stitch one. The paper still plays independently in the air.
+
+### Signal Hocket
+
+Raise all four Stitch Signals flags on a framed Ribbon Keepsake. Switch to a plain feather at the same frame. Tap standing to play the next printed stitch on the **Call** line, or sneak-tap to pass it to the **Reply** line one beat later. Both lines use the original instrument. If a call and a reply meet on a pitch, it sounds once. A printed rest keeps its place.
+
+Tap a fifth time to hear the final reply. Two white sparks bracket the current beat on the five-column score. The upper line is the call and the lower line is the reply. Another feather tap begins a new arrangement. Starting a fresh Stitch Signals round closes the hocket. Each visitor performs their own phrase.
+
+### Hocket Spool
+
+Plain flint rotates the frame as usual until you finish the fifth feather beat of Signal Hocket. After that, tap the same framed print with plain flint to play the first remaining beat, or sneak-tap to play the last. The bright brackets show the beat you took. A wax spark replaces each spent column. After all five, either end starts a new pass.
+
+The spool plays your last finished arrangement, including simultaneous pitches and silent rests. A partial feather phrase leaves it available. Finishing another fifth beat rewinds the spool onto that new performance. Starting the flags again clears it.
+
+### Spool Coda
+
+After five flint picks, tap the same framed ribbon with plain copper. The three folds use your pick order. First meets last, second meets fourth, then the middle beat plays once. Stand for the leading beat or sneak to sound both together. Shared pitches sound once and rests stay silent. The bright sparks mark the sounding positions in pick order, including a silent beat when selected.
+
+Continue tapping to loop the three folds. A partial new spool pass keeps the current coda. Finishing all five picks replaces it. Finishing a new feather phrase opens a fresh spool.
+
+### Coda Unfold
+
+After completing all three folds of Spool Coda, tap the same framed ribbon with a plain gold ingot to play the folded arrangement back in reverse: Center, then Inner, then Outer, looping every three taps. Stand to keep the pair choice you used in Spool Coda (Solo or Together), or sneak-tap to flip it; the Center step always plays its single beat once. Shared pitches sound once and silent rests remain silent.
+
+Partial spool refills, partial Spool Coda passes, or an unfinished feather phrase keep the unlocked Coda Unfold intact. Completing another full three-fold Spool Coda replaces the unfold order and resets to the Center step; finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Unfold Echo
+
+After completing all three steps of Coda Unfold, tap the same framed ribbon with a plain iron ingot to echo the unfolded arrangement using the exact Solo or Together choices you played in Coda Unfold. Tap standing to step forward (`Center → Inner → Outer`), or sneak-tap to step backward (`Center → Outer → Inner`), looping across all three steps. Shared pitches sound once and rests remain silent.
+
+Partial Coda Unfold passes, partial Spool Coda passes, partial spool refills, or an unfinished feather phrase retain the unlocked Unfold Echo. Completing another full three-step Coda Unfold replaces the echo snapshot and resets to Center; finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Echo Cadence
+
+Every three Unfold Echo taps make a cadence from the steps you actually visited. A Forward, Backward, Backward walk, for example, records Center, Inner, Center. Tap the same framed ribbon with plain quartz to play the next cadence beat with the Solo or Together choice Echo recorded. Sneak-tap to accent it: a pair plays both beats together, and Center still plays once. Each tap moves to the next of the three beats and loops. Shared pitches sound once and rests stay silent.
+
+One or two Echo taps, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the cadence and its next beat. A third Coda Unfold step starts a fresh Echo walk without removing the cadence. Finishing the next three-tap walk replaces the cadence and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Cadence Refrain
+
+Finishing beat 3 of Echo Cadence captures that three-beat pass in reverse order, remembering the exact Solo or Together choice you actually played on each beat even if the same step repeated. Tap the same framed ribbon with plain lapis lazuli to replay each returned beat as performed, or sneak-tap to hush a Together pair back to its leading beat alone (Center still plays once). Each tap advances through the three beats and wraps without altering your saved choices. Shared pitches sound once and rests stay silent.
+
+One or two Echo Cadence beats, any Unfold Echo walk (including a third iron tap that replaces Echo Cadence), Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active refrain and its next beat. Completing the third beat of Echo Cadence replaces the refrain and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Refrain Pivot
+
+Finishing beat 3 of Cadence Refrain captures that three-beat pass with the exact Solo, Together, or Center mode actually played on each beat. Tap the same framed ribbon with a plain emerald to replay each beat as captured (`Kept`), or sneak-tap to pivot a pair onto its partner beat alone (`Pivot (Partner)` without altering your saved choices; Center still plays once). Each tap advances through the three beats and wraps. Shared pitches sound once and rests stay silent.
+
+One or two Cadence Refrain beats, any Echo Cadence pass (including beat 3 that replaces Cadence Refrain and resets unfinished pass modes), Unfold Echo, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active pivot and its next beat. Completing beat 3 of Cadence Refrain replaces the pivot and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Pivot Mirror
+
+Finishing beat 3 of Refrain Pivot captures that three-beat pass with the exact Solo, Together, Partner, or Center voice mode actually played on each beat. Tap the same framed ribbon with a plain prismarine shard to replay each beat as captured (`Kept`), or sneak-tap to mirror the voice role across the fold (`Mirror`, swapping `Solo` ↔ `Partner` while keeping `Together` and `Center` unchanged, without altering your saved choices). Each tap advances through the three beats and wraps. Shared pitches sound once and rests stay silent.
+
+One or two Refrain Pivot beats, any Cadence Refrain pass (including beat 3 that replaces Refrain Pivot and resets unfinished pass voices), Echo Cadence, Unfold Echo, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active mirror and its next beat. Completing beat 3 of Refrain Pivot replaces the mirror and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Mirror Bloom
+
+Finishing beat 3 of Pivot Mirror captures that three-beat pass in reverse order with the exact Solo, Together, Partner, or Center voice mode actually played on each beat. Tap the same framed ribbon with a plain diamond to replay each returned beat as captured (`Kept`), or sneak-tap to cycle the voice role forward around the fold (`Bloom`: `Solo` → `Together` → `Partner` → `Solo`, while keeping `Center` unchanged, without altering your saved choices). Each tap advances through the three beats and wraps. Shared pitches sound once and rests stay silent.
+
+One or two Pivot Mirror beats, any Refrain Pivot pass (including beat 3 that replaces Pivot Mirror and resets unfinished pass voices), Cadence Refrain, Echo Cadence, Unfold Echo, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active bloom and its next beat. Completing beat 3 of Pivot Mirror replaces the bloom and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
+
+### Bloom Spiral
+
+Finishing beat 3 of Mirror Bloom captures that three-beat pass rotated one beat forward (`2, 3, 1`) with the exact Solo, Together, Partner, or Center voice mode actually played on each beat. Tap the same framed ribbon with a plain nautilus shell to replay each rotated beat as captured (`Kept`), or sneak-tap to cycle the voice role inward around the fold (`Spiral`: `Solo` → `Partner` → `Together` → `Solo`, while keeping `Center` unchanged, without altering your saved choices). Each tap advances through the three beats and wraps. Shared pitches sound once and rests stay silent.
+
+One or two Mirror Bloom beats, any Pivot Mirror pass (including beat 3 that replaces Mirror Bloom and resets unfinished pass voices), Refrain Pivot, Cadence Refrain, Echo Cadence, Unfold Echo, Coda Unfold, Spool Coda, partial spool refills, and an unfinished feather phrase all keep the active spiral and its next beat. Completing beat 3 of Mirror Bloom replaces the spiral and returns to beat 1. Finishing a new five-beat Signal Hocket or starting a fresh Stitch Signals round clears it.
