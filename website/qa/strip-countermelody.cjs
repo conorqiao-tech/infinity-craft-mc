@@ -514,6 +514,8 @@ async function play(browser, url, touch, flipOnly) {
       await checkAnnouncement('Recorded',i,beats[i]);
       await checkScore();
     }
+    assert(beats[2].label.split(' + ').some(name => !beats[1].label.split(' + ').includes(name)),
+      'The trio must give the Outer partner a distinct pitch, even in muted play');
     for (let tap=0;tap<4;tap++) {
       const i=tap%3;
       assert.equal(await id('pcPlay_g').isEnabled(),tap>=3,'A full trio replay unlocks the canon');
@@ -3560,7 +3562,9 @@ async function play(browser, url, touch, flipOnly) {
     assert.doesNotMatch(await id('wcFig_p').getAttribute('aria-label'),/\.\s*\./,'Completed score has no empty sentence');
     assert(await id('wtStart_p').isEnabled());
     // The fixture's first edge is a unison across different panels; its last edge overlaps.
-    const choices=knownLabels?['Both','Departure','Both']:['Arrival','Both','Departure'];
+    // Both normal laps arrive at Half Moon on edge 2. Edge 3 adds Ember Peaks,
+    // so the repeated Outer pair can distinguish the partner from the lead.
+    const choices=knownLabels?['Both','Departure','Both']:['Departure','Arrival','Both'];
     await exerciseTrio(sequence,pitchLabels,path,direction,choices);
     assert.deepEqual(await savedRosette(),stored,'Both performances leave the stored rosette intact');
     if (knownLabels) {

@@ -141,7 +141,10 @@ public class InfinityTidewatchGameTests {
         var f = new CommonsGameTests();
         var p = f.survival(c, "tide-limits");
         var level = p.level();
-        var at = p.blockPosition().above(65);
+        // Keep both distance probes and the sight line inside the player's active chunk.
+        // A pool nine blocks east of an arbitrary spawn can land in an untracked chunk.
+        var chunk = p.chunkPosition();
+        var at = new BlockPos(chunk.getMinBlockX() + 3, p.getBlockY() + 65, chunk.getMinBlockZ() + 8);
         var pool = at.offset(9, 0, 0);
         var before = level.getBlockState(pool);
         var cod = InfinityTidewatch.Species.COD.type.create(level, EntitySpawnReason.COMMAND);
@@ -149,9 +152,13 @@ public class InfinityTidewatchGameTests {
             p.setPos(at.getX() + .5, at.getY(), at.getZ() + .5);
             level.setBlock(pool, Blocks.WATER.defaultBlockState(), 2);
             cod.setPos(p.position().add(9, 0, 0));
-            level.addFreshEntity(cod);
+            c.assertTrue(level.addFreshEntity(cod), "The fixture cod entered the level");
+            c.assertTrue(level.getEntitiesOfClass(AbstractFish.class, cod.getBoundingBox()).contains(cod),
+                    "The native entity index exposes the fixture cod");
+            c.assertValueEqual(p.distanceToSqr(cod), 81.0, "The first probe is exactly nine blocks away");
             c.assertFalse(InfinityTidewatch.record(p, InfinityTidewatch.Species.COD), "Nine blocks is out of range");
             p.setPos(p.position().add(1, 0, 0));
+            c.assertValueEqual(p.distanceToSqr(cod), 64.0, "The second probe is exactly eight blocks away");
             c.assertFalse(InfinityTidewatch.record(p, InfinityTidewatch.Species.SALMON), "Another species cannot fill this entry");
             p.setGameMode(GameType.CREATIVE);
             c.assertFalse(InfinityTidewatch.record(p, InfinityTidewatch.Species.COD), "Creative cannot record a sighting");
