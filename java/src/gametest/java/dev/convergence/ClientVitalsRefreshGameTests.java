@@ -107,6 +107,7 @@ public class ClientVitalsRefreshGameTests {
             var profile=new GameProfile(UUID.randomUUID(),"hud-bound-"+index);
             var cookie=CommonListenerCookie.createInitial(profile,false);
             player=new ServerPlayer(world.getServer(),world,profile,cookie.clientInformation());
+            NativeSessionFixture.seedPacketContext(network,world.getServer(),world.registryAccess(),profile);
             player.connection=new ServerGamePacketListenerImpl(world.getServer(),network,player,cookie);
             network.setupInboundProtocol(GameProtocols.SERVERBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(world.registryAccess()),player.connection),player.connection);
             channel.runPendingTasks();channel.checkException();
