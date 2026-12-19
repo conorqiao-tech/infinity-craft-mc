@@ -76,7 +76,9 @@ public class LobbyArrivalGameTests {
             connection=wire.connection;channel=wire.channel;
             var profile=new GameProfile(UUID.randomUUID(),NativeSessionFixture.nativeProfileName(name));var cookie=CommonListenerCookie.createInitial(profile,false);
             player=new ServerPlayer(server,c.getLevel(),profile,cookie.clientInformation());clientPosition=PositionMoveRotation.of(player);
-            try {server.getPlayerList().placeNewPlayer(connection,player,cookie);configure();
+            try {
+                NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),profile);
+                server.getPlayerList().placeNewPlayer(connection,player,cookie);configure();
                 var feet=c.absolutePos(new BlockPos(2,2,2));
                 c.getLevel().setBlockAndUpdate(feet.below(),Blocks.STONE.defaultBlockState());
                 c.getLevel().setBlockAndUpdate(feet,Blocks.AIR.defaultBlockState());
@@ -88,7 +90,9 @@ public class LobbyArrivalGameTests {
         Joined(GameTestHelper c,PrepareSpawnTask task,GameProfile profile) {
             server=c.getLevel().getServer();wire=new NativePlayConnection(c.getLevel().registryAccess());
             connection=wire.connection;channel=wire.channel;
-            try {player=task.spawnPlayer(connection,CommonListenerCookie.createInitial(profile,false));clientPosition=PositionMoveRotation.of(player);
+            try {
+                NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),profile);
+                player=task.spawnPlayer(connection,CommonListenerCookie.createInitial(profile,false));clientPosition=PositionMoveRotation.of(player);
                 configure();drain();server.getConnection().getConnections().add(connection);}
             catch(RuntimeException|Error failure){close();throw failure;}
         }

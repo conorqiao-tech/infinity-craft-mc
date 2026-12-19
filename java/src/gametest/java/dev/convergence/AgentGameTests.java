@@ -56,6 +56,7 @@ public class AgentGameTests {
         var p = new ServerPlayer(c.getLevel().getServer(), c.getLevel(), profile, data.clientInformation());
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         new io.netty.channel.embedded.EmbeddedChannel(connection);
+        NativeSessionFixture.seedPacketContext(connection, c.getLevel().getServer(), c.getLevel().registryAccess(), profile);
         c.getLevel().getServer().getPlayerList().placeNewPlayer(connection, p, data);
         p.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         c.getLevel().getServer().getPlayerList().op(new net.minecraft.server.players.NameAndId(profile), java.util.Optional.of(LevelBasedPermissionSet.OWNER), java.util.Optional.of(false));

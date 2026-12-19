@@ -38,6 +38,7 @@ public class ClientVitalsGameTests {
             player = new ServerPlayer(server, c.getLevel(), profile, data.clientInformation());
             var connection = new Connection(PacketFlow.SERVERBOUND);
             channel = new EmbeddedChannel(connection);
+            NativeSessionFixture.seedPacketContext(connection, server, c.getLevel().registryAccess(), profile);
             server.getPlayerList().placeNewPlayer(connection, player, data);
             OperatorGameTests.level(player, LevelBasedPermissionSet.OWNER);
             drain();

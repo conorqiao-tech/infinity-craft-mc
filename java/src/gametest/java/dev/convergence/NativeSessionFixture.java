@@ -62,6 +62,13 @@ abstract class NativeSessionFixture implements AutoCloseable {
         }
     }
 
+    static void seedPacketContext(Connection connection,MinecraftServer server,RegistryAccess registries,GameProfile profile) {
+        var context=connection.getPacketContext();
+        context.set(PacketContextImpl.SERVER_INSTANCE,server);
+        context.set(PacketContextImpl.REGISTRY_ACCESS,registries);
+        context.set(PacketContextImpl.GAME_PROFILE,profile);
+    }
+
     static final class Joined implements AutoCloseable {
         final MinecraftServer server;
         final NativePlayConnection wire;
@@ -89,12 +96,6 @@ abstract class NativeSessionFixture implements AutoCloseable {
                 player=task.spawnPlayer(wire.connection,CommonListenerCookie.createInitial(profile,false));clientPosition=PositionMoveRotation.of(player);
                 configure();drain();server.getConnection().getConnections().add(wire.connection);
             } catch(RuntimeException|Error failure){close();throw failure;}
-        }
-        private static void seedPacketContext(Connection connection,MinecraftServer server,RegistryAccess registries,GameProfile profile) {
-            var context=connection.getPacketContext();
-            context.set(PacketContextImpl.SERVER_INSTANCE,server);
-            context.set(PacketContextImpl.REGISTRY_ACCESS,registries);
-            context.set(PacketContextImpl.GAME_PROFILE,profile);
         }
         private void configure() {
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());var info=ClientInformation.createDefault();

@@ -85,6 +85,7 @@ public class CommunityTeleportGameTests {
             var profile=new GameProfile(UUID.randomUUID(),NativeSessionFixture.nativeProfileName(name));var cookie=CommonListenerCookie.createInitial(profile,false);
             try {
                 player=new ServerPlayer(server,c.getLevel(),profile,cookie.clientInformation());clientPosition=PositionMoveRotation.of(player);
+                NativeSessionFixture.seedPacketContext(wire.connection,server,c.getLevel().registryAccess(),profile);
                 server.getPlayerList().placeNewPlayer(wire.connection,player,cookie);configure();
                 var feet=c.absolutePos(new BlockPos(x,2,2));
                 for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++)
@@ -95,7 +96,9 @@ public class CommunityTeleportGameTests {
         }
         Joined(GameTestHelper c,PrepareSpawnTask task,GameProfile profile) {
             server=c.getLevel().getServer();wire=new NativePlayConnection(c.getLevel().registryAccess());
-            try {player=task.spawnPlayer(wire.connection,CommonListenerCookie.createInitial(profile,false));clientPosition=PositionMoveRotation.of(player);
+            try {
+                NativeSessionFixture.seedPacketContext(wire.connection,server,c.getLevel().registryAccess(),profile);
+                player=task.spawnPlayer(wire.connection,CommonListenerCookie.createInitial(profile,false));clientPosition=PositionMoveRotation.of(player);
                 configure();drain();server.getConnection().getConnections().add(wire.connection);}
             catch(RuntimeException|Error failure){close();throw failure;}
         }

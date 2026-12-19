@@ -73,6 +73,7 @@ public class ModeTransferGameTests {
             player = new ServerPlayer(server, c.getLevel(), profile, cookie.clientInformation());
             clientPosition = PositionMoveRotation.of(player);
             try {
+                NativeSessionFixture.seedPacketContext(connection, server, c.getLevel().registryAccess(), profile);
                 server.getPlayerList().placeNewPlayer(connection, player, cookie);
                 configure();
                 var feet = c.absolutePos(relative);
@@ -93,6 +94,7 @@ public class ModeTransferGameTests {
             wire = new NativePlayConnection(c.getLevel().registryAccess());
             connection = wire.connection; channel = wire.channel;
             try {
+                NativeSessionFixture.seedPacketContext(connection, server, c.getLevel().registryAccess(), profile);
                 player = task.spawnPlayer(connection, CommonListenerCookie.createInitial(profile, false));
                 clientPosition = PositionMoveRotation.of(player);
                 configure(); drain();

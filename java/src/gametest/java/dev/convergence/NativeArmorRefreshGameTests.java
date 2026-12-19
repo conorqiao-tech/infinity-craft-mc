@@ -81,6 +81,7 @@ public class NativeArmorRefreshGameTests {
             var cookie = CommonListenerCookie.createInitial(profile, false);
             player = new ServerPlayer(server, c.getLevel(), profile, cookie.clientInformation());
             clientPosition = PositionMoveRotation.of(player);
+            NativeSessionFixture.seedPacketContext(connection, server, c.getLevel().registryAccess(), profile);
             server.getPlayerList().placeNewPlayer(connection, player, cookie);
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
             var feet = c.absolutePos(relative);

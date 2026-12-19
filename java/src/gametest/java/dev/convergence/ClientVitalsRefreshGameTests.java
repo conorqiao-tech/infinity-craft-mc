@@ -59,6 +59,7 @@ public class ClientVitalsRefreshGameTests {
             var server=c.getLevel().getServer();var cookie=CommonListenerCookie.createInitial(profile,false);
             player=new ServerPlayer(server,c.getLevel(),profile,cookie.clientInformation());
             if(entityId!=null)player.setId(entityId);
+            NativeSessionFixture.seedPacketContext(network,server,c.getLevel().registryAccess(),profile);
             server.getPlayerList().placeNewPlayer(network,player,cookie);
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
             OperatorGameTests.level(player,LevelBasedPermissionSet.OWNER);

@@ -48,6 +48,7 @@ public class PurchasedAdminRolesGameTests {
             var connection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);new io.netty.channel.embedded.EmbeddedChannel(connection);
             var cookie=net.minecraft.server.network.CommonListenerCookie.createInitial(old.getGameProfile(),false);
             var p=new ServerPlayer(server,c.getLevel(),old.getGameProfile(),cookie.clientInformation());players.add(p);
+            NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),old.getGameProfile());
             server.getPlayerList().placeNewPlayer(connection,p,cookie);
             p.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());return p;
         }

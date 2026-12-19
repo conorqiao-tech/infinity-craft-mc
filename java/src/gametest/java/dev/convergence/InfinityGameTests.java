@@ -43,8 +43,21 @@ public class InfinityGameTests {
         } catch(java.io.IOException error) { throw new RuntimeException(error); }
         c.succeed();
     }
+    private ServerPlayer mockCreativePlayer(GameTestHelper c) {
+        var server=c.getLevel().getServer();
+        var profile=new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(),"test-mock-player");
+        var data=net.minecraft.server.network.CommonListenerCookie.createInitial(profile,false);
+        var p=new ServerPlayer(server,c.getLevel(),profile,data.clientInformation()) {
+            @Override public net.minecraft.world.level.GameType gameMode() { return net.minecraft.world.level.GameType.CREATIVE; }
+        };
+        var connection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        new io.netty.channel.embedded.EmbeddedChannel(connection);
+        NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),profile);
+        server.getPlayerList().placeNewPlayer(connection,p,data);
+        return p;
+    }
     @GameTest public void crossplayAllItemsRoundTrip(GameTestHelper c) {
-        var p=c.makeMockServerPlayerInLevel();
+        var p=mockCreativePlayer(c);
         var context=p.connection.getPacketContext();
         for(var entry:CrossplaySupport.BASES.entrySet()) {
             var original=gear(entry.getKey());
@@ -64,7 +77,7 @@ public class InfinityGameTests {
     }
     @GameTest public void crossplayBlocksHaveDistinctVanillaStates(GameTestHelper c) {
         var seen=new java.util.HashSet<String>();
-        var p=c.makeMockServerPlayerInLevel();
+        var p=mockCreativePlayer(c);
         var context=p.connection.getPacketContext();
         for(String name:ExpandedGear.BLOCKS) {
             var real=BuiltInRegistries.BLOCK.getValue(CrossplaySupport.id(name)).defaultBlockState();
@@ -141,7 +154,7 @@ public class InfinityGameTests {
         c.succeed();
     }
     @GameTest public void crossplaySwapPreservesStacks(GameTestHelper c) {
-        var p=c.makeMockServerPlayerInLevel();
+        var p=mockCreativePlayer(c);
         var spear=gear("spear");spear.set(DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("Keep me"));
         var mace=gear("mace");
         p.setItemInHand(InteractionHand.MAIN_HAND,spear);p.setItemInHand(InteractionHand.OFF_HAND,mace);
@@ -160,7 +173,7 @@ public class InfinityGameTests {
         return t;
     }
     private ServerPlayer player(GameTestHelper c, LivingEntity t) {
-        var p=c.makeMockServerPlayerInLevel();
+        var p=mockCreativePlayer(c);
         p.setPos(t.getX()-2,t.getY(),t.getZ());p.setNoGravity(true);p.setOnGround(false);
         p.setItemInHand(InteractionHand.MAIN_HAND,gear("mace"));p.setItemInHand(InteractionHand.OFF_HAND,gear("spear"));
         p.setDeltaMovement(0,-1,0);p.lookAt(Anchor.EYES,t.getEyePosition());
@@ -283,7 +296,7 @@ public class InfinityGameTests {
     @GameTest public void protectedTargetsAreExcluded(GameTestHelper c) {
         var t=target(c,0);var p=player(c,t);t.addTag("convergence_friend");
         c.assertFalse(Convergence.hurt(p,t,3000),"Friendly target cannot receive scripted hits");
-        var creative=c.makeMockServerPlayerInLevel();
+        var creative=mockCreativePlayer(c);
         c.assertFalse(Convergence.valid(p,creative),"Creative target excluded");c.succeed();
     }
     private ServerPlayer survival(GameTestHelper c) {
@@ -292,6 +305,7 @@ public class InfinityGameTests {
         var p=new ServerPlayer(c.getLevel().getServer(),c.getLevel(),profile,data.clientInformation());
         var connection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         new io.netty.channel.embedded.EmbeddedChannel(connection);
+        NativeSessionFixture.seedPacketContext(connection,c.getLevel().getServer(),c.getLevel().registryAccess(),profile);
         c.getLevel().getServer().getPlayerList().placeNewPlayer(connection,p,data);
         p.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);p.setNoGravity(true);
@@ -651,7 +665,7 @@ public class InfinityGameTests {
     @GameTest public void decoratedWardKeepsOwnedNameAndNativeShieldNames(GameTestHelper c) {
         var registries=c.getLevel().registryAccess();
         var ops=registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
-        var viewer=c.makeMockServerPlayerInLevel();var context=viewer.connection.getPacketContext();
+        var viewer=mockCreativePlayer(c);var context=viewer.connection.getPacketContext();
         var patterns=new net.minecraft.world.level.block.entity.BannerPatternLayers.Builder()
             .add(registries.lookupOrThrow(Registries.BANNER_PATTERN)
                 .getOrThrow(net.minecraft.world.level.block.entity.BannerPatterns.STRIPE_BOTTOM),net.minecraft.world.item.DyeColor.BLUE)

@@ -20,6 +20,7 @@ public class CommunityGameTests {
         var p = new ServerPlayer(c.getLevel().getServer(), c.getLevel(), profile, data.clientInformation());
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         new io.netty.channel.embedded.EmbeddedChannel(connection);
+        NativeSessionFixture.seedPacketContext(connection, c.getLevel().getServer(), c.getLevel().registryAccess(), profile);
         c.getLevel().getServer().getPlayerList().placeNewPlayer(connection, p, data);
         p.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         var feet = c.absolutePos(new BlockPos(x, 2, 2));
