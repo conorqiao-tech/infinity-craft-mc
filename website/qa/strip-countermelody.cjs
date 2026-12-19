@@ -3496,7 +3496,7 @@ async function play(browser, url, touch, flipOnly) {
         for (const side of ['g','p','g']) await stepMirror(mirrorModel, false, side);
         for (const side of ['g','p','g']) await stepBloom(bloomModel, false, side);
         for (const side of ['g','p','g']) await stepSpiral(spiralModel, false, side);
-        await stepCrest(crestModel, false, 'p');
+        await stepCrest(crestModel, false, 'g');
         assert(await id('spiralBoard_g').isVisible(), 'Bloom Spiral is visibly active immediately before Stitch Signals restart');
         assert(await id('crestBoard_g').isVisible(), 'Spiral Crest is visibly active immediately before Stitch Signals restart');
         for (const panel of ['g','p']) {
