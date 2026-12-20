@@ -69,6 +69,11 @@ final class SignalHocket {
     private List<Integer> crestSteps = List.of();
     private List<Voice> crestVoices = List.of();
     private int crestIndex;
+    private final List<Voice> crestPassVoices = new ArrayList<>(3);
+    private List<Integer> tideOrder = List.of();
+    private List<Integer> tideSteps = List.of();
+    private List<Voice> tideVoices = List.of();
+    private int tideIndex;
 
     void tap(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
         var stitches = card.stitches();
@@ -129,6 +134,11 @@ final class SignalHocket {
             crestSteps = List.of();
             crestVoices = List.of();
             crestIndex = 0;
+            crestPassVoices.clear();
+            tideOrder = List.of();
+            tideSteps = List.of();
+            tideVoices = List.of();
+            tideIndex = 0;
             first = 0;
             last = ending;
         }
@@ -418,6 +428,7 @@ final class SignalHocket {
             crestVoices = List.of(spiralPassVoices.get(2), spiralPassVoices.get(0), spiralPassVoices.get(1));
             crestIndex = 0;
             spiralPassVoices.clear();
+            crestPassVoices.clear();
         }
         spiralIndex = (slot + 1) % spiralSteps.size();
     }
@@ -432,9 +443,33 @@ final class SignalHocket {
             case LEAD, PARTNER -> Voice.BOTH;
             case BOTH -> Voice.LEAD;
         };
-        emitVoiceBeat(player, frame, card, crestOrder, crestSteps, crestVoices,
+        Voice playedVoice = emitVoiceBeat(player, frame, card, crestOrder, crestSteps, crestVoices,
             slot, player.isShiftKeyDown(), "Spiral Crest", "Crest", nextVoice);
+        if (slot == 0) crestPassVoices.clear();
+        crestPassVoices.add(playedVoice);
+        if (slot == crestSteps.size() - 1 && crestPassVoices.size() == crestSteps.size()) {
+            tideOrder = List.copyOf(crestOrder);
+            tideSteps = List.of(crestSteps.get(1), crestSteps.get(0), crestSteps.get(2));
+            tideVoices = List.of(crestPassVoices.get(1), crestPassVoices.get(0), crestPassVoices.get(2));
+            tideIndex = 0;
+            crestPassVoices.clear();
+        }
         crestIndex = (slot + 1) % crestSteps.size();
+    }
+
+    boolean hasTide() {
+        return !tideSteps.isEmpty();
+    }
+
+    void playTide(ServerPlayer player, ItemFrame frame, RibbonKeepsake card) {
+        int slot = tideIndex;
+        Voice nextVoice = switch (tideVoices.get(slot)) {
+            case LEAD, PARTNER -> Voice.BOTH;
+            case BOTH -> Voice.PARTNER;
+        };
+        emitVoiceBeat(player, frame, card, tideOrder, tideSteps, tideVoices,
+            slot, player.isShiftKeyDown(), "Crest Tide", "Tide", nextVoice);
+        tideIndex = (slot + 1) % tideSteps.size();
     }
 
     private Voice emitVoiceBeat(ServerPlayer player, ItemFrame frame, RibbonKeepsake card,

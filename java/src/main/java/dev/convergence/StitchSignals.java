@@ -81,11 +81,13 @@ final class StitchSignals {
             || (tool == Items.PRISMARINE_SHARD && !run.hocket().hasMirror())
             || (tool == Items.DIAMOND && !run.hocket().hasBloom())
             || (tool == Items.NAUTILUS_SHELL && !run.hocket().hasSpiral())
-            || (tool == Items.HEART_OF_THE_SEA && !run.hocket().hasCrest())) return false;
+            || (tool == Items.HEART_OF_THE_SEA && !run.hocket().hasCrest())
+            || (tool == Items.TURTLE_SCUTE && !run.hocket().hasTide())) return false;
         if (CodaPostcard.canListen(player)) {
             InfinityChimes.stopPlayback(player);
             EncoreDuet.leave(player);
-            if (tool == Items.HEART_OF_THE_SEA) run.hocket().playCrest(player, frame, card);
+            if (tool == Items.TURTLE_SCUTE) run.hocket().playTide(player, frame, card);
+            else if (tool == Items.HEART_OF_THE_SEA) run.hocket().playCrest(player, frame, card);
             else if (tool == Items.NAUTILUS_SHELL) run.hocket().playSpiral(player, frame, card);
             else if (tool == Items.DIAMOND) run.hocket().playBloom(player, frame, card);
             else if (tool == Items.PRISMARINE_SHARD) run.hocket().playMirror(player, frame, card);
