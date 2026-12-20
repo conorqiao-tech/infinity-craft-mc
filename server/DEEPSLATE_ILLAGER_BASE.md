@@ -68,3 +68,31 @@ Unless `empty` is passed or the world difficulty is `PEACEFUL`, placement spawns
 - **2 Pillagers** on the south watchtowers: `SW` (`(2, 10, 16)` local) and `SE` (`(16, 10, 16)` local).
 - **2 Vindicators** in the courtyard: west (`(6, 1, 12)` local) and east (`(11, 1, 12)` local).
 - **1 Evoker** in the Upper Commander's Vault (`(9, 9, 4)` local).
+
+## Bedrock `.mcstructure` Citadel (`33×27×33`)
+
+In addition to the live server's `/illagerbase place` `19×14×19` keep, this repository includes a larger standalone **Bedrock Edition `.mcstructure` Deepslate Illager Citadel** and its deterministic pure-Python generator/validator:
+
+- **Structure file:** `bedrock/structures/deepslate_illager_base.mcstructure` (`267,825` bytes, SHA-256 `90a3fc34aebb94625ab93a7d62014c041d13ba60952a5a1abbe23a31c7db67ae`)
+- **Generator & round-trip validator:** `tools/build_deepslate_illager_citadel.py`
+
+### Citadel Highlights
+
+- **Dimensions & palette:** `33×27×33` (`29,403` blocks total; `8,460` non-air blocks; `6,568` deepslate blocks = `77.6%` of non-air; `104` palette entries).
+- **Major areas:**
+  - **Underground Secret Treasure Vault** (`y = 0..4`) accessed through a hidden trapdoor directly behind the Great Hall **Warlord Throne**, holding 3 chests + 2 barrels (`vault_sovereign`, `vault_aegis`, `vault_reliquary`, `vault_demolition`, `vault_hoard`).
+  - **Curtain Wall, Gatehouse & Four Corner Watchtowers** framing a fortified courtyard.
+  - **Courtyard Prisoner Cage** (hanging chain and soul lantern, `prisoner_stash` barrel) and **Archery Range & Field Forge** (canopy forge, `forge_supply` chest).
+  - **Great Hall, War Room & Evoker Library** (`y = 11..15`) topped by a **Belfry Spire** (`y = 16..26`) with hanging raid alarm bell and `belfry_captain` stash chest.
+- **Containers, spawners & banners:** `11` chests + `6` barrels = `17` loot containers (`162` loot stacks), `2` mob spawners (`minecraft:pillager` at `(21, 7, 14)` and `minecraft:vindicator` at `(11, 13, 8)`), and `19` ominous banners.
+
+### Rebuilding & Validating
+
+```bash
+python3 tools/build_deepslate_illager_citadel.py --output /tmp/verify_citadel.mcstructure
+shasum -a 256 /tmp/verify_citadel.mcstructure bedrock/structures/deepslate_illager_base.mcstructure
+rm -f /tmp/verify_citadel.mcstructure
+```
+
+The default output (when `--output` is omitted) is `bedrock/structures/deepslate_illager_base.mcstructure`. The built-in validator decodes the generated uncompressed little-endian NBT structure, confirms dimensions, palette integrity, deepslate share (`>= 50%`), container/spawner/banner counts, and attachment support, and prints `=== VALIDATION PASSED ===`.
+
