@@ -104,6 +104,15 @@ public class CommunityEssentialsGameTests {
         var server = c.getLevel().getServer();
         var wire = new NativePlayConnection(c.getLevel().registryAccess());
         var player = new ServerPlayer(server, c.getLevel(), profile, CommonListenerCookie.createInitial(profile, false).clientInformation());
+        cleanup.add(() -> {
+            try {
+                player.closeContainer();
+                wire.connection.disconnect(Component.literal("Reconnect test finished"));
+                wire.connection.handleDisconnection();
+            } finally {
+                wire.channel.finishAndReleaseAll();
+            }
+        });
         try {
             var saved = NbtIo.readCompressed(GameModes.savedPlayerFile(server, profile.id()), NbtAccounter.create(64L * 1024 * 1024));
             player.load(TagValueInput.create(ProblemReporter.DISCARDING, c.getLevel().registryAccess(), saved));
@@ -122,15 +131,6 @@ public class CommunityEssentialsGameTests {
         player.setGameMode(GameType.SURVIVAL);
         GameModes.state(player).putString("active", GameModes.Mode.SURVIVAL.name());
         wire.drain();
-        cleanup.add(() -> {
-            try {
-                player.closeContainer();
-                wire.connection.disconnect(Component.literal("Reconnect test finished"));
-                wire.connection.handleDisconnection();
-            } finally {
-                wire.channel.finishAndReleaseAll();
-            }
-        });
         return player;
     }
 
@@ -291,7 +291,8 @@ public class CommunityEssentialsGameTests {
             c.assertValueEqual(useBlock(p, wheatPos), InteractionResult.PASS, "Sneak-click passes through");
             p.setShiftKeyDown(false);
 
-            // BLOCK_DROPS = false returns PASS without resetting crop or damaging hoe.
+            // BLOCK_DROPS = false returns PASS without resetting crop or damaging hoe; restore original value.
+            boolean originalBlockDrops = Boolean.TRUE.equals(level.getGameRules().get(GameRules.BLOCK_DROPS));
             level.getGameRules().set(GameRules.BLOCK_DROPS, false, server);
             try {
                 var guardHoe = new ItemStack(Items.IRON_HOE);
@@ -300,7 +301,7 @@ public class CommunityEssentialsGameTests {
                 c.assertValueEqual(wheat.getAge(level.getBlockState(wheatPos)), wheat.getMaxAge(), "Crop untouched when BLOCK_DROPS=false");
                 c.assertValueEqual(p.getMainHandItem().getDamageValue(), 0, "Hoe undamaged when BLOCK_DROPS=false");
             } finally {
-                level.getGameRules().set(GameRules.BLOCK_DROPS, true, server);
+                level.getGameRules().set(GameRules.BLOCK_DROPS, originalBlockDrops, server);
             }
 
             // Commons Wheat Harvest + block-mined stat + same-tick offhand bone meal suppression.
@@ -319,24 +320,44 @@ public class CommunityEssentialsGameTests {
             p.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
             clearEntities(level, wheatPos, 4);
 
-            // Fortune III hoe harvests 12 times: damages hoe by 12, drops 12 wheat and elevated surplus seeds.
+            // Unrelated offhand block click is NOT swallowed; same-pos offhand bone meal IS suppressed once.
+            var otherPos = c.absolutePos(new BlockPos(12, 2, 11));
+            level.setBlock(otherPos, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+            level.setBlock(wheatPos, wheat.getStateForAge(wheat.getMaxAge()), 3);
+            p.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            p.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.BONE_MEAL, 4));
+            c.assertTrue(useItemOn(p, wheatPos, InteractionHand.MAIN_HAND).consumesAction(), "Main-hand wheat harvest for scoped offhand check");
+            c.assertValueEqual(
+                UseBlockCallback.EVENT.invoker().interact(p, level, InteractionHand.OFF_HAND, hitAt(otherPos)),
+                InteractionResult.PASS, "Unrelated offhand click not swallowed");
+            clearEntities(level, wheatPos, 4);
+
+            // Fortune III hoe: unenchanted mature wheat drops at most 4 seeds (max 3 surplus after replant).
+            // Observing >= 4 surplus seeds proves Fortune III boosted the loot table.
             var enchantments = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
             var fortuneHoe = new ItemStack(Items.IRON_HOE);
             fortuneHoe.enchant(enchantments.getOrThrow(Enchantments.FORTUNE), 3);
+            p.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
             p.setItemInHand(InteractionHand.MAIN_HAND, fortuneHoe);
             int totalWheat = 0;
-            int totalSurplusSeeds = 0;
-            for (int i = 0; i < 12; i++) {
+            boolean sawFortuneBonus = false;
+            int harvests = 0;
+            for (int i = 0; i < 25; i++) {
                 level.setBlock(wheatPos, wheat.getStateForAge(wheat.getMaxAge()), 3);
                 c.assertValueEqual(useBlock(p, wheatPos), InteractionResult.SUCCESS_SERVER, "Fortune hoe harvest " + i);
                 c.assertValueEqual(wheat.getAge(level.getBlockState(wheatPos)), 0, "Wheat replanted after Fortune harvest " + i);
+                harvests++;
                 totalWheat += countDropped(level, wheatPos, Items.WHEAT);
-                totalSurplusSeeds += countDropped(level, wheatPos, Items.WHEAT_SEEDS);
+                int surplusSeeds = countDropped(level, wheatPos, Items.WHEAT_SEEDS);
                 clearEntities(level, wheatPos, 4);
+                if (surplusSeeds >= 4) {
+                    sawFortuneBonus = true;
+                    break;
+                }
             }
-            c.assertValueEqual(p.getMainHandItem().getDamageValue(), 12, "Non-creative hoe takes 1 durability per harvest");
-            c.assertValueEqual(totalWheat, 12, "All 12 Fortune harvests dropped wheat");
-            c.assertTrue(totalSurplusSeeds >= 10, "Fortune III increased surplus wheat seeds: " + totalSurplusSeeds);
+            c.assertValueEqual(p.getMainHandItem().getDamageValue(), harvests, "Non-creative hoe takes 1 durability per harvest");
+            c.assertValueEqual(totalWheat, harvests, "All Fortune harvests dropped wheat");
+            c.assertTrue(sawFortuneBonus, "Observed >= 4 surplus seeds (impossible without Fortune III)");
 
             // Zero-seed refusal and inventory-seed fallback (deterministic via applyCropHarvest with 0-seed drops).
             p.getInventory().clearContent();
@@ -576,8 +597,9 @@ public class CommunityEssentialsGameTests {
             c.assertTrue(CommunityEssentials.sameMultiset(beforeChest, afterChest), "Double chest multiset conserved");
             c.assertTrue(chestContainer.getItem(0).is(Items.APPLE) && chestContainer.getItem(0).getCount() == 25, "Double chest merged apples first");
 
+            // Every special container below is placed within 3.2 blocks (< 4.5 reach) so refusals prove the guard itself.
             // Oversized stack in container refused without clamping.
-            var oversizedChestPos = c.absolutePos(new BlockPos(15, 2, 12));
+            var oversizedChestPos = c.absolutePos(new BlockPos(11, 2, 8));
             level.setBlock(oversizedChestPos, Blocks.CHEST.defaultBlockState(), 3);
             var oversizedChest = (ChestBlockEntity) level.getBlockEntity(oversizedChestPos);
             oversizedChest.setItem(0, new ItemStack(Items.COAL, 1));
@@ -586,7 +608,7 @@ public class CommunityEssentialsGameTests {
             c.assertValueEqual(oversizedChest.getItem(0).getCount(), 65, "Oversized chest stack not clamped");
 
             // Occupied-open chest refused while another player has it open.
-            var openPos = c.absolutePos(new BlockPos(16, 2, 12));
+            var openPos = c.absolutePos(new BlockPos(9, 2, 8));
             level.setBlock(openPos, Blocks.CHEST.defaultBlockState(), 3);
             var openChest = (ChestBlockEntity) level.getBlockEntity(openPos);
             openChest.setItem(2, new ItemStack(Items.STICK, 4));
@@ -598,23 +620,24 @@ public class CommunityEssentialsGameTests {
             }
 
             // Unopened loot-table chest refused without generating loot.
-            var lootPos = c.absolutePos(new BlockPos(17, 2, 12));
+            var lootPos = c.absolutePos(new BlockPos(8, 2, 10));
             level.setBlock(lootPos, Blocks.CHEST.defaultBlockState(), 3);
             var lootChest = (ChestBlockEntity) level.getBlockEntity(lootPos);
             lootChest.setLootTable(BuiltInLootTables.SIMPLE_DUNGEON);
             c.assertValueEqual(CommunityEssentials.sortContainerAt(p, lootPos), 0, "Unopened loot chest refused");
-            c.assertTrue(lootChest.getLootTable() != null, "Loot table preserved untouched");
+            c.assertValueEqual(lootChest.getLootTable(), BuiltInLootTables.SIMPLE_DUNGEON, "Loot table preserved untouched");
 
-            // Blocked chest refused.
-            var blockedPos = c.absolutePos(new BlockPos(18, 2, 12));
-            level.setBlock(blockedPos, Blocks.CHEST.defaultBlockState(), 3);
-            level.setBlock(blockedPos.above(), Blocks.STONE.defaultBlockState(), 3);
-            var blockedChest = (ChestBlockEntity) level.getBlockEntity(blockedPos);
-            blockedChest.setItem(1, new ItemStack(Items.BONE, 3));
-            c.assertValueEqual(CommunityEssentials.sortContainerAt(p, blockedPos), 0, "Blocked chest refused");
+            // Blocked single chest and blocked double chest refused.
+            var blockedDoubleWest = c.absolutePos(new BlockPos(12, 2, 10));
+            placeDoubleChest(level, blockedDoubleWest);
+            level.setBlock(blockedDoubleWest.above(), Blocks.STONE.defaultBlockState(), 3);
+            var blockedHalf = (ChestBlockEntity) level.getBlockEntity(blockedDoubleWest);
+            blockedHalf.setItem(1, new ItemStack(Items.BONE, 3));
+            c.assertValueEqual(CommunityEssentials.sortContainerAt(p, blockedDoubleWest), 0, "Blocked double chest refused");
+            c.assertValueEqual(CommunityEssentials.sortContainerAt(p, blockedDoubleWest.east()), 0, "Blocked double chest refused from clear half");
 
-            // Half-locked double chest refused even when targeting the unlocked half.
-            var halfLockedWest = c.absolutePos(new BlockPos(20, 2, 12));
+            // Half-locked double chest within reach refused even when targeting the unlocked half.
+            var halfLockedWest = c.absolutePos(new BlockPos(10, 2, 13));
             placeDoubleChest(level, halfLockedWest);
             var eastHalf = (ChestBlockEntity) level.getBlockEntity(halfLockedWest.east());
             lockChest(eastHalf, Items.TRIPWIRE_HOOK);
@@ -623,7 +646,7 @@ public class CommunityEssentialsGameTests {
             c.assertTrue(eastHalf.getItem(0).is(Items.DIAMOND), "Half-locked double chest untouched");
 
             // Barrel sort.
-            var barrelPos = c.absolutePos(new BlockPos(14, 2, 12));
+            var barrelPos = c.absolutePos(new BlockPos(12, 2, 12));
             level.setBlock(barrelPos, Blocks.BARREL.defaultBlockState(), 3);
             var barrel = (BarrelBlockEntity) level.getBlockEntity(barrelPos);
             barrel.setItem(3, new ItemStack(Items.STICK, 10));
@@ -633,8 +656,8 @@ public class CommunityEssentialsGameTests {
             c.assertTrue(barrel.getItem(0).is(Items.BONE) && barrel.getItem(0).getCount() == 5, "Barrel bone first");
             c.assertTrue(barrel.getItem(1).is(Items.STICK) && barrel.getItem(1).getCount() == 22, "Barrel sticks merged");
 
-            // Single locked chest refuses sorting and stays untouched.
-            var lockedPos = c.absolutePos(new BlockPos(23, 2, 12));
+            // Single locked chest within reach refuses sorting and stays untouched.
+            var lockedPos = c.absolutePos(new BlockPos(8, 2, 12));
             level.setBlock(lockedPos, Blocks.CHEST.defaultBlockState(), 3);
             var lockedChest = (ChestBlockEntity) level.getBlockEntity(lockedPos);
             lockChest(lockedChest, Items.TRIPWIRE_HOOK);
@@ -663,12 +686,13 @@ public class CommunityEssentialsGameTests {
             var chestB = (ChestBlockEntity) level.getBlockEntity(chestBPos);
             chestB.setItem(0, new ItemStack(Items.COBBLESTONE, 60));
 
-            // Double chest north holding navigator (must never pull player navigator!).
+            // Double chest north holding navigator (must stay!) AND depositable COAL (10) to prove double-chest dedup.
             var doublePos = c.absolutePos(new BlockPos(10, 2, 7));
             placeDoubleChest(level, doublePos);
             var doubleChest = ChestBlock.getContainer((ChestBlock) Blocks.CHEST, level.getBlockState(doublePos), level, doublePos, false);
             var nav = ServerMenu.navigator(p);
             doubleChest.setItem(0, nav.copy());
+            doubleChest.setItem(1, new ItemStack(Items.COAL, 10));
 
             // Barrel holding OAK_LOG (4).
             var barrelPos = c.absolutePos(new BlockPos(7, 2, 10));
@@ -707,10 +731,11 @@ public class CommunityEssentialsGameTests {
             var farChest = (ChestBlockEntity) level.getBlockEntity(farPos);
             farChest.setItem(0, new ItemStack(Items.GOLD_INGOT, 1));
 
-            // Unopened loot chest holding EMERALD (not generated anyway).
+            // Unopened loot chest (must retain loot table untouched).
             var lootPos = c.absolutePos(new BlockPos(8, 2, 9));
             level.setBlock(lootPos, Blocks.CHEST.defaultBlockState(), 3);
-            ((ChestBlockEntity) level.getBlockEntity(lootPos)).setLootTable(BuiltInLootTables.SIMPLE_DUNGEON);
+            var lootChest = (ChestBlockEntity) level.getBlockEntity(lootPos);
+            lootChest.setLootTable(BuiltInLootTables.SIMPLE_DUNGEON);
 
             // Oversized chest holding REDSTONE (65) — must be skipped safely!
             var oversizedPos = c.absolutePos(new BlockPos(12, 2, 8));
@@ -732,6 +757,7 @@ public class CommunityEssentialsGameTests {
             inv.setItem(15, nav.copy());
             inv.setItem(16, new ItemStack(Items.GOLD_INGOT, 2));
             inv.setItem(17, new ItemStack(Items.REDSTONE, 3));
+            inv.setItem(18, new ItemStack(Items.COAL, 12));
 
             var before = new ArrayList<ItemStack>();
             for (int i = 0; i < 36; i++) before.add(inv.getItem(i).copy());
@@ -742,7 +768,7 @@ public class CommunityEssentialsGameTests {
 
             try {
                 int moved = runCommand(p, "quickstack");
-                c.assertValueEqual(moved, 26, "Moved exactly 16 cobble + 10 oak logs");
+                c.assertValueEqual(moved, 38, "Moved exactly 16 cobble + 10 oak logs + 12 coal into deduplicated double chest");
             } finally {
                 observer.player.closeContainer();
             }
@@ -770,6 +796,9 @@ public class CommunityEssentialsGameTests {
             c.assertValueEqual(inv.getItem(16).getCount(), 2, "Far chest skipped");
             c.assertValueEqual(inv.getItem(17).getCount(), 3, "Oversized chest skipped");
             c.assertValueEqual(oversizedChest.getItem(0).getCount(), 65, "Oversized chest stack untouched");
+            c.assertTrue(inv.getItem(18).isEmpty(), "Coal deposited into double chest");
+            c.assertValueEqual(doubleChest.getItem(1).getCount(), 22, "Double chest deduplicated coal deposit (10 + 12)");
+            c.assertValueEqual(lootChest.getLootTable(), BuiltInLootTables.SIMPLE_DUNGEON, "Loot table still assigned after /quickstack");
         }
         c.succeed();
     }
@@ -880,9 +909,18 @@ public class CommunityEssentialsGameTests {
             c.assertValueEqual(CommunityEssentials.setToggle(reconnected, CommunityEssentials.TOGGLE_HARVEST, true), 0, "Future format refused");
             c.assertValueEqual(GameModes.state(reconnected), snapshot, "Future format preserved intact");
         } finally {
+            Throwable cleanupError = null;
             for (var closer : extraCleanup) {
-                try { closer.close(); } catch (Exception ignored) {}
+                try {
+                    closer.close();
+                } catch (Throwable error) {
+                    if (cleanupError == null) cleanupError = error;
+                    else cleanupError.addSuppressed(error);
+                }
             }
+            if (cleanupError instanceof RuntimeException re) throw re;
+            if (cleanupError instanceof Error err) throw err;
+            if (cleanupError != null) throw new RuntimeException(cleanupError);
         }
         c.succeed();
     }

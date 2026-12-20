@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -25,6 +24,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -82,8 +82,9 @@ final class CommunityEssentials {
 
     // Deliberately retained across disconnects (pruned lazily) so reconnecting cannot bypass share cooldown.
     private static final Map<UUID, Integer> LAST_SHARE_TICK = new HashMap<>();
-    // Suppresses same-tick offhand follow-up (e.g., bone meal) right after a main-hand crop harvest.
-    private static final Map<UUID, Integer> LAST_HARVEST_TICK = new HashMap<>();
+    // Single-use suppression keyed to the exact player session, dimension, harvested position, and tick.
+    private record HarvestSuppress(ServerPlayer player, ResourceKey<Level> dimension, BlockPos pos, int tick) {}
+    private static final Map<UUID, HarvestSuppress> PENDING_OFFHAND_SUPPRESS = new HashMap<>();
 
     record DeathLocation(String dimension, int x, int y, int z) {}
     private record CropPlan(BlockState replantState, Item seedItem, Holder<SoundEvent> plantSound) {}
@@ -342,7 +343,8 @@ final class CommunityEssentials {
             }
         }
 
-        LAST_HARVEST_TICK.put(player.getUUID(), level.getServer().getTickCount());
+        PENDING_OFFHAND_SUPPRESS.put(player.getUUID(),
+            new HarvestSuppress(player, level.dimension(), pos.immutable(), level.getServer().getTickCount()));
         level.gameEvent(player, GameEvent.BLOCK_CHANGE, pos);
         double cx = pos.getX() + 0.5;
         double cy = pos.getY() + 0.3;
@@ -539,7 +541,8 @@ final class CommunityEssentials {
     }
 
     private static TargetContainer resolveContainer(ServerPlayer player, ServerLevel level, BlockPos pos) {
-        if (!level.isLoaded(pos) || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)) {
+        if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
+            || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)) {
             return null;
         }
         BlockState state = level.getBlockState(pos);
@@ -552,7 +555,8 @@ final class CommunityEssentials {
             entities.add(chest);
             if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
                 BlockPos otherPos = ChestBlock.getConnectedBlockPos(pos, state);
-                if (!level.isLoaded(otherPos) || !level.getWorldBorder().isWithinBounds(otherPos) || !level.mayInteract(player, otherPos)) {
+                if (level.getChunkSource().getChunkNow(otherPos.getX() >> 4, otherPos.getZ() >> 4) == null
+                    || !level.getWorldBorder().isWithinBounds(otherPos) || !level.mayInteract(player, otherPos)) {
                     return null;
                 }
                 if (!(level.getBlockEntity(otherPos) instanceof ChestBlockEntity other)) return null;
@@ -635,6 +639,10 @@ final class CommunityEssentials {
             origin.offset(-QUICKSTACK_RADIUS, -QUICKSTACK_RADIUS, -QUICKSTACK_RADIUS),
             origin.offset(QUICKSTACK_RADIUS, QUICKSTACK_RADIUS, QUICKSTACK_RADIUS))) {
             if (pos.distToCenterSqr(playerPos) > maxDistSq) continue;
+            // Filter to already-loaded chunks and chests/barrels BEFORE running collision raycasts.
+            if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) continue;
+            BlockEntity candidate = level.getBlockEntity(pos);
+            if (!(candidate instanceof ChestBlockEntity) && !(candidate instanceof BarrelBlockEntity)) continue;
             if (!hasLineOfSight(player, level, pos)) continue;
             TargetContainer target = resolveContainer(player, level, pos);
             if (target == null || !seen.add(target.canonicalPos())) continue;
@@ -903,13 +911,14 @@ final class CommunityEssentials {
             return 0;
         }
         var server = player.level().getServer();
-        if (!CommunityServer.get(server).allowChat(player)) {
-            return 0;
-        }
         int nowTick = server.getTickCount();
+        // Check share cooldown BEFORE allowChat() so cooldown-rejected retries do not consume chat throttle budget.
         LAST_SHARE_TICK.entrySet().removeIf(entry -> nowTick < entry.getValue() || nowTick - entry.getValue() >= SHARE_COOLDOWN_TICKS);
         if (LAST_SHARE_TICK.containsKey(player.getUUID())) {
             CommunityServer.say(player, "Please wait a few seconds before sharing coordinates again.");
+            return 0;
+        }
+        if (!CommunityServer.get(server).allowChat(player)) {
             return 0;
         }
         LAST_SHARE_TICK.put(player.getUUID(), nowTick);
@@ -933,7 +942,13 @@ final class CommunityEssentials {
                 return InteractionResult.PASS;
             }
             if (hand == InteractionHand.OFF_HAND) {
-                if (Objects.equals(LAST_HARVEST_TICK.get(serverPlayer.getUUID()), serverLevel.getServer().getTickCount())) {
+                HarvestSuppress suppress = PENDING_OFFHAND_SUPPRESS.remove(serverPlayer.getUUID());
+                if (suppress != null
+                    && suppress.player() == serverPlayer
+                    && suppress.dimension().equals(serverLevel.dimension())
+                    && suppress.tick() == serverLevel.getServer().getTickCount()
+                    && hit != null && hit.getType() == HitResult.Type.BLOCK
+                    && suppress.pos().equals(hit.getBlockPos())) {
                     return InteractionResult.SUCCESS_SERVER;
                 }
                 return InteractionResult.PASS;
@@ -953,12 +968,12 @@ final class CommunityEssentials {
             UUID id = handler.player.getUUID();
             var joined = server.getPlayerList().getPlayer(id);
             if (joined == null || joined == handler.player) {
-                LAST_HARVEST_TICK.remove(id);
+                PENDING_OFFHAND_SUPPRESS.remove(id);
             }
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             LAST_SHARE_TICK.clear();
-            LAST_HARVEST_TICK.clear();
+            PENDING_OFFHAND_SUPPRESS.clear();
         });
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
