@@ -10,6 +10,8 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -2664,6 +2666,10 @@ public class FolioSoundcheckGameTests {
         c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Spiral Crest")), "No Spiral Crest " + when);
     }
 
+    private static int soundPackets(List<Packet<?>> packets) {
+        return (int) packets.stream().filter(p -> p instanceof ClientboundSoundPacket || p instanceof ClientboundSoundEntityPacket).count();
+    }
+
     private static void scuteLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
         int rotation = frame.getRotation();
         var locked = signal(g, reader, frame, Items.TURTLE_SCUTE, false);
@@ -2842,21 +2848,21 @@ public class FolioSoundcheckGameTests {
             c.assertTrue(empty.getItem().is(Items.TURTLE_SCUTE) && player.getMainHandItem().getCount() == 1,
                 "Plain turtle scute mounts into an empty frame even while Crest Tide is unlocked");
             c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Crest Tide")), "Empty frame never plays the tide");
-            // Advance Tide to Beat 2 (nonzero cursor slot 1), play 2 partial Crest beats then replace Crest via 3 Nautilus beats:
-            // stale crestPassVoices must clear while Tide retains slot 1 (Center, Beat 3 • Rest).
+            // Advance Tide to Beat 2 (nonzero cursor slot 1), play an abandoned 2-beat Crest prefix [Center, Partner]
+            // then replace Crest via 3 Nautilus beats: stale crestPassVoices reset while Tide retains slot 1 (Center, Beat 3 • Rest).
             var restingPartner = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
             check(c, restingPartner, "Crest Tide • Beat 1/3 • Kept (Partner) • Beat 4 • Rest");
-            c.assertTrue(notes(restingPartner).isEmpty(), "Resting Tide Partner emits zero sound packets");
+            c.assertValueEqual(soundPackets(restingPartner), 0, "Resting Tide Partner sends zero sound packets of any source");
             foldSparks(c, g, 2, frame, restingPartner, List.of(3), "Tide Beat 1 Partner lights only partner column");
-            signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
-            signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, true), "Spiral Crest • Beat 1/3 • Crest (Center) • Beat 3 • Rest");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
             for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
             // Partial spool refill (flint) and partial Crest beat (1 heart) also retain Tide at slot 1.
             signal(g, 2, frame, Items.FLINT, false);
             signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
             var retainedBeat2 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
             check(c, retainedBeat2, "Crest Tide • Beat 2/3 • Kept (Center) • Beat 3 • Rest");
-            c.assertTrue(notes(retainedBeat2).isEmpty(), "Resting Tide Center emits zero sound packets");
+            c.assertValueEqual(soundPackets(retainedBeat2), 0, "Resting Tide Center sends zero sound packets of any source");
             foldSparks(c, g, 2, frame, retainedBeat2, List.of(2), "Tide Beat 2 Center lights only center column");
             // Second partial Crest beat retains Tide at slot 2; Beat 3 Together dedups shared unison pitches [a, b].
             signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
@@ -2864,13 +2870,14 @@ public class FolioSoundcheckGameTests {
             check(c, unisonTogether, "Crest Tide • Beat 3/3 • Kept (Together) • Beat 1 + 5 • " + unisonLabels, a, b);
             c.assertValueEqual(notes(unisonTogether).size(), 2, "Shared unison pitches dedup to two tones");
             foldSparks(c, g, 2, frame, unisonTogether, List.of(0, 4), "Tide Beat 3 Together lights outer columns");
-            // Complete the varied Crest pass [Center (3), Inner TOGETHER (2+4), Outer SOLO (1)] while Tide cursor is nonzero (slot 1):
+            // Complete the varied Crest pass [Center (3), Inner TOGETHER (2+4), Outer SOLO (1)] while Tide cursor is nonzero (slot 1).
+            // It differs from the abandoned [Center, Partner] prefix, so stale voice reuse would replay Partner instead of Together:
             // genuine snapshot replacement swaps opening pair [1, 0, 2] and resets cursor from slot 1 back to Beat 1/3!
             check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 1/3 • Kept (Partner) • Beat 4 • Rest");
             signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
             var replacedBeat1 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
             check(c, replacedBeat1, "Crest Tide • Beat 1/3 • Kept (Together) • Beat 2 + 4 • Rest");
-            c.assertTrue(notes(replacedBeat1).isEmpty(), "Replaced resting Tide Together emits zero sound packets");
+            c.assertValueEqual(soundPackets(replacedBeat1), 0, "Replaced resting Tide Together sends zero sound packets of any source");
             foldSparks(c, g, 2, frame, replacedBeat1, List.of(1, 3), "Replaced Tide Beat 1 Together lights inner pair");
             // Unlock independent original Tide for player 1 on the same frame and interleave both players with offset cursors.
             finishSignals(g, 1, frame, c);
@@ -2891,7 +2898,11 @@ public class FolioSoundcheckGameTests {
             // P2 is at slot 1 (Beat 2/3 Center); P1 starts at slot 0 (Beat 1/3 Inner Partner).
             check(c, signal(g, 1, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 1/3 • Kept (Partner) • Beat 4 • Rest");
             check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 2/3 • Kept (Center) • Beat 3 • Rest");
-            // Cursors are now offset (P1 at slot 1, P2 at slot 2). Partial Signal Hocket retains P2 Tide;
+            // P1 must still be on its own Beat 2 right after P2's Beat 2; a shared cursor would have advanced P1 to Beat 3.
+            check(c, signal(g, 1, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 2/3 • Kept (Center) • Beat 3 • Rest");
+            // P1 Beat 3 replays its own original Together snapshot, unlike P2's replaced Solo on the same slot.
+            check(c, signal(g, 1, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 3/3 • Kept (Together) • Beat 1 + 5 • " + unisonLabels, a, b);
+            // Cursors are now offset (P1 wrapped to slot 0, P2 at slot 2). Partial Signal Hocket retains P2 Tide;
             // P1 Stitch Signals restart clears P1 while leaving P2 intact at slot 2.
             for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
             signal(g, 1, frame, Items.AMETHYST_SHARD, false);
