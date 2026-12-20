@@ -488,7 +488,7 @@ NON_CONNECTING_WALL_BLOCKS = {
     "minecraft:wall_banner",
     "minecraft:ladder",
     "minecraft:chain",
-    "minecraft:cobweb",
+    "minecraft:web",
     "minecraft:bell",
     "minecraft:dark_oak_trapdoor",
     "minecraft:dark_oak_fence_gate",
@@ -874,13 +874,14 @@ def build_loot_tables() -> Dict[str, List[TagCompound]]:
             make_item(11, "minecraft:experience_bottle", 32),
             make_item(12, "minecraft:ender_pearl", 12),
             make_item(13, "minecraft:diamond_horse_armor", 1),
-            make_item(14, "minecraft:saddle", 2),
+            make_item(14, "minecraft:saddle", 1),
             make_item(15, "minecraft:name_tag", 3),
             make_item(16, "minecraft:arrow", 64),
+            make_item(17, "minecraft:saddle", 1),
         ],
         "vault_demolition": [
             make_item(0, "minecraft:tnt", 24),
-            make_item(1, "minecraft:flint_and_steel", 2),
+            make_item(1, "minecraft:flint_and_steel", 1),
             make_item(2, "minecraft:obsidian", 16),
             make_item(3, "minecraft:crying_obsidian", 12),
             make_item(4, "minecraft:ender_pearl", 8),
@@ -888,6 +889,7 @@ def build_loot_tables() -> Dict[str, List[TagCompound]]:
             make_item(6, "minecraft:redstone", 32),
             make_item(7, "minecraft:cobbled_deepslate", 64),
             make_item(8, "minecraft:deepslate_tiles", 32),
+            make_item(9, "minecraft:flint_and_steel", 1),
         ],
         "vault_hoard": [
             make_item(0, "minecraft:emerald", 48),
@@ -1466,8 +1468,8 @@ def build_courtyard(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> 
     # Hanging chain & soul lantern inside cage
     b.set(9, 7, 23, "minecraft:chain", {"pillar_axis": TagString("y")})
     b.set_lantern(9, 6, 23, soul=True, hanging=1)
-    b.set(8, 7, 22, "minecraft:cobweb")
-    b.set(10, 7, 24, "minecraft:cobweb")
+    b.set(8, 7, 22, "minecraft:web")
+    b.set(10, 7, 24, "minecraft:web")
     b.set_barrel(8, 5, 24, FACE_EAST, loot["prisoner_stash"])
 
     # East Archery Range & Field Forge (x=21..25, z=21..25)
@@ -1485,13 +1487,13 @@ def build_courtyard(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> 
     b.set(24, 5, 21, "minecraft:grindstone", {"attachment": TagString("standing"), "direction": TagInt(DIR_SOUTH)})
     b.set(21, 5, 24, "minecraft:fletching_table")
 
-    # Small forge canopy over z=20..21 (x=21..24)
+    # Small forge canopy over z=20..21 (x=21..24; top-half slabs so the hanging lantern attaches solidly below)
     for fx in (21, 24):
         for fy in range(5, 8):
             b.set(fx, fy, 20, "minecraft:fence", {"wood_type": TagString("dark_oak")})
     for fx in range(21, 25):
-        b.set_slab(fx, 8, 20, "minecraft:deepslate_brick_slab", top_slot=0)
-        b.set_slab(fx, 8, 21, "minecraft:deepslate_brick_slab", top_slot=0)
+        b.set_slab(fx, 8, 20, "minecraft:deepslate_brick_slab", top_slot=1)
+        b.set_slab(fx, 8, 21, "minecraft:deepslate_brick_slab", top_slot=1)
     b.set_lantern(22, 7, 21, soul=False, hanging=1)
 
     # Armory Supply Chest
@@ -1558,9 +1560,9 @@ def build_keep(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> None:
     b.set(16, 7, 19, "minecraft:chiseled_deepslate")
     b.set(15, 8, 19, "minecraft:gilded_blackstone")
     b.set(16, 8, 19, "minecraft:gilded_blackstone")
-    # Portico awning at z=20
+    # Portico awning at z=20 (top-half slabs so hanging lanterns attach solidly below)
     for px in range(14, 18):
-        b.set_slab(px, 8, 20, "minecraft:deepslate_tile_slab", top_slot=0)
+        b.set_slab(px, 8, 20, "minecraft:deepslate_tile_slab", top_slot=1)
     b.set_lantern(14, 7, 20, soul=False, hanging=1)
     b.set_lantern(17, 7, 20, soul=False, hanging=1)
     # Ominous wall banners flanking Keep entrance
@@ -1695,8 +1697,8 @@ def build_keep(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> None:
     b.set_lantern(19, 14, 9, soul=True, hanging=1)
     b.set(16, 15, 14, "minecraft:chain", {"pillar_axis": TagString("y")})
     b.set_lantern(16, 14, 14, soul=False, hanging=1)
-    b.set(10, 15, 7, "minecraft:cobweb")
-    b.set(22, 15, 18, "minecraft:cobweb")
+    b.set(10, 15, 7, "minecraft:web")
+    b.set(22, 15, 18, "minecraft:web")
 
     # Vindicator Mob Spawner in NW cage (11, 13, 8)
     b.set(11, 11, 8, "minecraft:crying_obsidian")
@@ -1807,37 +1809,85 @@ def build_keep(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def validate_roundtrip(path: str) -> TagCompound:
-    with open(path, "rb") as f:
-        raw = f.read()
+MAX_STACK_1_ITEMS = {
+    "minecraft:saddle",
+    "minecraft:flint_and_steel",
+    "minecraft:totem_of_undying",
+    "minecraft:crossbow",
+    "minecraft:bow",
+    "minecraft:shield",
+    "minecraft:enchanted_book",
+    "minecraft:spyglass",
+    "minecraft:diamond_horse_armor",
+    "minecraft:iron_horse_armor",
+    "minecraft:golden_horse_armor",
+    "minecraft:leather_horse_armor",
+    "minecraft:potion",
+    "minecraft:splash_potion",
+    "minecraft:lingering_potion",
+    "minecraft:trident",
+    "minecraft:elytra",
+    "minecraft:shears",
+    "minecraft:fishing_rod",
+}
+MAX_STACK_1_SUFFIXES = (
+    "_sword", "_pickaxe", "_axe", "_shovel", "_hoe",
+    "_helmet", "_chestplate", "_leggings", "_boots",
+)
 
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
+
+
+def _is_stack_limit_1(item_name: str) -> bool:
+    return item_name in MAX_STACK_1_ITEMS or item_name.endswith(MAX_STACK_1_SUFFIXES)
+
+
+def _has_valid_lantern_support(entry: TagCompound, hanging: bool) -> bool:
+    name = entry["name"].value
+    if name in ("minecraft:air", "minecraft:carpet", "minecraft:web", "minecraft:campfire", "minecraft:soul_campfire", "minecraft:bell"):
+        return False
+    if "stairs" in name:
+        return False
+    if "slab" in name:
+        states = entry["states"]
+        if "top_slot_bit" in states:
+            top = states["top_slot_bit"].value == 1
+            return top if hanging else not top
+    return True
+
+
+def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound:
     reader = NBTReader(raw)
     root_name, root, trailing = reader.read_root()
-    assert root_name == "", f"Expected empty root name, got {root_name!r}"
-    assert trailing == 0, f"Unexpected trailing bytes: {trailing}"
-    assert root["format_version"].value == 1, f"Bad format_version: {root['format_version'].value}"
+    _require(root_name == "", f"Expected empty root name, got {root_name!r}")
+    _require(trailing == 0, f"Unexpected trailing bytes: {trailing}")
+    _require(root["format_version"].value == 1, f"Bad format_version: {root['format_version'].value}")
 
     size = [t.value for t in root["size"].items]
-    assert size == [SIZE_X, SIZE_Y, SIZE_Z], f"Unexpected size: {size}"
+    _require(size == [SIZE_X, SIZE_Y, SIZE_Z], f"Unexpected size: {size}")
 
     struct_tag = root["structure"]
     layers = struct_tag["block_indices"].items
-    assert len(layers) == 2, f"Expected 2 block_indices layers, got {len(layers)}"
+    _require(len(layers) == 2, f"Expected 2 block_indices layers, got {len(layers)}")
     primary = [t.value for t in layers[0].items]
     secondary = [t.value for t in layers[1].items]
-    assert len(primary) == VOLUME and len(secondary) == VOLUME, "Layer length mismatch"
+    _require(len(primary) == VOLUME and len(secondary) == VOLUME, "Layer length mismatch")
 
     palette = struct_tag["palette"]["default"]["block_palette"].items
-    assert len(palette) > 0, "Empty palette"
+    _require(len(palette) > 0, "Empty palette")
     for idx in primary:
-        assert 0 <= idx < len(palette), f"Primary palette index out of bounds: {idx}"
+        _require(0 <= idx < len(palette), f"Primary palette index out of bounds: {idx}")
     for idx in secondary:
-        assert idx == -1, f"Expected secondary layer -1, got {idx}"
+        _require(idx == -1, f"Expected secondary layer -1, got {idx}")
 
-    # Verify every palette entry has required keys and version
+    # Verify every palette entry has required keys, version, and Bedrock block IDs
     for entry in palette:
-        assert "name" in entry and "states" in entry and "version" in entry
-        assert entry["version"].value == PALETTE_VERSION
+        _require("name" in entry and "states" in entry and "version" in entry, "Palette entry missing required keys")
+        _require(entry["version"].value == PALETTE_VERSION, f"Unexpected palette version: {entry['version'].value}")
+        _require(entry["name"].value != "minecraft:cobweb", "Java ID minecraft:cobweb is invalid on Bedrock; use minecraft:web")
 
     # Verify every block_position_data entry matches its block & coordinates
     bpd = struct_tag["palette"]["default"]["block_position_data"]
@@ -1848,18 +1898,18 @@ def validate_roundtrip(path: str) -> TagCompound:
         "Banner": {"minecraft:standing_banner", "minecraft:wall_banner"},
     }
     chest_count = barrel_count = spawner_count = banner_count = loot_stacks = 0
+    spawner_entities: List[str] = []
 
     for k, wrapper in bpd.items():
         flat = int(k)
-        assert str(flat) == k and 0 <= flat < VOLUME, f"Invalid block_position_data key: {k}"
+        _require(str(flat) == k and 0 <= flat < VOLUME, f"Invalid block_position_data key: {k}")
         x, y, z = unflatten_index(flat)
         bname = palette[primary[flat]]["name"].value
         be = wrapper["block_entity_data"]
         be_id = be["id"].value
-        assert bname in expected_map.get(be_id, set()), f"BE mismatch at {(x,y,z)}: {be_id} vs {bname}"
-        assert (be["x"].value, be["y"].value, be["z"].value) == (x, y, z), (
-            f"BE coords mismatch: key={(x,y,z)} vs tag={(be['x'].value, be['y'].value, be['z'].value)}"
-        )
+        _require(bname in expected_map.get(be_id, set()), f"BE mismatch at {(x,y,z)}: {be_id} vs {bname}")
+        _require((be["x"].value, be["y"].value, be["z"].value) == (x, y, z),
+                 f"BE coords mismatch: key={(x,y,z)} vs tag={(be['x'].value, be['y'].value, be['z'].value)}")
 
         if be_id in ("Chest", "Barrel"):
             if be_id == "Chest":
@@ -1870,27 +1920,33 @@ def validate_roundtrip(path: str) -> TagCompound:
             max_slot = 26
             for item in be["Items"].items:
                 slot = item["Slot"].value
-                assert 0 <= slot <= max_slot, f"Invalid slot {slot} in {be_id} at {(x,y,z)}"
-                assert slot not in seen_slots, f"Duplicate slot {slot} in {be_id} at {(x,y,z)}"
+                item_name = item["Name"].value
+                item_count = item["Count"].value
+                _require(0 <= slot <= max_slot, f"Invalid slot {slot} in {be_id} at {(x,y,z)}")
+                _require(slot not in seen_slots, f"Duplicate slot {slot} in {be_id} at {(x,y,z)}")
                 seen_slots.add(slot)
-                assert item["Count"].value >= 1
+                _require(1 <= item_count <= 64, f"Invalid stack count {item_count} for {item_name} at {(x,y,z)}")
+                if _is_stack_limit_1(item_name):
+                    _require(item_count == 1, f"Item {item_name} exceeds Bedrock max stack 1: got {item_count} at {(x,y,z)}")
                 loot_stacks += 1
                 if "tag" in item and "ench" in item["tag"]:
                     for e in item["tag"]["ench"].items:
                         eid = e["id"].value
-                        assert eid in VALID_ENCH_IDS, f"Invalid enchant ID {eid}"
+                        _require(eid in VALID_ENCH_IDS, f"Invalid enchant ID {eid}")
         elif be_id == "MobSpawner":
             spawner_count += 1
-            assert be["EntityIdentifier"].value in ("minecraft:pillager", "minecraft:vindicator")
+            ent_id = be["EntityIdentifier"].value
+            _require(ent_id in ("minecraft:pillager", "minecraft:vindicator"), f"Unexpected spawner entity: {ent_id}")
+            spawner_entities.append(ent_id)
         elif be_id == "Banner":
             banner_count += 1
-            assert be["Type"].value == 1
+            _require(be["Type"].value == 1, f"Expected ominous banner Type=1 at {(x,y,z)}, got {be['Type'].value}")
 
     # Also verify no orphaned containers/spawners/banners lack block_entity_data
     for flat, pid in enumerate(primary):
         bname = palette[pid]["name"].value
         if bname in ("minecraft:chest", "minecraft:barrel", "minecraft:mob_spawner", "minecraft:standing_banner", "minecraft:wall_banner"):
-            assert str(flat) in bpd, f"Missing block_entity_data for {bname} at {unflatten_index(flat)}"
+            _require(str(flat) in bpd, f"Missing block_entity_data for {bname} at {unflatten_index(flat)}")
 
     # Structural attachment checks (banners, ladders, lanterns, bell, campfires)
     face_back_offset = {
@@ -1905,50 +1961,62 @@ def validate_roundtrip(path: str) -> TagCompound:
         bname = entry["name"].value
         states = entry["states"]
 
-        def _neighbor_name(nx: int, ny: int, nz: int) -> str:
+        def _neighbor_entry(nx: int, ny: int, nz: int) -> Optional[TagCompound]:
             if not (0 <= nx < SIZE_X and 0 <= ny < SIZE_Y and 0 <= nz < SIZE_Z):
-                return "minecraft:air"
-            return palette[primary[flat_index(nx, ny, nz)]]["name"].value
+                return None
+            return palette[primary[flat_index(nx, ny, nz)]]
+
+        def _neighbor_name(nx: int, ny: int, nz: int) -> str:
+            ent = _neighbor_entry(nx, ny, nz)
+            return "minecraft:air" if ent is None else ent["name"].value
 
         if bname in ("minecraft:wall_banner", "minecraft:ladder"):
             fdir = states["facing_direction"].value
             dx, dy, dz = face_back_offset[fdir]
             anchor = _neighbor_name(x + dx, y + dy, z + dz)
-            assert anchor != "minecraft:air", f"Floating {bname} at {(x,y,z)} (facing {fdir}, anchor air)"
+            _require(anchor != "minecraft:air", f"Floating {bname} at {(x,y,z)} (facing {fdir}, anchor air)")
         elif bname == "minecraft:standing_banner":
             below = _neighbor_name(x, y - 1, z)
-            assert below != "minecraft:air", f"Floating standing_banner at {(x,y,z)}"
+            _require(below != "minecraft:air", f"Floating standing_banner at {(x,y,z)}")
         elif bname in ("minecraft:lantern", "minecraft:soul_lantern"):
-            if states["hanging"].value == 1:
-                above = _neighbor_name(x, y + 1, z)
-                assert above != "minecraft:air", f"Floating hanging {bname} at {(x,y,z)}"
-            else:
-                below = _neighbor_name(x, y - 1, z)
-                assert below != "minecraft:air", f"Floating standing {bname} at {(x,y,z)}"
+            hanging = states["hanging"].value == 1
+            support = _neighbor_entry(x, y + 1, z) if hanging else _neighbor_entry(x, y - 1, z)
+            _require(support is not None and _has_valid_lantern_support(support, hanging),
+                     f"Invalid {'hanging' if hanging else 'standing'} support for {bname} at {(x,y,z)}: "
+                     f"{None if support is None else support['name'].value}")
         elif bname == "minecraft:bell":
-            assert _neighbor_name(x, y + 1, z) != "minecraft:air", f"Floating bell at {(x,y,z)}"
+            _require(_neighbor_name(x, y + 1, z) != "minecraft:air", f"Floating bell at {(x,y,z)}")
         elif bname in ("minecraft:campfire", "minecraft:soul_campfire"):
-            assert _neighbor_name(x, y - 1, z) != "minecraft:air", f"Floating campfire at {(x,y,z)}"
+            _require(_neighbor_name(x, y - 1, z) != "minecraft:air", f"Floating campfire at {(x,y,z)}")
 
-    # Stats
+    # Stats & count enforcement BEFORE printing PASSED
     counts = Counter(palette[pid]["name"].value for pid in primary)
     non_air = VOLUME - counts.get("minecraft:air", 0)
     deepslate_blocks = sum(c for name, c in counts.items() if "deepslate" in name)
     deepslate_pct = (deepslate_blocks / non_air) * 100.0 if non_air else 0.0
 
+    _require(deepslate_pct >= 50.0, f"Deepslate coverage below 50%: {deepslate_pct:.1f}%")
+    _require(chest_count + barrel_count >= 17, f"Expected at least 17 loot containers, got {chest_count + barrel_count}")
+    _require(spawner_count == 2 and sorted(spawner_entities) == ["minecraft:pillager", "minecraft:vindicator"],
+             f"Expected 1 pillager and 1 vindicator spawner, got {spawner_entities}")
+    _require(banner_count == 19, f"Expected exactly 19 ominous banners, got {banner_count}")
+
     print("=== VALIDATION PASSED ===")
-    print(f"File: {path} ({len(raw):,} bytes)")
+    print(f"File: {label} ({len(raw):,} bytes)")
     print(f"Dimensions: {SIZE_X} x {SIZE_Y} x {SIZE_Z} ({VOLUME:,} blocks)")
     print(f"Palette entries: {len(palette)}")
     print(f"Non-air blocks: {non_air:,}")
     print(f"Deepslate blocks: {deepslate_blocks:,} ({deepslate_pct:.1f}% of non-air)")
     print(f"Containers: {chest_count} chests + {barrel_count} barrels = {chest_count + barrel_count} total ({loot_stacks} loot stacks)")
-    print(f"Mob Spawners: {spawner_count}")
+    print(f"Mob Spawners: {spawner_count} ({', '.join(sorted(spawner_entities))})")
     print(f"Ominous Banners: {banner_count}")
-    assert deepslate_pct >= 50.0, f"Deepslate coverage below 50%: {deepslate_pct:.1f}%"
-    assert chest_count + barrel_count >= 14, "Expected at least 14 loot containers"
-    assert spawner_count == 2, "Expected 2 mob spawners"
     return root
+
+
+def validate_roundtrip(path: str) -> TagCompound:
+    with open(path, "rb") as f:
+        raw = f.read()
+    return validate_roundtrip_bytes(raw, path)
 
 
 def _glyph(name: str) -> str:
@@ -2068,10 +2136,12 @@ def main() -> None:
     root_nbt = builder.to_mcstructure_nbt()
     binary = encode_nbt_le(root_nbt, root_name="")
 
+    # Validate serialized bytes strictly BEFORE writing the output file.
+    validate_roundtrip_bytes(binary, str(out_path))
+
     with open(out_path, "wb") as f:
         f.write(binary)
 
-    validate_roundtrip(str(out_path))
     print_slices(builder)
 
 

@@ -1,6 +1,6 @@
 # Deepslate Illager Base
 
-The **Deepslate Illager Base** is an explorable, crossplay-safe **`19×14×19` fortified Deepslate Illager Keep** placed on demand by operators. Every block, workstation, banner, loot item, and garrison mob is 100% vanilla so Java and Bedrock/iPad clients render and interact with it identically.
+The **Deepslate Illager Base** is an explorable **`19×14×19` fortified Deepslate Illager Keep** placed on demand by operators. It uses only vanilla blocks, workstations, banners, loot items, and mobs. (Note: server-side automated tests verify Java Snapshot 5 behavior and NBT validation; physical Bedrock/iPad client rendering has not yet been playtested.)
 
 ## Commands
 
@@ -9,21 +9,24 @@ The **Deepslate Illager Base** is an explorable, crossplay-safe **`19×14×19` f
 | `/illagerbase place` | Places the `19×14×19` fortified keep starting `3` blocks ahead of you (ground floor flush with your feet Y), populates all `3` loot containers, and spawns the `5` persistent garrison Illagers (unless the world is on `PEACEFUL`). |
 | `/illagerbase place empty` | Places the exact same `19×14×19` keep and populates all `3` loot containers, with `0` mobs spawned. |
 
-The grand entrance gatehouse faces south (`+Z`). Facing north when running the command places the keep directly ahead with the gatehouse facing you.
+The keep is **always placed in a fixed orientation** (not rotated to match player yaw): its grand entrance gatehouse faces south (`+Z`). Facing north when running the command places the keep directly ahead with the gatehouse facing you; facing south, east, or west places its rear or side wall toward you.
 
 ## Permissions & Safety Rules
 
-- **OP2+ only (`PermissionLevel.GAMEMASTERS`):** checked on both the command source and the executing player (forged or stale sources are denied).
+- **Direct OP2+ player only (`PermissionLevel.GAMEMASTERS`):** checked on both the command source and the executing player, and `source.getEntity() == player` is required (console-only, forged, downgraded, and delegated `execute as` sources are refused). The player must also be an active session in the server player list.
 - **Allowed modes:** only `SURVIVAL`, `HARDCORE`, or `CREATIVE`, and the player's active Infinity mode must match the current world mode (`GameModes.current(player) == GameModes.of(level)`).
-- **Refused modes:** `HUB`, `MINIGAMES`, and `ADVENTURE` (including `GameType.ADVENTURE`), plus dead or Spectator players.
+- **Refused modes & states:** `HUB`, `MINIGAMES`, and `ADVENTURE` (including `GameType.ADVENTURE`), mode mismatches, plus dead or Spectator players.
 - **Atomic pre-placement validation** checks the entire `19×14×19` footprint before modifying any block or spawning any entity:
   - Y range `[originY .. originY + 13]` must stay inside the world's build height (`[minY .. maxY]`).
-  - All four footprint corners must lie inside the world border.
-  - Every chunk intersecting the footprint must already be loaded (chunks are never force-loaded).
-  - No player's bounding box may overlap the footprint.
-  - No `Blocks.BEDROCK` block may exist anywhere inside the footprint.
+  - The full footprint `AABB` (including fractional edges) must lie inside the world border.
+  - Every chunk intersecting the footprint **plus a 1-block neighbor halo** must already be materialized (`getChunkNow(cx, cz) != null`); chunks are never force-loaded or synchronously generated.
+  - **No entity of any kind** (players, pets, villagers, armor stands, helpers, items, vehicles, or existing Illagers) may overlap the footprint.
+  - **No block entity** (chests, barrels, command blocks, signs, banners, etc.) may exist in the footprint.
+  - **No unbreakable block** (`destroySpeed < 0`, e.g., bedrock, barrier, command/structure/jigsaw blocks, end portal frames/portals/gateways, reinforced deepslate, light blocks) may exist in the footprint.
+  - **Natural-terrain allowlist only:** every existing block must be air, water, snow/ice, natural stone/deepslate/dirt/sand/gravel/clay/ores, leaves, flowers, moss, vines, or replaceable surface plants. Player builds and server infrastructure are refused rather than overwritten.
+- **Bounded writes & rollback:** Registry dependencies (all enchantments and ominous banner template) are resolved before any mutation, and original `BlockState`s across the footprint are snapshotted beforehand. Writes use bounded flags (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE | UPDATE_SUPPRESS_DROPS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`) followed by an in-footprint `Block.updateFromNeighbourShapes` pass for iron bars, fences, walls, and stairs. If any block write, container population, banner/lantern `canSurvive()` check, or garrison spawn fails, all blocks roll back to the snapshot and any newly spawned Illagers are discarded.
 
-If any check fails, the command refuses cleanly with a descriptive error and leaves the world unchanged.
+Note: Existing natural terrain inside the `19×14×19` footprint is replaced when all safety checks pass.
 
 ## Architecture (`19×14×19`)
 
@@ -31,13 +34,13 @@ Built strictly from vanilla blocks (`POLISHED_DEEPSLATE`, `DEEPSLATE_BRICKS`, `C
 
 - **Foundation & Curtain Walls (`dy = 0..5`):** Cobbled deepslate base with polished border, tiled approach paths, chiseled medallions, battlement walkways, and a crenellated south gatehouse with iron-bar portcullis teeth and flanking lanterns.
 - **Four Corner Watchtowers (`5×5` each):** Corner bastions (`NW`, `NE`, `SW`, `SE`) with chiseled corner bases, polished pilasters, iron-bar arrow slits, interior dark-oak floors, ladders mounted on solid corner masonry up to crenellated roof decks, and corner lanterns.
-- **Courtyard & Covered Armory:** West courtyard stairs climb up to the curtain walkway. East courtyard features a timber-framed covered Armory with `SMITHING_TABLE`, `FLETCHING_TABLE`, floor-mounted `GRINDSTONE`, hanging `LANTERN`, and the **Armory Chest**.
+- **Courtyard & Covered Armory:** West courtyard stairs climb up through open headroom (`dy = 4..5`) to the curtain walkway. East courtyard features a timber-framed covered Armory with a solid deepslate-tile ceiling over `dx = 14..16` (supporting the hanging lantern), `SMITHING_TABLE`, `FLETCHING_TABLE`, floor-mounted `GRINDSTONE`, and the **Armory Chest**.
 - **Central Keep — Ground Level (`dy = 1..3`):**
   - West bay: **Iron-Bars Brig Cell** with a `DARK_OAK_DOOR`, dungeon chains, and hanging `SOUL_LANTERN`.
   - East bay: **Sub-Cellar Alchemy Store** with `BREWING_STAND`, `CAULDRON`, hanging `SOUL_LANTERN`, and the **Sub-Cellar Barrel**.
   - East wall staircase ascends to the War Room.
 - **Central Keep — Dark Oak War Room (`dy = 5..8`):** Dark oak floor and timber columns, stairwell railing, tactical slab war table with carpets, `CARTOGRAPHY_TABLE`, `LECTERN`, iron-chain `SOUL_LANTERN` chandelier, arrow-slit windows, ominous banners, and a west wall staircase ascending to the Upper Vault.
-- **Central Keep — Upper Commander's Vault (`dy = 9..13`):** Vaulted chamber under a rain-tight pitched deepslate-tile roof with hanging `SOUL_LANTERN` chandelier, corner roof soul lanterns, chiseled niche framing the **Commander's Vault Chest**, and the Evoker's dais.
+- **Central Keep — Upper Commander's Vault (`dy = 9..13`):** Vaulted chamber under a rain-tight pitched deepslate-tile roof with hanging `SOUL_LANTERN` chandelier, solid polished-deepslate corner piers supporting the 4 roof corner soul lanterns, chiseled niche framing the **Commander's Vault Chest**, and a bare polished-deepslate Evoker spawn tile (clear of carpet collision).
 
 ## Loot Containers
 
@@ -63,36 +66,35 @@ Built strictly from vanilla blocks (`POLISHED_DEEPSLATE`, `DEEPSLATE_BRICKS`, `C
 
 ## Garrison
 
-Unless `empty` is passed or the world difficulty is `PEACEFUL`, placement spawns `5` persistent vanilla Illagers (`setPersistenceRequired()`, initialized via `finalizeSpawn(..., EntitySpawnReason.STRUCTURE, null)`):
+Unless `empty` is passed or the world difficulty is `PEACEFUL`, placement spawns `5` persistent vanilla Illagers (`setPersistenceRequired()`, `setCanJoinRaid(false)` so guards remain independent of nearby village raids, initialized via `finalizeSpawn(..., EntitySpawnReason.STRUCTURE, null)`):
 
 - **2 Pillagers** on the south watchtowers: `SW` (`(2, 10, 16)` local) and `SE` (`(16, 10, 16)` local).
 - **2 Vindicators** in the courtyard: west (`(6, 1, 12)` local) and east (`(11, 1, 12)` local).
-- **1 Evoker** in the Upper Commander's Vault (`(9, 9, 4)` local).
+- **1 Evoker** in the Upper Commander's Vault (`(9, 9, 4)` local, on bare polished deepslate).
 
 ## Bedrock `.mcstructure` Citadel (`33×27×33`)
 
 In addition to the live server's `/illagerbase place` `19×14×19` keep, this repository includes a larger standalone **Bedrock Edition `.mcstructure` Deepslate Illager Citadel** and its deterministic pure-Python generator/validator:
 
-- **Structure file:** `bedrock/structures/deepslate_illager_base.mcstructure` (`267,825` bytes, SHA-256 `90a3fc34aebb94625ab93a7d62014c041d13ba60952a5a1abbe23a31c7db67ae`)
+- **Structure file:** `bedrock/structures/deepslate_illager_base.mcstructure` (`268,128` bytes, SHA-256 `a7f60d67e3a1c78caac2998e81dccf4590d4263d79cd5a2d4d720a1543aab1cc`)
 - **Generator & round-trip validator:** `tools/build_deepslate_illager_citadel.py`
 
 ### Citadel Highlights
 
-- **Dimensions & palette:** `33×27×33` (`29,403` blocks total; `8,460` non-air blocks; `6,568` deepslate blocks = `77.6%` of non-air; `104` palette entries).
+- **Dimensions & palette:** `33×27×33` (`29,403` blocks total; `8,460` non-air blocks; `6,568` deepslate blocks = `77.6%` of non-air; `106` palette entries).
 - **Major areas:**
   - **Underground Secret Treasure Vault** (`y = 0..4`) accessed through a hidden trapdoor directly behind the Great Hall **Warlord Throne**, holding 3 chests + 2 barrels (`vault_sovereign`, `vault_aegis`, `vault_reliquary`, `vault_demolition`, `vault_hoard`).
   - **Curtain Wall, Gatehouse & Four Corner Watchtowers** framing a fortified courtyard.
-  - **Courtyard Prisoner Cage** (hanging chain and soul lantern, `prisoner_stash` barrel) and **Archery Range & Field Forge** (canopy forge, `forge_supply` chest).
-  - **Great Hall, War Room & Evoker Library** (`y = 11..15`) topped by a **Belfry Spire** (`y = 16..26`) with hanging raid alarm bell and `belfry_captain` stash chest.
-- **Containers, spawners & banners:** `11` chests + `6` barrels = `17` loot containers (`162` loot stacks), `2` mob spawners (`minecraft:pillager` at `(21, 7, 14)` and `minecraft:vindicator` at `(11, 13, 8)`), and `19` ominous banners.
+  - **Courtyard Prisoner Cage** (hanging chain, soul lantern, `minecraft:web`, `prisoner_stash` barrel) and **Archery Range & Field Forge** (top-slab canopy forge supporting the hanging lantern, `forge_supply` chest).
+  - **Great Hall, War Room & Evoker Library** (`y = 11..15`, using Bedrock-valid `minecraft:web` and top-half portico awning slabs for hanging lanterns) topped by a **Belfry Spire** (`y = 16..26`) with hanging raid alarm bell and `belfry_captain` stash chest.
+- **Containers, spawners & banners:** `11` chests + `6` barrels = `17` loot containers (`164` loot stacks, with `saddle` and `flint_and_steel` split into stack-size-`1` slots), `2` mob spawners (`minecraft:pillager` at `(21, 7, 14)` and `minecraft:vindicator` at `(11, 13, 8)`), and `19` ominous banners.
 
 ### Rebuilding & Validating
 
 ```bash
-python3 tools/build_deepslate_illager_citadel.py --output /tmp/verify_citadel.mcstructure
-shasum -a 256 /tmp/verify_citadel.mcstructure bedrock/structures/deepslate_illager_base.mcstructure
-rm -f /tmp/verify_citadel.mcstructure
+python3 -O tools/build_deepslate_illager_citadel.py --output /tmp/check_citadel.mcstructure
+shasum -a 256 /tmp/check_citadel.mcstructure bedrock/structures/deepslate_illager_base.mcstructure
+rm -f /tmp/check_citadel.mcstructure
 ```
 
-The default output (when `--output` is omitted) is `bedrock/structures/deepslate_illager_base.mcstructure`. The built-in validator decodes the generated uncompressed little-endian NBT structure, confirms dimensions, palette integrity, deepslate share (`>= 50%`), container/spawner/banner counts, and attachment support, and prints `=== VALIDATION PASSED ===`.
-
+The default output (when `--output` is omitted) is `bedrock/structures/deepslate_illager_base.mcstructure`. The built-in validator uses explicit runtime errors (never bare `assert`s, so `python3 -O` enforces every check) and runs **before** writing the output file. It checks dimensions, palette integrity, Bedrock-valid `minecraft:web` (rejecting `minecraft:cobweb`), max-stack-`1` item limits, deepslate share (`>= 50%`), container count (`>= 17`), exact spawner pair (`1` pillager + `1` vindicator), exact ominous banner count (`19`), and support rules for hanging/standing lanterns, banners, ladders, bells, and campfires before printing `=== VALIDATION PASSED ===`. (Import into a physical Bedrock/iPad client has not yet been tested.)

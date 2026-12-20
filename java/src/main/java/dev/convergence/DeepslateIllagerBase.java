@@ -1,11 +1,15 @@
 package dev.convergence;
 
 import com.mojang.brigadier.context.CommandContext;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
@@ -14,14 +18,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permission.HasCommandLevel;
 import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.monster.illager.Evoker;
-import net.minecraft.world.entity.monster.illager.Pillager;
-import net.minecraft.world.entity.monster.illager.Vindicator;
+import net.minecraft.world.entity.monster.illager.AbstractIllager;
 import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -36,7 +40,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.GrindstoneBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.LecternBlock;
@@ -44,8 +50,10 @@ import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.WallBannerBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.entity.BannerBlockEntity;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
@@ -57,8 +65,9 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Crossplay-safe fortified 19×14×19 Deepslate Illager Keep placed on demand by OP2+.
- * Uses 100% vanilla blocks, items, banners, and mobs so Java and Bedrock render identically.
+ * OP2+ fortified 19×14×19 Deepslate Illager Keep placed on demand in clear natural terrain.
+ * Uses only vanilla blocks, items, banners, and mobs. Placement is fixed-orientation
+ * (south gatehouse at +Z) and rolls back atomically if any post-write check fails.
  */
 public final class DeepslateIllagerBase {
     static final int WIDTH = 19;
@@ -79,6 +88,41 @@ public final class DeepslateIllagerBase {
     static final BlockPos KEEP_EVOKER = new BlockPos(9, 9, 4);
 
     static final int EXPECTED_GARRISON = 5;
+    static final int EXPECTED_BANNERS = 9;
+    static final int ARMORY_SLOTS = 9;
+    static final int VAULT_SLOTS = 8;
+    static final int BARREL_SLOTS = 11;
+
+    // Keep updates strictly bounded inside pre-checked chunks and skip removal side effects.
+    private static final int WRITE_FLAGS =
+        Block.UPDATE_CLIENTS
+            | Block.UPDATE_KNOWN_SHAPE
+            | Block.UPDATE_SUPPRESS_DROPS
+            | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
+
+    // Explicit natural-terrain allowlist so builds, hubs, containers, and infrastructure are never replaced.
+    private static final Set<Block> NATURAL_TERRAIN = Set.of(
+        Blocks.AIR, Blocks.CAVE_AIR, Blocks.VOID_AIR, Blocks.WATER,
+        Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.ROOTED_DIRT,
+        Blocks.PODZOL, Blocks.MYCELIUM, Blocks.MUD,
+        Blocks.SAND, Blocks.RED_SAND, Blocks.GRAVEL, Blocks.CLAY, Blocks.SANDSTONE, Blocks.RED_SANDSTONE,
+        Blocks.STONE, Blocks.GRANITE, Blocks.DIORITE, Blocks.ANDESITE, Blocks.TUFF, Blocks.CALCITE, Blocks.DEEPSLATE,
+        Blocks.SNOW, Blocks.SNOW_BLOCK, Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE,
+        Blocks.MOSS_BLOCK, Blocks.MOSS_CARPET,
+        Blocks.SHORT_GRASS, Blocks.TALL_GRASS, Blocks.FERN, Blocks.LARGE_FERN,
+        Blocks.DEAD_BUSH, Blocks.BUSH, Blocks.SHORT_DRY_GRASS, Blocks.TALL_DRY_GRASS,
+        Blocks.VINE, Blocks.BROWN_MUSHROOM, Blocks.RED_MUSHROOM
+    );
+
+    private record ResolvedEnchantments(
+        Holder<Enchantment> quickCharge,
+        Holder<Enchantment> piercing,
+        Holder<Enchantment> unbreaking,
+        Holder<Enchantment> sharpness,
+        Holder<Enchantment> protection,
+        Holder<Enchantment> efficiency,
+        Holder<Enchantment> mending
+    ) {}
 
     private DeepslateIllagerBase() {}
 
@@ -96,16 +140,28 @@ public final class DeepslateIllagerBase {
         if (!source.permissions().hasPermission(new HasCommandLevel(PermissionLevel.GAMEMASTERS))) {
             return false;
         }
-        if (source.getEntity() instanceof ServerPlayer player) {
-            return player.permissions().hasPermission(new HasCommandLevel(PermissionLevel.GAMEMASTERS));
+        if (!(source.getEntity() instanceof ServerPlayer player)) {
+            return false;
         }
-        return true;
+        return player.permissions().hasPermission(new HasCommandLevel(PermissionLevel.GAMEMASTERS));
     }
 
     static boolean isAllowedMode(GameModes.Mode mode) {
         return mode == GameModes.Mode.SURVIVAL
             || mode == GameModes.Mode.HARDCORE
             || mode == GameModes.Mode.CREATIVE;
+    }
+
+    static boolean isReplaceableNaturalTerrain(BlockState state) {
+        return state.isAir()
+            || NATURAL_TERRAIN.contains(state.getBlock())
+            || state.is(BlockTags.BASE_STONE_OVERWORLD)
+            || state.is(BlockTags.DIRT)
+            || state.is(BlockTags.SAND)
+            || state.is(BlockTags.ORES)
+            || state.is(BlockTags.LEAVES)
+            || state.is(BlockTags.FLOWERS)
+            || state.is(BlockTags.SMALL_FLOWERS);
     }
 
     static BlockPos placementOrigin(ServerPlayer player) {
@@ -138,22 +194,26 @@ public final class DeepslateIllagerBase {
     private static int executePlace(CommandContext<CommandSourceStack> ctx, boolean empty) {
         CommandSourceStack source = ctx.getSource();
         if (!hasCommandPermission(source)) {
-            source.sendFailure(Component.literal("Requires OP2 (GAMEMASTERS) permission to place the Deepslate Illager Base."));
+            source.sendFailure(Component.literal("Requires an OP2+ (GAMEMASTERS) player running the command directly."));
             return 0;
         }
         ServerPlayer player;
         try {
             player = source.getPlayerOrException();
         } catch (Exception e) {
-            source.sendFailure(Component.literal("This command must be run by a player."));
+            source.sendFailure(Component.literal("This command must be run directly by an OP2+ player."));
             return 0;
         }
         return place(source, player, placementOrigin(player), empty) ? 1 : 0;
     }
 
     static boolean place(CommandSourceStack source, ServerPlayer player, BlockPos origin, boolean empty) {
-        if (!hasCommandPermission(source)) {
-            source.sendFailure(Component.literal("Requires OP2 (GAMEMASTERS) permission to place the Deepslate Illager Base."));
+        if (!hasCommandPermission(source) || source.getEntity() != player) {
+            source.sendFailure(Component.literal("Requires an OP2+ (GAMEMASTERS) player executing directly (delegated/mismatched sources are refused)."));
+            return false;
+        }
+        if (player.level().getServer().getPlayerList().getPlayer(player.getUUID()) != player) {
+            source.sendFailure(Component.literal("Player session is no longer active."));
             return false;
         }
         if (!player.isAlive() || player.isSpectator()) {
@@ -180,26 +240,65 @@ public final class DeepslateIllagerBase {
             return false;
         }
 
-        buildStructure(level, origin);
-        populateContainers(level, origin);
-        int spawned = 0;
+        // Pre-flight all registry dependencies before touching a single block.
+        ResolvedEnchantments resolved;
+        ItemStack ominousBanner;
+        try {
+            resolved = resolveEnchantments(level);
+            ominousBanner = Raid.getOminousBannerInstance(
+                level.registryAccess().lookupOrThrow(Registries.BANNER_PATTERN));
+        } catch (RuntimeException missing) {
+            source.sendFailure(Component.literal("Refused: required registry data is unavailable (" + missing.getMessage() + ")."));
+            return false;
+        }
+
+        BlockState[] snapshot = snapshotFootprint(level, origin);
+        List<Mob> spawnedMobs = new ArrayList<>();
+        boolean peaceful = level.getDifficulty() == Difficulty.PEACEFUL;
+        int expectedSpawn = (empty || peaceful) ? 0 : EXPECTED_GARRISON;
+
+        try {
+            buildStructure(level, origin, ominousBanner);
+            recomputeConnections(level, origin);
+            populateContainers(level, origin, resolved);
+            if (expectedSpawn > 0) {
+                spawnGarrison(level, origin, spawnedMobs);
+            }
+            verifyPlacement(level, origin, expectedSpawn, spawnedMobs.size());
+        } catch (RuntimeException failure) {
+            rollback(level, origin, snapshot, spawnedMobs);
+            source.sendFailure(Component.literal("Placement failed and was rolled back: " + failure.getMessage()));
+            return false;
+        }
+
         String garrisonNote;
         if (empty) {
             garrisonNote = "0 Illagers (empty mode)";
-        } else if (level.getDifficulty() == Difficulty.PEACEFUL) {
+        } else if (peaceful) {
             garrisonNote = "0 Illagers (Peaceful difficulty)";
         } else {
-            spawned = spawnGarrison(level, origin);
-            garrisonNote = spawned + " persistent Illagers";
+            garrisonNote = spawnedMobs.size() + " persistent Illagers";
         }
 
-        final int finalSpawned = spawned;
         source.sendSuccess(() -> Component.literal(
             "Placed Deepslate Illager Base (" + WIDTH + "x" + HEIGHT + "x" + DEPTH + ") at "
                 + origin.getX() + ", " + origin.getY() + ", " + origin.getZ()
                 + " with 3 loot containers and " + garrisonNote + "."),
             true);
         return true;
+    }
+
+    private static ResolvedEnchantments resolveEnchantments(ServerLevel level) {
+        HolderLookup.RegistryLookup<Enchantment> enchants = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        return new ResolvedEnchantments(
+            enchants.getOrThrow(Enchantments.QUICK_CHARGE),
+            enchants.getOrThrow(Enchantments.PIERCING),
+            enchants.getOrThrow(Enchantments.UNBREAKING),
+            enchants.getOrThrow(Enchantments.SHARPNESS),
+            enchants.getOrThrow(Enchantments.PROTECTION),
+            enchants.getOrThrow(Enchantments.EFFICIENCY),
+            enchants.getOrThrow(Enchantments.MENDING)
+        );
     }
 
     static String validateFootprint(ServerLevel level, BlockPos origin) {
@@ -215,29 +314,29 @@ public final class DeepslateIllagerBase {
                 + "] is outside world build height [" + level.getMinY() + ".." + level.getMaxY() + "].";
         }
 
-        var border = level.getWorldBorder();
-        if (!border.isWithinBounds(minX, minZ) || !border.isWithinBounds(maxX, minZ)
-            || !border.isWithinBounds(minX, maxZ) || !border.isWithinBounds(maxX, maxZ)) {
+        AABB box = new AABB(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
+        if (!level.getWorldBorder().isWithinBounds(box)) {
             return "Refused: footprint extends outside the world border.";
         }
 
-        int minChunkX = minX >> 4;
-        int maxChunkX = maxX >> 4;
-        int minChunkZ = minZ >> 4;
-        int maxChunkZ = maxZ >> 4;
+        // Verify the footprint plus a 1-block neighbor halo are already fully materialized chunks.
+        int minChunkX = (minX - 1) >> 4;
+        int maxChunkX = (maxX + 1) >> 4;
+        int minChunkZ = (minZ - 1) >> 4;
+        int maxChunkZ = (maxZ + 1) >> 4;
         for (int cx = minChunkX; cx <= maxChunkX; cx++) {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                if (!level.hasChunk(cx, cz)) {
-                    return "Refused: chunk (" + cx + ", " + cz + ") in footprint is not loaded.";
+                if (level.getChunkSource().getChunkNow(cx, cz) == null) {
+                    return "Refused: chunk (" + cx + ", " + cz + ") in or adjacent to footprint is not loaded.";
                 }
             }
         }
 
-        AABB box = new AABB(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
-        for (ServerPlayer other : level.players()) {
-            if (other.getBoundingBox().intersects(box)) {
-                return "Refused: footprint overlaps player " + other.getScoreboardName() + ".";
-            }
+        List<Entity> overlapping = level.getEntities((Entity) null, box, e -> true);
+        if (!overlapping.isEmpty()) {
+            Entity first = overlapping.getFirst();
+            return "Refused: footprint overlaps " + overlapping.size() + " entity/entities (first: "
+                + first.getName().getString() + ").";
         }
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -245,9 +344,18 @@ public final class DeepslateIllagerBase {
             for (int dz = 0; dz < DEPTH; dz++) {
                 for (int dx = 0; dx < WIDTH; dx++) {
                     cursor.set(minX + dx, minY + dy, minZ + dz);
-                    if (level.getBlockState(cursor).is(Blocks.BEDROCK)) {
-                        return "Refused: footprint overlaps Bedrock at "
+                    if (level.getBlockEntity(cursor) != null) {
+                        return "Refused: footprint contains a block entity at "
                             + cursor.getX() + ", " + cursor.getY() + ", " + cursor.getZ() + ".";
+                    }
+                    BlockState state = level.getBlockState(cursor);
+                    if (state.getDestroySpeed(level, cursor) < 0.0f) {
+                        return "Refused: footprint contains unbreakable block " + state.getBlock()
+                            + " at " + cursor.getX() + ", " + cursor.getY() + ", " + cursor.getZ() + ".";
+                    }
+                    if (!isReplaceableNaturalTerrain(state)) {
+                        return "Refused: footprint contains non-natural block " + state.getBlock()
+                            + " at " + cursor.getX() + ", " + cursor.getY() + ", " + cursor.getZ() + ".";
                     }
                 }
             }
@@ -255,12 +363,73 @@ public final class DeepslateIllagerBase {
         return null;
     }
 
-    private static void set(ServerLevel level, BlockPos origin, int dx, int dy, int dz, BlockState state) {
-        level.setBlock(origin.offset(dx, dy, dz), state, Block.UPDATE_ALL);
+    private static int flatIndex(int dx, int dy, int dz) {
+        return (dy * DEPTH + dz) * WIDTH + dx;
     }
 
-    private static void setRaw(ServerLevel level, BlockPos origin, int dx, int dy, int dz, BlockState state) {
-        level.setBlock(origin.offset(dx, dy, dz), state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+    private static BlockState[] snapshotFootprint(ServerLevel level, BlockPos origin) {
+        BlockState[] snapshot = new BlockState[WIDTH * HEIGHT * DEPTH];
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int dy = 0; dy < HEIGHT; dy++) {
+            for (int dz = 0; dz < DEPTH; dz++) {
+                for (int dx = 0; dx < WIDTH; dx++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    snapshot[flatIndex(dx, dy, dz)] = level.getBlockState(cursor);
+                }
+            }
+        }
+        return snapshot;
+    }
+
+    private static void rollback(ServerLevel level, BlockPos origin, BlockState[] snapshot, List<Mob> spawnedMobs) {
+        for (Mob mob : spawnedMobs) {
+            mob.discard();
+        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int dy = HEIGHT - 1; dy >= 0; dy--) {
+            for (int dz = 0; dz < DEPTH; dz++) {
+                for (int dx = 0; dx < WIDTH; dx++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    BlockState original = snapshot[flatIndex(dx, dy, dz)];
+                    if (!level.getBlockState(cursor).equals(original)) {
+                        level.setBlock(cursor, original, WRITE_FLAGS);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void set(ServerLevel level, BlockPos origin, int dx, int dy, int dz, BlockState state) {
+        BlockPos pos = origin.offset(dx, dy, dz);
+        boolean changed = level.setBlock(pos, state, WRITE_FLAGS);
+        if (!changed && !level.getBlockState(pos).equals(state)) {
+            throw new IllegalStateException("Failed to write block " + state.getBlock() + " at " + pos);
+        }
+    }
+
+    private static boolean needsShapeUpdate(BlockState state) {
+        Block block = state.getBlock();
+        return block instanceof IronBarsBlock
+            || block instanceof FenceBlock
+            || block instanceof WallBlock
+            || block instanceof StairBlock;
+    }
+
+    private static void recomputeConnections(ServerLevel level, BlockPos origin) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int dy = 0; dy < HEIGHT; dy++) {
+            for (int dz = 0; dz < DEPTH; dz++) {
+                for (int dx = 0; dx < WIDTH; dx++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    BlockState current = level.getBlockState(cursor);
+                    if (!needsShapeUpdate(current)) continue;
+                    BlockState updated = Block.updateFromNeighbourShapes(current, level, cursor);
+                    if (!updated.equals(current)) {
+                        level.setBlock(cursor, updated, WRITE_FLAGS);
+                    }
+                }
+            }
+        }
     }
 
     private static BlockState wallBrick(int dx, int dy, int dz) {
@@ -295,23 +464,25 @@ public final class DeepslateIllagerBase {
 
     private static void placeOminousWallBanner(ServerLevel level, BlockPos origin, int dx, int dy, int dz, Direction facing, ItemStack template) {
         BlockPos pos = origin.offset(dx, dy, dz);
-        level.setBlock(pos, wallBanner(facing), Block.UPDATE_ALL);
-        if (level.getBlockEntity(pos) instanceof BannerBlockEntity banner) {
-            banner.applyComponentsFromItemStack(template);
-            banner.setChanged();
+        set(level, origin, dx, dy, dz, wallBanner(facing));
+        if (!(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
+            throw new IllegalStateException("Missing BannerBlockEntity at " + pos);
         }
+        banner.applyComponentsFromItemStack(template);
+        banner.setChanged();
     }
 
     private static void placeOminousFloorBanner(ServerLevel level, BlockPos origin, int dx, int dy, int dz, int rotation, ItemStack template) {
         BlockPos pos = origin.offset(dx, dy, dz);
-        level.setBlock(pos, Blocks.BANNER.white().defaultBlockState().setValue(BannerBlock.ROTATION, rotation), Block.UPDATE_ALL);
-        if (level.getBlockEntity(pos) instanceof BannerBlockEntity banner) {
-            banner.applyComponentsFromItemStack(template);
-            banner.setChanged();
+        set(level, origin, dx, dy, dz, Blocks.BANNER.white().defaultBlockState().setValue(BannerBlock.ROTATION, rotation));
+        if (!(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
+            throw new IllegalStateException("Missing BannerBlockEntity at " + pos);
         }
+        banner.applyComponentsFromItemStack(template);
+        banner.setChanged();
     }
 
-    static void buildStructure(ServerLevel level, BlockPos origin) {
+    static void buildStructure(ServerLevel level, BlockPos origin, ItemStack ominousBanner) {
         BlockState air = Blocks.AIR.defaultBlockState();
         BlockState polished = Blocks.POLISHED_DEEPSLATE.defaultBlockState();
         BlockState chiseled = Blocks.CHISELED_DEEPSLATE.defaultBlockState();
@@ -328,14 +499,11 @@ public final class DeepslateIllagerBase {
         BlockState blackCarpet = Blocks.CARPET.black().defaultBlockState();
         BlockState grayCarpet = Blocks.CARPET.gray().defaultBlockState();
 
-        ItemStack ominousBanner = Raid.getOminousBannerInstance(
-            level.registryAccess().lookupOrThrow(Registries.BANNER_PATTERN));
-
-        // 1. Clear the entire 19x14x19 volume without dropping items or leaving stale block entities.
+        // 1. Clear the verified natural-terrain footprint with bounded flags and removal side-effects skipped.
         for (int dy = 0; dy < HEIGHT; dy++) {
             for (int dz = 0; dz < DEPTH; dz++) {
                 for (int dx = 0; dx < WIDTH; dx++) {
-                    setRaw(level, origin, dx, dy, dz, air);
+                    set(level, origin, dx, dy, dz, air);
                 }
             }
         }
@@ -350,17 +518,17 @@ public final class DeepslateIllagerBase {
                     || (dx >= 5 && dx <= 13 && dz >= 2 && dz <= 8)) {
                     floor = tiles;
                 }
-                setRaw(level, origin, dx, 0, dz, floor);
+                set(level, origin, dx, 0, dz, floor);
             }
         }
         // Rugged dungeon corner in sub-cellar brig & alchemy store.
         for (int dz = 2; dz <= 4; dz++) {
             for (int dx = 5; dx <= 7; dx++) {
-                setRaw(level, origin, dx, 0, dz, (dx + dz) % 2 == 0 ? cobbled : Blocks.CRACKED_DEEPSLATE_BRICKS.defaultBlockState());
+                set(level, origin, dx, 0, dz, (dx + dz) % 2 == 0 ? cobbled : Blocks.CRACKED_DEEPSLATE_BRICKS.defaultBlockState());
             }
         }
-        setRaw(level, origin, 9, 0, 12, chiseled);
-        setRaw(level, origin, 9, 0, 5, chiseled);
+        set(level, origin, 9, 0, 12, chiseled);
+        set(level, origin, 9, 0, 5, chiseled);
 
         // 3. Outer curtain walls (dy = 1..4) with walkway at dy = 4 and battlements at dy = 5.
         buildCurtainWalls(level, origin, polished, tiles, brickWall);
@@ -400,7 +568,14 @@ public final class DeepslateIllagerBase {
         set(level, origin, 7, 6, 17, lantern(Blocks.LANTERN, false));
         set(level, origin, 11, 6, 17, lantern(Blocks.LANTERN, false));
         set(level, origin, 9, 3, 16, lantern(Blocks.SOUL_LANTERN, true));
-        // Courtyard stairs on the West wall leading up to the curtain walkway.
+
+        // Courtyard stairs on the West wall leading up to the curtain walkway, with full headroom cut through dy=4..5.
+        for (int dz = 11; dz <= 13; dz++) {
+            set(level, origin, 2, 4, dz, air);
+        }
+        for (int dz = 10; dz <= 13; dz++) {
+            set(level, origin, 2, 5, dz, air);
+        }
         set(level, origin, 2, 1, 13, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.NORTH, Half.BOTTOM));
         set(level, origin, 2, 1, 12, Blocks.DEEPSLATE_BRICKS.defaultBlockState());
         set(level, origin, 2, 2, 12, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.NORTH, Half.BOTTOM));
@@ -418,10 +593,11 @@ public final class DeepslateIllagerBase {
             set(level, origin, 13, dy, 13, logY);
         }
         for (int dz = 10; dz <= 13; dz++) {
-            for (int dx = 13; dx <= 15; dx++) {
-                set(level, origin, dx, 4, dz, slab(Blocks.DEEPSLATE_TILE_SLAB, SlabType.TOP));
+            set(level, origin, 13, 4, dz, slab(Blocks.DEEPSLATE_TILE_SLAB, SlabType.TOP));
+            // Solid deepslate-tile ceiling over dx = 14..16 so the hanging lantern at (14,3,11) has full support.
+            for (int dx = 14; dx <= 16; dx++) {
+                set(level, origin, dx, 4, dz, tiles);
             }
-            set(level, origin, 16, 4, dz, tiles);
         }
         // Armory workstations + chest (populated later).
         set(level, origin, 16, 1, 10, Blocks.SMITHING_TABLE.defaultBlockState());
@@ -438,11 +614,8 @@ public final class DeepslateIllagerBase {
                 BlockState north = corner ? (dy == 1 ? chiseled : polished) : wallBrick(dx, dy, 1);
                 BlockState south = corner ? (dy == 1 ? chiseled : polished) : wallBrick(dx, dy, 9);
                 set(level, origin, dx, dy, 1, north);
-                // Keep doorway on ground floor (dx = 8..10, dy = 1..3).
                 if (dx >= 8 && dx <= 10 && dy <= 3) {
-                    if (dy <= 2) {
-                        set(level, origin, dx, dy, 9, air);
-                    } else if (dx == 9) {
+                    if (dy <= 2 || dx == 9) {
                         set(level, origin, dx, dy, 9, air);
                     } else {
                         set(level, origin, dx, dy, 9, stair(Blocks.DEEPSLATE_TILE_STAIRS, dx == 8 ? Direction.WEST : Direction.EAST, Half.TOP));
@@ -472,7 +645,6 @@ public final class DeepslateIllagerBase {
         set(level, origin, 14, 10, 5, bars);
 
         // 8. Ground Floor of Keep: Brig cell (NW) + Sub-Cellar Alchemy Store (NE) + Stair to War Room (E).
-        // Iron-bars brig cell: dx = 5..7, dz = 2..4 enclosed by bars at dx = 8 and dz = 5.
         for (int dy = 1; dy <= 3; dy++) {
             for (int dz = 2; dz <= 4; dz++) {
                 set(level, origin, 8, dy, dz, bars);
@@ -481,12 +653,12 @@ public final class DeepslateIllagerBase {
             set(level, origin, 7, dy, 5, bars);
         }
         set(level, origin, 6, 3, 5, bars);
-        setRaw(level, origin, 6, 1, 5, Blocks.DARK_OAK_DOOR.defaultBlockState()
+        set(level, origin, 6, 1, 5, Blocks.DARK_OAK_DOOR.defaultBlockState()
             .setValue(DoorBlock.FACING, Direction.SOUTH)
             .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
             .setValue(DoorBlock.HINGE, DoorHingeSide.LEFT)
             .setValue(DoorBlock.OPEN, false));
-        setRaw(level, origin, 6, 2, 5, Blocks.DARK_OAK_DOOR.defaultBlockState()
+        set(level, origin, 6, 2, 5, Blocks.DARK_OAK_DOOR.defaultBlockState()
             .setValue(DoorBlock.FACING, Direction.SOUTH)
             .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
             .setValue(DoorBlock.HINGE, DoorHingeSide.LEFT)
@@ -500,7 +672,7 @@ public final class DeepslateIllagerBase {
         set(level, origin, 11, 1, 2, Blocks.CAULDRON.defaultBlockState());
         set(level, origin, 12, 3, 3, lantern(Blocks.SOUL_LANTERN, true));
 
-        // Dark oak entry runner carpet.
+        // Entry runner carpet.
         for (int dz = 2; dz <= 8; dz++) {
             set(level, origin, 9, 1, dz, dz % 2 == 0 ? redCarpet : blackCarpet);
         }
@@ -529,7 +701,7 @@ public final class DeepslateIllagerBase {
         set(level, origin, 13, 3, 5, Blocks.DEEPSLATE_BRICKS.defaultBlockState());
         set(level, origin, 13, 4, 5, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.NORTH, Half.BOTTOM));
 
-        // War Room corner timber columns (SW corner left open for the upper stair) & stairwell railing.
+        // War Room corner timber columns (SW corner left open for upper stair) & stairwell railing.
         for (int dy = 5; dy <= 7; dy++) {
             set(level, origin, 5, dy, 2, logY);
             set(level, origin, 13, dy, 2, logY);
@@ -582,6 +754,7 @@ public final class DeepslateIllagerBase {
         }
 
         // Commander's Vault dais & chiseled niche framing Vault Chest (at 9, 9, 2).
+        // Leave (9, 9, 4) bare polished deepslate so the Evoker never spawns inside carpet collision.
         set(level, origin, 8, 9, 2, chiseled);
         set(level, origin, 8, 10, 2, chiseled);
         set(level, origin, 10, 9, 2, chiseled);
@@ -589,11 +762,11 @@ public final class DeepslateIllagerBase {
         set(level, origin, 9, 9, 3, redCarpet);
         set(level, origin, 8, 9, 3, blackCarpet);
         set(level, origin, 10, 9, 3, blackCarpet);
-        set(level, origin, 9, 9, 4, redCarpet);
 
-        // Pitched Keep Roof (dy = 11..13, 100% rain-tight with vaulted interior clearance).
+        // Pitched Keep Roof (dy = 11..13, solid corner piers under the 4 roof corner soul lanterns).
         for (int dx = 4; dx <= 14; dx++) {
-            set(level, origin, dx, 11, 1, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.SOUTH, Half.BOTTOM));
+            boolean cornerPier = (dx == 4 || dx == 14);
+            set(level, origin, dx, 11, 1, cornerPier ? polished : stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.SOUTH, Half.BOTTOM));
             set(level, origin, dx, 11, 2, wallBrick(dx, 11, 2));
             set(level, origin, dx, 12, 2, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.SOUTH, Half.BOTTOM));
             set(level, origin, dx, 12, 3, tiles);
@@ -603,7 +776,7 @@ public final class DeepslateIllagerBase {
             set(level, origin, dx, 12, 7, tiles);
             set(level, origin, dx, 11, 8, wallBrick(dx, 11, 8));
             set(level, origin, dx, 12, 8, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.NORTH, Half.BOTTOM));
-            set(level, origin, dx, 11, 9, stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.NORTH, Half.BOTTOM));
+            set(level, origin, dx, 11, 9, cornerPier ? polished : stair(Blocks.DEEPSLATE_TILE_STAIRS, Direction.NORTH, Half.BOTTOM));
         }
         // Seal gable ends (dx = 4, 14) with deepslate bricks and chiseled accents.
         for (int gx : new int[]{4, 14}) {
@@ -614,7 +787,7 @@ public final class DeepslateIllagerBase {
                 set(level, origin, gx, 12, dz, Blocks.DEEPSLATE_BRICKS.defaultBlockState());
             }
         }
-        // Vault hanging chandelier and roof corner soul lanterns.
+        // Vault hanging chandelier and roof corner soul lanterns on solid polished piers.
         set(level, origin, 9, 12, 5, chain);
         set(level, origin, 9, 11, 5, lantern(Blocks.SOUL_LANTERN, true));
         set(level, origin, 4, 12, 1, lantern(Blocks.SOUL_LANTERN, false));
@@ -622,7 +795,7 @@ public final class DeepslateIllagerBase {
         set(level, origin, 4, 12, 9, lantern(Blocks.SOUL_LANTERN, false));
         set(level, origin, 14, 12, 9, lantern(Blocks.SOUL_LANTERN, false));
 
-        // 11. Ominous banners framing the gatehouse, keep entrance, war room, and vault.
+        // 11. Nine ominous banners framing the gatehouse, keep entrance, war room, vault, and courtyard.
         placeOminousWallBanner(level, origin, 7, 3, 18, Direction.SOUTH, ominousBanner);
         placeOminousWallBanner(level, origin, 11, 3, 18, Direction.SOUTH, ominousBanner);
         placeOminousWallBanner(level, origin, 7, 3, 10, Direction.SOUTH, ominousBanner);
@@ -631,7 +804,6 @@ public final class DeepslateIllagerBase {
         placeOminousWallBanner(level, origin, 11, 6, 2, Direction.SOUTH, ominousBanner);
         placeOminousWallBanner(level, origin, 7, 10, 2, Direction.SOUTH, ominousBanner);
         placeOminousWallBanner(level, origin, 11, 10, 2, Direction.SOUTH, ominousBanner);
-        // Standing banner beside the West courtyard training yard.
         placeOminousFloorBanner(level, origin, 5, 1, 14, 0, ominousBanner);
 
         // 12. Place the 3 loot container blocks (contents populated in populateContainers).
@@ -655,8 +827,6 @@ public final class DeepslateIllagerBase {
             set(level, origin, 1, 5, dz, dz % 2 == 0 ? Blocks.DEEPSLATE_BRICKS.defaultBlockState() : brickWall);
             set(level, origin, 17, 5, dz, dz % 2 == 0 ? Blocks.DEEPSLATE_BRICKS.defaultBlockState() : brickWall);
         }
-        // North curtain wall backing the keep (dz = 1, dx = 5..13) already formed by keep shell;
-        // add crenellated brow along South curtain wall flanks (dx = 5, 13, dz = 17).
         for (int dx : new int[]{5, 13}) {
             for (int dy = 1; dy <= 4; dy++) {
                 set(level, origin, dx, dy, 17, dy == 4 ? polished : wallBrick(dx, dy, 17));
@@ -723,12 +893,10 @@ public final class DeepslateIllagerBase {
                 }
             }
         }
-        // Subtle tower lantern on the outermost corner finial.
         int lanternX = baseX + (inwardX == Direction.EAST ? 0 : 4);
         int lanternZ = baseZ + (inwardZ == Direction.SOUTH ? 0 : 4);
         set(level, origin, lanternX, 12, lanternZ, lantern(Blocks.LANTERN, false));
 
-        // Walkable curtain-wall doorways at dy = 5..6 and interior ladder up to the roof deck.
         int doorAlongZ = baseZ + (inwardZ == Direction.SOUTH ? 4 : 0);
         set(level, origin, baseX + 2, 5, doorAlongZ, air);
         set(level, origin, baseX + 2, 6, doorAlongZ, air);
@@ -741,114 +909,163 @@ public final class DeepslateIllagerBase {
         // mounted against solid corner masonry (off the lx=2 / lz=2 arrow-slit axes).
         int ladderX = baseX + (inwardX == Direction.EAST ? 1 : 3);
         int ladderZ = baseZ + (inwardZ == Direction.SOUTH ? 1 : 3);
-        Direction ladderFacing = inwardX;
         for (int dy = 5; dy <= 9; dy++) {
             set(level, origin, ladderX, dy, ladderZ,
-                Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, ladderFacing));
+                Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, inwardX));
         }
     }
 
-    static void populateContainers(ServerLevel level, BlockPos origin) {
-        HolderLookup.RegistryLookup<Enchantment> enchants = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
-
+    private static void populateContainers(ServerLevel level, BlockPos origin, ResolvedEnchantments enchants) {
         // 1. Armory Chest
-        if (level.getBlockEntity(origin.offset(ARMORY_CHEST)) instanceof ChestBlockEntity armory) {
-            applyName(armory, "Armory Chest");
-            ItemStack crossbow = new ItemStack(Items.CROSSBOW);
-            crossbow.enchant(enchants.getOrThrow(Enchantments.QUICK_CHARGE), 2);
-            crossbow.enchant(enchants.getOrThrow(Enchantments.PIERCING), 2);
-            crossbow.enchant(enchants.getOrThrow(Enchantments.UNBREAKING), 2);
-
-            armory.setItem(0, crossbow);
-            armory.setItem(1, new ItemStack(Items.ARROW, 48));
-            armory.setItem(2, new ItemStack(Items.IRON_HELMET));
-            armory.setItem(3, new ItemStack(Items.IRON_CHESTPLATE));
-            armory.setItem(4, new ItemStack(Items.IRON_LEGGINGS));
-            armory.setItem(5, new ItemStack(Items.IRON_BOOTS));
-            armory.setItem(6, new ItemStack(Items.IRON_SWORD));
-            armory.setItem(7, new ItemStack(Items.IRON_AXE));
-            armory.setItem(8, new ItemStack(Items.EMERALD, 12));
-            armory.setChanged();
+        BlockPos armoryPos = origin.offset(ARMORY_CHEST);
+        if (!(level.getBlockEntity(armoryPos) instanceof ChestBlockEntity armory)) {
+            throw new IllegalStateException("Missing Armory ChestBlockEntity at " + armoryPos);
         }
+        applyName(armory, "Armory Chest");
+        ItemStack crossbow = new ItemStack(Items.CROSSBOW);
+        crossbow.enchant(enchants.quickCharge(), 2);
+        crossbow.enchant(enchants.piercing(), 2);
+        crossbow.enchant(enchants.unbreaking(), 2);
+
+        armory.setItem(0, crossbow);
+        armory.setItem(1, new ItemStack(Items.ARROW, 48));
+        armory.setItem(2, new ItemStack(Items.IRON_HELMET));
+        armory.setItem(3, new ItemStack(Items.IRON_CHESTPLATE));
+        armory.setItem(4, new ItemStack(Items.IRON_LEGGINGS));
+        armory.setItem(5, new ItemStack(Items.IRON_BOOTS));
+        armory.setItem(6, new ItemStack(Items.IRON_SWORD));
+        armory.setItem(7, new ItemStack(Items.IRON_AXE));
+        armory.setItem(8, new ItemStack(Items.EMERALD, 12));
+        armory.setChanged();
 
         // 2. Upper Commander's Vault Chest
-        if (level.getBlockEntity(origin.offset(VAULT_CHEST)) instanceof ChestBlockEntity vault) {
-            applyName(vault, "Commander's Vault");
-            ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
-            sword.enchant(enchants.getOrThrow(Enchantments.SHARPNESS), 3);
-            sword.enchant(enchants.getOrThrow(Enchantments.UNBREAKING), 3);
-
-            ItemStack chestplate = new ItemStack(Items.DIAMOND_CHESTPLATE);
-            chestplate.enchant(enchants.getOrThrow(Enchantments.PROTECTION), 3);
-            chestplate.enchant(enchants.getOrThrow(Enchantments.UNBREAKING), 3);
-
-            ItemStack pickaxe = new ItemStack(Items.DIAMOND_PICKAXE);
-            pickaxe.enchant(enchants.getOrThrow(Enchantments.EFFICIENCY), 3);
-            pickaxe.enchant(enchants.getOrThrow(Enchantments.UNBREAKING), 2);
-
-            ItemStack helmet = new ItemStack(Items.IRON_HELMET);
-            helmet.enchant(enchants.getOrThrow(Enchantments.PROTECTION), 2);
-
-            ItemStack book = EnchantmentHelper.createBook(
-                new EnchantmentInstance(enchants.getOrThrow(Enchantments.MENDING), 1));
-
-            vault.setItem(0, sword);
-            vault.setItem(1, chestplate);
-            vault.setItem(2, pickaxe);
-            vault.setItem(3, helmet);
-            vault.setItem(4, new ItemStack(Items.GOLDEN_APPLE, 4));
-            vault.setItem(5, new ItemStack(Items.EXPERIENCE_BOTTLE, 16));
-            vault.setItem(6, new ItemStack(Items.EMERALD, 24));
-            vault.setItem(7, book);
-            vault.setChanged();
+        BlockPos vaultPos = origin.offset(VAULT_CHEST);
+        if (!(level.getBlockEntity(vaultPos) instanceof ChestBlockEntity vault)) {
+            throw new IllegalStateException("Missing Commander's Vault ChestBlockEntity at " + vaultPos);
         }
+        applyName(vault, "Commander's Vault");
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.enchant(enchants.sharpness(), 3);
+        sword.enchant(enchants.unbreaking(), 3);
+
+        ItemStack chestplate = new ItemStack(Items.DIAMOND_CHESTPLATE);
+        chestplate.enchant(enchants.protection(), 3);
+        chestplate.enchant(enchants.unbreaking(), 3);
+
+        ItemStack pickaxe = new ItemStack(Items.DIAMOND_PICKAXE);
+        pickaxe.enchant(enchants.efficiency(), 3);
+        pickaxe.enchant(enchants.unbreaking(), 2);
+
+        ItemStack helmet = new ItemStack(Items.IRON_HELMET);
+        helmet.enchant(enchants.protection(), 2);
+
+        ItemStack book = EnchantmentHelper.createBook(new EnchantmentInstance(enchants.mending(), 1));
+
+        vault.setItem(0, sword);
+        vault.setItem(1, chestplate);
+        vault.setItem(2, pickaxe);
+        vault.setItem(3, helmet);
+        vault.setItem(4, new ItemStack(Items.GOLDEN_APPLE, 4));
+        vault.setItem(5, new ItemStack(Items.EXPERIENCE_BOTTLE, 16));
+        vault.setItem(6, new ItemStack(Items.EMERALD, 24));
+        vault.setItem(7, book);
+        vault.setChanged();
 
         // 3. Sub-Cellar Barrel
-        if (level.getBlockEntity(origin.offset(SUBCELLAR_BARREL)) instanceof BarrelBlockEntity barrel) {
-            applyName(barrel, "Sub-Cellar Barrel");
-            barrel.setItem(0, new ItemStack(Items.SOUL_SAND, 16));
-            barrel.setItem(1, new ItemStack(Items.NETHER_WART, 12));
-            barrel.setItem(2, new ItemStack(Items.BLAZE_POWDER, 8));
-            barrel.setItem(3, new ItemStack(Items.GLOWSTONE_DUST, 12));
-            barrel.setItem(4, new ItemStack(Items.REDSTONE, 12));
-            barrel.setItem(5, new ItemStack(Items.GLASS_BOTTLE, 12));
-            barrel.setItem(6, new ItemStack(Items.SPIDER_EYE, 6));
-            barrel.setItem(7, new ItemStack(Items.FERMENTED_SPIDER_EYE, 4));
-            barrel.setItem(8, new ItemStack(Items.GHAST_TEAR, 2));
-            barrel.setItem(9, new ItemStack(Items.AMETHYST_SHARD, 10));
-            barrel.setItem(10, new ItemStack(Items.ECHO_SHARD, 1));
-            barrel.setChanged();
+        BlockPos barrelPos = origin.offset(SUBCELLAR_BARREL);
+        if (!(level.getBlockEntity(barrelPos) instanceof BarrelBlockEntity barrel)) {
+            throw new IllegalStateException("Missing Sub-Cellar BarrelBlockEntity at " + barrelPos);
         }
+        applyName(barrel, "Sub-Cellar Barrel");
+        barrel.setItem(0, new ItemStack(Items.SOUL_SAND, 16));
+        barrel.setItem(1, new ItemStack(Items.NETHER_WART, 12));
+        barrel.setItem(2, new ItemStack(Items.BLAZE_POWDER, 8));
+        barrel.setItem(3, new ItemStack(Items.GLOWSTONE_DUST, 12));
+        barrel.setItem(4, new ItemStack(Items.REDSTONE, 12));
+        barrel.setItem(5, new ItemStack(Items.GLASS_BOTTLE, 12));
+        barrel.setItem(6, new ItemStack(Items.SPIDER_EYE, 6));
+        barrel.setItem(7, new ItemStack(Items.FERMENTED_SPIDER_EYE, 4));
+        barrel.setItem(8, new ItemStack(Items.GHAST_TEAR, 2));
+        barrel.setItem(9, new ItemStack(Items.AMETHYST_SHARD, 10));
+        barrel.setItem(10, new ItemStack(Items.ECHO_SHARD, 1));
+        barrel.setChanged();
     }
 
-    private static void applyName(net.minecraft.world.level.block.entity.BlockEntity be, String name) {
+    private static void applyName(BlockEntity be, String name) {
         ItemStack carrier = new ItemStack(Items.CHEST);
         carrier.set(DataComponents.CUSTOM_NAME, Component.literal(name));
         be.applyComponentsFromItemStack(carrier);
     }
 
-    static int spawnGarrison(ServerLevel level, BlockPos origin) {
-        int count = 0;
-        if (spawnMob(level, EntityTypes.PILLAGER, origin.offset(SW_PILLAGER), 180f) != null) count++;
-        if (spawnMob(level, EntityTypes.PILLAGER, origin.offset(SE_PILLAGER), 180f) != null) count++;
-        if (spawnMob(level, EntityTypes.VINDICATOR, origin.offset(WEST_VINDICATOR), 180f) != null) count++;
-        if (spawnMob(level, EntityTypes.VINDICATOR, origin.offset(EAST_VINDICATOR), 180f) != null) count++;
-        if (spawnMob(level, EntityTypes.EVOKER, origin.offset(KEEP_EVOKER), 180f) != null) count++;
-        return count;
+    private static void spawnGarrison(ServerLevel level, BlockPos origin, List<Mob> spawned) {
+        spawned.add(requireSpawn(level, EntityTypes.PILLAGER, origin.offset(SW_PILLAGER), 180f));
+        spawned.add(requireSpawn(level, EntityTypes.PILLAGER, origin.offset(SE_PILLAGER), 180f));
+        spawned.add(requireSpawn(level, EntityTypes.VINDICATOR, origin.offset(WEST_VINDICATOR), 180f));
+        spawned.add(requireSpawn(level, EntityTypes.VINDICATOR, origin.offset(EAST_VINDICATOR), 180f));
+        spawned.add(requireSpawn(level, EntityTypes.EVOKER, origin.offset(KEEP_EVOKER), 180f));
     }
 
-    private static <T extends Mob> T spawnMob(ServerLevel level, EntityType<T> type, BlockPos pos, float yaw) {
+    private static <T extends AbstractIllager> T requireSpawn(ServerLevel level, EntityType<T> type, BlockPos pos, float yaw) {
         T mob = type.create(level, EntitySpawnReason.STRUCTURE);
         if (mob == null) {
-            return null;
+            throw new IllegalStateException("Failed to instantiate garrison mob " + type);
         }
         mob.snapTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, yaw, 0f);
         mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), EntitySpawnReason.STRUCTURE, null);
         mob.setPersistenceRequired();
-        if (mob instanceof Pillager || mob instanceof Vindicator || mob instanceof Evoker) {
-            // Keep vanilla illager equipment and persistence intact.
-            mob.setYHeadRot(yaw);
+        mob.setCanJoinRaid(false);
+        mob.setYHeadRot(yaw);
+        if (!level.addFreshEntity(mob)) {
+            mob.discard();
+            throw new IllegalStateException("Failed to spawn garrison mob " + type + " at " + pos);
         }
-        return level.addFreshEntity(mob) ? mob : null;
+        return mob;
+    }
+
+    private static void verifyPlacement(ServerLevel level, BlockPos origin, int expectedSpawn, int actualSpawn) {
+        if (actualSpawn != expectedSpawn) {
+            throw new IllegalStateException("Expected " + expectedSpawn + " garrison Illagers, spawned " + actualSpawn);
+        }
+        BlockPos armoryPos = origin.offset(ARMORY_CHEST);
+        BlockPos vaultPos = origin.offset(VAULT_CHEST);
+        BlockPos barrelPos = origin.offset(SUBCELLAR_BARREL);
+        if (!(level.getBlockEntity(armoryPos) instanceof ChestBlockEntity armory) || countNonEmpty(armory) != ARMORY_SLOTS) {
+            throw new IllegalStateException("Armory chest verification failed at " + armoryPos);
+        }
+        if (!(level.getBlockEntity(vaultPos) instanceof ChestBlockEntity vault) || countNonEmpty(vault) != VAULT_SLOTS) {
+            throw new IllegalStateException("Commander's Vault verification failed at " + vaultPos);
+        }
+        if (!(level.getBlockEntity(barrelPos) instanceof BarrelBlockEntity barrel) || countNonEmpty(barrel) != BARREL_SLOTS) {
+            throw new IllegalStateException("Sub-Cellar Barrel verification failed at " + barrelPos);
+        }
+
+        int banners = 0;
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int dy = 0; dy < HEIGHT; dy++) {
+            for (int dz = 0; dz < DEPTH; dz++) {
+                for (int dx = 0; dx < WIDTH; dx++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    BlockState state = level.getBlockState(cursor);
+                    if (state.getBlock() instanceof LanternBlock && !state.canSurvive(level, cursor)) {
+                        throw new IllegalStateException("Unsupported lantern at " + cursor);
+                    }
+                    if (level.getBlockEntity(cursor) instanceof BannerBlockEntity banner
+                        && !banner.getPatterns().layers().isEmpty()) {
+                        banners++;
+                    }
+                }
+            }
+        }
+        if (banners != EXPECTED_BANNERS) {
+            throw new IllegalStateException("Expected " + EXPECTED_BANNERS + " ominous banners, found " + banners);
+        }
+    }
+
+    private static int countNonEmpty(net.minecraft.world.Container container) {
+        int count = 0;
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            if (!container.getItem(i).isEmpty()) count++;
+        }
+        return count;
     }
 }
