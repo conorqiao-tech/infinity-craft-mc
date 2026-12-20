@@ -827,6 +827,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="crestFig_g"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="crestKept_g">Play crest</button><button type="button" class="btn" id="crestCycle_g">Crest voice</button></div>
 <p class="status" id="crestStatus_g" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="tideBoard_g" aria-labelledby="tideTitle_g" hidden>
+<div><h2 id="tideTitle_g">Crest Tide</h2><p>Finishing beat 3 of Spiral Crest captures that pass with the opening pair swapped (2, 1, 3) and each beat’s Solo, Together, or Partner voice. Replay as captured, or swell single voices to Together and ebb Together to Partner.</p></div>
+<div><div class="hocket-score scoda-score" id="tideFig_g"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="tideKept_g">Play tide</button><button type="button" class="btn" id="tideCycle_g">Tide voice</button></div>
+<p class="status" id="tideStatus_g" role="status" aria-atomic="true"></p></div></section>
 <section class="pencard" aria-labelledby="gpTitle">
 <div class="pnfig" id="gPen" role="img" aria-label="No pennant kept yet"></div>
 <div>
@@ -1706,6 +1711,11 @@ fieldset.chips legend{padding:0;margin-bottom:6px;font-size:14px;font-weight:700
 <div><div class="hocket-score scoda-score" id="crestFig_p"></div>
 <div class="row trio-controls"><button type="button" class="btn" id="crestKept_p">Play crest</button><button type="button" class="btn" id="crestCycle_p">Crest voice</button></div>
 <p class="status" id="crestStatus_p" role="status" aria-atomic="true"></p></div></section>
+<section class="scm-board" id="tideBoard_p" aria-labelledby="tideTitle_p" hidden>
+<div><h2 id="tideTitle_p">Crest Tide</h2><p>Finishing beat 3 of Spiral Crest captures that pass with the opening pair swapped (2, 1, 3) and each beat’s Solo, Together, or Partner voice. Replay as captured, or swell single voices to Together and ebb Together to Partner.</p></div>
+<div><div class="hocket-score scoda-score" id="tideFig_p"></div>
+<div class="row trio-controls"><button type="button" class="btn" id="tideKept_p">Play tide</button><button type="button" class="btn" id="tideCycle_p">Tide voice</button></div>
+<p class="status" id="tideStatus_p" role="status" aria-atomic="true"></p></div></section>
 <div class="gallery" id="gallery" role="group" aria-label="Signed postcards"></div>
 <div class="pp-low">
 <p class="status" id="pStatus" role="status" aria-live="polite">Tap any card to anchor it. Tapping the anchored card again clears it.</p>
@@ -5247,7 +5257,7 @@ function playHocket(panel, defer) {
   let next = '';
   if (beat === ending) {
     const beats = Array.from({length: ending + 1}, (_, i) => hocketVoices(i, hocket.choices));
-    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, mirror: null, bloom: null, spiral: null, crest: null, message: 'Choose either end of the five-beat phrase.'};
+    hocket.spool = {beats, first: 0, last: ending, picks: [], coda: null, unfold: null, echo: null, cadence: null, refrain: null, pivot: null, mirror: null, bloom: null, spiral: null, crest: null, tide: null, message: 'Choose either end of the five-beat phrase.'};
     next = ' Phrase complete. Hocket Spool is ready.';
   }
   else if (defer) next = ' Source ' + card.stitches[beat].pulse + ' passes to beat ' + (beat + 2) + '.';
@@ -5887,6 +5897,7 @@ function playBloomSpiral(cycleRole) {
           order: spiral.order.slice(),
           steps: [spiral.steps[2], spiral.steps[0], spiral.steps[1]],
           voices: [spiral.passVoices[2], spiral.passVoices[0], spiral.passVoices[1]],
+          passVoices: [],
           index: 0,
           history: [null, null, null],
           message: 'Beat 1 ready. Play crest or crest voice.'
@@ -5909,7 +5920,23 @@ function renderBloomSpiral(panel) {
 
 function playSpiralCrest(liftRole) {
   playVoiceStep(hocket?.spool?.crest, liftRole, 'Crest', 'crest',
-    v => v === 'both' ? 'lead' : 'both');
+    v => v === 'both' ? 'lead' : 'both',
+    (spool, crest, slot, playedVoice) => {
+      if (slot === 0) crest.passVoices = [];
+      if (!crest.passVoices) crest.passVoices = [];
+      crest.passVoices.push(playedVoice);
+      if (slot === 2 && crest.passVoices.length === 3) {
+        spool.tide = {
+          order: crest.order.slice(),
+          steps: [crest.steps[1], crest.steps[0], crest.steps[2]],
+          voices: [crest.passVoices[1], crest.passVoices[0], crest.passVoices[2]],
+          index: 0,
+          history: [null, null, null],
+          message: 'Beat 1 ready. Play tide or tide voice.'
+        };
+        crest.passVoices = [];
+      }
+    });
   FFK.forEach(renderSpiralCrest);
 }
 
@@ -5918,8 +5945,24 @@ function announceCrestCard(slot) {
 }
 
 function renderSpiralCrest(panel) {
+  renderCrestTide(panel);
   renderVoiceBoard(panel, 'crest', 'Spiral Crest', 'Crest', 'Spiral Crest beats',
     'crestBoard_', 'crestFig_', 'crestStatus_', 'crest');
+}
+
+function playCrestTide(shiftRole) {
+  playVoiceStep(hocket?.spool?.tide, shiftRole, 'Tide', 'tide',
+    v => v === 'both' ? 'partner' : 'both');
+  FFK.forEach(renderCrestTide);
+}
+
+function announceTideCard(slot) {
+  announceVoiceCard('tide', 'tideBoard_', 'tideStatus_', 'tide', slot);
+}
+
+function renderCrestTide(panel) {
+  renderVoiceBoard(panel, 'tide', 'Crest Tide', 'Tide', 'Crest Tide beats',
+    'tideBoard_', 'tideFig_', 'tideStatus_', 'tide');
 }
 
 function announcePivotCard(slot) {
@@ -9317,6 +9360,9 @@ for (const panel of FFK) {
   $('crestKept_' + panel).addEventListener('click', () => playSpiralCrest(false));
   $('crestCycle_' + panel).addEventListener('click', () => playSpiralCrest(true));
   wireCards($('crestFig_' + panel), 'data-slot', announceCrestCard);
+  $('tideKept_' + panel).addEventListener('click', () => playCrestTide(false));
+  $('tideCycle_' + panel).addEventListener('click', () => playCrestTide(true));
+  wireCards($('tideFig_' + panel), 'data-slot', announceTideCard);
   for (const pick of ['First', 'Last']) {
     $('sampler' + pick + '_' + panel).addEventListener('click', () => playShuttleSample(pick));
     $('trace' + pick + '_' + panel).addEventListener('click', () => traceSamplerRibbon(pick));
