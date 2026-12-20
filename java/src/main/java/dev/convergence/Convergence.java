@@ -320,6 +320,7 @@ public class Convergence implements ModInitializer {
       BannerConcert.register();
       StarPrint.register();
       InfinityOreSurvey.register();
+      CommunityEssentials.register();
       InfinityDefender.register();
       RcPlanes.register();
       GearCrates.register();
