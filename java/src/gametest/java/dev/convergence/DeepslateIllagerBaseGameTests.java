@@ -19,11 +19,16 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -45,15 +50,18 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.entity.BannerBlockEntity;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.WallSide;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 
-/** End-to-end GameTests for /illagerbase place, empty/Peaceful mode, attachments, loot, garrison, and refusals. */
+/** End-to-end GameTests for /illagerbase place, empty/Peaceful, rollback, halo checks, and refusals. */
 public class DeepslateIllagerBaseGameTests {
     private static final int PLATFORM_OFFSET_Y = 20;
     private static final int RESTORE_FLAGS =
@@ -74,8 +82,9 @@ public class DeepslateIllagerBaseGameTests {
     private static final class Scenario extends NativeSessionFixture {
         private final Consumer<Scenario> body;
         private final Map<BlockPos, BlockState> savedBlocks = new HashMap<>();
+        private final Map<BlockPos, CompoundTag> savedBlockEntities = new HashMap<>();
         private final List<Entity> trackedEntities = new ArrayList<>();
-        private final Set<UUID> preExistingEntities = new HashSet<>();
+        private final Set<UUID> preExistingIds = new HashSet<>();
         private BlockPos stagedOrigin;
 
         Scenario(GameTestHelper c, Consumer<Scenario> body) {
@@ -89,16 +98,28 @@ public class DeepslateIllagerBaseGameTests {
         }
 
         void saveBlock(ServerLevel level, BlockPos pos) {
-            savedBlocks.computeIfAbsent(pos.immutable(), level::getBlockState);
+            BlockPos key = pos.immutable();
+            if (savedBlocks.containsKey(key)) return;
+            savedBlocks.put(key, level.getBlockState(key));
+            BlockEntity be = level.getBlockEntity(key);
+            if (be != null) {
+                savedBlockEntities.put(key, be.saveCustomOnly(level.registryAccess()));
+            }
         }
 
         void trackEntity(Entity entity) {
             trackedEntities.add(entity);
         }
 
-        void trackNewEntitiesIn(ServerLevel level, BlockPos origin) {
-            for (Entity entity : level.getEntities((Entity) null, footprintBox(origin).inflate(4.0), e -> true)) {
-                if (!preExistingEntities.contains(entity.getUUID()) && !(entity instanceof ServerPlayer)) {
+        void snapshotExistingEntities(ServerLevel level, BlockPos origin) {
+            for (Entity existing : level.getEntities((Entity) null, footprintBox(origin), e -> true)) {
+                preExistingIds.add(existing.getUUID());
+            }
+        }
+
+        void trackSpawnedEntitiesIn(ServerLevel level, BlockPos origin) {
+            for (Entity entity : level.getEntities((Entity) null, footprintBox(origin), e -> true)) {
+                if (!preExistingIds.contains(entity.getUUID()) && !(entity instanceof ServerPlayer)) {
                     trackedEntities.add(entity);
                 }
             }
@@ -112,10 +133,10 @@ public class DeepslateIllagerBaseGameTests {
                 feetY = level.getMaxY() - DeepslateIllagerBase.HEIGHT - 4;
             }
             BlockPos feet = new BlockPos(base.getX(), feetY, base.getZ());
-            int minChunkX = (feet.getX() - 18) >> 4;
-            int maxChunkX = (feet.getX() + 18) >> 4;
-            int minChunkZ = (feet.getZ() - 30) >> 4;
-            int maxChunkZ = (feet.getZ() + 10) >> 4;
+            int minChunkX = (feet.getX() - 20) >> 4;
+            int maxChunkX = (feet.getX() + 20) >> 4;
+            int minChunkZ = (feet.getZ() - 32) >> 4;
+            int maxChunkZ = (feet.getZ() + 12) >> 4;
             for (int cx = minChunkX; cx <= maxChunkX; cx++) {
                 for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                     level.getChunk(cx, cz);
@@ -142,22 +163,23 @@ public class DeepslateIllagerBaseGameTests {
                     for (int dx = 0; dx < DeepslateIllagerBase.WIDTH; dx++) {
                         cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
                         saveBlock(level, cursor);
+                        if (level.getBlockEntity(cursor) instanceof net.minecraft.world.Container container) {
+                            container.clearContent();
+                        }
                         if (!level.getBlockState(cursor).isAir()) {
                             level.setBlock(cursor, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
                         }
                     }
                 }
             }
-            for (Entity existing : level.getEntities((Entity) null, footprintBox(origin).inflate(4.0), e -> true)) {
-                preExistingEntities.add(existing.getUUID());
-            }
+            snapshotExistingEntities(level, origin);
             return origin;
         }
 
         @Override void cleanup() {
             ServerLevel level = c.getLevel();
             if (stagedOrigin != null) {
-                trackNewEntitiesIn(level, stagedOrigin);
+                trackSpawnedEntitiesIn(level, stagedOrigin);
             }
             for (Entity entity : trackedEntities) {
                 if (!entity.isRemoved()) {
@@ -175,8 +197,14 @@ public class DeepslateIllagerBaseGameTests {
                     if (!level.getBlockState(pos).equals(entry.getValue())) {
                         level.setBlock(pos, entry.getValue(), RESTORE_FLAGS);
                     }
+                    CompoundTag savedTag = savedBlockEntities.get(pos);
+                    if (savedTag != null && level.getBlockEntity(pos) != null) {
+                        level.getBlockEntity(pos).loadCustomOnly(
+                            TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), savedTag));
+                    }
                 });
             savedBlocks.clear();
+            savedBlockEntities.clear();
         }
     }
 
@@ -190,18 +218,42 @@ public class DeepslateIllagerBaseGameTests {
 
     private record CommandResult(int code, String output) {}
 
-    private static CommandResult runCommand(CommandSourceStack source, String command) {
-        MessageCapture capture = new MessageCapture();
-        try {
-            int code = source.getServer().getCommands().getDispatcher()
-                .execute(command, source.withSource(capture));
-            return new CommandResult(code, capture.joined());
-        } catch (CommandSyntaxException rejected) {
-            return new CommandResult(0, rejected.getMessage());
+    private static void collectChat(Packet<?> packet, List<String> out) {
+        if (packet instanceof ClientboundBundlePacket bundle) {
+            bundle.subPackets().forEach(p -> collectChat(p, out));
+        } else if (packet instanceof ClientboundSystemChatPacket chat) {
+            out.add(chat.content().getString());
         }
     }
 
-    private static CommandResult callPlace(CommandSourceStack source, ServerPlayer player, BlockPos origin, boolean empty) {
+    private static CommandResult runAsPlayer(NativeSessionFixture.Joined joined, String command) {
+        joined.drain();
+        List<String> lines = new ArrayList<>();
+        int code;
+        try {
+            code = joined.player.level().getServer().getCommands().getDispatcher()
+                .execute(command, joined.player.createCommandSourceStack());
+        } catch (CommandSyntaxException rejected) {
+            lines.add(rejected.getMessage());
+            code = 0;
+        }
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectChat(packet, lines);
+        }
+        return new CommandResult(code, String.join(" | ", lines));
+    }
+
+    private static CommandResult callPlaceAsPlayer(NativeSessionFixture.Joined joined, BlockPos origin, boolean empty, Runnable hook) {
+        joined.drain();
+        boolean ok = DeepslateIllagerBase.place(joined.player.createCommandSourceStack(), joined.player, origin, empty, hook);
+        List<String> lines = new ArrayList<>();
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectChat(packet, lines);
+        }
+        return new CommandResult(ok ? 1 : 0, String.join(" | ", lines));
+    }
+
+    private static CommandResult callPlaceWithSource(CommandSourceStack source, ServerPlayer player, BlockPos origin, boolean empty) {
         MessageCapture capture = new MessageCapture();
         boolean ok = DeepslateIllagerBase.place(source.withSource(capture), player, origin, empty);
         return new CommandResult(ok ? 1 : 0, capture.joined());
@@ -246,6 +298,7 @@ public class DeepslateIllagerBaseGameTests {
                     }
                     if (level.getBlockEntity(cursor) instanceof BannerBlockEntity banner
                         && !banner.getPatterns().layers().isEmpty()) {
+                        c.assertTrue(state.canSurvive(level, cursor), "Banner must satisfy canSurvive() at " + cursor);
                         banners++;
                     }
                 }
@@ -281,14 +334,13 @@ public class DeepslateIllagerBaseGameTests {
         for (Block block : required) {
             c.assertTrue(found.contains(block), "Keep must include vanilla block " + block);
         }
-        c.assertValueEqual(banners, DeepslateIllagerBase.EXPECTED_BANNERS,
-            "Keep must include exactly 9 ominous banners");
+        // Independent literal expectation (8 wall banners + 1 courtyard standing banner).
+        c.assertValueEqual(banners, 9, "Keep must include exactly 9 ominous banners");
         c.assertTrue(lanterns >= 12, "Keep must include all placed lanterns, found " + lanterns);
         c.assertTrue(barConnected, "Iron bars must recompute neighbor connections");
         c.assertTrue(wallConnected, "Deepslate brick walls must recompute neighbor connections");
         c.assertTrue(fenceConnected, "Dark oak fences must recompute neighbor connections");
 
-        // Verify west courtyard staircase headroom is open through dy=4..5 and stairs climb cleanly.
         for (int dz = 11; dz <= 13; dz++) {
             c.assertTrue(level.getBlockState(origin.offset(2, 4, dz)).isAir(),
                 "West courtyard staircase headroom must be clear at (2,4," + dz + ")");
@@ -301,14 +353,11 @@ public class DeepslateIllagerBaseGameTests {
         c.assertTrue(level.getBlockState(origin.offset(2, 2, 12)).is(Blocks.DEEPSLATE_TILE_STAIRS), "West stair step 2");
         c.assertTrue(level.getBlockState(origin.offset(2, 3, 11)).is(Blocks.DEEPSLATE_TILE_STAIRS), "West stair step 3");
         c.assertTrue(level.getBlockState(origin.offset(2, 4, 10)).is(Blocks.DEEPSLATE_TILE_STAIRS), "West stair step 4");
-
-        // Verify Evoker spawn position has no carpet collision.
         c.assertTrue(level.getBlockState(origin.offset(DeepslateIllagerBase.KEEP_EVOKER)).isAir(),
             "Evoker spawn block must be clear air without carpet collision");
 
         HolderLookup.RegistryLookup<Enchantment> enchants = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
 
-        // 1. Armory Chest
         c.assertTrue(level.getBlockEntity(origin.offset(DeepslateIllagerBase.ARMORY_CHEST)) instanceof ChestBlockEntity,
             "Armory Chest block entity exists");
         ChestBlockEntity armory = (ChestBlockEntity) level.getBlockEntity(origin.offset(DeepslateIllagerBase.ARMORY_CHEST));
@@ -328,7 +377,6 @@ public class DeepslateIllagerBaseGameTests {
         assertContainsItem(c, armory, Items.IRON_AXE, "Armory holds iron axe");
         assertContainsItem(c, armory, Items.EMERALD, "Armory holds emeralds");
 
-        // 2. Upper Commander's Vault Chest
         c.assertTrue(level.getBlockEntity(origin.offset(DeepslateIllagerBase.VAULT_CHEST)) instanceof ChestBlockEntity,
             "Commander's Vault block entity exists");
         ChestBlockEntity vault = (ChestBlockEntity) level.getBlockEntity(origin.offset(DeepslateIllagerBase.VAULT_CHEST));
@@ -351,7 +399,6 @@ public class DeepslateIllagerBaseGameTests {
         c.assertValueEqual(stored.getLevel(enchants.getOrThrow(Enchantments.MENDING)), 1,
             "Enchanted book grants Mending I");
 
-        // 3. Sub-Cellar Barrel
         c.assertTrue(level.getBlockEntity(origin.offset(DeepslateIllagerBase.SUBCELLAR_BARREL)) instanceof BarrelBlockEntity,
             "Sub-Cellar Barrel block entity exists");
         BarrelBlockEntity barrel = (BarrelBlockEntity) level.getBlockEntity(origin.offset(DeepslateIllagerBase.SUBCELLAR_BARREL));
@@ -378,7 +425,6 @@ public class DeepslateIllagerBaseGameTests {
     public void nonOpAndDelegatedSourcesCannotPlaceIllagerBase(GameTestHelper c) {
         NativeSessionFixture.startSerialized(c, () -> new Scenario(c, s -> {
             var player = s.join("illager-nonop", 2);
-            var secondOp = s.join("illager-otherop", 6);
             BlockPos origin = s.stagePlayer(player, 2);
             ServerLevel level = c.getLevel();
             var dispatcher = level.getServer().getCommands().getDispatcher();
@@ -389,38 +435,51 @@ public class DeepslateIllagerBaseGameTests {
             c.assertFalse(root.canUse(level.getServer().createCommandSourceStack()),
                 "Console-only source without player cannot use /illagerbase");
 
-            var denied = runCommand(player.player.createCommandSourceStack(), "illagerbase place");
+            var denied = runAsPlayer(player, "illagerbase place");
             c.assertValueEqual(denied.code(), 0, "Non-OP execution of /illagerbase place is denied");
 
-            var forged = callPlace(
+            var forged = callPlaceWithSource(
                 player.player.createCommandSourceStack().withPermission(PermissionSet.ALL_PERMISSIONS),
                 player.player, origin, false);
             c.assertValueEqual(forged.code(), 0, "Forged elevated source cannot bypass actual OP2 check");
             c.assertTrue(forged.output().contains("OP2+"), "Forged-source refusal reports OP2 requirement: " + forged.output());
 
-            // OP2 with stripped source permission is denied.
             OperatorGameTests.level(player.player, LevelBasedPermissionSet.GAMEMASTER);
-            var stripped = callPlace(
+            var stripped = callPlaceWithSource(
                 player.player.createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS),
                 player.player, origin, false);
             c.assertValueEqual(stripped.code(), 0, "OP2 with downgraded source permission is denied");
             c.assertTrue(stripped.output().contains("OP2+"), "Stripped-source refusal reports OP2 requirement");
 
-            // Mismatched / delegated OP2 source (source entity != target player) is denied.
-            OperatorGameTests.level(secondOp.player, LevelBasedPermissionSet.GAMEMASTER);
-            var delegated = callPlace(secondOp.player.createCommandSourceStack(), player.player, origin, false);
-            c.assertValueEqual(delegated.code(), 0, "Mismatched delegated OP2 source is denied");
-            c.assertTrue(delegated.output().contains("delegated"), "Delegated-source refusal reports reason: " + delegated.output());
+            // Real delegated `execute as <OP2> run illagerbase place` from server console source.
+            MessageCapture consoleCapture = new MessageCapture();
+            CommandSourceStack delegatedStack = level.getServer().createCommandSourceStack()
+                .withEntity(player.player).withSource(consoleCapture);
+            c.assertFalse(root.canUse(delegatedStack), "Real delegated execute-as source cannot use /illagerbase");
+            var execAs = callPlaceWithSource(delegatedStack, player.player, origin, false);
+            c.assertValueEqual(execAs.code(), 0, "Real delegated execute-as OP2 source is denied");
+            c.assertTrue(execAs.output().contains("OP2+"), "Real delegated refusal reports reason: " + execAs.output());
+
+            // Same command through Brigadier `execute as` string.
+            int execCode = 0;
+            try {
+                execCode = dispatcher.execute(
+                    "execute as " + player.player.getScoreboardName() + " run illagerbase place",
+                    level.getServer().createCommandSourceStack().withSource(consoleCapture));
+            } catch (CommandSyntaxException ignored) {
+                execCode = 0;
+            }
+            c.assertValueEqual(execCode, 0, "Brigadier `execute as <OP2> run illagerbase place` is denied");
 
             c.assertTrue(level.getBlockState(origin.offset(9, 0, 9)).isAir(),
                 "Denied placements leave blocks untouched");
-            c.assertTrue(level.getEntitiesOfClass(AbstractIllager.class, footprintBox(origin).inflate(2.0)).isEmpty(),
+            c.assertTrue(level.getEntitiesOfClass(AbstractIllager.class, footprintBox(origin)).isEmpty(),
                 "Denied placements spawn zero Illagers");
         }));
     }
 
     @GameTest(maxTicks = 1200)
-    public void op2PlacesFullKeepOnNaturalTerrainWithLootAndGarrison(GameTestHelper c) {
+    public void op2PlacesFullKeepOnNaturalTerrainAndRollsBackOnFailure(GameTestHelper c) {
         NativeSessionFixture.startSerialized(c, () -> new Scenario(c, s -> {
             var op = s.join("illager-op2", 2);
             OperatorGameTests.level(op.player, LevelBasedPermissionSet.GAMEMASTER);
@@ -429,12 +488,30 @@ public class DeepslateIllagerBaseGameTests {
             c.assertTrue(level.getDifficulty() != Difficulty.PEACEFUL,
                 "GameTest overworld must not be Peaceful when verifying garrison");
 
-            // Natural terrain blocks inside the footprint must be accepted by the allowlist.
             level.setBlock(origin.offset(4, 0, 4), Blocks.GRASS_BLOCK.defaultBlockState(), RESTORE_FLAGS);
             level.setBlock(origin.offset(4, 1, 4), Blocks.SHORT_GRASS.defaultBlockState(), RESTORE_FLAGS);
             level.setBlock(origin.offset(5, 0, 5), Blocks.DIRT.defaultBlockState(), RESTORE_FLAGS);
+            level.setBlock(origin.offset(6, 1, 6),
+                Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, false), RESTORE_FLAGS);
 
-            var placed = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+            // Forced mid-placement failure after building & spawning must roll back cleanly.
+            var failed = callPlaceAsPlayer(op, origin, false, () -> {
+                throw new RuntimeException("simulated mid-placement failure");
+            });
+            c.assertValueEqual(failed.code(), 0, "Forced mid-placement failure returns 0");
+            c.assertTrue(failed.output().contains("rolled back"),
+                "Forced failure reports rollback: " + failed.output());
+            c.assertTrue(level.getBlockState(origin.offset(4, 0, 4)).is(Blocks.GRASS_BLOCK),
+                "Rollback restores original GRASS_BLOCK");
+            c.assertTrue(level.getBlockState(origin.offset(5, 0, 5)).is(Blocks.DIRT),
+                "Rollback restores original DIRT");
+            c.assertTrue(level.getBlockState(origin.offset(9, 0, 9)).isAir(),
+                "Rollback leaves interior air restored");
+            c.assertTrue(level.getEntitiesOfClass(AbstractIllager.class, footprintBox(origin)).isEmpty(),
+                "Rollback discards every spawned Illager");
+
+            // Now run real OP2 command on the same natural terrain blocks.
+            var placed = runAsPlayer(op, "illagerbase place");
             c.assertValueEqual(placed.code(), 1, "OP2 executes /illagerbase place successfully: " + placed.output());
             assertStructurePaletteAndLoot(c, level, origin);
 
@@ -442,8 +519,7 @@ public class DeepslateIllagerBaseGameTests {
             long pillagers = illagers.stream().filter(e -> e instanceof Pillager && e.isAlive()).count();
             long vindicators = illagers.stream().filter(e -> e instanceof Vindicator && e.isAlive()).count();
             long evokers = illagers.stream().filter(e -> e instanceof Evoker && e.isAlive()).count();
-            c.assertValueEqual(illagers.size(), DeepslateIllagerBase.EXPECTED_GARRISON,
-                "Keep spawns exactly 5 garrison Illagers");
+            c.assertValueEqual(illagers.size(), 5, "Keep spawns exactly 5 garrison Illagers");
             c.assertValueEqual(pillagers, 2L, "Keep spawns 2 Pillagers on watchtowers");
             c.assertValueEqual(vindicators, 2L, "Keep spawns 2 Vindicators in courtyard");
             c.assertValueEqual(evokers, 1L, "Keep spawns 1 Evoker in upper keep");
@@ -464,14 +540,13 @@ public class DeepslateIllagerBaseGameTests {
             BlockPos origin = s.stagePlayer(op, 2);
             ServerLevel level = c.getLevel();
 
-            var emptyResult = runCommand(op.player.createCommandSourceStack(), "illagerbase place empty");
+            var emptyResult = runAsPlayer(op, "illagerbase place empty");
             c.assertValueEqual(emptyResult.code(), 1, "OP2 executes /illagerbase place empty successfully");
             c.assertTrue(emptyResult.output().contains("empty mode"), "Empty output notes mode: " + emptyResult.output());
             assertStructurePaletteAndLoot(c, level, origin);
             c.assertTrue(level.getEntitiesOfClass(AbstractIllager.class, footprintBox(origin)).isEmpty(),
                 "Empty mode spawns zero Illagers");
 
-            // Also verify Peaceful difficulty spawns 0 Illagers without passing `empty`.
             Difficulty previous = level.getDifficulty();
             BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
             for (int dy = 0; dy < DeepslateIllagerBase.HEIGHT; dy++) {
@@ -487,7 +562,7 @@ public class DeepslateIllagerBaseGameTests {
             }
             try {
                 level.getServer().setDifficulty(Difficulty.PEACEFUL, true);
-                var peacefulResult = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                var peacefulResult = runAsPlayer(op, "illagerbase place");
                 c.assertValueEqual(peacefulResult.code(), 1, "Peaceful placement succeeds");
                 c.assertTrue(peacefulResult.output().contains("Peaceful difficulty"),
                     "Peaceful output notes difficulty: " + peacefulResult.output());
@@ -500,7 +575,7 @@ public class DeepslateIllagerBaseGameTests {
     }
 
     @GameTest(maxTicks = 1200)
-    public void refusesHazardsEntitiesBordersChunksAndDisallowedStates(GameTestHelper c) {
+    public void refusesHazardsEntitiesBordersHaloChunksAndDisallowedStates(GameTestHelper c) {
         NativeSessionFixture.startSerialized(c, () -> new Scenario(c, s -> {
             var op = s.join("illager-safe", 2);
             var bystander = s.join("illager-guest", 6);
@@ -508,11 +583,10 @@ public class DeepslateIllagerBaseGameTests {
             BlockPos origin = s.stagePlayer(op, 2);
             ServerLevel level = c.getLevel();
 
-            // 1. Overlapping player inside footprint.
             BlockPos inside = origin.offset(9, 1, 9);
             bystander.player.connection.teleport(inside.getX() + 0.5, inside.getY(), inside.getZ() + 0.5, 0f, 0f);
             bystander.drain();
-            var playerOverlap = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+            var playerOverlap = runAsPlayer(op, "illagerbase place");
             c.assertValueEqual(playerOverlap.code(), 0, "Refuses overlapping player");
             c.assertTrue(playerOverlap.output().contains("entity"), "Player overlap reports entity reason: " + playerOverlap.output());
             c.assertTrue(level.getBlockState(origin.offset(9, 0, 9)).isAir(), "Player overlap leaves footprint unchanged");
@@ -521,40 +595,39 @@ public class DeepslateIllagerBaseGameTests {
             bystander.player.connection.teleport(safeSpot.getX() + 0.5, safeSpot.getY(), safeSpot.getZ() + 0.5, 0f, 0f);
             bystander.drain();
 
-            // 2. Non-player entity overlap (armor stand).
             ArmorStand stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND);
             c.assertTrue(stand != null, "ArmorStand instantiates");
             stand.snapTo(inside.getX() + 0.5, inside.getY(), inside.getZ() + 0.5, 0f, 0f);
             level.addFreshEntity(stand);
             s.trackEntity(stand);
-            var standOverlap = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
-            c.assertValueEqual(standOverlap.code(), 0, "Refuses non-player entity overlap");
-            c.assertTrue(standOverlap.output().contains("entity"), "Entity overlap reports reason: " + standOverlap.output());
-            c.assertTrue(stand.isAlive(), "Refused placement preserves overlapping entity");
-            stand.discard();
+            try {
+                var standOverlap = runAsPlayer(op, "illagerbase place");
+                c.assertValueEqual(standOverlap.code(), 0, "Refuses non-player entity overlap");
+                c.assertTrue(standOverlap.output().contains("entity"), "Entity overlap reports reason: " + standOverlap.output());
+                c.assertTrue(stand.isAlive(), "Refused placement preserves overlapping entity");
+            } finally {
+                stand.discard();
+            }
 
-            // 3. Unbreakable blocks (Bedrock and Barrier).
             BlockPos hazardPos = origin.offset(5, 2, 5);
             for (Block unbreakable : List.of(Blocks.BEDROCK, Blocks.BARRIER)) {
                 level.setBlock(hazardPos, unbreakable.defaultBlockState(), RESTORE_FLAGS);
                 try {
-                    var res = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                    var res = runAsPlayer(op, "illagerbase place");
                     c.assertValueEqual(res.code(), 0, "Refuses unbreakable block " + unbreakable);
                     c.assertTrue(res.output().contains("unbreakable"), "Unbreakable refusal reports reason: " + res.output());
                     c.assertTrue(level.getBlockState(hazardPos).is(unbreakable), "Preserves " + unbreakable);
-                    c.assertTrue(level.getBlockState(origin.offset(9, 0, 9)).isAir(), "Leaves footprint unchanged");
                 } finally {
                     level.setBlock(hazardPos, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
                 }
             }
 
-            // 4. Container / block entity refusal (chest with item survives intact).
             level.setBlock(hazardPos, Blocks.CHEST.defaultBlockState(), RESTORE_FLAGS);
             if (level.getBlockEntity(hazardPos) instanceof ChestBlockEntity chest) {
                 chest.setItem(0, new ItemStack(Items.DIAMOND, 3));
             }
             try {
-                var chestRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                var chestRes = runAsPlayer(op, "illagerbase place");
                 c.assertValueEqual(chestRes.code(), 0, "Refuses footprint with existing container");
                 c.assertTrue(chestRes.output().contains("block entity"), "Container refusal reports reason: " + chestRes.output());
                 c.assertTrue(level.getBlockEntity(hazardPos) instanceof ChestBlockEntity existing
@@ -567,28 +640,34 @@ public class DeepslateIllagerBaseGameTests {
                 level.setBlock(hazardPos, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
             }
 
-            // 5. Non-natural build block refusal (oak planks).
-            level.setBlock(hazardPos, Blocks.OAK_PLANKS.defaultBlockState(), RESTORE_FLAGS);
-            try {
-                var buildRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
-                c.assertValueEqual(buildRes.code(), 0, "Refuses footprint containing non-natural build block");
-                c.assertTrue(buildRes.output().contains("non-natural"), "Build-block refusal reports reason: " + buildRes.output());
-                c.assertTrue(level.getBlockState(hazardPos).is(Blocks.OAK_PLANKS), "Preserves non-natural build block");
-            } finally {
-                level.setBlock(hazardPos, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
+            List<BlockState> disallowedTerrain = List.of(
+                Blocks.OAK_PLANKS.defaultBlockState(),
+                Blocks.REINFORCED_DEEPSLATE.defaultBlockState(),
+                Blocks.BLUE_ICE.defaultBlockState(),
+                Blocks.PACKED_ICE.defaultBlockState(),
+                Blocks.ICE.defaultBlockState(),
+                Blocks.SNOW_BLOCK.defaultBlockState(),
+                Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true));
+            for (BlockState disallowed : disallowedTerrain) {
+                level.setBlock(hazardPos, disallowed, RESTORE_FLAGS);
+                try {
+                    var buildRes = runAsPlayer(op, "illagerbase place");
+                    c.assertValueEqual(buildRes.code(), 0, "Refuses non-natural/protected block " + disallowed);
+                    c.assertTrue(buildRes.output().contains("non-natural"),
+                        "Non-natural refusal reports reason for " + disallowed + ": " + buildRes.output());
+                    c.assertTrue(level.getBlockState(hazardPos).equals(disallowed), "Preserves " + disallowed);
+                } finally {
+                    level.setBlock(hazardPos, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
+                }
             }
 
-            // 6. Out-of-bounds Y ranges.
-            var tooHigh = callPlace(op.player.createCommandSourceStack(), op.player,
-                new BlockPos(origin.getX(), level.getMaxY() - 5, origin.getZ()), false);
+            var tooHigh = callPlaceAsPlayer(op, new BlockPos(origin.getX(), level.getMaxY() - 5, origin.getZ()), false, null);
             c.assertValueEqual(tooHigh.code(), 0, "Refuses top above max build height");
             c.assertTrue(tooHigh.output().contains("build height"), "Max-Y refusal reports reason: " + tooHigh.output());
-            var tooLow = callPlace(op.player.createCommandSourceStack(), op.player,
-                new BlockPos(origin.getX(), level.getMinY() - 1, origin.getZ()), false);
+            var tooLow = callPlaceAsPlayer(op, new BlockPos(origin.getX(), level.getMinY() - 1, origin.getZ()), false, null);
             c.assertValueEqual(tooLow.code(), 0, "Refuses bottom below min build height");
             c.assertTrue(tooLow.output().contains("build height"), "Min-Y refusal reports reason: " + tooLow.output());
 
-            // 7. World border refusal (restore original center and size immediately).
             var border = level.getWorldBorder();
             double oldX = border.getCenterX();
             double oldZ = border.getCenterZ();
@@ -596,7 +675,7 @@ public class DeepslateIllagerBaseGameTests {
             try {
                 border.setCenter(origin.getX() + 0.5, origin.getZ() + 0.5);
                 border.setSize(10.0);
-                var borderRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                var borderRes = runAsPlayer(op, "illagerbase place");
                 c.assertValueEqual(borderRes.code(), 0, "Refuses footprint crossing world border");
                 c.assertTrue(borderRes.output().contains("world border"), "Border refusal reports reason: " + borderRes.output());
             } finally {
@@ -604,20 +683,19 @@ public class DeepslateIllagerBaseGameTests {
                 border.setSize(oldSize);
             }
 
-            // 8. Unloaded chunk refusal without force-loading.
-            BlockPos farOrigin = origin.offset(2048, 0, 2048);
-            var unloadedRes = callPlace(op.player.createCommandSourceStack(), op.player, farOrigin, false);
+            // 2-block halo chunk check at originZ mod 16 == 12 (z+18 is in chunk 128, z+20 is in chunk 129).
+            BlockPos farHaloOrigin = new BlockPos(2048, origin.getY(), 2044);
+            var unloadedRes = callPlaceAsPlayer(op, farHaloOrigin, false, null);
             c.assertValueEqual(unloadedRes.code(), 0, "Refuses unloaded chunk footprint");
             c.assertTrue(unloadedRes.output().contains("not loaded"), "Unloaded refusal reports reason: " + unloadedRes.output());
-            c.assertTrue(level.getChunkSource().getChunkNow(farOrigin.getX() >> 4, farOrigin.getZ() >> 4) == null,
-                "Refusal must never force-load unloaded chunks");
+            c.assertTrue(level.getChunkSource().getChunkNow(2048 >> 4, 2064 >> 4) == null,
+                "Refusal must never force-load 2-block halo chunk");
 
-            // 9. Disallowed modes, mode mismatch, Adventure, Spectator, and dead player.
             try {
                 for (GameModes.Mode disallowed : List.of(
                     GameModes.Mode.HUB, GameModes.Mode.ADVENTURE, GameModes.Mode.MINIGAMES, GameModes.Mode.CREATIVE)) {
                     GameModes.state(op.player).putString("active", disallowed.name());
-                    var modeRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                    var modeRes = runAsPlayer(op, "illagerbase place");
                     c.assertValueEqual(modeRes.code(), 0, "Refuses mode/mismatch " + disallowed);
                     c.assertTrue(modeRes.output().contains("matching the current world mode"),
                         "Mode refusal reports reason: " + modeRes.output());
@@ -625,18 +703,18 @@ public class DeepslateIllagerBaseGameTests {
                 GameModes.state(op.player).putString("active", GameModes.Mode.SURVIVAL.name());
 
                 op.player.setGameMode(GameType.ADVENTURE);
-                var advRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                var advRes = runAsPlayer(op, "illagerbase place");
                 c.assertValueEqual(advRes.code(), 0, "Refuses GameType.ADVENTURE");
                 c.assertTrue(advRes.output().contains("Adventure game mode"), "Adventure refusal reports reason: " + advRes.output());
 
                 op.player.setGameMode(GameType.SPECTATOR);
-                var specRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                var specRes = runAsPlayer(op, "illagerbase place");
                 c.assertValueEqual(specRes.code(), 0, "Refuses Spectator player");
                 c.assertTrue(specRes.output().contains("Spectator"), "Spectator refusal reports reason: " + specRes.output());
 
                 op.player.setGameMode(GameType.SURVIVAL);
                 op.player.setHealth(0.0f);
-                var deadRes = runCommand(op.player.createCommandSourceStack(), "illagerbase place");
+                var deadRes = runAsPlayer(op, "illagerbase place");
                 c.assertValueEqual(deadRes.code(), 0, "Refuses dead player");
                 c.assertTrue(deadRes.output().contains("dead"), "Dead-player refusal reports reason: " + deadRes.output());
             } finally {
@@ -647,7 +725,7 @@ public class DeepslateIllagerBaseGameTests {
 
             c.assertTrue(level.getBlockState(origin.offset(9, 0, 9)).isAir(),
                 "All refusals leave footprint empty");
-            c.assertTrue(level.getEntitiesOfClass(AbstractIllager.class, footprintBox(origin).inflate(2.0)).isEmpty(),
+            c.assertTrue(level.getEntitiesOfClass(AbstractIllager.class, footprintBox(origin)).isEmpty(),
                 "All refusals spawn zero Illagers");
         }));
     }

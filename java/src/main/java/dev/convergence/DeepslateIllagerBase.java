@@ -4,6 +4,7 @@ import com.mojang.brigadier.context.CommandContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import dev.convergence.mixin.AgentConsoleSourceAccess;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -33,7 +34,9 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.EnchantmentInstance;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.BannerBlock;
 import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.Block;
@@ -45,6 +48,7 @@ import net.minecraft.world.level.block.GrindstoneBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -67,7 +71,7 @@ import net.minecraft.world.phys.AABB;
 /**
  * OP2+ fortified 19×14×19 Deepslate Illager Keep placed on demand in clear natural terrain.
  * Uses only vanilla blocks, items, banners, and mobs. Placement is fixed-orientation
- * (south gatehouse at +Z) and rolls back atomically if any post-write check fails.
+ * (south gatehouse at +Z) and performs best-effort snapshot rollback on any post-write failure.
  */
 public final class DeepslateIllagerBase {
     static final int WIDTH = 19;
@@ -100,15 +104,14 @@ public final class DeepslateIllagerBase {
             | Block.UPDATE_SUPPRESS_DROPS
             | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
 
-    // Explicit natural-terrain allowlist so builds, hubs, containers, and infrastructure are never replaced.
+    // Explicit natural-terrain allowlist so builds, hubs, containers, ice roads, and infrastructure are never replaced.
     private static final Set<Block> NATURAL_TERRAIN = Set.of(
         Blocks.AIR, Blocks.CAVE_AIR, Blocks.VOID_AIR, Blocks.WATER,
         Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.ROOTED_DIRT,
         Blocks.PODZOL, Blocks.MYCELIUM, Blocks.MUD,
         Blocks.SAND, Blocks.RED_SAND, Blocks.GRAVEL, Blocks.CLAY, Blocks.SANDSTONE, Blocks.RED_SANDSTONE,
         Blocks.STONE, Blocks.GRANITE, Blocks.DIORITE, Blocks.ANDESITE, Blocks.TUFF, Blocks.CALCITE, Blocks.DEEPSLATE,
-        Blocks.SNOW, Blocks.SNOW_BLOCK, Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE,
-        Blocks.MOSS_BLOCK, Blocks.MOSS_CARPET,
+        Blocks.SNOW, Blocks.MOSS_BLOCK, Blocks.MOSS_CARPET,
         Blocks.SHORT_GRASS, Blocks.TALL_GRASS, Blocks.FERN, Blocks.LARGE_FERN,
         Blocks.DEAD_BUSH, Blocks.BUSH, Blocks.SHORT_DRY_GRASS, Blocks.TALL_DRY_GRASS,
         Blocks.VINE, Blocks.BROWN_MUSHROOM, Blocks.RED_MUSHROOM
@@ -143,6 +146,10 @@ public final class DeepslateIllagerBase {
         if (!(source.getEntity() instanceof ServerPlayer player)) {
             return false;
         }
+        // Reject delegated `execute as <OP2>` sources (console, command block, or another player).
+        if (((AgentConsoleSourceAccess) source).infinity$getOutput() != player.commandSource()) {
+            return false;
+        }
         return player.permissions().hasPermission(new HasCommandLevel(PermissionLevel.GAMEMASTERS));
     }
 
@@ -153,13 +160,15 @@ public final class DeepslateIllagerBase {
     }
 
     static boolean isReplaceableNaturalTerrain(BlockState state) {
+        if (state.getBlock() instanceof LeavesBlock) {
+            return !state.getValue(LeavesBlock.PERSISTENT);
+        }
         return state.isAir()
             || NATURAL_TERRAIN.contains(state.getBlock())
             || state.is(BlockTags.BASE_STONE_OVERWORLD)
             || state.is(BlockTags.DIRT)
             || state.is(BlockTags.SAND)
             || state.is(BlockTags.ORES)
-            || state.is(BlockTags.LEAVES)
             || state.is(BlockTags.FLOWERS)
             || state.is(BlockTags.SMALL_FLOWERS);
     }
@@ -208,6 +217,10 @@ public final class DeepslateIllagerBase {
     }
 
     static boolean place(CommandSourceStack source, ServerPlayer player, BlockPos origin, boolean empty) {
+        return place(source, player, origin, empty, null);
+    }
+
+    static boolean place(CommandSourceStack source, ServerPlayer player, BlockPos origin, boolean empty, Runnable beforeVerifyHook) {
         if (!hasCommandPermission(source) || source.getEntity() != player) {
             source.sendFailure(Component.literal("Requires an OP2+ (GAMEMASTERS) player executing directly (delegated/mismatched sources are refused)."));
             return false;
@@ -264,10 +277,16 @@ public final class DeepslateIllagerBase {
             if (expectedSpawn > 0) {
                 spawnGarrison(level, origin, spawnedMobs);
             }
+            if (beforeVerifyHook != null) {
+                beforeVerifyHook.run();
+            }
             verifyPlacement(level, origin, expectedSpawn, spawnedMobs.size());
         } catch (RuntimeException failure) {
-            rollback(level, origin, snapshot, spawnedMobs);
-            source.sendFailure(Component.literal("Placement failed and was rolled back: " + failure.getMessage()));
+            int rollbackFailures = rollback(level, origin, snapshot, spawnedMobs);
+            String note = rollbackFailures > 0
+                ? " (" + rollbackFailures + " block(s) could not be restored; inspect area)"
+                : "";
+            source.sendFailure(Component.literal("Placement failed and was rolled back" + note + ": " + failure.getMessage()));
             return false;
         }
 
@@ -319,15 +338,26 @@ public final class DeepslateIllagerBase {
             return "Refused: footprint extends outside the world border.";
         }
 
-        // Verify the footprint plus a 1-block neighbor halo are already fully materialized chunks.
-        int minChunkX = (minX - 1) >> 4;
-        int maxChunkX = (maxX + 1) >> 4;
-        int minChunkZ = (minZ - 1) >> 4;
-        int maxChunkZ = (maxZ + 1) >> 4;
+        // Verify the footprint plus a 2-block neighbor halo are already fully materialized chunks
+        // (banner setChanged() triggers updateNeighbourForOutputSignal up to 2 blocks out),
+        // and that footprint entity storage is loaded so async entities cannot materialize later.
+        int minChunkX = (minX - 2) >> 4;
+        int maxChunkX = (maxX + 2) >> 4;
+        int minChunkZ = (minZ - 2) >> 4;
+        int maxChunkZ = (maxZ + 2) >> 4;
+        int footMinChunkX = minX >> 4;
+        int footMaxChunkX = maxX >> 4;
+        int footMinChunkZ = minZ >> 4;
+        int footMaxChunkZ = maxZ >> 4;
         for (int cx = minChunkX; cx <= maxChunkX; cx++) {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) == null) {
                     return "Refused: chunk (" + cx + ", " + cz + ") in or adjacent to footprint is not loaded.";
+                }
+                if (cx >= footMinChunkX && cx <= footMaxChunkX
+                    && cz >= footMinChunkZ && cz <= footMaxChunkZ
+                    && !level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
+                    return "Refused: entities in chunk (" + cx + ", " + cz + ") are not loaded yet.";
                 }
             }
         }
@@ -381,10 +411,13 @@ public final class DeepslateIllagerBase {
         return snapshot;
     }
 
-    private static void rollback(ServerLevel level, BlockPos origin, BlockState[] snapshot, List<Mob> spawnedMobs) {
+    private static int rollback(ServerLevel level, BlockPos origin, BlockState[] snapshot, List<Mob> spawnedMobs) {
         for (Mob mob : spawnedMobs) {
-            mob.discard();
+            if (!mob.isRemoved()) {
+                mob.discard();
+            }
         }
+        int failures = 0;
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int dy = HEIGHT - 1; dy >= 0; dy--) {
             for (int dz = 0; dz < DEPTH; dz++) {
@@ -392,11 +425,15 @@ public final class DeepslateIllagerBase {
                     cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
                     BlockState original = snapshot[flatIndex(dx, dy, dz)];
                     if (!level.getBlockState(cursor).equals(original)) {
-                        level.setBlock(cursor, original, WRITE_FLAGS);
+                        boolean ok = level.setBlock(cursor, original, WRITE_FLAGS);
+                        if (!ok || !level.getBlockState(cursor).equals(original)) {
+                            failures++;
+                        }
                     }
                 }
             }
         }
+        return failures;
     }
 
     private static void set(ServerLevel level, BlockPos origin, int dx, int dy, int dz, BlockState state) {
@@ -425,7 +462,10 @@ public final class DeepslateIllagerBase {
                     if (!needsShapeUpdate(current)) continue;
                     BlockState updated = Block.updateFromNeighbourShapes(current, level, cursor);
                     if (!updated.equals(current)) {
-                        level.setBlock(cursor, updated, WRITE_FLAGS);
+                        boolean ok = level.setBlock(cursor, updated, WRITE_FLAGS);
+                        if (!ok || !level.getBlockState(cursor).equals(updated)) {
+                            throw new IllegalStateException("Failed to update connection shape at " + cursor);
+                        }
                     }
                 }
             }
@@ -998,28 +1038,28 @@ public final class DeepslateIllagerBase {
     }
 
     private static void spawnGarrison(ServerLevel level, BlockPos origin, List<Mob> spawned) {
-        spawned.add(requireSpawn(level, EntityTypes.PILLAGER, origin.offset(SW_PILLAGER), 180f));
-        spawned.add(requireSpawn(level, EntityTypes.PILLAGER, origin.offset(SE_PILLAGER), 180f));
-        spawned.add(requireSpawn(level, EntityTypes.VINDICATOR, origin.offset(WEST_VINDICATOR), 180f));
-        spawned.add(requireSpawn(level, EntityTypes.VINDICATOR, origin.offset(EAST_VINDICATOR), 180f));
-        spawned.add(requireSpawn(level, EntityTypes.EVOKER, origin.offset(KEEP_EVOKER), 180f));
+        requireSpawn(level, EntityTypes.PILLAGER, origin.offset(SW_PILLAGER), 180f, spawned);
+        requireSpawn(level, EntityTypes.PILLAGER, origin.offset(SE_PILLAGER), 180f, spawned);
+        requireSpawn(level, EntityTypes.VINDICATOR, origin.offset(WEST_VINDICATOR), 180f, spawned);
+        requireSpawn(level, EntityTypes.VINDICATOR, origin.offset(EAST_VINDICATOR), 180f, spawned);
+        requireSpawn(level, EntityTypes.EVOKER, origin.offset(KEEP_EVOKER), 180f, spawned);
     }
 
-    private static <T extends AbstractIllager> T requireSpawn(ServerLevel level, EntityType<T> type, BlockPos pos, float yaw) {
+    private static <T extends AbstractIllager> void requireSpawn(ServerLevel level, EntityType<T> type, BlockPos pos, float yaw, List<Mob> spawned) {
         T mob = type.create(level, EntitySpawnReason.STRUCTURE);
         if (mob == null) {
             throw new IllegalStateException("Failed to instantiate garrison mob " + type);
         }
+        // Track immediately so rollback discards the mob even if a later step throws.
+        spawned.add(mob);
         mob.snapTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, yaw, 0f);
         mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), EntitySpawnReason.STRUCTURE, null);
         mob.setPersistenceRequired();
         mob.setCanJoinRaid(false);
         mob.setYHeadRot(yaw);
         if (!level.addFreshEntity(mob)) {
-            mob.discard();
             throw new IllegalStateException("Failed to spawn garrison mob " + type + " at " + pos);
         }
-        return mob;
     }
 
     private static void verifyPlacement(ServerLevel level, BlockPos origin, int expectedSpawn, int actualSpawn) {
@@ -1048,6 +1088,9 @@ public final class DeepslateIllagerBase {
                     BlockState state = level.getBlockState(cursor);
                     if (state.getBlock() instanceof LanternBlock && !state.canSurvive(level, cursor)) {
                         throw new IllegalStateException("Unsupported lantern at " + cursor);
+                    }
+                    if (state.getBlock() instanceof AbstractBannerBlock && !state.canSurvive(level, cursor)) {
+                        throw new IllegalStateException("Unsupported banner at " + cursor);
                     }
                     if (level.getBlockEntity(cursor) instanceof BannerBlockEntity banner
                         && !banner.getPatterns().layers().isEmpty()) {

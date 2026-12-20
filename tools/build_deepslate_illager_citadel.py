@@ -1412,8 +1412,8 @@ def build_gatehouse(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> 
     # Raised iron portcullis across x=15..17, y=8 at z=30 (open passage y=5..7 below!)
     for x in range(15, 18):
         b.set(x, 8, 30, "minecraft:iron_bars")
-    # Decorative overhang keystone slab & lantern at gate front (z=32)
-    b.set_slab(16, 9, 32, "minecraft:polished_deepslate_slab", top_slot=1)
+    # Decorative overhang keystone slab & lantern at gate front (z=32; bottom slab top_slot=0 has bottom face at y+0.0 flush with hanging lantern)
+    b.set_slab(16, 9, 32, "minecraft:polished_deepslate_slab", top_slot=0)
     b.set_lantern(16, 8, 32, soul=False, hanging=1)
 
     # Outer twin campfire braziers on polished deepslate pedestals (x=12 & x=20, z=32)
@@ -1487,13 +1487,13 @@ def build_courtyard(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> 
     b.set(24, 5, 21, "minecraft:grindstone", {"attachment": TagString("standing"), "direction": TagInt(DIR_SOUTH)})
     b.set(21, 5, 24, "minecraft:fletching_table")
 
-    # Small forge canopy over z=20..21 (x=21..24; top-half slabs so the hanging lantern attaches solidly below)
+    # Small forge canopy over z=20..21 (x=21..24; bottom slabs top_slot=0 have bottom face flush with the hanging lantern below)
     for fx in (21, 24):
         for fy in range(5, 8):
             b.set(fx, fy, 20, "minecraft:fence", {"wood_type": TagString("dark_oak")})
     for fx in range(21, 25):
-        b.set_slab(fx, 8, 20, "minecraft:deepslate_brick_slab", top_slot=1)
-        b.set_slab(fx, 8, 21, "minecraft:deepslate_brick_slab", top_slot=1)
+        b.set_slab(fx, 8, 20, "minecraft:deepslate_brick_slab", top_slot=0)
+        b.set_slab(fx, 8, 21, "minecraft:deepslate_brick_slab", top_slot=0)
     b.set_lantern(22, 7, 21, soul=False, hanging=1)
 
     # Armory Supply Chest
@@ -1560,9 +1560,9 @@ def build_keep(b: StructureBuilder, loot: Dict[str, List[TagCompound]]) -> None:
     b.set(16, 7, 19, "minecraft:chiseled_deepslate")
     b.set(15, 8, 19, "minecraft:gilded_blackstone")
     b.set(16, 8, 19, "minecraft:gilded_blackstone")
-    # Portico awning at z=20 (top-half slabs so hanging lanterns attach solidly below)
+    # Portico awning at z=20 (bottom slabs top_slot=0 have bottom face flush with hanging lanterns below)
     for px in range(14, 18):
-        b.set_slab(px, 8, 20, "minecraft:deepslate_tile_slab", top_slot=1)
+        b.set_slab(px, 8, 20, "minecraft:deepslate_tile_slab", top_slot=0)
     b.set_lantern(14, 7, 20, soul=False, hanging=1)
     b.set_lantern(17, 7, 20, soul=False, hanging=1)
     # Ominous wall banners flanking Keep entrance
@@ -1829,11 +1829,56 @@ MAX_STACK_1_ITEMS = {
     "minecraft:elytra",
     "minecraft:shears",
     "minecraft:fishing_rod",
+    "minecraft:water_bucket",
+    "minecraft:lava_bucket",
+    "minecraft:milk_bucket",
+    "minecraft:powder_snow_bucket",
 }
 MAX_STACK_1_SUFFIXES = (
     "_sword", "_pickaxe", "_axe", "_shovel", "_hoe",
     "_helmet", "_chestplate", "_leggings", "_boots",
 )
+MAX_STACK_16_ITEMS = {
+    "minecraft:ender_pearl",
+    "minecraft:snowball",
+    "minecraft:egg",
+    "minecraft:honey_bottle",
+    "minecraft:banner",
+    "minecraft:standing_banner",
+    "minecraft:wall_banner",
+    "minecraft:armor_stand",
+    "minecraft:bucket",
+    "minecraft:written_book",
+    "minecraft:writable_book",
+}
+MAX_STACK_16_SUFFIXES = ("_sign", "_hanging_sign")
+SOLID_LANTERN_SUPPORT = {
+    "minecraft:deepslate",
+    "minecraft:cobbled_deepslate",
+    "minecraft:polished_deepslate",
+    "minecraft:deepslate_bricks",
+    "minecraft:cracked_deepslate_bricks",
+    "minecraft:deepslate_tiles",
+    "minecraft:cracked_deepslate_tiles",
+    "minecraft:chiseled_deepslate",
+    "minecraft:reinforced_deepslate",
+    "minecraft:planks",
+    "minecraft:log",
+    "minecraft:wool",
+    "minecraft:obsidian",
+    "minecraft:crying_obsidian",
+    "minecraft:gilded_blackstone",
+    "minecraft:hay_block",
+    "minecraft:target",
+    "minecraft:bookshelf",
+    "minecraft:smithing_table",
+    "minecraft:fletching_table",
+    "minecraft:cartography_table",
+    "minecraft:stone_bricks",
+    "minecraft:blackstone",
+    "minecraft:polished_blackstone",
+    "minecraft:polished_blackstone_bricks",
+}
 
 
 def _require(condition: bool, message: str) -> None:
@@ -1845,18 +1890,25 @@ def _is_stack_limit_1(item_name: str) -> bool:
     return item_name in MAX_STACK_1_ITEMS or item_name.endswith(MAX_STACK_1_SUFFIXES)
 
 
+def _is_stack_limit_16(item_name: str) -> bool:
+    return item_name in MAX_STACK_16_ITEMS or item_name.endswith(MAX_STACK_16_SUFFIXES)
+
+
 def _has_valid_lantern_support(entry: TagCompound, hanging: bool) -> bool:
     name = entry["name"].value
-    if name in ("minecraft:air", "minecraft:carpet", "minecraft:web", "minecraft:campfire", "minecraft:soul_campfire", "minecraft:bell"):
-        return False
-    if "stairs" in name:
-        return False
-    if "slab" in name:
-        states = entry["states"]
-        if "top_slot_bit" in states:
-            top = states["top_slot_bit"].value == 1
-            return top if hanging else not top
-    return True
+    states = entry["states"]
+    if name in SOLID_LANTERN_SUPPORT:
+        return True
+    if hanging and name == "minecraft:chain":
+        return "pillar_axis" in states and states["pillar_axis"].value == "y"
+    if not hanging and name.endswith("_wall"):
+        return True
+    if name.endswith("_slab") and "top_slot_bit" in states:
+        is_top = states["top_slot_bit"].value == 1
+        # A hanging lantern hangs from a BOTTOM slab (bottom face flush at y);
+        # a standing lantern rests on a TOP slab (top face flush at y+1).
+        return (not is_top) if hanging else is_top
+    return False
 
 
 def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound:
@@ -1918,7 +1970,9 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
                 barrel_count += 1
             seen_slots = set()
             max_slot = 26
-            for item in be["Items"].items:
+            items = be["Items"].items
+            _require(len(items) >= 1, f"Empty loot container {be_id} at {(x,y,z)}")
+            for item in items:
                 slot = item["Slot"].value
                 item_name = item["Name"].value
                 item_count = item["Count"].value
@@ -1928,6 +1982,8 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
                 _require(1 <= item_count <= 64, f"Invalid stack count {item_count} for {item_name} at {(x,y,z)}")
                 if _is_stack_limit_1(item_name):
                     _require(item_count == 1, f"Item {item_name} exceeds Bedrock max stack 1: got {item_count} at {(x,y,z)}")
+                elif _is_stack_limit_16(item_name):
+                    _require(item_count <= 16, f"Item {item_name} exceeds Bedrock max stack 16: got {item_count} at {(x,y,z)}")
                 loot_stacks += 1
                 if "tag" in item and "ench" in item["tag"]:
                     for e in item["tag"]["ench"].items:

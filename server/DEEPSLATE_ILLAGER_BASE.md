@@ -13,18 +13,18 @@ The keep is **always placed in a fixed orientation** (not rotated to match playe
 
 ## Permissions & Safety Rules
 
-- **Direct OP2+ player only (`PermissionLevel.GAMEMASTERS`):** checked on both the command source and the executing player, and `source.getEntity() == player` is required (console-only, forged, downgraded, and delegated `execute as` sources are refused). The player must also be an active session in the server player list.
+- **Direct OP2+ player only (`PermissionLevel.GAMEMASTERS`):** checked on both the command source and the executing player, `source.getEntity() == player` is required, and the underlying `CommandSource` must equal `player.commandSource()` (checked via `AgentConsoleSourceAccess`), so console-only, forged, downgraded, and real delegated `execute as <OP2>` sources are all refused. The player must also be an active session in the server player list.
 - **Allowed modes:** only `SURVIVAL`, `HARDCORE`, or `CREATIVE`, and the player's active Infinity mode must match the current world mode (`GameModes.current(player) == GameModes.of(level)`).
 - **Refused modes & states:** `HUB`, `MINIGAMES`, and `ADVENTURE` (including `GameType.ADVENTURE`), mode mismatches, plus dead or Spectator players.
 - **Atomic pre-placement validation** checks the entire `19×14×19` footprint before modifying any block or spawning any entity:
   - Y range `[originY .. originY + 13]` must stay inside the world's build height (`[minY .. maxY]`).
   - The full footprint `AABB` (including fractional edges) must lie inside the world border.
-  - Every chunk intersecting the footprint **plus a 1-block neighbor halo** must already be materialized (`getChunkNow(cx, cz) != null`); chunks are never force-loaded or synchronously generated.
+  - Every chunk intersecting the footprint **plus a 2-block neighbor halo** must already be materialized (`getChunkNow(cx, cz) != null`, covering `updateNeighbourForOutputSignal` up to 2 blocks out from banners), and every footprint chunk must report `areEntitiesLoaded(...) == true`; chunks are never force-loaded or synchronously generated.
   - **No entity of any kind** (players, pets, villagers, armor stands, helpers, items, vehicles, or existing Illagers) may overlap the footprint.
   - **No block entity** (chests, barrels, command blocks, signs, banners, etc.) may exist in the footprint.
-  - **No unbreakable block** (`destroySpeed < 0`, e.g., bedrock, barrier, command/structure/jigsaw blocks, end portal frames/portals/gateways, reinforced deepslate, light blocks) may exist in the footprint.
-  - **Natural-terrain allowlist only:** every existing block must be air, water, snow/ice, natural stone/deepslate/dirt/sand/gravel/clay/ores, leaves, flowers, moss, vines, or replaceable surface plants. Player builds and server infrastructure are refused rather than overwritten.
-- **Bounded writes & rollback:** Registry dependencies (all enchantments and ominous banner template) are resolved before any mutation, and original `BlockState`s across the footprint are snapshotted beforehand. Writes use bounded flags (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE | UPDATE_SUPPRESS_DROPS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`) followed by an in-footprint `Block.updateFromNeighbourShapes` pass for iron bars, fences, walls, and stairs. If any block write, container population, banner/lantern `canSurvive()` check, or garrison spawn fails, all blocks roll back to the snapshot and any newly spawned Illagers are discarded.
+  - **No unbreakable block** (`destroySpeed < 0`, e.g., bedrock, barrier, command/structure/jigsaw blocks, end portal frames/portals/gateways, light blocks) may exist in the footprint.
+  - **Narrow natural-terrain allowlist:** every existing block must be air, water, thin snow layer, natural stone/deepslate/dirt/sand/gravel/clay/ores, non-persistent leaves (`PERSISTENT=false`), flowers, moss, vines, or replaceable surface plants. `BLUE_ICE`, `PACKED_ICE`, `ICE`, `SNOW_BLOCK`, persistent leaves (`PERSISTENT=true`), `REINFORCED_DEEPSLATE` (hardness 55 — caught by the allowlist, not negative hardness), player builds, and server infrastructure are refused rather than overwritten. Note: a block-ID allowlist cannot distinguish player-built stone/deepslate/sandstone structures or ore displays from naturally generated terrain, so inspect the site before placing.
+- **Bounded writes & best-effort snapshot rollback:** Registry dependencies (all enchantments and ominous banner template) are resolved before any mutation, and original `BlockState`s across the footprint are snapshotted beforehand. Writes use bounded flags (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE | UPDATE_SUPPRESS_DROPS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`) followed by an in-footprint `Block.updateFromNeighbourShapes` pass for iron bars, fences, walls, and stairs (checking `setBlock()` outcomes on every write). Every spawned Illager is tracked immediately upon instantiation. If any write, container population, lantern/banner `canSurvive()` check, or garrison spawn fails, best-effort rollback restores snapshotted blocks (reporting any block restore failures) and discards tracked mobs.
 
 Note: Existing natural terrain inside the `19×14×19` footprint is replaced when all safety checks pass.
 
@@ -76,17 +76,17 @@ Unless `empty` is passed or the world difficulty is `PEACEFUL`, placement spawns
 
 In addition to the live server's `/illagerbase place` `19×14×19` keep, this repository includes a larger standalone **Bedrock Edition `.mcstructure` Deepslate Illager Citadel** and its deterministic pure-Python generator/validator:
 
-- **Structure file:** `bedrock/structures/deepslate_illager_base.mcstructure` (`268,128` bytes, SHA-256 `a7f60d67e3a1c78caac2998e81dccf4590d4263d79cd5a2d4d720a1543aab1cc`)
+- **Structure file:** `bedrock/structures/deepslate_illager_base.mcstructure` (`267,969` bytes, SHA-256 `4f993531c9f1f1263667034dd37f4c723ad4d5596d74e9ad0e1619226a8bc9c9`)
 - **Generator & round-trip validator:** `tools/build_deepslate_illager_citadel.py`
 
 ### Citadel Highlights
 
-- **Dimensions & palette:** `33×27×33` (`29,403` blocks total; `8,460` non-air blocks; `6,568` deepslate blocks = `77.6%` of non-air; `106` palette entries).
+- **Dimensions & palette:** `33×27×33` (`29,403` blocks total; `8,460` non-air blocks; `6,568` deepslate blocks = `77.6%` of non-air; `104` palette entries).
 - **Major areas:**
   - **Underground Secret Treasure Vault** (`y = 0..4`) accessed through a hidden trapdoor directly behind the Great Hall **Warlord Throne**, holding 3 chests + 2 barrels (`vault_sovereign`, `vault_aegis`, `vault_reliquary`, `vault_demolition`, `vault_hoard`).
   - **Curtain Wall, Gatehouse & Four Corner Watchtowers** framing a fortified courtyard.
-  - **Courtyard Prisoner Cage** (hanging chain, soul lantern, `minecraft:web`, `prisoner_stash` barrel) and **Archery Range & Field Forge** (top-slab canopy forge supporting the hanging lantern, `forge_supply` chest).
-  - **Great Hall, War Room & Evoker Library** (`y = 11..15`, using Bedrock-valid `minecraft:web` and top-half portico awning slabs for hanging lanterns) topped by a **Belfry Spire** (`y = 16..26`) with hanging raid alarm bell and `belfry_captain` stash chest.
+  - **Courtyard Prisoner Cage** (hanging chain, soul lantern, `minecraft:web`, `prisoner_stash` barrel) and **Archery Range & Field Forge** (bottom-slab canopy `top_slot=0` flush with the hanging lantern, `forge_supply` chest).
+  - **Great Hall, War Room & Evoker Library** (`y = 11..15`, using Bedrock-valid `minecraft:web` and bottom-half `top_slot=0` overhang slabs for hanging lanterns on the portico awning and gatehouse front) topped by a **Belfry Spire** (`y = 16..26`) with hanging raid alarm bell and `belfry_captain` stash chest.
 - **Containers, spawners & banners:** `11` chests + `6` barrels = `17` loot containers (`164` loot stacks, with `saddle` and `flint_and_steel` split into stack-size-`1` slots), `2` mob spawners (`minecraft:pillager` at `(21, 7, 14)` and `minecraft:vindicator` at `(11, 13, 8)`), and `19` ominous banners.
 
 ### Rebuilding & Validating
@@ -97,4 +97,4 @@ shasum -a 256 /tmp/check_citadel.mcstructure bedrock/structures/deepslate_illage
 rm -f /tmp/check_citadel.mcstructure
 ```
 
-The default output (when `--output` is omitted) is `bedrock/structures/deepslate_illager_base.mcstructure`. The built-in validator uses explicit runtime errors (never bare `assert`s, so `python3 -O` enforces every check) and runs **before** writing the output file. It checks dimensions, palette integrity, Bedrock-valid `minecraft:web` (rejecting `minecraft:cobweb`), max-stack-`1` item limits, deepslate share (`>= 50%`), container count (`>= 17`), exact spawner pair (`1` pillager + `1` vindicator), exact ominous banner count (`19`), and support rules for hanging/standing lanterns, banners, ladders, bells, and campfires before printing `=== VALIDATION PASSED ===`. (Import into a physical Bedrock/iPad client has not yet been tested.)
+The default output (when `--output` is omitted) is `bedrock/structures/deepslate_illager_base.mcstructure`. The built-in validator uses explicit runtime errors (never bare `assert`s, so `python3 -O` enforces every check) and runs **before** writing the output file. It checks dimensions, palette integrity, Bedrock-valid `minecraft:web` (rejecting `minecraft:cobweb`), non-empty loot containers, max-stack-`1` and max-stack-`16` item limits, deepslate share (`>= 50%`), container count (`>= 17`), exact spawner pair (`1` pillager + `1` vindicator), exact ominous banner count (`19`), and strict whitelist support rules for lanterns (hanging from full solid blocks, vertical chains, or bottom slabs `top_slot=0`; standing on full solid blocks, walls, or top slabs `top_slot=1`), banners, ladders, bells, and campfires before printing `=== VALIDATION PASSED ===`. (Import into a physical Bedrock/iPad client has not yet been tested.)
