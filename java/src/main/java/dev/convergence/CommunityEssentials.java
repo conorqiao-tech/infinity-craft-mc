@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -30,6 +30,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.stats.Stats;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
@@ -37,9 +38,11 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CocoaBlock;
 import net.minecraft.world.level.block.CropBlock;
@@ -53,11 +56,12 @@ import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
-/** Server-side Vanilla+ quality-of-life utilities with Java and Bedrock parity. */
+/** Server-side Vanilla+ quality-of-life utilities using vanilla blocks, sounds, particles, and commands. */
 final class CommunityEssentials {
     static final String STATE_KEY = "community_essentials_v1";
     static final int FORMAT_VERSION = 1;
@@ -76,21 +80,38 @@ final class CommunityEssentials {
     static final int QUICKSTACK_RADIUS = 6;
     static final int SHARE_COOLDOWN_TICKS = 100;
 
+    // Deliberately retained across disconnects (pruned lazily) so reconnecting cannot bypass share cooldown.
     private static final Map<UUID, Integer> LAST_SHARE_TICK = new HashMap<>();
+    // Suppresses same-tick offhand follow-up (e.g., bone meal) right after a main-hand crop harvest.
+    private static final Map<UUID, Integer> LAST_HARVEST_TICK = new HashMap<>();
 
     record DeathLocation(String dimension, int x, int y, int z) {}
     private record CropPlan(BlockState replantState, Item seedItem, Holder<SoundEvent> plantSound) {}
     private record TargetContainer(BlockPos canonicalPos, BlockPos displayPos, Container container, List<BlockEntity> entities) {}
-    private static final class CountBucket {
+
+    private static final class StackKey {
         final ItemStack sample;
-        int count;
-        CountBucket(ItemStack sample, int count) {
-            this.sample = sample;
-            this.count = count;
+        final int hash;
+
+        StackKey(ItemStack stack) {
+            this.sample = stack.copyWithCount(1);
+            this.hash = ItemStack.hashItemAndComponents(this.sample);
+        }
+
+        @Override public int hashCode() {
+            return hash;
+        }
+
+        @Override public boolean equals(Object obj) {
+            return obj instanceof StackKey other && ItemStack.isSameItemSameComponents(sample, other.sample);
         }
     }
 
     private CommunityEssentials() {}
+
+    static boolean isCurrentPlayer(ServerPlayer player) {
+        return player != null && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player;
+    }
 
     static CompoundTag rawState(ServerPlayer player) {
         return GameModes.state(player).getCompoundOrEmpty(STATE_KEY);
@@ -125,7 +146,7 @@ final class CommunityEssentials {
     }
 
     static int setToggle(ServerPlayer player, String toggle, boolean enabled) {
-        if (!TOGGLES.contains(toggle)) return 0;
+        if (!isCurrentPlayer(player) || !TOGGLES.contains(toggle)) return 0;
         if (!writable(player)) {
             CommunityServer.say(player, "Saved QoL settings need host review; existing data was preserved.");
             return 0;
@@ -182,9 +203,20 @@ final class CommunityEssentials {
     }
 
     static boolean inventoryCommandAllowed(ServerPlayer player) {
-        if (!BackpackStorage.storageAllowed(player) || !InfinityJourney.emptyScreen(player)) return false;
-        if (player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) return false;
-        return GameModes.current(player) == GameModes.of(player.level());
+        return ServerMenu.allowed(player)
+            && BackpackStorage.storageAllowed(player)
+            && InfinityJourney.emptyScreen(player)
+            && player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE
+            && GameModes.current(player) == GameModes.of(player.level());
+    }
+
+    static boolean hasOversizedStack(List<ItemStack> stacks) {
+        for (ItemStack stack : stacks) {
+            if (!stack.isEmpty() && (stack.getCount() < 1 || stack.getCount() > stack.getMaxStackSize())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -216,6 +248,9 @@ final class CommunityEssentials {
         if (!worldInteractionAllowed(player, level, pos) || !toggleEnabled(player, TOGGLE_HARVEST)) {
             return InteractionResult.PASS;
         }
+        if (!Boolean.TRUE.equals(level.getGameRules().get(GameRules.BLOCK_DROPS))) {
+            return InteractionResult.PASS;
+        }
         ItemStack held = player.getMainHandItem();
         if (isCustomOrMenuItem(held)) return InteractionResult.PASS;
         if (!held.isEmpty() && !held.is(ItemTags.HOES) && !held.is(plan.seedItem())) {
@@ -226,6 +261,15 @@ final class CommunityEssentials {
         }
 
         List<ItemStack> rawDrops = Block.getDrops(state, level, pos, level.getBlockEntity(pos), player, held.copy());
+        return applyCropHarvest(player, level, pos, state, plan.replantState(), plan.seedItem(), plan.plantSound(), held, rawDrops);
+    }
+
+    static InteractionResult applyCropHarvest(ServerPlayer player, ServerLevel level, BlockPos pos, BlockState state,
+                                              BlockState replantState, Item seedItem, Holder<SoundEvent> plantSound,
+                                              ItemStack held, List<ItemStack> rawDrops) {
+        if (!replantState.canSurvive(level, pos)) {
+            return InteractionResult.PASS;
+        }
         List<ItemStack> drops = new ArrayList<>(rawDrops.size());
         for (ItemStack drop : rawDrops) {
             if (!drop.isEmpty()) drops.add(drop.copy());
@@ -237,7 +281,7 @@ final class CommunityEssentials {
             boolean consumed = false;
             for (int i = 0; i < drops.size(); i++) {
                 ItemStack drop = drops.get(i);
-                if (drop.is(plan.seedItem()) && !isCustomOrMenuItem(drop)) {
+                if (drop.is(seedItem) && !isCustomOrMenuItem(drop)) {
                     drop.shrink(1);
                     if (drop.isEmpty()) drops.remove(i);
                     consumed = true;
@@ -248,7 +292,7 @@ final class CommunityEssentials {
                 var inventory = player.getInventory();
                 for (int slot = 0; slot < MAIN_END; slot++) {
                     ItemStack stack = inventory.getItem(slot);
-                    if (stack.is(plan.seedItem()) && !isCustomOrMenuItem(stack) && stack.getComponentsPatch().isEmpty()) {
+                    if (stack.is(seedItem) && !isCustomOrMenuItem(stack) && stack.getComponentsPatch().isEmpty()) {
                         inventorySeedSlot = slot;
                         consumeFromInventory = true;
                         consumed = true;
@@ -261,7 +305,7 @@ final class CommunityEssentials {
             }
         }
 
-        if (!level.setBlock(pos, plan.replantState(), Block.UPDATE_ALL)) {
+        if (!level.setBlock(pos, replantState, Block.UPDATE_ALL)) {
             return InteractionResult.PASS;
         }
 
@@ -281,16 +325,30 @@ final class CommunityEssentials {
             }
         }
 
-        if (!player.isCreative() && held.is(ItemTags.HOES)) {
-            held.hurtAndBreak(1, player, InteractionHand.MAIN_HAND);
+        if (!player.isCreative()) {
+            player.awardStat(Stats.BLOCK_MINED.get(state.getBlock()));
+            player.causeFoodExhaustion(0.005F);
+            if (held.is(ItemTags.HOES)) {
+                held.hurtAndBreak(1, player, InteractionHand.MAIN_HAND);
+            }
         }
 
+        if (state.is(Blocks.WHEAT)) {
+            try {
+                CommonsEvents.recordWheatHarvest(player);
+            } catch (RuntimeException error) {
+                System.err.println("[Infinity] Wheat Harvest progress could not be confirmed: " + error);
+                CommunityServer.say(player, "Wheat Harvest progress could not be confirmed. Check Harvest Together.");
+            }
+        }
+
+        LAST_HARVEST_TICK.put(player.getUUID(), level.getServer().getTickCount());
         level.gameEvent(player, GameEvent.BLOCK_CHANGE, pos);
         double cx = pos.getX() + 0.5;
         double cy = pos.getY() + 0.3;
         double cz = pos.getZ() + 0.5;
         level.playSound(null, cx, cy, cz, SoundEvents.CROP_BREAK, SoundSource.BLOCKS, 0.7F, 1.0F);
-        level.playSound(null, cx, cy, cz, plan.plantSound(), SoundSource.BLOCKS, 0.7F, 1.0F);
+        level.playSound(null, cx, cy, cz, plantSound, SoundSource.BLOCKS, 0.7F, 1.0F);
         level.sendParticles(ParticleTypes.HAPPY_VILLAGER, cx, cy, cz, 4, 0.25, 0.15, 0.25, 0.01);
         return InteractionResult.SUCCESS_SERVER;
     }
@@ -372,44 +430,23 @@ final class CommunityEssentials {
     // Feature 3: /sort, /sort chest, /quickstack
     // ------------------------------------------------------------------
 
-    private static List<CountBucket> totals(List<ItemStack> stacks) {
-        var buckets = new ArrayList<CountBucket>();
+    private static Map<StackKey, Integer> totals(List<ItemStack> stacks) {
+        var map = new HashMap<StackKey, Integer>(Math.max(16, stacks.size() * 2));
         for (ItemStack stack : stacks) {
             if (stack.isEmpty()) continue;
-            boolean matched = false;
-            for (CountBucket bucket : buckets) {
-                if (ItemStack.isSameItemSameComponents(bucket.sample, stack)) {
-                    bucket.count += stack.getCount();
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) {
-                buckets.add(new CountBucket(stack.copyWithCount(1), stack.getCount()));
-            }
+            map.merge(new StackKey(stack), stack.getCount(), Integer::sum);
         }
-        return buckets;
+        return map;
     }
 
     static boolean sameMultiset(List<ItemStack> before, List<ItemStack> after) {
-        var first = totals(before);
-        var second = totals(after);
-        if (first.size() != second.size()) return false;
-        for (CountBucket a : first) {
-            boolean found = false;
-            for (CountBucket b : second) {
-                if (ItemStack.isSameItemSameComponents(a.sample, b.sample)) {
-                    if (a.count != b.count) return false;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) return false;
-        }
-        return true;
+        return totals(before).equals(totals(after));
     }
 
     static List<ItemStack> mergeAndSort(List<ItemStack> before) {
+        if (hasOversizedStack(before)) {
+            throw new IllegalStateException("Oversized stack detected; aborting sort without changes.");
+        }
         var merged = new ArrayList<ItemStack>();
         for (ItemStack source : before) {
             if (source.isEmpty()) continue;
@@ -438,7 +475,7 @@ final class CommunityEssentials {
             merged.add(ItemStack.EMPTY);
         }
         var result = merged.stream().map(ItemStack::copy).toList();
-        if (!sameMultiset(before, result)) {
+        if (hasOversizedStack(result) || !sameMultiset(before, result)) {
             throw new IllegalStateException("Inventory sort conservation check failed; aborting without changes.");
         }
         return result;
@@ -470,6 +507,10 @@ final class CommunityEssentials {
         for (int slot = MAIN_START; slot < MAIN_END; slot++) {
             before.add(inventory.getItem(slot).copy());
         }
+        if (hasOversizedStack(before)) {
+            CommunityServer.say(player, "Cannot sort: your main inventory contains an oversized item stack.");
+            return 0;
+        }
         var after = mergeAndSort(before);
         if (slotsEqual(before, after)) {
             player.sendOverlayMessage(Component.literal("Main inventory already sorted."));
@@ -490,6 +531,13 @@ final class CommunityEssentials {
         return 1;
     }
 
+    private static boolean hasLineOfSight(ServerPlayer player, ServerLevel level, BlockPos targetPos) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 center = Vec3.atCenterOf(targetPos);
+        BlockHitResult hit = level.clip(new ClipContext(eye, center, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(targetPos);
+    }
+
     private static TargetContainer resolveContainer(ServerPlayer player, ServerLevel level, BlockPos pos) {
         if (!level.isLoaded(pos) || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)) {
             return null;
@@ -498,6 +546,7 @@ final class CommunityEssentials {
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof ChestBlockEntity chest && state.getBlock() instanceof ChestBlock chestBlock) {
             if (chest.getLootTable() != null || chest.isLocked() || !chest.canOpen(player)) return null;
+            if (!chest.getEntitiesWithContainerOpen().isEmpty()) return null;
             BlockPos canonical = pos.immutable();
             var entities = new ArrayList<BlockEntity>();
             entities.add(chest);
@@ -508,6 +557,7 @@ final class CommunityEssentials {
                 }
                 if (!(level.getBlockEntity(otherPos) instanceof ChestBlockEntity other)) return null;
                 if (other.getLootTable() != null || other.isLocked() || !other.canOpen(player)) return null;
+                if (!other.getEntitiesWithContainerOpen().isEmpty()) return null;
                 entities.add(other);
                 if (otherPos.asLong() < canonical.asLong()) canonical = otherPos.immutable();
             }
@@ -519,6 +569,7 @@ final class CommunityEssentials {
             if (barrel.getLootTable() != null || barrel.isLocked() || !barrel.canOpen(player) || !barrel.stillValid(player)) {
                 return null;
             }
+            if (!barrel.getEntitiesWithContainerOpen().isEmpty()) return null;
             return new TargetContainer(pos.immutable(), pos.immutable(), barrel, List.of(barrel));
         }
         return null;
@@ -545,13 +596,17 @@ final class CommunityEssentials {
         ServerLevel level = player.level();
         TargetContainer target = resolveContainer(player, level, pos);
         if (target == null) {
-            CommunityServer.say(player, "That block is not an accessible, unlocked chest or barrel.");
+            CommunityServer.say(player, "That block is not an accessible, unlocked, closed chest or barrel.");
             return 0;
         }
         Container container = target.container();
         var before = new ArrayList<ItemStack>(container.getContainerSize());
         for (int i = 0; i < container.getContainerSize(); i++) {
             before.add(container.getItem(i).copy());
+        }
+        if (hasOversizedStack(before)) {
+            CommunityServer.say(player, "Cannot sort: that container holds an oversized item stack.");
+            return 0;
         }
         var after = mergeAndSort(before);
         if (slotsEqual(before, after)) {
@@ -580,6 +635,7 @@ final class CommunityEssentials {
             origin.offset(-QUICKSTACK_RADIUS, -QUICKSTACK_RADIUS, -QUICKSTACK_RADIUS),
             origin.offset(QUICKSTACK_RADIUS, QUICKSTACK_RADIUS, QUICKSTACK_RADIUS))) {
             if (pos.distToCenterSqr(playerPos) > maxDistSq) continue;
+            if (!hasLineOfSight(player, level, pos)) continue;
             TargetContainer target = resolveContainer(player, level, pos);
             if (target == null || !seen.add(target.canonicalPos())) continue;
             found.add(target);
@@ -605,41 +661,53 @@ final class CommunityEssentials {
             CommunityServer.say(player, "Quick-stack is only available in Survival, Hardcore, or Creative with no container open.");
             return 0;
         }
-        ServerLevel level = player.level();
-        var targets = scanContainers(player, level);
-        if (targets.isEmpty()) {
-            player.sendOverlayMessage(Component.literal("No unlocked chests or barrels within " + QUICKSTACK_RADIUS + " blocks."));
+        var inventory = player.getInventory();
+        var playerBefore = new ArrayList<ItemStack>(MAIN_END - MAIN_START);
+        for (int slot = MAIN_START; slot < MAIN_END; slot++) {
+            playerBefore.add(inventory.getItem(slot).copy());
+        }
+        if (hasOversizedStack(playerBefore)) {
+            CommunityServer.say(player, "Cannot quick-stack: your main inventory contains an oversized item stack.");
             return 0;
         }
 
-        // Snapshot totals across player main inventory + candidate containers to verify strict conservation.
-        var inventory = player.getInventory();
-        var beforeAll = new ArrayList<ItemStack>();
-        for (int slot = MAIN_START; slot < MAIN_END; slot++) beforeAll.add(inventory.getItem(slot).copy());
-        var containerSnapshots = new ArrayList<List<ItemStack>>(targets.size());
-        for (TargetContainer target : targets) {
+        ServerLevel level = player.level();
+        var scanned = scanContainers(player, level);
+        if (scanned.isEmpty()) {
+            player.sendOverlayMessage(Component.literal("No visible, unlocked chests or barrels within " + QUICKSTACK_RADIUS + " blocks."));
+            return 0;
+        }
+
+        var targets = new ArrayList<TargetContainer>(scanned.size());
+        var containerSnapshots = new ArrayList<List<ItemStack>>(scanned.size());
+        var beforeAll = new ArrayList<ItemStack>(playerBefore);
+        int skippedOversized = 0;
+        for (TargetContainer target : scanned) {
             var c = target.container();
             var snap = new ArrayList<ItemStack>(c.getContainerSize());
             for (int i = 0; i < c.getContainerSize(); i++) {
-                ItemStack s = c.getItem(i).copy();
-                snap.add(s);
-                beforeAll.add(s);
+                snap.add(c.getItem(i).copy());
             }
+            if (hasOversizedStack(snap)) {
+                skippedOversized++;
+                continue;
+            }
+            targets.add(target);
             containerSnapshots.add(snap);
+            beforeAll.addAll(snap);
+        }
+        if (targets.isEmpty()) {
+            CommunityServer.say(player, "Cannot quick-stack: nearby containers hold oversized item stacks.");
+            return 0;
         }
 
-        int totalMoved = 0;
-        int touchedContainers = 0;
-
-        for (TargetContainer target : targets) {
-            Container container = target.container();
-            int movedIntoThis = 0;
+        int[] movedPerContainer = new int[targets.size()];
+        // Pass 1: top up matching partial stacks across ALL eligible containers first.
+        for (int t = 0; t < targets.size(); t++) {
+            Container container = targets.get(t).container();
             for (int slot = MAIN_START; slot < MAIN_END; slot++) {
                 ItemStack source = inventory.getItem(slot);
                 if (source.isEmpty() || isMenuNavigationItem(source)) continue;
-                if (!containerHasMatch(container, source)) continue;
-
-                // Pass 1: top up matching partial stacks first.
                 for (int cSlot = 0; cSlot < container.getContainerSize() && !source.isEmpty(); cSlot++) {
                     ItemStack dest = container.getItem(cSlot);
                     if (dest.isEmpty() || !ItemStack.isSameItemSameComponents(dest, source)) continue;
@@ -648,10 +716,21 @@ final class CommunityEssentials {
                     if (moved > 0) {
                         dest.grow(moved);
                         source.shrink(moved);
-                        movedIntoThis += moved;
+                        movedPerContainer[t] += moved;
                     }
                 }
-                // Pass 2: place remainder into empty slots of this matching container.
+                if (source.isEmpty()) {
+                    inventory.setItem(slot, ItemStack.EMPTY);
+                }
+            }
+        }
+        // Pass 2: place remaining items into empty slots of containers that already hold a match.
+        for (int t = 0; t < targets.size(); t++) {
+            Container container = targets.get(t).container();
+            for (int slot = MAIN_START; slot < MAIN_END; slot++) {
+                ItemStack source = inventory.getItem(slot);
+                if (source.isEmpty() || isMenuNavigationItem(source)) continue;
+                if (!containerHasMatch(container, source)) continue;
                 for (int cSlot = 0; cSlot < container.getContainerSize() && !source.isEmpty(); cSlot++) {
                     ItemStack dest = container.getItem(cSlot);
                     if (!dest.isEmpty() || !container.canPlaceItem(cSlot, source)) continue;
@@ -660,21 +739,21 @@ final class CommunityEssentials {
                     if (moved > 0) {
                         container.setItem(cSlot, source.copyWithCount(moved));
                         source.shrink(moved);
-                        movedIntoThis += moved;
+                        movedPerContainer[t] += moved;
                     }
                 }
                 if (source.isEmpty()) {
                     inventory.setItem(slot, ItemStack.EMPTY);
                 }
             }
-            if (movedIntoThis > 0) {
-                totalMoved += movedIntoThis;
+        }
+
+        int totalMoved = 0;
+        int touchedContainers = 0;
+        for (int moved : movedPerContainer) {
+            if (moved > 0) {
+                totalMoved += moved;
                 touchedContainers++;
-                container.setChanged();
-                for (BlockEntity entity : target.entities()) entity.setChanged();
-                BlockPos pos = target.displayPos();
-                level.sendParticles(ParticleTypes.HAPPY_VILLAGER,
-                    pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5, 3, 0.25, 0.15, 0.25, 0.01);
             }
         }
 
@@ -685,10 +764,9 @@ final class CommunityEssentials {
                 var c = target.container();
                 for (int i = 0; i < c.getContainerSize(); i++) afterAll.add(c.getItem(i).copy());
             }
-            if (!sameMultiset(beforeAll, afterAll)) {
-                // Roll back atomically if an invariant ever breaks.
+            if (hasOversizedStack(afterAll) || !sameMultiset(beforeAll, afterAll)) {
                 for (int slot = MAIN_START; slot < MAIN_END; slot++) {
-                    inventory.setItem(slot, beforeAll.get(slot - MAIN_START).copy());
+                    inventory.setItem(slot, playerBefore.get(slot - MAIN_START).copy());
                 }
                 for (int t = 0; t < targets.size(); t++) {
                     var c = targets.get(t).container();
@@ -701,6 +779,16 @@ final class CommunityEssentials {
                 player.inventoryMenu.sendAllDataToRemote();
                 throw new IllegalStateException("Quick-stack conservation check failed; rolled back all changes.");
             }
+            // Mark destination containers/chunks dirty BEFORE saving player inventory.
+            for (int t = 0; t < targets.size(); t++) {
+                if (movedPerContainer[t] <= 0) continue;
+                TargetContainer target = targets.get(t);
+                target.container().setChanged();
+                for (BlockEntity entity : target.entities()) entity.setChanged();
+                BlockPos pos = target.displayPos();
+                level.sendParticles(ParticleTypes.HAPPY_VILLAGER,
+                    pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5, 3, 0.25, 0.15, 0.25, 0.01);
+            }
             inventory.setChanged();
             player.inventoryMenu.sendAllDataToRemote();
             PlayerPersistence.save(player);
@@ -709,6 +797,8 @@ final class CommunityEssentials {
             player.sendOverlayMessage(Component.literal(
                 "Quick-stacked " + totalMoved + " item" + (totalMoved == 1 ? "" : "s")
                     + " into " + touchedContainers + " container" + (touchedContainers == 1 ? "" : "s") + "."));
+        } else if (skippedOversized > 0) {
+            CommunityServer.say(player, "No matching items moved; skipped " + skippedOversized + " container(s) with oversized stacks.");
         } else {
             player.sendOverlayMessage(Component.literal("No matching items to quick-stack."));
         }
@@ -733,7 +823,14 @@ final class CommunityEssentials {
         };
     }
 
+    private static boolean coordsCommandAllowed(ServerPlayer player) {
+        var mode = GameModes.current(player);
+        return mode != GameModes.Mode.MINIGAMES && mode != GameModes.Mode.ADVENTURE;
+    }
+
     static void recordDeath(ServerPlayer player) {
+        // Guard against late callbacks from superseded player instances without requiring isAlive().
+        if (!isCurrentPlayer(player)) return;
         var mode = GameModes.current(player);
         if (mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE) return;
         if (!writable(player)) return;
@@ -755,6 +852,10 @@ final class CommunityEssentials {
     }
 
     static int showCoords(ServerPlayer player) {
+        if (!coordsCommandAllowed(player)) {
+            CommunityServer.say(player, "Coordinates are disabled in Minigames and Adventure modes.");
+            return 0;
+        }
         BlockPos pos = player.blockPosition();
         var dimKey = player.level().dimension();
         String dimId = dimKey.identifier().toString();
@@ -762,12 +863,12 @@ final class CommunityEssentials {
             .append(formatDimension(dimId))
             .append(" (").append(pos.getX()).append(", ").append(pos.getY()).append(", ").append(pos.getZ()).append(")");
         if (dimKey.equals(Level.OVERWORLD)) {
-            message.append(" • Linked Nether portal: (")
+            message.append(" • Scaled Nether target: (")
                 .append(Math.floorDiv(pos.getX(), 8)).append(", ")
                 .append(pos.getY()).append(", ")
                 .append(Math.floorDiv(pos.getZ(), 8)).append(")");
         } else if (dimKey.equals(Level.NETHER)) {
-            message.append(" • Linked Overworld portal: (")
+            message.append(" • Scaled Overworld target: (")
                 .append(pos.getX() * 8L).append(", ")
                 .append(pos.getY()).append(", ")
                 .append(pos.getZ() * 8L).append(")");
@@ -797,26 +898,44 @@ final class CommunityEssentials {
     }
 
     static int shareCoords(ServerPlayer player) {
-        int nowTick = player.level().getServer().getTickCount();
-        Integer lastTick = LAST_SHARE_TICK.get(player.getUUID());
-        if (lastTick != null && nowTick >= lastTick && nowTick - lastTick < SHARE_COOLDOWN_TICKS) {
+        if (!coordsCommandAllowed(player)) {
+            CommunityServer.say(player, "Sharing coordinates is disabled in Minigames and Adventure modes.");
+            return 0;
+        }
+        var server = player.level().getServer();
+        if (!CommunityServer.get(server).allowChat(player)) {
+            return 0;
+        }
+        int nowTick = server.getTickCount();
+        LAST_SHARE_TICK.entrySet().removeIf(entry -> nowTick < entry.getValue() || nowTick - entry.getValue() >= SHARE_COOLDOWN_TICKS);
+        if (LAST_SHARE_TICK.containsKey(player.getUUID())) {
             CommunityServer.say(player, "Please wait a few seconds before sharing coordinates again.");
             return 0;
         }
         LAST_SHARE_TICK.put(player.getUUID(), nowTick);
         BlockPos pos = player.blockPosition();
+        GameModes.Mode senderMode = GameModes.current(player);
         String dimName = formatDimension(player.level().dimension().identifier().toString());
-        player.level().getServer().getPlayerList().broadcastSystemMessage(
-            Component.literal("[Coords] ").withStyle(ChatFormatting.AQUA)
-                .append(Component.literal(player.getName().getString() + " is at " + dimName
-                    + " (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")").withStyle(ChatFormatting.WHITE)),
-            false);
+        Component shared = Component.literal("[Coords] ").withStyle(ChatFormatting.AQUA)
+            .append(Component.literal(player.getName().getString() + " is at " + dimName
+                + " (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")").withStyle(ChatFormatting.WHITE));
+        for (ServerPlayer recipient : server.getPlayerList().getPlayers()) {
+            if (GameModes.current(recipient) == senderMode) {
+                recipient.sendSystemMessage(shared);
+            }
+        }
         return 1;
     }
 
     static void register() {
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!(player instanceof ServerPlayer serverPlayer) || !(world instanceof ServerLevel serverLevel)) {
+                return InteractionResult.PASS;
+            }
+            if (hand == InteractionHand.OFF_HAND) {
+                if (Objects.equals(LAST_HARVEST_TICK.get(serverPlayer.getUUID()), serverLevel.getServer().getTickCount())) {
+                    return InteractionResult.SUCCESS_SERVER;
+                }
                 return InteractionResult.PASS;
             }
             if (hit == null || hit.getType() != HitResult.Type.BLOCK) return InteractionResult.PASS;
@@ -834,10 +953,13 @@ final class CommunityEssentials {
             UUID id = handler.player.getUUID();
             var joined = server.getPlayerList().getPlayer(id);
             if (joined == null || joined == handler.player) {
-                LAST_SHARE_TICK.remove(id);
+                LAST_HARVEST_TICK.remove(id);
             }
         });
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> LAST_SHARE_TICK.clear());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            LAST_SHARE_TICK.clear();
+            LAST_HARVEST_TICK.clear();
+        });
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
             dispatcher.register(Commands.literal("sort")
