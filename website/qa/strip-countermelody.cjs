@@ -1050,6 +1050,8 @@ async function play(browser, url, touch, flipOnly) {
         let heardTideUnison = false;
         let testedTideRestCenter = false;
         let checkedTideButtonFocus = false;
+        let checkedTideSpoolRefill = false;
+        let checkedTideReplacementVoices = false;
         const tidePasses = [];
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
@@ -2295,7 +2297,6 @@ async function play(browser, url, touch, flipOnly) {
           if (center && shiftRole && model.recorded[lead].length > 0) checkedTideCenter = true;
           const unison = both && sameTones(model.names[lead], model.names[partner]);
           heardTideUnison ||= unison;
-          const voicesBefore = model.voices.slice();
           if (slot === 0 && model.history[0]) model.history = [null, null, null];
           model.history[slot] = {both, partnerOnly, action: shiftRole ? 'Tide' : 'Kept', unison};
           model.index = (slot + 1) % 3;
@@ -2304,8 +2305,8 @@ async function play(browser, url, touch, flipOnly) {
             const cue = await id('tideStatus_'+panel).textContent();
             assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
           }
+          // Immutability is proven by checkTide rendering later passes from the captured voices and by same-slot Kept playback asserts.
           await checkTide(model);
-          assert.deepEqual(model.voices, voicesBefore, 'Tide never mutates recorded per-beat tide voices');
           await readTideCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
           return result;
         }
@@ -3514,8 +3515,29 @@ async function play(browser, url, touch, flipOnly) {
           checkedTideLeadNonMutate = true;
         }
         await stepTide(tideModel, false, 'p');
-        assert.equal(tideModel.index, 1, 'Tide sits at nonzero slot 1 before focus preservation and mid-pass replacement');
-        const tideBeforeMidPass = tideModel;
+        assert.equal(tideModel.index, 1, 'Tide sits at nonzero slot 1 before spool refill, focus preservation and mid-pass replacement');
+        // Snapshot the rendered Tide boards (cards, badges, cursor, status, hidden) so retention is proven from the page, not the harness model.
+        const tideDom = () => page.evaluate(() => ['g','p'].map(p => ({
+          fig: document.getElementById('tideFig_'+p).innerHTML,
+          status: document.getElementById('tideStatus_'+p).textContent,
+          hidden: document.getElementById('tideBoard_'+p).hidden,
+          slot: document.querySelector('#tideFig_'+p+' .scoda-card[aria-current=step]')?.dataset.slot ?? null
+        })));
+        // A partial Hocket Spool refill (2 of 5 picks) with Tide at slot 1 keeps the Tide board, its cursor, and its playback.
+        const tideBeforeRefill = await tideDom();
+        assert.deepEqual(tideBeforeRefill.map(p => p.slot), ['1','1'], 'Tide cursor is at slot 1 before the partial spool refill');
+        await takeBeat('Last', 'g', 4, revRecorded[4]);
+        await takeBeat('First', 'p', 0, revRecorded[0]);
+        assert.deepEqual(await tideDom(), tideBeforeRefill, 'A partial spool refill leaves the rendered Crest Tide boards, cursor and status untouched');
+        await checkTide(tideModel);
+        for (const side of ['g','p','g']) await stepTide(tideModel, false, side);
+        assert.equal(tideModel.index, 1, 'A full Kept Tide cycle after the partial refill wraps back to slot 1');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1', 'Tide plays through the partial refill and returns to slot 1 on '+panel);
+        }
+        checkedTideSpoolRefill = true;
+        const tideDomBeforeMidPass = await tideDom();
+        const tideVoicesBeforeMidPass = tideModel.voices.slice();
         const tideSlot2Badge = await id('tideFig_g').locator('.scoda-card[data-slot="2"] .scoda-badge').textContent();
         await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
         await page.evaluate(() => {
@@ -3545,14 +3567,16 @@ async function play(browser, url, touch, flipOnly) {
         await checkTide(tideModel);
         // Complete Bloom Spiral beat 3 replacing Spiral Crest -> Tide and slot 1 survive unchanged, stale crestPassVoices cleared!
         for (const side of ['g','p','g']) await stepSpiral(spiralModel, false, side);
-        assert.equal(tideModel, tideBeforeMidPass, 'Replacing Spiral Crest clears stale crestPassVoices and retains active Tide');
+        assert.deepEqual(await tideDom(), tideDomBeforeMidPass, 'Bloom Spiral beat 3 replacing Spiral Crest leaves the rendered Crest Tide boards, slot 1 cursor and status untouched');
         for (const panel of ['g','p']) {
           assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
         }
-        // Two beats on replacement Crest do not leak stale passVoices into Tide.
-        await stepCrest(crestModel, false, 'p');
+        // The abandoned Crest prefix played ['partner', 'lead']; the replacement pass opens with a Crest swell ['both', 'lead'] so stale voice reuse is visible.
+        assert.deepEqual(crestModel.voices, ['partner', 'lead', 'both'], 'Replacement Spiral Crest captures [Outer PARTNER, Center, Outer BOTH]');
+        await stepCrest(crestModel, true, 'p');
         await stepCrest(crestModel, false, 'g');
-        assert.equal(tideModel, tideBeforeMidPass, 'Two Crest beats on replacement Crest do not leak stale crestPassVoices into Tide');
+        assert.deepEqual(crestModel.passVoices, ['both', 'lead'], 'Replacement Crest opening voices differ from the abandoned [partner, lead] prefix');
+        assert.deepEqual(await tideDom(), tideDomBeforeMidPass, 'Two Crest beats on replacement Crest do not leak stale crestPassVoices into the rendered Crest Tide');
         for (const panel of ['g','p']) {
           assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
           assert.equal(await id('tideFig_'+panel).locator('.scoda-card[data-slot="2"] .scoda-badge').textContent(), tideSlot2Badge);
@@ -3560,11 +3584,17 @@ async function play(browser, url, touch, flipOnly) {
         checkedTideMidPassNonLeak = true;
         // Beat 3 of DIFFERENT Crest pass with varied voices replaces Tide and resets cursor from slot 1 to slot 0!
         await stepCrest(crestModel, false, 'p');
-        assert.notEqual(tideModel, tideBeforeMidPass, 'Beat 3 of replacement Crest replaces Tide and resets cursor to Beat 1');
+        assert.notDeepEqual(await tideDom(), tideDomBeforeMidPass, 'Beat 3 of replacement Crest re-renders Crest Tide from the new pass');
         assert.equal(tideModel.index, 0);
         assert.deepEqual(tideModel.steps, [0, 2, 2]);
-        assert.deepEqual(tideModel.voices, ['lead', 'partner', 'both'], 'Replacement Crest yields distinct Tide voices [lead, partner, both]');
-        assert.notDeepEqual(tideModel.voices, tideBeforeMidPass.voices);
+        assert.deepEqual(tideModel.voices, ['lead', 'both', 'both'], 'Replacement Crest [both, lead, both] swaps into Tide voices [lead, both, both]');
+        assert.notDeepEqual(tideModel.voices, tideVoicesBeforeMidPass);
+        for (const panel of ['g','p']) {
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '0', 'Replacement Tide resets its cursor from slot 1 to slot 0 on '+panel);
+          // Stale [partner, lead] reuse would render beat 2 as PARTNER 1×; the new pass renders BOTH 2× on both Outer beats.
+          assert.deepEqual(await id('tideFig_'+panel).locator('.scoda-card .scoda-badge').allTextContents(), ['CENTER 1×', 'BOTH 2×', 'BOTH 2×'], 'Replacement Tide badges reflect the new Crest pass on '+panel);
+        }
+        checkedTideReplacementVoices = true;
         // Advance Spiral, Crest, and Tide to slot 1 so ALL FOUR sit at slot 1 during partial Hocket beats 1-4!
         await stepCrest(crestModel, false, 'g');
         await stepTide(tideModel, false, 'p');
@@ -3718,6 +3748,8 @@ async function play(browser, url, touch, flipOnly) {
         assert(checkedTideSwap, 'Crest Tide swaps Spiral Crest opening pair (2, 1, 3)');
         assert(checkedTideHocketBoundary, 'Beats 1-4 of Signal Hocket retained Crest Tide cursor and Beat 5 cleared it');
         assert(tidePasses.length >= 2, 'Crest Tide was replaced by a second Spiral Crest pass');
+        assert(checkedTideSpoolRefill, 'A partial Hocket Spool refill retained Crest Tide at slot 1 and its playback');
+        assert(checkedTideReplacementVoices, 'Replacement Crest pass with different opening voices re-rendered Tide badges');
         if (!touch) {
           assert(checkedTideButtonFocus, 'Crest Tide playback buttons retain focus');
           assert(checkedTideCenter, 'Tide on an audible Center beat plays once');
@@ -6117,7 +6149,21 @@ async function offlineShortcut(browser, origin, width) {
     await offline.locator('#tideFig_p .scoda-card[data-slot="2"]').click();
     assert.match(await offline.locator('#tideStatus_g').textContent(), /^Beat 3 upcoming: Inner pair, Both, kept or tide, Pick 1 Rest and Pick 2 /);
     assert.equal(await offline.locator('#tideFig_g [aria-current=step]').getAttribute('data-slot'), '1');
-    console.log('PASS offline Crest Tide at '+width+'px: captured opening-pair swapped 3-state voices and swelled single voices to Both / ebbed Both to Partner without mutating.');
+    // Finish the pending Crest pass [Center LEAD, Outer PARTNER] with a Kept Inner LEAD -> replaces Tide with [Outer PARTNER, Center, Inner LEAD].
+    await offline.locator('#crestKept_p').click();
+    assert.match(await offline.locator('#crestStatus_g').textContent(), /^Beat 3 played: Inner pair, Kept, Lead only, Pick 1 \S+\.$/);
+    assert.equal(await offline.locator('#tideStatus_g').textContent(), 'Beat 1 ready. Play tide or tide voice.');
+    assert.equal(await offline.locator('#tideFig_g [aria-current=step]').getAttribute('data-slot'), '0');
+    assert.equal(await offline.locator('#tideFig_g header span').textContent(), 'Tide · OUTER CENTER INNER');
+    assert.deepEqual(await offline.locator('#tideFig_g .scoda-card .scoda-badge').allTextContents(), ['PARTNER 1×','CENTER 1×','LEAD 1×']);
+    for (const [action, cue] of [['Cycle',/^Beat 1 played: Outer pair, Tide, Both, Pick 5 \S+ and Pick 3 \S+\.$/],
+      ['Kept',/^Beat 2 played: Center, Kept, Single, Pick 4 \S+\.$/],
+      ['Cycle',/^Beat 3 played: Inner pair, Tide, Both, Pick 1 \S+ and Pick 2 \S+\.$/],
+      ['Kept',/^Beat 1 played: Outer pair, Kept, Partner only, Pick 3 \S+\.$/]]) {
+      await offline.locator('#tide'+action+'_p').click();
+      assert.match(await offline.locator('#tideStatus_g').textContent(), cue);
+    }
+    console.log('PASS offline Crest Tide at '+width+'px: captured opening-pair swapped 3-state voices, ebbed Both to Partner, kept Center single, swelled Partner and Lead to Both after a replacement Crest pass, and kept Partner without mutating.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
