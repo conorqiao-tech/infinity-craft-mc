@@ -324,6 +324,7 @@ public class Convergence implements ModInitializer {
       RcPlanes.register();
       GearCrates.register();
       OdysseyProphecy.register();
+      DeepslateIllagerBase.register();
       AdminStatsMenu.register();
       AdminStats.setMenuOpener(AdminStatsMenu::open);
       AdminStats.register();
