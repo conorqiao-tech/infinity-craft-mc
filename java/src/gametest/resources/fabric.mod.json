@@ -119,7 +119,8 @@
       "dev.convergence.SealCipherGameTests",
       "dev.convergence.PennantFanfareGameTests",
       "dev.convergence.CodaPostcardGameTests",
-      "dev.convergence.CommunityEssentialsGameTests"
+      "dev.convergence.CommunityEssentialsGameTests",
+      "dev.convergence.DeepslateIllagerBaseGameTests"
     ]
   },
   "mixins": [
@@ -215,7 +216,8 @@
       "dev.convergence.SealCipherGameTests",
       "dev.convergence.PennantFanfareGameTests",
       "dev.convergence.CodaPostcardGameTests",
-      "dev.convergence.CommunityEssentialsGameTests"
+      "dev.convergence.CommunityEssentialsGameTests",
+      "dev.convergence.DeepslateIllagerBaseGameTests"
     ]
   },
   "depends": {
