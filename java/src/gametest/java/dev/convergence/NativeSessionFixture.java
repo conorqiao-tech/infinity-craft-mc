@@ -6,8 +6,11 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import net.fabricmc.fabric.impl.networking.context.PacketContextImpl;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
@@ -59,6 +62,13 @@ abstract class NativeSessionFixture implements AutoCloseable {
         }
     }
 
+    static void seedPacketContext(Connection connection,MinecraftServer server,RegistryAccess registries,GameProfile profile) {
+        var context=connection.getPacketContext();
+        context.set(PacketContextImpl.SERVER_INSTANCE,server);
+        context.set(PacketContextImpl.REGISTRY_ACCESS,registries);
+        context.set(PacketContextImpl.GAME_PROFILE,profile);
+    }
+
     static final class Joined implements AutoCloseable {
         final MinecraftServer server;
         final NativePlayConnection wire;
@@ -69,6 +79,7 @@ abstract class NativeSessionFixture implements AutoCloseable {
             server=c.getLevel().getServer();wire=new NativePlayConnection(c.getLevel().registryAccess());
             try {
                 var profile=new GameProfile(UUID.randomUUID(),nativeProfileName(name));var cookie=CommonListenerCookie.createInitial(profile,false);
+                seedPacketContext(wire.connection,server,c.getLevel().registryAccess(),profile);
                 player=new ServerPlayer(server,c.getLevel(),profile,cookie.clientInformation());clientPosition=PositionMoveRotation.of(player);
                 server.getPlayerList().placeNewPlayer(wire.connection,player,cookie);configure();
                 var feet=c.absolutePos(new BlockPos(x,2,2));
@@ -81,6 +92,7 @@ abstract class NativeSessionFixture implements AutoCloseable {
         Joined(GameTestHelper c,PrepareSpawnTask task,GameProfile profile) {
             server=c.getLevel().getServer();wire=new NativePlayConnection(c.getLevel().registryAccess());
             try {
+                seedPacketContext(wire.connection,server,c.getLevel().registryAccess(),profile);
                 player=task.spawnPlayer(wire.connection,CommonListenerCookie.createInitial(profile,false));clientPosition=PositionMoveRotation.of(player);
                 configure();drain();server.getConnection().getConnections().add(wire.connection);
             } catch(RuntimeException|Error failure){close();throw failure;}

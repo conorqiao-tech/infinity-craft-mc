@@ -111,6 +111,7 @@ public class SpawnSafetyGameTests {
             c.runAfterDelay(1,()->awaitLogin(c,task,180,()->{
                 var connection=new Connection(PacketFlow.SERVERBOUND);var rejoinChannel=new io.netty.channel.embedded.EmbeddedChannel(connection);
                 try {
+                    NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),p.getGameProfile());
                     var rejoined=task.spawnPlayer(connection,data);
                     rejoined.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
                     c.assertValueEqual(GameModes.current(rejoined),GameModes.Mode.HARDCORE,"Native reconnect loads the original mode rather than substituting Survival");

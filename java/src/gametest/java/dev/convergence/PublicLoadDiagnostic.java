@@ -81,13 +81,9 @@ public class PublicLoadDiagnostic {
                 int x = 4 + SPACING * i;
                 var joinedPlayer = new NativeSessionFixture.Joined(c, "load" + i, x);
                 players.add(joinedPlayer);
-                // This fixture skips the real configuration handshake. Seed the test
-                // connection's context explicitly so Polymer can encode chunk data;
-                // this does not test or imply real-client authentication or setup.
+                // NativeSessionFixture.Joined skips the real configuration handshake and
+                // seeds the synthetic connection context before join packets are queued.
                 var context = joinedPlayer.player.connection.getPacketContext();
-                context.set(net.fabricmc.fabric.impl.networking.context.PacketContextImpl.SERVER_INSTANCE, server);
-                context.set(net.fabricmc.fabric.impl.networking.context.PacketContextImpl.REGISTRY_ACCESS, c.getLevel().registryAccess());
-                context.set(net.fabricmc.fabric.impl.networking.context.PacketContextImpl.GAME_PROFILE, joinedPlayer.player.getGameProfile());
                 c.assertTrue(context.get(net.fabricmc.fabric.api.networking.v1.context.PacketContext.REGISTRY_ACCESS) != null,
                     "Synthetic play context has explicit registry access");
                 var feet = c.absolutePos(new BlockPos(x, 2, 2));

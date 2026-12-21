@@ -36,6 +36,7 @@ public class ConvergenceTickStateGameTests {
         Joined(GameTestHelper c,GameProfile profile) {
             var server=c.getLevel().getServer();var cookie=CommonListenerCookie.createInitial(profile,false);
             player=new ServerPlayer(server,c.getLevel(),profile,cookie.clientInformation());
+            NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),profile);
             server.getPlayerList().placeNewPlayer(connection,player,cookie);
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
             var feet=c.absolutePos(new BlockPos(2,2,2));

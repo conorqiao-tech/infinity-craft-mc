@@ -34,6 +34,7 @@ public class ModeGameTests {
         var server=c.getLevel().getServer();var profile=new com.mojang.authlib.GameProfile(UUID.randomUUID(),NativeSessionFixture.nativeProfileName(name));
         var data=net.minecraft.server.network.CommonListenerCookie.createInitial(profile,false);
         var p=new ServerPlayer(server,c.getLevel(),profile,data.clientInformation());
+        NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),profile);
         server.getPlayerList().placeNewPlayer(connection,p,data);
         p.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         var feet=c.absolutePos(new BlockPos(2,2,2));c.getLevel().setBlockAndUpdate(feet.below(),Blocks.STONE.defaultBlockState());

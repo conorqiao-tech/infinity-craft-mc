@@ -48,6 +48,7 @@ public class PurchasedAdminRolesGameTests {
             var connection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);new io.netty.channel.embedded.EmbeddedChannel(connection);
             var cookie=net.minecraft.server.network.CommonListenerCookie.createInitial(old.getGameProfile(),false);
             var p=new ServerPlayer(server,c.getLevel(),old.getGameProfile(),cookie.clientInformation());players.add(p);
+            NativeSessionFixture.seedPacketContext(connection,server,c.getLevel().registryAccess(),old.getGameProfile());
             server.getPlayerList().placeNewPlayer(connection,p,cookie);
             p.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());return p;
         }
@@ -148,6 +149,7 @@ public class PurchasedAdminRolesGameTests {
             var connection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
             var channel=new io.netty.channel.embedded.EmbeddedChannel(connection);
             try{
+                NativeSessionFixture.seedPacketContext(connection,f.server,c.getLevel().registryAccess(),current.getGameProfile());
                 foreign.connection=new net.minecraft.server.network.ServerGamePacketListenerImpl(f.server,connection,foreign,cookie);
                 c.assertFalse(PurchasedAdminRoles.beforePlay(foreign),"A new handler cannot replace another published session inside the JOIN permission scope");
                 c.assertFalse(Memberships.operator(current)||f.members.account(current.getUUID()).admin,"Rejected sessions cannot promote the genuine current player");
