@@ -410,28 +410,43 @@ final class VanillaPlusCraft {
         return count;
     }
 
+    private static Set<BlockPos> squareAt(ServerPlayer p, ServerLevel level, BlockPos origin, Block species, int minX, int minZ) {
+        var square = new HashSet<BlockPos>();
+        for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++) {
+            var corner = new BlockPos(minX + dx, origin.getY(), minZ + dz);
+            var above = corner.above();
+            boolean baseLog = corner.equals(origin) || (editable(p, level, corner) && level.getBlockState(corner).is(species));
+            boolean upLog = editable(p, level, above) && level.getBlockState(above).is(species);
+            if (!baseLog || !upLog) return Set.of();
+            square.add(corner.immutable());
+        }
+        return square;
+    }
+
     /**
      * Returns the broken log alone (1×1 trunk), all four corners if the broken log belongs to a
-     * unique full 2×2 square of the same log species continuing straight up, or empty if ambiguous
-     * (for example, a cabin wall flush against a 2×2 trunk).
+     * unique full 2×2 square of the same log species continuing straight up with no overlapping
+     * 2×2 square, or empty if ambiguous (for example, a cabin wall flush against a 2×2 trunk).
      */
     private static Set<BlockPos> trunkBase(ServerPlayer p, ServerLevel level, BlockPos origin, Block species) {
         var candidates = new ArrayList<Set<BlockPos>>();
+        int bx = 0, bz = 0;
         for (int ox = -1; ox <= 0; ox++) for (int oz = -1; oz <= 0; oz++) {
-            var square = new HashSet<BlockPos>();
-            boolean ok = true;
-            for (int dx = 0; dx <= 1 && ok; dx++) for (int dz = 0; dz <= 1 && ok; dz++) {
-                var corner = origin.offset(ox + dx, 0, oz + dz);
-                var above = corner.above();
-                boolean baseLog = corner.equals(origin) || (editable(p, level, corner) && level.getBlockState(corner).is(species));
-                boolean upLog = editable(p, level, above) && level.getBlockState(above).is(species);
-                if (!baseLog || !upLog) ok = false;
-                else square.add(corner.immutable());
+            var square = squareAt(p, level, origin, species, origin.getX() + ox, origin.getZ() + oz);
+            if (!square.isEmpty()) {
+                candidates.add(square);
+                bx = origin.getX() + ox;
+                bz = origin.getZ() + oz;
             }
-            if (ok) candidates.add(square);
         }
         if (candidates.size() > 1) return Set.of();
-        return candidates.isEmpty() ? Set.of(origin.immutable()) : candidates.getFirst();
+        if (candidates.isEmpty()) return Set.of(origin.immutable());
+        // Refuse if any cell in the selected 2×2 square also belongs to an overlapping 2×2 square.
+        for (int cx = bx - 1; cx <= bx + 1; cx++) for (int cz = bz - 1; cz <= bz + 1; cz++) {
+            if (cx == bx && cz == bz) continue;
+            if (!squareAt(p, level, origin, species, cx, cz).isEmpty()) return Set.of();
+        }
+        return candidates.getFirst();
     }
 
     private static boolean inTrunk(BlockPos pos, Set<BlockPos> base) {

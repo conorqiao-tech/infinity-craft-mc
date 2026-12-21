@@ -613,6 +613,12 @@ public class VanillaPlusCraftGameTests {
                 "Cabin wall flush against a 2x2 trunk stays completely standing");
             c.assertValueEqual(standing(level, realTrunk), realTrunk.size() - 1,
                 "Ambiguous 2x2 candidate refuses felling instead of absorbing the wall");
+            level.setBlock(realTrunk.getFirst(), Blocks.OAK_LOG.defaultBlockState(), Block.UPDATE_CLIENTS);
+            p.gameMode.destroyBlock(flushWall.getFirst());
+            c.assertValueEqual(standing(level, flushWall), flushWall.size() - 1,
+                "Cutting the flush cabin wall log removes only that wall log");
+            c.assertValueEqual(standing(level, realTrunk), realTrunk.size(),
+                "Cutting the flush cabin wall log leaves all 16 trunk logs standing");
             clear(s, 5, 5);
 
             // Adventure mode refuses Sneak-Timber even with a vanilla axe.
@@ -714,6 +720,8 @@ public class VanillaPlusCraftGameTests {
 
             var weather = Weather.of(level);
             float origRainLevel = level.getRainLevel(1.0f), origThunderLevel = level.getThunderLevel(1.0f);
+            float origRawThunder = origRainLevel > 0.0f ? origThunderLevel / origRainLevel
+                : (weather.thundering() ? 1.0f : 0.0f);
             var clock = level.dimensionType().defaultClock().orElseThrow();
             long originalClock = level.clockManager().getInstance(clock).totalTicks();
             long dayStart = originalClock - Math.floorMod(originalClock, 24000L);
@@ -721,9 +729,10 @@ public class VanillaPlusCraftGameTests {
             boolean advanceTime = level.getGameRules().get(GameRules.ADVANCE_TIME);
             int sleepPct = level.getGameRules().get(GameRules.PLAYERS_SLEEPING_PERCENTAGE);
             s.onClose(() -> {
+                weather.restore(level);
                 level.clockManager().setTotalTicks(clock, originalClock);
                 level.setRainLevel(origRainLevel);
-                level.setThunderLevel(origThunderLevel);
+                level.setThunderLevel(origRawThunder);
                 level.updateSkyBrightness();
                 level.getGameRules().set(GameRules.ADVANCE_WEATHER, advance, server);
                 level.getGameRules().set(GameRules.ADVANCE_TIME, advanceTime, server);
