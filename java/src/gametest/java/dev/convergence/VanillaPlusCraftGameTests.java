@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -86,6 +87,12 @@ public class VanillaPlusCraftGameTests {
         }
 
         void onClose(Runnable action) { undo.add(action); }
+
+        void await(String label, int remaining, BooleanSupplier ready, Runnable next) {
+            if (ready.getAsBoolean()) { next.run(); return; }
+            c.assertTrue(remaining > 0, label + " did not complete in time");
+            later(1, () -> await(label, remaining - 1, ready, next));
+        }
 
         /** A real bed beside the player, because vanilla sleeping needs one. */
         void sleep(ServerPlayer p, int x) {
@@ -716,114 +723,119 @@ public class VanillaPlusCraftGameTests {
             root.putString("active", "CREATIVE");
             s.onClose(() -> root.putString("active", active));
             GameModes.switchNow(away, GameModes.Mode.HARDCORE, null);
-            c.assertTrue(away.level() != level, "One player is in the Hardcore realm");
-            var players = List.of(a, b, d, spectator, visitor, away);
-            Runnable wake = () -> { for (var p : players) if (p.isSleeping()) p.stopSleeping(); };
-            s.onClose(wake);
+            s.onClose(() -> GameModes.cancelPending(away));
+            s.await("Hardcore realm entry", 120,
+                () -> GameModes.current(away) == GameModes.Mode.HARDCORE && away.level() != level,
+                () -> {
+                    c.assertTrue(away.level() != level, "One player is in the Hardcore realm");
+                    var players = List.of(a, b, d, spectator, visitor, away);
+                    Runnable wake = () -> { for (var p : players) if (p.isSleeping()) p.stopSleeping(); };
+                    s.onClose(wake);
 
-            var tally = VanillaPlusCraft.tally(level, GameModes.Mode.SURVIVAL, players);
-            c.assertValueEqual(tally.total(), 3, "Spectators, other modes and other dimensions are not counted");
-            var hardcore = VanillaPlusCraft.tally((ServerLevel) away.level(), GameModes.Mode.HARDCORE, players);
-            c.assertValueEqual(hardcore.total(), 1, "The Hardcore realm counts its own player");
+                    var tally = VanillaPlusCraft.tally(level, GameModes.Mode.SURVIVAL, players);
+                    c.assertValueEqual(tally.total(), 3, "Spectators, other modes and other dimensions are not counted");
+                    var hardcore = VanillaPlusCraft.tally((ServerLevel) away.level(), GameModes.Mode.HARDCORE, players);
+                    c.assertValueEqual(hardcore.total(), 1, "The Hardcore realm counts its own player");
 
-            var weather = Weather.of(level);
-            float origRainLevel = level.getRainLevel(1.0f);
-            float origRawThunder;
-            try {
-                var thunderField = net.minecraft.world.level.Level.class.getDeclaredField("thunderLevel");
-                thunderField.setAccessible(true);
-                origRawThunder = thunderField.getFloat(level);
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException("Could not read raw thunderLevel", e);
-            }
-            var clock = level.dimensionType().defaultClock().orElseThrow();
-            long originalClock = level.clockManager().getInstance(clock).totalTicks();
-            long dayStart = originalClock - Math.floorMod(originalClock, 24000L);
-            boolean advance = level.getGameRules().get(GameRules.ADVANCE_WEATHER);
-            boolean advanceTime = level.getGameRules().get(GameRules.ADVANCE_TIME);
-            int sleepPct = level.getGameRules().get(GameRules.PLAYERS_SLEEPING_PERCENTAGE);
-            s.onClose(() -> {
-                weather.restore(level);
-                level.clockManager().setTotalTicks(clock, originalClock);
-                level.setRainLevel(origRainLevel);
-                level.setThunderLevel(origRawThunder);
-                level.updateSkyBrightness();
-                level.getGameRules().set(GameRules.ADVANCE_WEATHER, advance, server);
-                level.getGameRules().set(GameRules.ADVANCE_TIME, advanceTime, server);
-                level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, sleepPct, server);
-            });
-            level.clockManager().setTotalTicks(clock, dayStart + 6000);
-            var w = level.getWeatherData();
-            w.setRaining(true); w.setThundering(true); w.setRainTime(6000); w.setThunderTime(6000);
-            level.setRainLevel(1.0f);
-            level.setThunderLevel(1.0f);
-            level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
-            level.getGameRules().set(GameRules.ADVANCE_TIME, true, server);
-            level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
-            s.later(3, () -> {
-                var vote = new VanillaPlusCraft.SleepVote();
-                try {
-                    c.assertTrue(level.isDarkOutside(), "Noon thunderstorm darkens the sky enough for isDarkOutside()");
-                    c.assertFalse(VanillaPlusCraft.isNight(level), "Noon thunderstorm is still daytime by the clock");
-                    long beforeNoonStorm = level.clockManager().getInstance(clock).totalTicks();
-
-                    s.sleep(a, 1);
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 0), VanillaPlusCraft.SleepResult.WAITING, "One of three is not enough");
-                    c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Progress names the mode-scoped count");
-                    s.sleep(b, 3);
-                    VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 5);
-                    c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Rapid changes are not spammed");
-                    b.stopSleeping();
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 8), VanillaPlusCraft.SleepResult.WAITING, "Jumping out again cancels the vote");
-                    s.sleep(b, 3);
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10), VanillaPlusCraft.SleepResult.WAITING, "The threshold must hold briefly");
-                    c.assertValueEqual(vote.message, "2/3 sleeping (50% needed to skip night/storm)", "The update arrives after the short gap");
-                    c.assertTrue(w.isThundering(), "The storm is still there while stabilizing");
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10 + VanillaPlusCraft.SLEEP_STABLE_TICKS),
-                        VanillaPlusCraft.SleepResult.SKIPPED, "Two of three sleeping clears the storm");
-                    c.assertFalse(w.isThundering() || w.isRaining(), "Thunder and rain are cleared");
-                    c.assertValueEqual(level.clockManager().getInstance(clock).totalTicks(), beforeNoonStorm,
-                        "A daytime thunderstorm must NOT advance the clock to the next morning");
-                    c.assertFalse(a.isSleeping() || b.isSleeping(), "Sleepers wake up");
-                    c.assertValueEqual(vote.message, "2/3 slept • storm cleared", "Daytime storm skip announces storm cleared");
-
-                    // ADVANCE_WEATHER = false during a daytime storm leaves the storm untouched.
-                    w.setRaining(true); w.setThundering(true);
-                    level.getGameRules().set(GameRules.ADVANCE_WEATHER, false, server);
-                    var blockedWeather = new VanillaPlusCraft.SleepVote();
-                    s.sleep(a, 1);
-                    s.sleep(b, 3);
-                    VanillaPlusCraft.tickVote(blockedWeather, level, GameModes.Mode.SURVIVAL, players, 0);
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(blockedWeather, level, GameModes.Mode.SURVIVAL, players, 40),
-                        VanillaPlusCraft.SleepResult.WAITING, "With ADVANCE_WEATHER=false daytime storm is left alone");
-                    c.assertTrue(w.isThundering(), "Storm remains when weather cycle is frozen");
-                    a.stopSleeping(); b.stopSleeping();
+                    var weather = Weather.of(level);
+                    float origRainLevel = level.getRainLevel(1.0f);
+                    float origRawThunder;
+                    try {
+                        var thunderField = net.minecraft.world.level.Level.class.getDeclaredField("thunderLevel");
+                        thunderField.setAccessible(true);
+                        origRawThunder = thunderField.getFloat(level);
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException("Could not read raw thunderLevel", e);
+                    }
+                    var clock = level.dimensionType().defaultClock().orElseThrow();
+                    long originalClock = level.clockManager().getInstance(clock).totalTicks();
+                    long dayStart = originalClock - Math.floorMod(originalClock, 24000L);
+                    boolean advance = level.getGameRules().get(GameRules.ADVANCE_WEATHER);
+                    boolean advanceTime = level.getGameRules().get(GameRules.ADVANCE_TIME);
+                    int sleepPct = level.getGameRules().get(GameRules.PLAYERS_SLEEPING_PERCENTAGE);
+                    s.onClose(() -> {
+                        weather.restore(level);
+                        level.clockManager().setTotalTicks(clock, originalClock);
+                        level.setRainLevel(origRainLevel);
+                        level.setThunderLevel(origRawThunder);
+                        level.updateSkyBrightness();
+                        level.getGameRules().set(GameRules.ADVANCE_WEATHER, advance, server);
+                        level.getGameRules().set(GameRules.ADVANCE_TIME, advanceTime, server);
+                        level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, sleepPct, server);
+                    });
+                    level.clockManager().setTotalTicks(clock, dayStart + 6000);
+                    var w = level.getWeatherData();
+                    w.setRaining(true); w.setThundering(true); w.setRainTime(6000); w.setThunderTime(6000);
+                    level.setRainLevel(1.0f);
+                    level.setThunderLevel(1.0f);
                     level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
-
-                    // players_sleeping_percentage > 100 disables the vote completely.
-                    level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 101, server);
-                    var disabledVote = new VanillaPlusCraft.SleepVote();
-                    s.sleep(a, 1);
-                    s.sleep(b, 3);
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(disabledVote, level, GameModes.Mode.SURVIVAL, players, 0),
-                        VanillaPlusCraft.SleepResult.IDLE, "players_sleeping_percentage > 100 disables sleep skipping");
-                    c.assertTrue(w.isThundering(), "Storm stays when sleep percentage exceeds 100");
-                    a.stopSleeping(); b.stopSleeping();
+                    level.getGameRules().set(GameRules.ADVANCE_TIME, true, server);
                     level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
+                    s.later(3, () -> {
+                        var vote = new VanillaPlusCraft.SleepVote();
+                        try {
+                            c.assertTrue(level.isDarkOutside(), "Noon thunderstorm darkens the sky enough for isDarkOutside()");
+                            c.assertFalse(VanillaPlusCraft.isNight(level), "Noon thunderstorm is still daytime by the clock");
+                            long beforeNoonStorm = level.clockManager().getInstance(clock).totalTicks();
 
-                    var other = new VanillaPlusCraft.SleepVote();
-                    s.sleep(visitor, 9);
-                    for (int t = 0; t <= 40; t += 10)
-                        c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.SURVIVAL, players, t), VanillaPlusCraft.SleepResult.IDLE, "A sleeper from another mode does not start a vote");
-                    c.assertTrue(w.isThundering(), "Another mode's sleeper leaves the storm alone");
-                    visitor.stopSleeping();
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.ADVENTURE, players, 50), VanillaPlusCraft.SleepResult.IDLE, "Only Survival and Hardcore vote");
-                } finally {
-                    wake.run();
-                }
-                GameModes.switchNow(away, GameModes.Mode.SURVIVAL, null);
-                s.succeed();
-            });
+                            s.sleep(a, 1);
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 0), VanillaPlusCraft.SleepResult.WAITING, "One of three is not enough");
+                            c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Progress names the mode-scoped count");
+                            s.sleep(b, 3);
+                            VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 5);
+                            c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Rapid changes are not spammed");
+                            b.stopSleeping();
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 8), VanillaPlusCraft.SleepResult.WAITING, "Jumping out again cancels the vote");
+                            s.sleep(b, 3);
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10), VanillaPlusCraft.SleepResult.WAITING, "The threshold must hold briefly");
+                            c.assertValueEqual(vote.message, "2/3 sleeping (50% needed to skip night/storm)", "The update arrives after the short gap");
+                            c.assertTrue(w.isThundering(), "The storm is still there while stabilizing");
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10 + VanillaPlusCraft.SLEEP_STABLE_TICKS),
+                                VanillaPlusCraft.SleepResult.SKIPPED, "Two of three sleeping clears the storm");
+                            c.assertFalse(w.isThundering() || w.isRaining(), "Thunder and rain are cleared");
+                            c.assertValueEqual(level.clockManager().getInstance(clock).totalTicks(), beforeNoonStorm,
+                                "A daytime thunderstorm must NOT advance the clock to the next morning");
+                            c.assertFalse(a.isSleeping() || b.isSleeping(), "Sleepers wake up");
+                            c.assertValueEqual(vote.message, "2/3 slept • storm cleared", "Daytime storm skip announces storm cleared");
+
+                            // ADVANCE_WEATHER = false during a daytime storm leaves the storm untouched.
+                            w.setRaining(true); w.setThundering(true);
+                            level.getGameRules().set(GameRules.ADVANCE_WEATHER, false, server);
+                            var blockedWeather = new VanillaPlusCraft.SleepVote();
+                            s.sleep(a, 1);
+                            s.sleep(b, 3);
+                            VanillaPlusCraft.tickVote(blockedWeather, level, GameModes.Mode.SURVIVAL, players, 0);
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(blockedWeather, level, GameModes.Mode.SURVIVAL, players, 40),
+                                VanillaPlusCraft.SleepResult.WAITING, "With ADVANCE_WEATHER=false daytime storm is left alone");
+                            c.assertTrue(w.isThundering(), "Storm remains when weather cycle is frozen");
+                            a.stopSleeping(); b.stopSleeping();
+                            level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
+
+                            // players_sleeping_percentage > 100 disables the vote completely.
+                            level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 101, server);
+                            var disabledVote = new VanillaPlusCraft.SleepVote();
+                            s.sleep(a, 1);
+                            s.sleep(b, 3);
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(disabledVote, level, GameModes.Mode.SURVIVAL, players, 0),
+                                VanillaPlusCraft.SleepResult.IDLE, "players_sleeping_percentage > 100 disables sleep skipping");
+                            c.assertTrue(w.isThundering(), "Storm stays when sleep percentage exceeds 100");
+                            a.stopSleeping(); b.stopSleeping();
+                            level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
+
+                            var other = new VanillaPlusCraft.SleepVote();
+                            s.sleep(visitor, 9);
+                            for (int t = 0; t <= 40; t += 10)
+                                c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.SURVIVAL, players, t), VanillaPlusCraft.SleepResult.IDLE, "A sleeper from another mode does not start a vote");
+                            c.assertTrue(w.isThundering(), "Another mode's sleeper leaves the storm alone");
+                            visitor.stopSleeping();
+                            c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.ADVENTURE, players, 50), VanillaPlusCraft.SleepResult.IDLE, "Only Survival and Hardcore vote");
+                        } finally {
+                            wake.run();
+                        }
+                        GameModes.switchNow(away, GameModes.Mode.SURVIVAL, null);
+                        s.succeed();
+                    });
+                });
         });
     }
 
