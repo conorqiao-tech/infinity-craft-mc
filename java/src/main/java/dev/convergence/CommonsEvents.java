@@ -75,7 +75,7 @@ public final class CommonsEvents {
         PlayerPersistence.save(p);
         return 1;
     }
-    private static void recordWheatHarvest(ServerPlayer p) {
+    static void recordWheatHarvest(ServerPlayer p) {
         int count = wheatHarvested(p);
         if (count < 0 || count == WHEAT_GOAL || p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL || !harvestAllowed(p)) return;
         int next = count + 1;
