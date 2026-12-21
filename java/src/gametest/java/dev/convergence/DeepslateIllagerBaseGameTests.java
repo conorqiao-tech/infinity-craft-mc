@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.CommandSource;
@@ -103,7 +104,7 @@ public class DeepslateIllagerBaseGameTests {
             savedBlocks.put(key, level.getBlockState(key));
             BlockEntity be = level.getBlockEntity(key);
             if (be != null) {
-                savedBlockEntities.put(key, be.saveCustomOnly(level.registryAccess()));
+                savedBlockEntities.put(key, be.saveWithFullMetadata(level.registryAccess()));
             }
         }
 
@@ -133,9 +134,9 @@ public class DeepslateIllagerBaseGameTests {
                 feetY = level.getMaxY() - DeepslateIllagerBase.HEIGHT - 4;
             }
             BlockPos feet = new BlockPos(base.getX(), feetY, base.getZ());
-            int minChunkX = (feet.getX() - 20) >> 4;
-            int maxChunkX = (feet.getX() + 20) >> 4;
-            int minChunkZ = (feet.getZ() - 32) >> 4;
+            int minChunkX = (feet.getX() - 22) >> 4;
+            int maxChunkX = (feet.getX() + 22) >> 4;
+            int minChunkZ = (feet.getZ() - 36) >> 4;
             int maxChunkZ = (feet.getZ() + 12) >> 4;
             for (int cx = minChunkX; cx <= maxChunkX; cx++) {
                 for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
@@ -157,6 +158,8 @@ public class DeepslateIllagerBaseGameTests {
 
             BlockPos origin = DeepslateIllagerBase.placementOrigin(joined.player);
             stagedOrigin = origin;
+            // Capture pre-existing entity UUIDs BEFORE any staging mutation or failure can occur.
+            snapshotExistingEntities(level, origin);
             BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
             for (int dy = 0; dy < DeepslateIllagerBase.HEIGHT; dy++) {
                 for (int dz = 0; dz < DeepslateIllagerBase.DEPTH; dz++) {
@@ -172,7 +175,6 @@ public class DeepslateIllagerBaseGameTests {
                     }
                 }
             }
-            snapshotExistingEntities(level, origin);
             return origin;
         }
 
@@ -199,7 +201,7 @@ public class DeepslateIllagerBaseGameTests {
                     }
                     CompoundTag savedTag = savedBlockEntities.get(pos);
                     if (savedTag != null && level.getBlockEntity(pos) != null) {
-                        level.getBlockEntity(pos).loadCustomOnly(
+                        level.getBlockEntity(pos).loadWithComponents(
                             TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), savedTag));
                     }
                 });
@@ -253,10 +255,14 @@ public class DeepslateIllagerBaseGameTests {
         return new CommandResult(ok ? 1 : 0, String.join(" | ", lines));
     }
 
-    private static CommandResult callPlaceWithSource(CommandSourceStack source, ServerPlayer player, BlockPos origin, boolean empty) {
-        MessageCapture capture = new MessageCapture();
-        boolean ok = DeepslateIllagerBase.place(source.withSource(capture), player, origin, empty);
-        return new CommandResult(ok ? 1 : 0, capture.joined());
+    private static CommandResult callPlaceWithRawSource(NativeSessionFixture.Joined joined, CommandSourceStack source, BlockPos origin, boolean empty) {
+        joined.drain();
+        boolean ok = DeepslateIllagerBase.place(source, joined.player, origin, empty);
+        List<String> lines = new ArrayList<>();
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectChat(packet, lines);
+        }
+        return new CommandResult(ok ? 1 : 0, String.join(" | ", lines));
     }
 
     private void assertStructurePaletteAndLoot(GameTestHelper c, ServerLevel level, BlockPos origin) {
@@ -438,16 +444,19 @@ public class DeepslateIllagerBaseGameTests {
             var denied = runAsPlayer(player, "illagerbase place");
             c.assertValueEqual(denied.code(), 0, "Non-OP execution of /illagerbase place is denied");
 
-            var forged = callPlaceWithSource(
-                player.player.createCommandSourceStack().withPermission(PermissionSet.ALL_PERMISSIONS),
-                player.player, origin, false);
+            // Do NOT wrap with .withSource(capture), so permission failure (not source mismatch) is tested directly.
+            CommandSourceStack forgedStack = player.player.createCommandSourceStack().withPermission(PermissionSet.ALL_PERMISSIONS);
+            c.assertFalse(DeepslateIllagerBase.hasCommandPermission(forgedStack),
+                "Forged elevated source fails hasCommandPermission() on actual non-OP player");
+            var forged = callPlaceWithRawSource(player, forgedStack, origin, false);
             c.assertValueEqual(forged.code(), 0, "Forged elevated source cannot bypass actual OP2 check");
             c.assertTrue(forged.output().contains("OP2+"), "Forged-source refusal reports OP2 requirement: " + forged.output());
 
             OperatorGameTests.level(player.player, LevelBasedPermissionSet.GAMEMASTER);
-            var stripped = callPlaceWithSource(
-                player.player.createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS),
-                player.player, origin, false);
+            CommandSourceStack strippedStack = player.player.createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS);
+            c.assertFalse(DeepslateIllagerBase.hasCommandPermission(strippedStack),
+                "Stripped source fails hasCommandPermission() even for OP2 player");
+            var stripped = callPlaceWithRawSource(player, strippedStack, origin, false);
             c.assertValueEqual(stripped.code(), 0, "OP2 with downgraded source permission is denied");
             c.assertTrue(stripped.output().contains("OP2+"), "Stripped-source refusal reports OP2 requirement");
 
@@ -456,9 +465,9 @@ public class DeepslateIllagerBaseGameTests {
             CommandSourceStack delegatedStack = level.getServer().createCommandSourceStack()
                 .withEntity(player.player).withSource(consoleCapture);
             c.assertFalse(root.canUse(delegatedStack), "Real delegated execute-as source cannot use /illagerbase");
-            var execAs = callPlaceWithSource(delegatedStack, player.player, origin, false);
-            c.assertValueEqual(execAs.code(), 0, "Real delegated execute-as OP2 source is denied");
-            c.assertTrue(execAs.output().contains("OP2+"), "Real delegated refusal reports reason: " + execAs.output());
+            boolean execAsOk = DeepslateIllagerBase.place(delegatedStack, player.player, origin, false);
+            c.assertFalse(execAsOk, "Real delegated execute-as OP2 source is denied");
+            c.assertTrue(consoleCapture.joined().contains("OP2+"), "Real delegated refusal reports reason: " + consoleCapture.joined());
 
             // Same command through Brigadier `execute as` string.
             int execCode = 0;
@@ -495,9 +504,12 @@ public class DeepslateIllagerBaseGameTests {
                 Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, false), RESTORE_FLAGS);
 
             // Forced mid-placement failure after building & spawning must roll back cleanly.
+            AtomicBoolean hookRan = new AtomicBoolean(false);
             var failed = callPlaceAsPlayer(op, origin, false, () -> {
+                hookRan.set(true);
                 throw new RuntimeException("simulated mid-placement failure");
             });
+            c.assertTrue(hookRan.get(), "Forced mid-placement hook actually executed");
             c.assertValueEqual(failed.code(), 0, "Forced mid-placement failure returns 0");
             c.assertTrue(failed.output().contains("rolled back"),
                 "Forced failure reports rollback: " + failed.output());
@@ -683,13 +695,29 @@ public class DeepslateIllagerBaseGameTests {
                 border.setSize(oldSize);
             }
 
-            // 2-block halo chunk check at originZ mod 16 == 12 (z+18 is in chunk 128, z+20 is in chunk 129).
+            // 4-block halo chunk check at originZ mod 16 == 12 (z+18 is in chunk 128, z+22 is in chunk 129).
+            // Pre-load (127..130, 127..128) so refusal must specifically hit the unloaded halo chunk (128, 129).
+            for (int cx = 127; cx <= 130; cx++) {
+                for (int cz = 127; cz <= 128; cz++) {
+                    level.getChunk(cx, cz);
+                }
+            }
             BlockPos farHaloOrigin = new BlockPos(2048, origin.getY(), 2044);
             var unloadedRes = callPlaceAsPlayer(op, farHaloOrigin, false, null);
-            c.assertValueEqual(unloadedRes.code(), 0, "Refuses unloaded chunk footprint");
-            c.assertTrue(unloadedRes.output().contains("not loaded"), "Unloaded refusal reports reason: " + unloadedRes.output());
-            c.assertTrue(level.getChunkSource().getChunkNow(2048 >> 4, 2064 >> 4) == null,
-                "Refusal must never force-load 2-block halo chunk");
+            c.assertValueEqual(unloadedRes.code(), 0, "Refuses unloaded 4-block halo chunk footprint");
+            c.assertTrue(unloadedRes.output().contains("not loaded")
+                && (unloadedRes.output().contains("(127, 129)") || unloadedRes.output().contains("(128, 129)")),
+                "Unloaded refusal names halo chunk in z=129: " + unloadedRes.output());
+            c.assertTrue(level.getChunkSource().getChunkNow(128, 129) == null,
+                "Refusal must never force-load 4-block halo chunk (128, 129)");
+            // Now materialize the remaining halo row without ticking entity loading; Pass 2 must refuse unloaded entities.
+            for (int cx = 127; cx <= 130; cx++) {
+                level.getChunk(cx, 129);
+            }
+            var entitiesUnloadedRes = callPlaceAsPlayer(op, farHaloOrigin, false, null);
+            c.assertValueEqual(entitiesUnloadedRes.code(), 0, "Refuses 2-block margin chunk with unloaded entities");
+            c.assertTrue(entitiesUnloadedRes.output().contains("entities in chunk"),
+                "Entity-load refusal reports reason: " + entitiesUnloadedRes.output());
 
             try {
                 for (GameModes.Mode disallowed : List.of(

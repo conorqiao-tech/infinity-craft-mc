@@ -1833,6 +1833,13 @@ MAX_STACK_1_ITEMS = {
     "minecraft:lava_bucket",
     "minecraft:milk_bucket",
     "minecraft:powder_snow_bucket",
+    "minecraft:cod_bucket",
+    "minecraft:salmon_bucket",
+    "minecraft:pufferfish_bucket",
+    "minecraft:tropical_fish_bucket",
+    "minecraft:axolotl_bucket",
+    "minecraft:tadpole_bucket",
+    "minecraft:writable_book",
 }
 MAX_STACK_1_SUFFIXES = (
     "_sword", "_pickaxe", "_axe", "_shovel", "_hoe",
@@ -1846,13 +1853,13 @@ MAX_STACK_16_ITEMS = {
     "minecraft:banner",
     "minecraft:standing_banner",
     "minecraft:wall_banner",
-    "minecraft:armor_stand",
     "minecraft:bucket",
     "minecraft:written_book",
-    "minecraft:writable_book",
 }
 MAX_STACK_16_SUFFIXES = ("_sign", "_hanging_sign")
 SOLID_LANTERN_SUPPORT = {
+    "minecraft:stone",
+    "minecraft:tuff",
     "minecraft:deepslate",
     "minecraft:cobbled_deepslate",
     "minecraft:polished_deepslate",
@@ -1864,6 +1871,7 @@ SOLID_LANTERN_SUPPORT = {
     "minecraft:reinforced_deepslate",
     "minecraft:planks",
     "minecraft:log",
+    "minecraft:log2",
     "minecraft:wool",
     "minecraft:obsidian",
     "minecraft:crying_obsidian",
@@ -1878,6 +1886,16 @@ SOLID_LANTERN_SUPPORT = {
     "minecraft:blackstone",
     "minecraft:polished_blackstone",
     "minecraft:polished_blackstone_bricks",
+}
+NON_SOLID_ATTACHMENT_SUPPORT = {
+    "minecraft:air",
+    "minecraft:water",
+    "minecraft:flowing_water",
+    "minecraft:lava",
+    "minecraft:flowing_lava",
+    "minecraft:web",
+    "minecraft:carpet",
+    "minecraft:snow_layer",
 }
 
 
@@ -1904,7 +1922,10 @@ def _has_valid_lantern_support(entry: TagCompound, hanging: bool) -> bool:
     if not hanging and name.endswith("_wall"):
         return True
     if name.endswith("_slab") and "top_slot_bit" in states:
-        is_top = states["top_slot_bit"].value == 1
+        slot_val = states["top_slot_bit"].value
+        if slot_val not in (0, 1):
+            return False
+        is_top = slot_val == 1
         # A hanging lantern hangs from a BOTTOM slab (bottom face flush at y);
         # a standing lantern rests on a TOP slab (top face flush at y+1).
         return (not is_top) if hanging else is_top
@@ -2030,10 +2051,10 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
             fdir = states["facing_direction"].value
             dx, dy, dz = face_back_offset[fdir]
             anchor = _neighbor_name(x + dx, y + dy, z + dz)
-            _require(anchor != "minecraft:air", f"Floating {bname} at {(x,y,z)} (facing {fdir}, anchor air)")
+            _require(anchor not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported {bname} at {(x,y,z)} (facing {fdir}, anchor {anchor})")
         elif bname == "minecraft:standing_banner":
             below = _neighbor_name(x, y - 1, z)
-            _require(below != "minecraft:air", f"Floating standing_banner at {(x,y,z)}")
+            _require(below not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported standing_banner at {(x,y,z)} (below {below})")
         elif bname in ("minecraft:lantern", "minecraft:soul_lantern"):
             hanging = states["hanging"].value == 1
             support = _neighbor_entry(x, y + 1, z) if hanging else _neighbor_entry(x, y - 1, z)
@@ -2041,9 +2062,11 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
                      f"Invalid {'hanging' if hanging else 'standing'} support for {bname} at {(x,y,z)}: "
                      f"{None if support is None else support['name'].value}")
         elif bname == "minecraft:bell":
-            _require(_neighbor_name(x, y + 1, z) != "minecraft:air", f"Floating bell at {(x,y,z)}")
+            above = _neighbor_name(x, y + 1, z)
+            _require(above not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported bell at {(x,y,z)} (above {above})")
         elif bname in ("minecraft:campfire", "minecraft:soul_campfire"):
-            _require(_neighbor_name(x, y - 1, z) != "minecraft:air", f"Floating campfire at {(x,y,z)}")
+            below = _neighbor_name(x, y - 1, z)
+            _require(below not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported campfire at {(x,y,z)} (below {below})")
 
     # Stats & count enforcement BEFORE printing PASSED
     counts = Counter(palette[pid]["name"].value for pid in primary)

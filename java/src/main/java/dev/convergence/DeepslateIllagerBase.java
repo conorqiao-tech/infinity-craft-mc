@@ -282,9 +282,9 @@ public final class DeepslateIllagerBase {
             }
             verifyPlacement(level, origin, expectedSpawn, spawnedMobs.size());
         } catch (RuntimeException failure) {
-            int rollbackFailures = rollback(level, origin, snapshot, spawnedMobs);
+            int rollbackFailures = rollback(level, origin, snapshot, spawnedMobs, failure);
             String note = rollbackFailures > 0
-                ? " (" + rollbackFailures + " block(s) could not be restored; inspect area)"
+                ? " (" + rollbackFailures + " rollback step(s) failed; inspect area)"
                 : "";
             source.sendFailure(Component.literal("Placement failed and was rolled back" + note + ": " + failure.getMessage()));
             return false;
@@ -338,25 +338,27 @@ public final class DeepslateIllagerBase {
             return "Refused: footprint extends outside the world border.";
         }
 
-        // Verify the footprint plus a 2-block neighbor halo are already fully materialized chunks
-        // (banner setChanged() triggers updateNeighbourForOutputSignal up to 2 blocks out),
-        // and that footprint entity storage is loaded so async entities cannot materialize later.
-        int minChunkX = (minX - 2) >> 4;
-        int maxChunkX = (maxX + 2) >> 4;
-        int minChunkZ = (minZ - 2) >> 4;
-        int maxChunkZ = (maxZ + 2) >> 4;
-        int footMinChunkX = minX >> 4;
-        int footMaxChunkX = maxX >> 4;
-        int footMinChunkZ = minZ >> 4;
-        int footMaxChunkZ = maxZ >> 4;
+        // Pass 1: verify all chunks in footprint + 4-block neighbor halo are already materialized
+        // (edge banner setChanged() -> conductor -> comparator -> comparator read reaches up to 4 blocks out).
+        int minChunkX = (minX - 4) >> 4;
+        int maxChunkX = (maxX + 4) >> 4;
+        int minChunkZ = (minZ - 4) >> 4;
+        int maxChunkZ = (maxZ + 4) >> 4;
         for (int cx = minChunkX; cx <= maxChunkX; cx++) {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) == null) {
                     return "Refused: chunk (" + cx + ", " + cz + ") in or adjacent to footprint is not loaded.";
                 }
-                if (cx >= footMinChunkX && cx <= footMaxChunkX
-                    && cz >= footMinChunkZ && cz <= footMaxChunkZ
-                    && !level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
+            }
+        }
+        // Pass 2: verify entity storage is loaded across the 2-block horizontal EntitySectionStorage margin.
+        int entMinChunkX = (minX - 2) >> 4;
+        int entMaxChunkX = (maxX + 2) >> 4;
+        int entMinChunkZ = (minZ - 2) >> 4;
+        int entMaxChunkZ = (maxZ + 2) >> 4;
+        for (int cx = entMinChunkX; cx <= entMaxChunkX; cx++) {
+            for (int cz = entMinChunkZ; cz <= entMaxChunkZ; cz++) {
+                if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
                     return "Refused: entities in chunk (" + cx + ", " + cz + ") are not loaded yet.";
                 }
             }
@@ -411,24 +413,34 @@ public final class DeepslateIllagerBase {
         return snapshot;
     }
 
-    private static int rollback(ServerLevel level, BlockPos origin, BlockState[] snapshot, List<Mob> spawnedMobs) {
+    private static int rollback(ServerLevel level, BlockPos origin, BlockState[] snapshot, List<Mob> spawnedMobs, RuntimeException primary) {
+        int failures = 0;
         for (Mob mob : spawnedMobs) {
-            if (!mob.isRemoved()) {
-                mob.discard();
+            try {
+                if (!mob.isRemoved()) {
+                    mob.discard();
+                }
+            } catch (RuntimeException secondary) {
+                failures++;
+                if (primary != null) primary.addSuppressed(secondary);
             }
         }
-        int failures = 0;
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int dy = HEIGHT - 1; dy >= 0; dy--) {
             for (int dz = 0; dz < DEPTH; dz++) {
                 for (int dx = 0; dx < WIDTH; dx++) {
                     cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
                     BlockState original = snapshot[flatIndex(dx, dy, dz)];
-                    if (!level.getBlockState(cursor).equals(original)) {
-                        boolean ok = level.setBlock(cursor, original, WRITE_FLAGS);
-                        if (!ok || !level.getBlockState(cursor).equals(original)) {
-                            failures++;
+                    try {
+                        if (!level.getBlockState(cursor).equals(original)) {
+                            boolean ok = level.setBlock(cursor, original, WRITE_FLAGS);
+                            if (!ok || !level.getBlockState(cursor).equals(original)) {
+                                failures++;
+                            }
                         }
+                    } catch (RuntimeException secondary) {
+                        failures++;
+                        if (primary != null) primary.addSuppressed(secondary);
                     }
                 }
             }
@@ -438,8 +450,8 @@ public final class DeepslateIllagerBase {
 
     private static void set(ServerLevel level, BlockPos origin, int dx, int dy, int dz, BlockState state) {
         BlockPos pos = origin.offset(dx, dy, dz);
-        boolean changed = level.setBlock(pos, state, WRITE_FLAGS);
-        if (!changed && !level.getBlockState(pos).equals(state)) {
+        level.setBlock(pos, state, WRITE_FLAGS);
+        if (!level.getBlockState(pos).equals(state)) {
             throw new IllegalStateException("Failed to write block " + state.getBlock() + " at " + pos);
         }
     }
