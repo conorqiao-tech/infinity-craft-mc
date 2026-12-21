@@ -105,13 +105,22 @@ public class CommunityEssentialsGameTests {
         var wire = new NativePlayConnection(c.getLevel().registryAccess());
         var player = new ServerPlayer(server, c.getLevel(), profile, CommonListenerCookie.createInitial(profile, false).clientInformation());
         cleanup.add(() -> {
-            try {
-                player.closeContainer();
-                wire.connection.disconnect(Component.literal("Reconnect test finished"));
-                wire.connection.handleDisconnection();
-            } finally {
-                wire.channel.finishAndReleaseAll();
+            Throwable err = null;
+            if (player.connection != null) {
+                try { player.closeContainer(); } catch (Throwable t) { err = t; }
             }
+            try { wire.connection.disconnect(Component.literal("Reconnect test finished")); } catch (Throwable t) {
+                if (err == null) err = t; else err.addSuppressed(t);
+            }
+            try { wire.connection.handleDisconnection(); } catch (Throwable t) {
+                if (err == null) err = t; else err.addSuppressed(t);
+            }
+            try { wire.channel.finishAndReleaseAll(); } catch (Throwable t) {
+                if (err == null) err = t; else err.addSuppressed(t);
+            }
+            if (err instanceof RuntimeException re) throw re;
+            if (err instanceof Error e) throw e;
+            if (err != null) throw new RuntimeException(err);
         });
         try {
             var saved = NbtIo.readCompressed(GameModes.savedPlayerFile(server, profile.id()), NbtAccounter.create(64L * 1024 * 1024));
@@ -265,6 +274,9 @@ public class CommunityEssentialsGameTests {
             var p = session.player;
             var level = c.getLevel();
             var server = level.getServer();
+            boolean originalBlockDrops = Boolean.TRUE.equals(level.getGameRules().get(GameRules.BLOCK_DROPS));
+            level.getGameRules().set(GameRules.BLOCK_DROPS, true, server);
+            try {
             placeFloor(level, c.absolutePos(BlockPos.ZERO), 24);
             var wheatPos = c.absolutePos(new BlockPos(12, 2, 10));
             var wheat = (CropBlock) Blocks.WHEAT;
@@ -291,8 +303,7 @@ public class CommunityEssentialsGameTests {
             c.assertValueEqual(useBlock(p, wheatPos), InteractionResult.PASS, "Sneak-click passes through");
             p.setShiftKeyDown(false);
 
-            // BLOCK_DROPS = false returns PASS without resetting crop or damaging hoe; restore original value.
-            boolean originalBlockDrops = Boolean.TRUE.equals(level.getGameRules().get(GameRules.BLOCK_DROPS));
+            // BLOCK_DROPS = false returns PASS without resetting crop or damaging hoe.
             level.getGameRules().set(GameRules.BLOCK_DROPS, false, server);
             try {
                 var guardHoe = new ItemStack(Items.IRON_HOE);
@@ -301,7 +312,7 @@ public class CommunityEssentialsGameTests {
                 c.assertValueEqual(wheat.getAge(level.getBlockState(wheatPos)), wheat.getMaxAge(), "Crop untouched when BLOCK_DROPS=false");
                 c.assertValueEqual(p.getMainHandItem().getDamageValue(), 0, "Hoe undamaged when BLOCK_DROPS=false");
             } finally {
-                level.getGameRules().set(GameRules.BLOCK_DROPS, originalBlockDrops, server);
+                level.getGameRules().set(GameRules.BLOCK_DROPS, true, server);
             }
 
             // Commons Wheat Harvest + block-mined stat + same-tick offhand bone meal suppression.
@@ -320,7 +331,7 @@ public class CommunityEssentialsGameTests {
             p.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
             clearEntities(level, wheatPos, 4);
 
-            // Unrelated offhand block click is NOT swallowed; same-pos offhand bone meal IS suppressed once.
+            // A -> unrelated offhand click B -> same-tick bone-meal A still suppressed once -> second click on A allowed.
             var otherPos = c.absolutePos(new BlockPos(12, 2, 11));
             level.setBlock(otherPos, Blocks.OAK_PLANKS.defaultBlockState(), 3);
             level.setBlock(wheatPos, wheat.getStateForAge(wheat.getMaxAge()), 3);
@@ -329,11 +340,16 @@ public class CommunityEssentialsGameTests {
             c.assertTrue(useItemOn(p, wheatPos, InteractionHand.MAIN_HAND).consumesAction(), "Main-hand wheat harvest for scoped offhand check");
             c.assertValueEqual(
                 UseBlockCallback.EVENT.invoker().interact(p, level, InteractionHand.OFF_HAND, hitAt(otherPos)),
-                InteractionResult.PASS, "Unrelated offhand click not swallowed");
+                InteractionResult.PASS, "Unrelated offhand click B not swallowed");
+            useItemOn(p, wheatPos, InteractionHand.OFF_HAND);
+            c.assertValueEqual(p.getOffhandItem().getCount(), 4, "Same-tick bone-meal on A still suppressed after B");
+            c.assertValueEqual(wheat.getAge(level.getBlockState(wheatPos)), 0, "A remained age 0 after suppressed bone meal");
+            useItemOn(p, wheatPos, InteractionHand.OFF_HAND);
+            c.assertValueEqual(p.getOffhandItem().getCount(), 3, "Suppression on A is single-use");
             clearEntities(level, wheatPos, 4);
 
             // Fortune III hoe: unenchanted mature wheat drops at most 4 seeds (max 3 surplus after replant).
-            // Observing >= 4 surplus seeds proves Fortune III boosted the loot table.
+            // Observing >= 4 surplus seeds proves a Fortune bonus is active (Fortune I+ can roll >= 4).
             var enchantments = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
             var fortuneHoe = new ItemStack(Items.IRON_HOE);
             fortuneHoe.enchant(enchantments.getOrThrow(Enchantments.FORTUNE), 3);
@@ -438,6 +454,9 @@ public class CommunityEssentialsGameTests {
             level.setBlock(wheatPos, wheat.getStateForAge(wheat.getMaxAge()), 3);
             c.assertValueEqual(useBlock(p, wheatPos), InteractionResult.PASS, "Mode mismatch blocked even in Creative game type");
             clearEntities(level, wheatPos, 4);
+            } finally {
+                level.getGameRules().set(GameRules.BLOCK_DROPS, originalBlockDrops, server);
+            }
         }
         c.succeed();
     }
@@ -627,7 +646,7 @@ public class CommunityEssentialsGameTests {
             c.assertValueEqual(CommunityEssentials.sortContainerAt(p, lootPos), 0, "Unopened loot chest refused");
             c.assertValueEqual(lootChest.getLootTable(), BuiltInLootTables.SIMPLE_DUNGEON, "Loot table preserved untouched");
 
-            // Blocked single chest and blocked double chest refused.
+            // Blocked double chest refused from both halves.
             var blockedDoubleWest = c.absolutePos(new BlockPos(12, 2, 10));
             placeDoubleChest(level, blockedDoubleWest);
             level.setBlock(blockedDoubleWest.above(), Blocks.STONE.defaultBlockState(), 3);
@@ -805,6 +824,7 @@ public class CommunityEssentialsGameTests {
 
     @GameTest(structure = ARENA) public void deathCoordsPrivacyModeScopedShareAndReconnectCooldown(GameTestHelper c) {
         var extraCleanup = new ArrayList<AutoCloseable>();
+        Throwable primaryError = null;
         try (var s1 = joinSeeded(c, "ce-death1", 10, 10);
              var s2 = joinSeeded(c, "ce-death2", 14, 10);
              var s3 = joinSeeded(c, "ce-hub3", 18, 10)) {
@@ -908,6 +928,9 @@ public class CommunityEssentialsGameTests {
             var snapshot = GameModes.state(reconnected).copy();
             c.assertValueEqual(CommunityEssentials.setToggle(reconnected, CommunityEssentials.TOGGLE_HARVEST, true), 0, "Future format refused");
             c.assertValueEqual(GameModes.state(reconnected), snapshot, "Future format preserved intact");
+        } catch (Throwable error) {
+            primaryError = error;
+            throw error;
         } finally {
             Throwable cleanupError = null;
             for (var closer : extraCleanup) {
@@ -918,9 +941,15 @@ public class CommunityEssentialsGameTests {
                     else cleanupError.addSuppressed(error);
                 }
             }
-            if (cleanupError instanceof RuntimeException re) throw re;
-            if (cleanupError instanceof Error err) throw err;
-            if (cleanupError != null) throw new RuntimeException(cleanupError);
+            if (cleanupError != null) {
+                if (primaryError != null) {
+                    primaryError.addSuppressed(cleanupError);
+                } else {
+                    if (cleanupError instanceof RuntimeException re) throw re;
+                    if (cleanupError instanceof Error err) throw err;
+                    throw new RuntimeException(cleanupError);
+                }
+            }
         }
         c.succeed();
     }

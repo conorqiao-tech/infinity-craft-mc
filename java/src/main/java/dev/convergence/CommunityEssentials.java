@@ -343,8 +343,10 @@ final class CommunityEssentials {
             }
         }
 
+        int nowTick = level.getServer().getTickCount();
+        PENDING_OFFHAND_SUPPRESS.values().removeIf(entry -> entry.tick() != nowTick);
         PENDING_OFFHAND_SUPPRESS.put(player.getUUID(),
-            new HarvestSuppress(player, level.dimension(), pos.immutable(), level.getServer().getTickCount()));
+            new HarvestSuppress(player, level.dimension(), pos.immutable(), nowTick));
         level.gameEvent(player, GameEvent.BLOCK_CHANGE, pos);
         double cx = pos.getX() + 0.5;
         double cy = pos.getY() + 0.3;
@@ -942,13 +944,16 @@ final class CommunityEssentials {
                 return InteractionResult.PASS;
             }
             if (hand == InteractionHand.OFF_HAND) {
-                HarvestSuppress suppress = PENDING_OFFHAND_SUPPRESS.remove(serverPlayer.getUUID());
+                int nowTick = serverLevel.getServer().getTickCount();
+                PENDING_OFFHAND_SUPPRESS.values().removeIf(entry -> entry.tick() != nowTick);
+                HarvestSuppress suppress = PENDING_OFFHAND_SUPPRESS.get(serverPlayer.getUUID());
                 if (suppress != null
                     && suppress.player() == serverPlayer
                     && suppress.dimension().equals(serverLevel.dimension())
-                    && suppress.tick() == serverLevel.getServer().getTickCount()
+                    && suppress.tick() == nowTick
                     && hit != null && hit.getType() == HitResult.Type.BLOCK
                     && suppress.pos().equals(hit.getBlockPos())) {
+                    PENDING_OFFHAND_SUPPRESS.remove(serverPlayer.getUUID(), suppress);
                     return InteractionResult.SUCCESS_SERVER;
                 }
                 return InteractionResult.PASS;
