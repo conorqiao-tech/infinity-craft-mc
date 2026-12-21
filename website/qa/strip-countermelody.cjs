@@ -917,6 +917,10 @@ async function play(browser, url, touch, flipOnly) {
         for (const panel of ['g','p']) assert(await id('bloomBoard_'+panel).isHidden(), 'Mirror Bloom waits for beat 3 of Pivot Mirror');
         assert.equal(await id('spiralBoard_p').count(), 1, 'The guide includes Bloom Spiral');
         for (const panel of ['g','p']) assert(await id('spiralBoard_'+panel).isHidden(), 'Bloom Spiral waits for beat 3 of Mirror Bloom');
+        assert.equal(await id('crestBoard_p').count(), 1, 'The guide includes Spiral Crest');
+        for (const panel of ['g','p']) assert(await id('crestBoard_'+panel).isHidden(), 'Spiral Crest waits for beat 3 of Bloom Spiral');
+        assert.equal(await id('tideBoard_p').count(), 1, 'The guide includes Crest Tide');
+        for (const panel of ['g','p']) assert(await id('tideBoard_'+panel).isHidden(), 'Crest Tide waits for beat 3 of Spiral Crest');
         assert.equal(await id('spoolBoard_p').count(), 1, 'A printed ribbon offers Hocket Spool');
         assert(await id('spoolBoard_p').isHidden(), 'Wait for the completed fifth beat');
         let previousSpool = null;
@@ -929,6 +933,8 @@ async function play(browser, url, touch, flipOnly) {
         let mirrorModel = null;
         let bloomModel = null;
         let spiralModel = null;
+        let crestModel = null;
+        let tideModel = null;
         const PITCH = {'Kite':'C6','Half Moon':'E6','Ember Peaks':'G6'};
         const pickLabel = (model, i) => model.names[i].map(name => PITCH[name]).join('/') || 'Rest';
         const sortChords = text => text.replace(/(Pick \d+ |\d+:)([^\s,.]+)/g, (m,a,b) => a+b.split('/').sort().join('/'));
@@ -1016,6 +1022,37 @@ async function play(browser, url, touch, flipOnly) {
         let heardSpiralUnison = false;
         let testedSpiralRestCenter = false;
         const spiralPasses = [];
+        let checkedCrestGuest = false;
+        let checkedCrestCenter = false;
+        let checkedCrestLeadToBoth = false;
+        let checkedCrestPartnerToBoth = false;
+        let checkedCrestBothToLead = false;
+        let checkedCrestNonMutate = false;
+        let checkedCrestUpcomingPartner = false;
+        let checkedCrestRotation = false;
+        let checkedCrestHocketBoundary = false;
+        let heardCrestUnison = false;
+        let testedCrestRestCenter = false;
+        const crestPasses = [];
+        let checkedTideGuest = false;
+        let checkedTideCenter = false;
+        let checkedTideLeadToBoth = false;
+        let checkedTidePartnerToBoth = false;
+        let checkedTideBothToPartner = false;
+        let checkedTideLeadNonMutate = false;
+        let checkedTidePartnerNonMutate = false;
+        let checkedTideBothNonMutate = false;
+        let checkedTideFocusPreserve = false;
+        let checkedTideMidPassNonLeak = false;
+        let checkedTideUpcomingPartner = false;
+        let checkedTideSwap = false;
+        let checkedTideHocketBoundary = false;
+        let heardTideUnison = false;
+        let testedTideRestCenter = false;
+        let checkedTideButtonFocus = false;
+        let checkedTideSpoolRefill = false;
+        let checkedTideReplacementVoices = false;
+        const tidePasses = [];
         function expectedCard(model, fold) {
           const lead = model.order[fold], partner = model.order[4-fold], center = lead === partner;
           const status = fold === model.next ? 'active' : model.history[fold] ? 'done' : 'upcoming';
@@ -1934,6 +1971,8 @@ async function play(browser, url, touch, flipOnly) {
         const MIRROR_CFG = {board: 'mirrorBoard_', fig: 'mirrorFig_', status: 'mirrorStatus_', title: 'Pivot Mirror', subLabel: 'Mirror', verb: 'mirror', onUpcomingPartner: () => { checkedMirrorUpcomingPartner = true; }};
         const BLOOM_CFG = {board: 'bloomBoard_', fig: 'bloomFig_', status: 'bloomStatus_', title: 'Mirror Bloom', subLabel: 'Bloom', verb: 'bloom', onUpcomingPartner: () => { checkedBloomUpcomingPartner = true; }};
         const SPIRAL_CFG = {board: 'spiralBoard_', fig: 'spiralFig_', status: 'spiralStatus_', title: 'Bloom Spiral', subLabel: 'Spiral', verb: 'spiral', onUpcomingPartner: () => { checkedSpiralUpcomingPartner = true; }};
+        const CREST_CFG = {board: 'crestBoard_', fig: 'crestFig_', status: 'crestStatus_', title: 'Spiral Crest', subLabel: 'Crest', verb: 'crest', onUpcomingPartner: () => { checkedCrestUpcomingPartner = true; }};
+        const TIDE_CFG = {board: 'tideBoard_', fig: 'tideFig_', status: 'tideStatus_', title: 'Crest Tide', subLabel: 'Tide', verb: 'tide', onUpcomingPartner: () => { checkedTideUpcomingPartner = true; }};
         const expectedMirrorCard = (model, slot) => expectedVoiceCard(model, slot, 'mirror');
         const checkMirror = model => checkVoiceBoard(model, MIRROR_CFG);
         const readMirrorCard = (model, side, slot, keyName) => readVoiceCard(model, MIRROR_CFG, side, slot, keyName);
@@ -1941,6 +1980,10 @@ async function play(browser, url, touch, flipOnly) {
         const readBloomCard = (model, side, slot, keyName) => readVoiceCard(model, BLOOM_CFG, side, slot, keyName);
         const checkSpiral = model => checkVoiceBoard(model, SPIRAL_CFG);
         const readSpiralCard = (model, side, slot, keyName) => readVoiceCard(model, SPIRAL_CFG, side, slot, keyName);
+        const checkCrest = model => checkVoiceBoard(model, CREST_CFG);
+        const readCrestCard = (model, side, slot, keyName) => readVoiceCard(model, CREST_CFG, side, slot, keyName);
+        const checkTide = model => checkVoiceBoard(model, TIDE_CFG);
+        const readTideCard = (model, side, slot, keyName) => readVoiceCard(model, TIDE_CFG, side, slot, keyName);
         async function stepMirror(model, swapRole, side) {
           const slot = model.index, step = model.steps[slot], fold = 2 - step;
           const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
@@ -2044,6 +2087,7 @@ async function play(browser, url, touch, flipOnly) {
               order: model.order.slice(),
               steps: [model.steps[1], model.steps[2], model.steps[0]],
               voices: [model.passVoices[1], model.passVoices[2], model.passVoices[0]],
+              passVoices: [],
               recorded: model.recorded,
               names: model.names,
               history: [null, null, null],
@@ -2083,6 +2127,7 @@ async function play(browser, url, touch, flipOnly) {
           } else {
             for (const panel of ['g','p']) assert(await id('spiralBoard_'+panel).isHidden(), 'Bloom Spiral waits for beat 3 of Mirror Bloom');
           }
+          if (crestModel) await checkCrest(crestModel);
           return result;
         }
         async function stepSpiral(model, cycleRole, side) {
@@ -2106,6 +2151,24 @@ async function play(browser, url, touch, flipOnly) {
           const voicesBefore = model.voices.slice();
           if (slot === 0 && model.history[0]) model.history = [null, null, null];
           model.history[slot] = {both, partnerOnly, action: cycleRole ? 'Spiral' : 'Kept', unison};
+          if (slot === 0) model.passVoices = [];
+          if (!model.passVoices) model.passVoices = [];
+          model.passVoices.push(playedVoice);
+          const unlockedCrest = slot === 2 && model.passVoices.length === 3;
+          if (unlockedCrest) {
+            crestModel = {
+              order: model.order.slice(),
+              steps: [model.steps[2], model.steps[0], model.steps[1]],
+              voices: [model.passVoices[2], model.passVoices[0], model.passVoices[1]],
+              passVoices: [],
+              recorded: model.recorded,
+              names: model.names,
+              history: [null, null, null],
+              index: 0
+            };
+            crestPasses.push({steps: crestModel.steps.slice(), voices: crestModel.voices.slice()});
+            model.passVoices = [];
+          }
           model.index = (slot + 1) % 3;
           const played = expectedVoiceCard({...model, index: -1}, slot, 'spiral').summary;
           for (const panel of ['g','p']) {
@@ -2115,6 +2178,136 @@ async function play(browser, url, touch, flipOnly) {
           await checkSpiral(model);
           assert.deepEqual(model.voices, voicesBefore, 'Spiral never mutates recorded per-beat spiral voices');
           await readSpiralCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
+          if (unlockedCrest) {
+            for (const panel of ['g','p']) {
+              assert.equal(await id('crestStatus_'+panel).textContent(), 'Beat 1 ready. Play crest or crest voice.');
+            }
+            await checkCrest(crestModel);
+            await readCrestCard(crestModel, side, 2, 'Enter');
+            if (!checkedCrestGuest) {
+              checkedCrestGuest = true;
+              const guest = await page.context().newPage();
+              try {
+                await guest.goto(url);
+                assert.equal(await guest.locator('#crestBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Spiral Crest hidden');
+                assert(await guest.locator('#crestBoard_p').isHidden(), 'Guest page cannot see active Spiral Crest session');
+              } finally {
+                await guest.close();
+              }
+            }
+          } else if (crestModel) {
+            await checkCrest(crestModel);
+          } else {
+            for (const panel of ['g','p']) assert(await id('crestBoard_'+panel).isHidden(), 'Spiral Crest waits for beat 3 of Bloom Spiral');
+          }
+          if (tideModel) await checkTide(tideModel);
+          return result;
+        }
+        async function stepCrest(model, liftRole, side) {
+          const slot = model.index, step = model.steps[slot], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const recVoice = model.voices[slot];
+          const playedVoice = center ? 'lead' : liftRole
+            ? (recVoice === 'both' ? 'lead' : 'both')
+            : recVoice;
+          const partnerOnly = !center && playedVoice === 'partner';
+          const both = !center && playedVoice === 'both';
+          const activeTones = partnerOnly ? model.recorded[partner] : model.recorded[lead];
+          const expected = [...new Set([...activeTones, ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const result = await musicInput('crest', liftRole ? 'Cycle' : 'Kept', side);
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'A crest rest stays silent');
+          if (center && model.recorded[lead].length === 0) testedCrestRestCenter = true;
+          if (center && liftRole && model.recorded[lead].length > 0) checkedCrestCenter = true;
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardCrestUnison ||= unison;
+          const voicesBefore = model.voices.slice();
+          if (slot === 0 && model.history[0]) model.history = [null, null, null];
+          model.history[slot] = {both, partnerOnly, action: liftRole ? 'Crest' : 'Kept', unison};
+          if (slot === 0) model.passVoices = [];
+          if (!model.passVoices) model.passVoices = [];
+          model.passVoices.push(playedVoice);
+          const unlockedTide = slot === 2 && model.passVoices.length === 3;
+          if (unlockedTide) {
+            tideModel = {
+              order: model.order.slice(),
+              steps: [model.steps[1], model.steps[0], model.steps[2]],
+              voices: [model.passVoices[1], model.passVoices[0], model.passVoices[2]],
+              recorded: model.recorded,
+              names: model.names,
+              history: [null, null, null],
+              index: 0
+            };
+            tidePasses.push({steps: tideModel.steps.slice(), voices: tideModel.voices.slice()});
+            model.passVoices = [];
+          }
+          model.index = (slot + 1) % 3;
+          const played = expectedVoiceCard({...model, index: -1}, slot, 'crest').summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('crestStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          await checkCrest(model);
+          assert.deepEqual(model.voices, voicesBefore, 'Crest never mutates recorded per-beat crest voices');
+          await readCrestCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
+          if (unlockedTide) {
+            for (const panel of ['g','p']) {
+              assert.equal(await id('tideStatus_'+panel).textContent(), 'Beat 1 ready. Play tide or tide voice.');
+            }
+            await checkTide(tideModel);
+            await readTideCard(tideModel, side, 2, 'Enter');
+            if (!checkedTideGuest) {
+              checkedTideGuest = true;
+              const guest = await page.context().newPage();
+              try {
+                await guest.goto(url);
+                assert.equal(await guest.locator('#tideBoard_p').getAttribute('hidden'), '', 'A second same-origin page starts with Crest Tide hidden');
+                assert(await guest.locator('#tideBoard_p').isHidden(), 'Guest page cannot see active Crest Tide session');
+              } finally {
+                await guest.close();
+              }
+            }
+          } else if (tideModel) {
+            await checkTide(tideModel);
+          } else {
+            for (const panel of ['g','p']) assert(await id('tideBoard_'+panel).isHidden(), 'Crest Tide waits for beat 3 of Spiral Crest');
+          }
+          return result;
+        }
+        async function stepTide(model, shiftRole, side) {
+          const slot = model.index, step = model.steps[slot], fold = 2 - step;
+          const lead = model.order[fold], partner = model.order[4 - fold], center = lead === partner;
+          const recVoice = model.voices[slot];
+          const playedVoice = center ? 'lead' : shiftRole
+            ? (recVoice === 'both' ? 'partner' : 'both')
+            : recVoice;
+          const partnerOnly = !center && playedVoice === 'partner';
+          const both = !center && playedVoice === 'both';
+          const activeTones = partnerOnly ? model.recorded[partner] : model.recorded[lead];
+          const expected = [...new Set([...activeTones, ...(both ? model.recorded[partner] : [])])].sort((a,b)=>a-b);
+          const controlSuffix = shiftRole ? 'Cycle' : 'Kept';
+          const result = await musicInput('tide', controlSuffix, side);
+          if (!touch) {
+            assert.equal(await page.evaluate(() => document.activeElement.id), 'tide'+controlSuffix+'_'+side, 'Crest Tide playback button retains focus');
+            checkedTideButtonFocus = true;
+          }
+          if (expected.length) checkChord(result, expected);
+          else assert.deepEqual(result, [], 'A tide rest stays silent');
+          if (center && model.recorded[lead].length === 0) testedTideRestCenter = true;
+          if (center && shiftRole && model.recorded[lead].length > 0) checkedTideCenter = true;
+          const unison = both && sameTones(model.names[lead], model.names[partner]);
+          heardTideUnison ||= unison;
+          if (slot === 0 && model.history[0]) model.history = [null, null, null];
+          model.history[slot] = {both, partnerOnly, action: shiftRole ? 'Tide' : 'Kept', unison};
+          model.index = (slot + 1) % 3;
+          const played = expectedVoiceCard({...model, index: -1}, slot, 'tide').summary;
+          for (const panel of ['g','p']) {
+            const cue = await id('tideStatus_'+panel).textContent();
+            assert(sortChords(cue).endsWith(sortChords(played)), cue+' / '+played);
+          }
+          // Immutability is proven by checkTide rendering later passes from the captured voices and by same-slot Kept playback asserts.
+          await checkTide(model);
+          await readTideCard(model, side, (slot + 2) % 3, slot % 2 ? 'Space' : 'Enter');
           return result;
         }
         async function stepEcho(model, backward, side) {
@@ -2248,6 +2441,14 @@ async function play(browser, url, touch, flipOnly) {
                 await checkSpiral(spiralModel);
                 await readSpiralCard(spiralModel, 'p', 1, 'Enter');
               }
+              if (crestModel) {
+                await checkCrest(crestModel);
+                await readCrestCard(crestModel, 'p', 1, 'Enter');
+              }
+              if (tideModel) {
+                await checkTide(tideModel);
+                await readTideCard(tideModel, 'p', 1, 'Enter');
+              }
             }
             if (i === 3 && !previousSpool) assert(await id('spoolBoard_p').isHidden());
             if (i===3) assert.equal(await page.evaluate(()=>document.activeElement.id),'hocketCall_'+side);
@@ -2283,6 +2484,14 @@ async function play(browser, url, touch, flipOnly) {
               // With 4 Hocket beats pending, Bloom Spiral still plays its retained pass.
               await stepSpiral(spiralModel, false, 'p');
             }
+            if (i === 3 && crestModel) {
+              // With 4 Hocket beats pending, Spiral Crest still plays its retained pass.
+              await stepCrest(crestModel, false, 'g');
+            }
+            if (i === 3 && tideModel) {
+              // With 4 Hocket beats pending, Crest Tide still plays its retained pass.
+              await stepTide(tideModel, false, 'p');
+            }
             if (tail) assert(cue.includes('Phrase complete.'));
           }
           for (const panel of ['g','p']) {
@@ -2301,6 +2510,10 @@ async function play(browser, url, touch, flipOnly) {
             assert(await id('bloomBoard_'+panel).isHidden(), 'Beat 5 hides Mirror Bloom on '+panel);
             assert.equal(await id('spiralBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Bloom Spiral on '+panel);
             assert(await id('spiralBoard_'+panel).isHidden(), 'Beat 5 hides Bloom Spiral on '+panel);
+            assert.equal(await id('crestBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Spiral Crest on '+panel);
+            assert(await id('crestBoard_'+panel).isHidden(), 'Beat 5 hides Spiral Crest on '+panel);
+            assert.equal(await id('tideBoard_'+panel).getAttribute('hidden'), '', 'A new complete Hocket clears Crest Tide on '+panel);
+            assert(await id('tideBoard_'+panel).isHidden(), 'Beat 5 hides Crest Tide on '+panel);
           }
           assert(await id('scodaBoard_p').isHidden(),'A new complete Hocket clears the old coda');
           assert(await id('unfoldBoard_p').isHidden(),'A new complete Hocket clears Coda Unfold');
@@ -2313,6 +2526,8 @@ async function play(browser, url, touch, flipOnly) {
           mirrorModel = null;
           bloomModel = null;
           spiralModel = null;
+          crestModel = null;
+          tideModel = null;
           const spool = id('spoolFig_p');
           assert.equal(await spool.locator('li[data-spent=true]').count(), 0);
           for (const [i,end] of [[0,'First'],[4,'Last'],[3,'Last'],[1,'First']]) {
@@ -2849,6 +3064,9 @@ async function play(browser, url, touch, flipOnly) {
         for (const side of ['g','p','g']) await stepBloom(bloomModel, false, side);
         // Play all 3 beats of Bloom Spiral (rotated forward -> Beat 2 is Outer Both Unison!) so heardSpiralUnison is directly observed.
         for (const side of ['p','g','p']) await stepSpiral(spiralModel, false, side);
+        // Play all 3 beats of Spiral Crest (rotated backward -> Beat 3 is Outer Both Unison, plus silent Rest Center) and Crest Tide (opening pair swapped) so unison & rest center are directly observed.
+        for (const side of ['g','p','g']) await stepCrest(crestModel, false, side);
+        for (const side of ['p','g','p']) await stepTide(tideModel, false, side);
         // Route Call,Reply,Call,Reply (+tail Call) so Beat 1 = orig[0] (Ember), Beat 3 = orig[1] (Half Moon+Ember — audible Center!), Beat 5 = orig[3] (Half Moon+Ember),
         // then pick Last,Last,Last,Last,First ([4,3,2,1,0]) so Outer puts lead=Beat 5 (Half Moon+Ember) and partner=Beat 1 (Ember) while Center=Beat 3 (Half Moon+Ember)!
         await routeHocket('Call', 'g');
@@ -2856,7 +3074,7 @@ async function play(browser, url, touch, flipOnly) {
         await routeHocket('Call', 'g');
         await routeHocket('Reply', 'p');
         await routeHocket('Call', 'g');
-        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null;
+        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null; crestModel = null; tideModel = null;
         const revRecorded = [originalPitches[0], [], originalPitches[1], [], originalPitches[3]];
         const revNames = [originalNames[0], [], originalNames[1], [], originalNames[3]];
         for (const [idx, pickIdx, end] of [[0,4,'Last'],[1,3,'Last'],[2,2,'Last'],[3,1,'Last'],[4,0,'First']]) {
@@ -3066,13 +3284,49 @@ async function play(browser, url, touch, flipOnly) {
           checkedSpiralPartnerToBoth = true;
           checkedSpiralPartnerNonMutate = true;
         }
+        // Exercise Tide BOTH -> PARTNER and PARTNER -> BOTH on [4,3,2,1,0] where audLeadOnly is non-empty!
+        for (const side of ['g','p','g']) await stepCrest(crestModel, false, side);
+        assert.deepEqual(tideModel.steps, [2, 0, 0]);
+        assert.deepEqual(tideModel.voices, ['both', 'lead', 'lead']);
+        const tdBothToPartner = await stepTide(tideModel, true, 'p');
+        await stepTide(tideModel, false, 'g');
+        await stepTide(tideModel, false, 'p');
+        const tdKeptBoth = await stepTide(tideModel, false, 'g');
+        if (!touch) {
+          const audLead = revRecorded[4], audPartner = revRecorded[0];
+          const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
+          assert(audLeadOnly.length > 0 && audPartner.length > 0, 'BOTH -> PARTNER fixture has distinct lead-only and partner pitches');
+          assert(audLeadOnly.every(hz => !frequencies(tdBothToPartner).includes(hz)), 'Tide Both -> Partner drops lead-only pitches');
+          assert(audPartner.every(hz => frequencies(tdBothToPartner).includes(hz)), 'Tide Both -> Partner keeps audible partner pitches');
+          assert(audLeadOnly.every(hz => frequencies(tdKeptBoth).includes(hz)), 'Next Kept restores Both after BOTH -> PARTNER ebb');
+          checkedTideBothToPartner = true;
+          checkedTideBothNonMutate = true;
+        }
+        await stepSpiral(spiralModel, false, 'p');
+        await stepSpiral(spiralModel, false, 'g');
+        for (const side of ['p','g','p']) await stepCrest(crestModel, false, side);
+        assert.deepEqual(tideModel.steps, [2, 0, 0]);
+        assert.deepEqual(tideModel.voices, ['partner', 'lead', 'lead']);
+        const tdPartnerToBoth = await stepTide(tideModel, true, 'g');
+        await stepTide(tideModel, false, 'p');
+        await stepTide(tideModel, false, 'g');
+        const tdKeptPartner = await stepTide(tideModel, false, 'p');
+        if (!touch) {
+          const audLead = revRecorded[4], audPartner = revRecorded[0];
+          const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
+          assert(audLeadOnly.length > 0, 'PARTNER -> BOTH fixture has distinct lead-only pitches');
+          assert(audLeadOnly.every(hz => frequencies(tdPartnerToBoth).includes(hz)), 'Tide Partner -> Both adds lead-only pitches');
+          assert(audLeadOnly.every(hz => !frequencies(tdKeptPartner).includes(hz)), 'Next Kept preserves Partner without mutating tide voices');
+          checkedTidePartnerToBoth = true;
+          checkedTidePartnerNonMutate = true;
+        }
         // Reverse pick order [0,1,2,3,4] puts lead=Ember & partner=Half Moon+Ember so PARTNER has a unique pitch -> test LEAD -> BOTH adds it & Kept drops it!
         await routeHocket('Call', 'g');
         await routeHocket('Reply', 'p');
         await routeHocket('Call', 'g');
         await routeHocket('Reply', 'p');
         await routeHocket('Call', 'g');
-        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null;
+        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null; crestModel = null; tideModel = null;
         for (const [idx, pickIdx, end] of [[0,0,'First'],[1,1,'First'],[2,2,'First'],[3,3,'First'],[4,4,'Last']]) {
           await takeBeat(end, idx % 2 ? 'g' : 'p', pickIdx, revRecorded[pickIdx]);
         }
@@ -3214,34 +3468,175 @@ async function play(browser, url, touch, flipOnly) {
           checkedSpiralBothToLead = true;
           checkedSpiralBothNonMutate = true;
         }
-        // Finish Beat 3 of Spiral -> wraps to Beat 1 (slot 0), then play Beat 1 so BOTH Bloom (at Beat 2 below) and Spiral (at Beat 2) hold slot 1!
+        // Finish Beat 3 of Spiral -> unlocks Spiral Crest rotated backward [Outer PARTNER, Center, Outer BOTH], then play Beat 1 so Bloom, Spiral, and Crest all hold slot 1!
         await stepSpiral(spiralModel, false, 'p');
+        assert(crestModel, 'Beat 3 of Bloom Spiral unlocks Spiral Crest');
+        assert.deepEqual(crestModel.steps, [2, 0, 2], 'Spiral Crest rotates Spiral steps [0, 2, 2] backward to [2, 0, 2]');
+        assert.deepEqual(crestModel.voices, ['partner', 'lead', 'both'], 'Spiral Crest rotates Spiral voices [lead, both, partner] backward to [partner, lead, both]');
+        checkedCrestRotation = true;
+        const crPartnerToBoth = await stepCrest(crestModel, true, 'p');
+        const crCenter = await stepCrest(crestModel, true, 'g');
+        const crBothToLead = await stepCrest(crestModel, true, 'p');
+        assert(tideModel, 'Beat 3 of Spiral Crest unlocks Crest Tide');
+        assert.deepEqual(tideModel.steps, [0, 2, 2], 'Crest Tide swaps Crest opening pair [2, 0, 2] to [0, 2, 2]');
+        assert.deepEqual(tideModel.voices, ['lead', 'both', 'lead'], 'Crest Tide swaps played Crest voices [both, lead, lead] to [lead, both, lead]');
+        checkedTideSwap = true;
+        const crKeptPartner = await stepCrest(crestModel, false, 'g');
+        if (!touch) {
+          const audLead = revRecorded[0], audPartner = revRecorded[4];
+          const audLeadOnly = audLead.filter(hz => !audPartner.includes(hz));
+          const audPartnerOnly = audPartner.filter(hz => !audLead.includes(hz));
+          assert(audLeadOnly.every(hz => frequencies(crPartnerToBoth).includes(hz)), 'Crest Partner -> Both lifts to Both');
+          assert.deepEqual(frequencies(crCenter), revRecorded[2], 'Crest Center stays single');
+          assert(audPartnerOnly.every(hz => !frequencies(crBothToLead).includes(hz)), 'Crest Both -> Lead lowers to Lead');
+          assert(audLeadOnly.every(hz => !frequencies(crKeptPartner).includes(hz)), 'Next Kept preserves Partner without mutating crest voices');
+          checkedCrestPartnerToBoth = true;
+          checkedCrestBothToLead = true;
+          checkedCrestLeadToBoth = true;
+          checkedCrestNonMutate = true;
+        }
+        // Test Tide audible Center, LEAD -> BOTH swell and non-mutation on [0,1,2,3,4], then advance Tide to nonzero slot 1!
+        const tdCenter = await stepTide(tideModel, true, 'p');
+        await stepTide(tideModel, false, 'g');
+        const tdLeadToBoth = await stepTide(tideModel, true, 'p');
+        await stepTide(tideModel, false, 'g');
+        await stepTide(tideModel, false, 'p');
+        const tdKeptLead = await stepTide(tideModel, false, 'g');
+        if (!touch) {
+          const audLead = revRecorded[0], audPartner = revRecorded[4];
+          const audPartnerOnly = audPartner.filter(hz => !audLead.includes(hz));
+          assert.deepEqual(frequencies(tdCenter), revRecorded[2], 'Audible Tide Center plays once');
+          assert.equal(new Set(tdCenter.map(n => n.time)).size, 1, 'Audible Tide Center shares one onset');
+          assert(audPartnerOnly.length > 0, 'LEAD -> BOTH fixture has distinct partner-only pitches');
+          assert(audPartnerOnly.every(hz => frequencies(tdLeadToBoth).includes(hz)), 'Tide Lead -> Both adds partner-only pitches');
+          assert(audPartnerOnly.every(hz => !frequencies(tdKeptLead).includes(hz)), 'Next Kept preserves Lead without mutating tide voices');
+          checkedTideCenter = true;
+          checkedTideLeadToBoth = true;
+          checkedTideLeadNonMutate = true;
+        }
+        await stepTide(tideModel, false, 'p');
+        assert.equal(tideModel.index, 1, 'Tide sits at nonzero slot 1 before spool refill, focus preservation and mid-pass replacement');
+        // Snapshot the rendered Tide boards (cards, badges, cursor, status, hidden) so retention is proven from the page, not the harness model.
+        const tideDom = () => page.evaluate(() => ['g','p'].map(p => ({
+          fig: document.getElementById('tideFig_'+p).innerHTML,
+          status: document.getElementById('tideStatus_'+p).textContent,
+          hidden: document.getElementById('tideBoard_'+p).hidden,
+          slot: document.querySelector('#tideFig_'+p+' .scoda-card[aria-current=step]')?.dataset.slot ?? null
+        })));
+        // A partial Hocket Spool refill (2 of 5 picks) with Tide at slot 1 keeps the Tide board, its cursor, and its playback.
+        const tideBeforeRefill = await tideDom();
+        assert.deepEqual(tideBeforeRefill.map(p => p.slot), ['1','1'], 'Tide cursor is at slot 1 before the partial spool refill');
+        await takeBeat('Last', 'g', 4, revRecorded[4]);
+        await takeBeat('First', 'p', 0, revRecorded[0]);
+        assert.deepEqual(await tideDom(), tideBeforeRefill, 'A partial spool refill leaves the rendered Crest Tide boards, cursor and status untouched');
+        await checkTide(tideModel);
+        for (const side of ['g','p','g']) await stepTide(tideModel, false, side);
+        assert.equal(tideModel.index, 1, 'A full Kept Tide cycle after the partial refill wraps back to slot 1');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1', 'Tide plays through the partial refill and returns to slot 1 on '+panel);
+        }
+        checkedTideSpoolRefill = true;
+        const tideDomBeforeMidPass = await tideDom();
+        const tideVoicesBeforeMidPass = tideModel.voices.slice();
+        const tideSlot2Badge = await id('tideFig_g').locator('.scoda-card[data-slot="2"] .scoda-badge').textContent();
+        await tap(page.getByRole('tab',{name:'Postcard Pairs',exact:true}));
+        await page.evaluate(() => {
+          const card = document.querySelector('#tideFig_p .scoda-card[data-slot="1"]');
+          card.focus();
+          window.__focusedTideCard = card;
+          window.__tideStatusMutations = 0;
+          for (const sid of ['tideStatus_g', 'tideStatus_p']) {
+            new MutationObserver(() => { window.__tideStatusMutations++; })
+              .observe(document.getElementById(sid), {childList: true, characterData: true, subtree: true});
+          }
+        });
+        assert(await page.evaluate(() => document.activeElement === window.__focusedTideCard), 'Beat 2 tide card is focused before partial Spiral Crest tap');
+        await page.evaluate(() => { document.getElementById('crestCycle_p').click(); });
+        await tones();
+        crestModel.history[1] = {both: false, partnerOnly: false, action: 'Crest', unison: false};
+        crestModel.passVoices = ['partner', 'lead'];
+        crestModel.index = 2;
+        assert.deepEqual(await page.evaluate(() => ({
+          sameFocus: document.activeElement === window.__focusedTideCard,
+          connected: window.__focusedTideCard.isConnected,
+          sameNode: document.querySelector('#tideFig_p .scoda-card[data-slot="1"]') === window.__focusedTideCard,
+          mutations: window.__tideStatusMutations
+        })), {sameFocus: true, connected: true, sameNode: true, mutations: 0}, 'Partial Spiral Crest tap leaves focused Tide card and status regions untouched');
+        checkedTideFocusPreserve = true;
+        await checkCrest(crestModel);
+        await checkTide(tideModel);
+        // Complete Bloom Spiral beat 3 replacing Spiral Crest -> Tide and slot 1 survive unchanged, stale crestPassVoices cleared!
+        for (const side of ['g','p','g']) await stepSpiral(spiralModel, false, side);
+        assert.deepEqual(await tideDom(), tideDomBeforeMidPass, 'Bloom Spiral beat 3 replacing Spiral Crest leaves the rendered Crest Tide boards, slot 1 cursor and status untouched');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
+        }
+        // The abandoned Crest prefix played ['partner', 'lead']; the replacement pass opens with a Crest swell ['both', 'lead'] so stale voice reuse is visible.
+        assert.deepEqual(crestModel.voices, ['partner', 'lead', 'both'], 'Replacement Spiral Crest captures [Outer PARTNER, Center, Outer BOTH]');
+        await stepCrest(crestModel, true, 'p');
+        await stepCrest(crestModel, false, 'g');
+        assert.deepEqual(crestModel.passVoices, ['both', 'lead'], 'Replacement Crest opening voices differ from the abandoned [partner, lead] prefix');
+        assert.deepEqual(await tideDom(), tideDomBeforeMidPass, 'Two Crest beats on replacement Crest do not leak stale crestPassVoices into the rendered Crest Tide');
+        for (const panel of ['g','p']) {
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[data-slot="2"] .scoda-badge').textContent(), tideSlot2Badge);
+        }
+        checkedTideMidPassNonLeak = true;
+        // Beat 3 of DIFFERENT Crest pass with varied voices replaces Tide and resets cursor from slot 1 to slot 0!
+        await stepCrest(crestModel, false, 'p');
+        assert.notDeepEqual(await tideDom(), tideDomBeforeMidPass, 'Beat 3 of replacement Crest re-renders Crest Tide from the new pass');
+        assert.equal(tideModel.index, 0);
+        assert.deepEqual(tideModel.steps, [0, 2, 2]);
+        assert.deepEqual(tideModel.voices, ['lead', 'both', 'both'], 'Replacement Crest [both, lead, both] swaps into Tide voices [lead, both, both]');
+        assert.notDeepEqual(tideModel.voices, tideVoicesBeforeMidPass);
+        for (const panel of ['g','p']) {
+          assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '0', 'Replacement Tide resets its cursor from slot 1 to slot 0 on '+panel);
+          // Stale [partner, lead] reuse would render beat 2 as PARTNER 1×; the new pass renders BOTH 2× on both Outer beats.
+          assert.deepEqual(await id('tideFig_'+panel).locator('.scoda-card .scoda-badge').allTextContents(), ['CENTER 1×', 'BOTH 2×', 'BOTH 2×'], 'Replacement Tide badges reflect the new Crest pass on '+panel);
+        }
+        checkedTideReplacementVoices = true;
+        // Advance Spiral, Crest, and Tide to slot 1 so ALL FOUR sit at slot 1 during partial Hocket beats 1-4!
+        await stepCrest(crestModel, false, 'g');
+        await stepTide(tideModel, false, 'p');
         await stepSpiral(spiralModel, false, 'g');
-        // Hocket 1-4 beat retention & Beat-5 clearing check while BOTH Bloom and Spiral are unlocked at Beat 2 (data-slot="1")!
+        // Hocket 1-4 beat retention & Beat-5 clearing check while Bloom, Spiral, Crest, and Tide are ALL unlocked at Beat 2 (data-slot="1")!
         await stepBloom(bloomModel, false, 'p');
         for (const [choice, side] of [['Call','g'],['Reply','p'],['Call','g'],['Reply','p']]) {
           await routeHocket(choice, side);
           assert(await id('bloomBoard_'+side).isVisible(), 'Partial Hocket ('+choice+') keeps Mirror Bloom visible on active tab '+side);
           assert(await id('spiralBoard_'+side).isVisible(), 'Partial Hocket ('+choice+') keeps Bloom Spiral visible on active tab '+side);
+          assert(await id('tideBoard_'+side).isVisible(), 'Partial Hocket ('+choice+') keeps Crest Tide visible on active tab '+side);
           for (const panel of ['g','p']) {
             assert.equal(await id('bloomBoard_'+panel).getAttribute('hidden'), null, 'Partial Hocket ('+choice+') retains active Mirror Bloom on '+panel);
             assert.equal(await id('bloomFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
             assert.equal(await id('spiralBoard_'+panel).getAttribute('hidden'), null, 'Partial Hocket ('+choice+') retains active Bloom Spiral on '+panel);
             assert.equal(await id('spiralFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
+            assert.equal(await id('crestBoard_'+panel).getAttribute('hidden'), null, 'Partial Hocket ('+choice+') retains active Spiral Crest on '+panel);
+            assert.equal(await id('crestFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
+            assert.equal(await id('tideBoard_'+panel).getAttribute('hidden'), null, 'Partial Hocket ('+choice+') retains active Crest Tide on '+panel);
+            assert.equal(await id('tideFig_'+panel).locator('.scoda-card[aria-current=step]').getAttribute('data-slot'), '1');
           }
         }
         await stepBloom(bloomModel, false, 'g');
         await stepSpiral(spiralModel, false, 'p');
+        await stepCrest(crestModel, false, 'g');
+        await stepTide(tideModel, false, 'p');
         await routeHocket('Call', 'g');
         for (const panel of ['g','p']) {
           assert.equal(await id('bloomBoard_'+panel).getAttribute('hidden'), '', 'Beat 5 Hocket sets hidden on bloomBoard_'+panel);
           assert(await id('bloomBoard_'+panel).isHidden(), 'Beat 5 Hocket clears active Mirror Bloom on '+panel);
           assert.equal(await id('spiralBoard_'+panel).getAttribute('hidden'), '', 'Beat 5 Hocket sets hidden on spiralBoard_'+panel);
           assert(await id('spiralBoard_'+panel).isHidden(), 'Beat 5 Hocket clears active Bloom Spiral on '+panel);
+          assert.equal(await id('crestBoard_'+panel).getAttribute('hidden'), '', 'Beat 5 Hocket sets hidden on crestBoard_'+panel);
+          assert(await id('crestBoard_'+panel).isHidden(), 'Beat 5 Hocket clears active Spiral Crest on '+panel);
+          assert.equal(await id('tideBoard_'+panel).getAttribute('hidden'), '', 'Beat 5 Hocket sets hidden on tideBoard_'+panel);
+          assert(await id('tideBoard_'+panel).isHidden(), 'Beat 5 Hocket clears active Crest Tide on '+panel);
         }
-        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null;
+        unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null; crestModel = null; tideModel = null;
         checkedBloomHocketBoundary = true;
         checkedSpiralHocketBoundary = true;
+        checkedCrestHocketBoundary = true;
+        checkedTideHocketBoundary = true;
         assert(heardUnison, 'An identical Together pair is labelled UNISON 1×');
         assert(heardUnfoldUnison, 'Coda Unfold labels an identical played pair UNISON 1×');
         assert(testedUnfoldRestCenter, 'Coda Unfold handles a silent Rest center');
@@ -3334,7 +3729,40 @@ async function play(browser, url, touch, flipOnly) {
         console.log('PASS Refrain Pivot: 3rd-refrain-beat unlock, per-beat modes, Kept vs Pivot partner isolation without mutation, unison, rest, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         console.log('PASS Pivot Mirror: 3rd-pivot-beat unlock, 3-state voices, Kept vs Mirror Lead <-> Partner swap and Both symmetry without mutation, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         console.log('PASS Mirror Bloom: 3rd-mirror-beat reverse unlock, 3-state voices, Kept vs Bloom Lead -> Both -> Partner cycle without mutation, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
+        assert(checkedCrestUpcomingPartner, 'Spiral Crest renders PARTNER 1x on unplayed Partner beats');
+        assert(checkedCrestGuest, 'A second page was checked for Spiral Crest isolation');
+        assert(checkedCrestRotation, 'Spiral Crest rotates Bloom Spiral backward by 1 beat');
+        assert(checkedCrestHocketBoundary, 'Beats 1-4 of Signal Hocket retained Spiral Crest cursor and Beat 5 cleared it');
+        if (!touch) {
+          assert(checkedCrestCenter, 'Crest on an audible Center beat plays once');
+          assert(checkedCrestPartnerToBoth, 'Crest Partner -> Both lifts to Both');
+          assert(checkedCrestBothToLead, 'Crest Both -> Lead lowers to Lead');
+          assert(checkedCrestNonMutate, 'Next Kept preserved captured voice without mutation');
+        }
+        assert(heardTideUnison, 'Crest Tide labels an identical played pair UNISON 1×');
+        assert(testedTideRestCenter, 'Crest Tide handles a silent Rest center');
+        assert(checkedTideUpcomingPartner, 'Crest Tide renders PARTNER 1x on unplayed Partner beats');
+        assert(checkedTideFocusPreserve, 'Partial Spiral Crest tap preserved Tide DOM focus and status');
+        assert(checkedTideMidPassNonLeak, 'Mid-pass Bloom Spiral replacement did not leak old crestPassVoices into Tide');
+        assert(checkedTideGuest, 'A second page was checked for Crest Tide isolation');
+        assert(checkedTideSwap, 'Crest Tide swaps Spiral Crest opening pair (2, 1, 3)');
+        assert(checkedTideHocketBoundary, 'Beats 1-4 of Signal Hocket retained Crest Tide cursor and Beat 5 cleared it');
+        assert(tidePasses.length >= 2, 'Crest Tide was replaced by a second Spiral Crest pass');
+        assert(checkedTideSpoolRefill, 'A partial Hocket Spool refill retained Crest Tide at slot 1 and its playback');
+        assert(checkedTideReplacementVoices, 'Replacement Crest pass with different opening voices re-rendered Tide badges');
+        if (!touch) {
+          assert(checkedTideButtonFocus, 'Crest Tide playback buttons retain focus');
+          assert(checkedTideCenter, 'Tide on an audible Center beat plays once');
+          assert(checkedTideLeadToBoth, 'Tide Lead -> Both swells to Both');
+          assert(checkedTidePartnerToBoth, 'Tide Partner -> Both swells to Both');
+          assert(checkedTideBothToPartner, 'Tide Both -> Partner ebbs to Partner');
+          assert(checkedTideLeadNonMutate, 'Next Kept preserved captured Lead voice without mutation');
+          assert(checkedTidePartnerNonMutate, 'Next Kept preserved captured Partner voice without mutation');
+          assert(checkedTideBothNonMutate, 'Next Kept preserved captured Both voice without mutation');
+        }
         console.log('PASS Bloom Spiral: 3rd-bloom-beat rotated unlock, 3-state voices, Kept vs Spiral Lead -> Partner -> Both cycle without mutation, DOM/focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
+        console.log('PASS Spiral Crest: 3rd-spiral-beat backward-rotated unlock, 3-state voices, Kept vs Crest Lead/Partner -> Both and Both -> Lead lift without mutation, guest isolation, replacement and clearing.');
+        console.log('PASS Crest Tide: 3rd-crest-beat opening-pair swap unlock, 3-state voices, Kept vs Tide Lead/Partner -> Both and Both -> Partner ebb without mutation, unison, rest, button/card focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
         assert.deepEqual(await handCursor(),portableBefore,'Performing both phrases preserves the printed reader');
         // Re-unlock through Mirror Bloom so Bloom Spiral is visibly active immediately before restarting Stitch Signals.
         for (const [idx, pickIdx, end] of [[0,0,'First'],[1,1,'First'],[2,2,'First'],[3,3,'First'],[4,4,'Last']]) {
@@ -3355,13 +3783,19 @@ async function play(browser, url, touch, flipOnly) {
         for (const side of ['g','p','g']) await stepPivot(pivotModel, false, side);
         for (const side of ['g','p','g']) await stepMirror(mirrorModel, false, side);
         for (const side of ['g','p','g']) await stepBloom(bloomModel, false, side);
-        await stepSpiral(spiralModel, false, 'g');
+        for (const side of ['g','p','g']) await stepSpiral(spiralModel, false, side);
+        for (const side of ['g','p','g']) await stepCrest(crestModel, false, side);
+        await stepTide(tideModel, false, 'g');
         assert(await id('spiralBoard_g').isVisible(), 'Bloom Spiral is visibly active immediately before Stitch Signals restart');
+        assert(await id('crestBoard_g').isVisible(), 'Spiral Crest is visibly active immediately before Stitch Signals restart');
+        assert(await id('tideBoard_g').isVisible(), 'Crest Tide is visibly active immediately before Stitch Signals restart');
         for (const panel of ['g','p']) {
           assert.equal(await id('spiralBoard_'+panel).getAttribute('hidden'), null, 'spiralBoard_'+panel+' is unlocked before Stitch Signals restart');
+          assert.equal(await id('crestBoard_'+panel).getAttribute('hidden'), null, 'crestBoard_'+panel+' is unlocked before Stitch Signals restart');
+          assert.equal(await id('tideBoard_'+panel).getAttribute('hidden'), null, 'tideBoard_'+panel+' is unlocked before Stitch Signals restart');
         }
         await signal('Listen','g');
-        codaModel = null; unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null;
+        codaModel = null; unfoldModel = null; echoModel = null; cadenceModel = null; refrainModel = null; pivotModel = null; mirrorModel = null; bloomModel = null; spiralModel = null; crestModel = null; tideModel = null;
         assert.equal(await id('signalFig_p').locator('[data-phase=matched]').count(),0);
         assert(await id('spoolBoard_g').isHidden(), 'Restarting the flags clears the captured phrase');
         assert(await id('scodaBoard_g').isHidden(),'Restarting the flags clears the coda');
@@ -3381,6 +3815,10 @@ async function play(browser, url, touch, flipOnly) {
           assert(await id('bloomBoard_'+panel).isHidden(),'Restarting the flags clears Mirror Bloom on '+panel);
           assert.equal(await id('spiralBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides spiralBoard_'+panel);
           assert(await id('spiralBoard_'+panel).isHidden(),'Restarting the flags clears Bloom Spiral on '+panel);
+          assert.equal(await id('crestBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides crestBoard_'+panel);
+          assert(await id('crestBoard_'+panel).isHidden(),'Restarting the flags clears Spiral Crest on '+panel);
+          assert.equal(await id('tideBoard_'+panel).getAttribute('hidden'), '', 'Restarting the flags hides tideBoard_'+panel);
+          assert(await id('tideBoard_'+panel).isHidden(),'Restarting the flags clears Crest Tide on '+panel);
         }
         assert(await id('hocketBoard_g').isHidden(), 'A fresh flag round closes the composition');
         assert.equal(await id('signalFig_p').locator('[data-phase=current]').getAttribute('data-pulse'),'2');
@@ -5266,14 +5704,14 @@ async function offlineShortcut(browser, origin, width) {
       const manifest = await response.json();
       return manifest.shortcuts.find(link=>link.name==='Strip Countermelody').url;
     });
-    const button = page.getByRole('link',{name:'Play Bloom Spiral', exact:true});
+    const button = page.getByRole('link',{name:'Play Crest Tide', exact:true});
     const destination = new URL(await button.getAttribute('href'),origin);
     assert.equal(destination.href,new URL(shortcut,origin).href);
     const homeArt = await page.locator('.chord-seal-preview img').evaluate(img => ({src: img.getAttribute('src'), w: img.naturalWidth, h: img.naturalHeight}));
-    assert.deepEqual(homeArt, {src: 'assets/bloom-spiral.png', w: 802, h: 540}, 'Homepage renders precached 802x540 bloom-spiral.png');
+    assert.deepEqual(homeArt, {src: 'assets/crest-tide.png', w: 802, h: 540}, 'Homepage renders precached 802x540 crest-tide.png');
     await context.setOffline(true);
     const offline = await context.newPage();
-    const drawing = await offline.goto(new URL('/assets/bloom-spiral.png',origin).href);
+    const drawing = await offline.goto(new URL('/assets/crest-tide.png',origin).href);
     assert(drawing.ok() && drawing.fromServiceWorker(),'The new homepage score is cached offline');
     assert.match(drawing.headers()['content-type'],/^image\/png/);
     const response = await offline.goto(destination.href);
@@ -5682,6 +6120,50 @@ async function offlineShortcut(browser, origin, width) {
     await offline.locator('#spiralCycle_p').click();
     assert.match(await offline.locator('#spiralStatus_g').textContent(), /^Beat 1 played: Outer pair, Spiral, Both, Pick 5 \S+ and Pick 3 \S+\.$/);
     console.log('PASS offline Bloom Spiral at '+width+'px: captured rotated 3-state voices and cycled Lead -> Partner -> Both without mutating.');
+    // Beat 3 of Bloom Spiral offline unlocked Spiral Crest with backward-rotated [Center LEAD, Outer PARTNER, Inner LEAD].
+    assert(await offline.locator('#crestBoard_p').isVisible(), 'Spiral Crest unlocks offline after beat 3 of Bloom Spiral');
+    assert.equal(await offline.locator('#crestFig_g header span').textContent(), 'Crest · CENTER OUTER INNER');
+    assert.equal(await offline.locator('#crestFig_g .scoda-card[data-slot="1"] .scoda-badge').textContent(), 'PARTNER 1×');
+    for (const [action, cue] of [['Cycle',/^Beat 1 played: Center, Crest, Single, Pick 4 \S+\.$/],
+      ['Cycle',/^Beat 2 played: Outer pair, Crest, Both, Pick 5 \S+ and Pick 3 \S+\.$/],
+      ['Cycle',/^Beat 3 played: Inner pair, Crest, Both, Pick 1 \S+ and Pick 2 \S+\.$/]]) {
+      await offline.locator('#crest'+action+'_p').click();
+      assert.match(await offline.locator('#crestStatus_g').textContent(), cue);
+    }
+    await offline.locator('#crestKept_p').click();
+    await offline.locator('#crestKept_p').click();
+    assert.match(await offline.locator('#crestStatus_g').textContent(), /^Beat 2 played: Outer pair, Kept, Partner only, Pick 3 \S+\.$/);
+    console.log('PASS offline Spiral Crest at '+width+'px: captured backward-rotated 3-state voices and lifted single voices to Both without mutating.');
+    // Beat 3 of Spiral Crest offline unlocked Crest Tide with opening pair swapped [Outer BOTH, Center LEAD, Inner BOTH]; two partial Crest beats retained it.
+    assert(await offline.locator('#tideBoard_p').isVisible(), 'Crest Tide unlocks offline after beat 3 of Spiral Crest');
+    assert.equal(await offline.locator('#tideFig_g header span').textContent(), 'Tide · OUTER CENTER INNER');
+    assert.deepEqual(await offline.locator('#tideFig_g .scoda-card .scoda-badge').allTextContents(), ['BOTH 2×','CENTER 1×','BOTH 2×']);
+    for (const [action, cue] of [['Cycle',/^Beat 1 played: Outer pair, Tide, Partner only, Pick 3 \S+\.$/],
+      ['Cycle',/^Beat 2 played: Center, Tide, Single, Pick 4 \S+\.$/],
+      ['Cycle',/^Beat 3 played: Inner pair, Tide, Partner only, Pick 2 \S+\.$/]]) {
+      await offline.locator('#tide'+action+'_p').click();
+      assert.match(await offline.locator('#tideStatus_g').textContent(), cue);
+    }
+    await offline.locator('#tideKept_p').click();
+    assert.match(await offline.locator('#tideStatus_g').textContent(), /^Beat 1 played: Outer pair, Kept, Both, Pick 5 \S+ and Pick 3 \S+\.$/);
+    await offline.locator('#tideFig_p .scoda-card[data-slot="2"]').click();
+    assert.match(await offline.locator('#tideStatus_g').textContent(), /^Beat 3 upcoming: Inner pair, Both, kept or tide, Pick 1 Rest and Pick 2 /);
+    assert.equal(await offline.locator('#tideFig_g [aria-current=step]').getAttribute('data-slot'), '1');
+    // Finish the pending Crest pass [Center LEAD, Outer PARTNER] with a Kept Inner LEAD -> replaces Tide with [Outer PARTNER, Center, Inner LEAD].
+    await offline.locator('#crestKept_p').click();
+    assert.match(await offline.locator('#crestStatus_g').textContent(), /^Beat 3 played: Inner pair, Kept, Lead only, Pick 1 \S+\.$/);
+    assert.equal(await offline.locator('#tideStatus_g').textContent(), 'Beat 1 ready. Play tide or tide voice.');
+    assert.equal(await offline.locator('#tideFig_g [aria-current=step]').getAttribute('data-slot'), '0');
+    assert.equal(await offline.locator('#tideFig_g header span').textContent(), 'Tide · OUTER CENTER INNER');
+    assert.deepEqual(await offline.locator('#tideFig_g .scoda-card .scoda-badge').allTextContents(), ['PARTNER 1×','CENTER 1×','LEAD 1×']);
+    for (const [action, cue] of [['Cycle',/^Beat 1 played: Outer pair, Tide, Both, Pick 5 \S+ and Pick 3 \S+\.$/],
+      ['Kept',/^Beat 2 played: Center, Kept, Single, Pick 4 \S+\.$/],
+      ['Cycle',/^Beat 3 played: Inner pair, Tide, Both, Pick 1 \S+ and Pick 2 \S+\.$/],
+      ['Kept',/^Beat 1 played: Outer pair, Kept, Partner only, Pick 3 \S+\.$/]]) {
+      await offline.locator('#tide'+action+'_p').click();
+      assert.match(await offline.locator('#tideStatus_g').textContent(), cue);
+    }
+    console.log('PASS offline Crest Tide at '+width+'px: captured opening-pair swapped 3-state voices, ebbed Both to Partner, kept Center single, swelled Partner and Lead to Both after a replacement Crest pass, and kept Partner without mutating.');
     console.log('PASS offline Coda Unfold at '+width+'px: unfolded Center -> Inner -> Outer with kept and flipped modes.');
     console.log('PASS offline Spool Coda at '+width+'px: folded the actual last-first picks, then played the center once.');
     console.log('PASS Hocket Spool offline: consumed all five beats from both ends.');
@@ -5764,14 +6246,16 @@ async function offlineShortcut(browser, origin, width) {
   const url = new URL(/^https?:/.test(arg) ? arg : pathToFileURL(resolve(arg)).href);
   url.searchParams.set('play','countermelody');
   url.hash='pairs';
-  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot') || process.argv.includes('--pivot-mirror') || process.argv.includes('--mirror-bloom') || process.argv.includes('--bloom-spiral');
+  const flipOnly = process.argv.includes('--cutoff-flip') || process.argv.includes('--flip-weave') || process.argv.includes('--shuttle-return') || process.argv.includes('--shuttle-sampler') || process.argv.includes('--sampler-ribbon') || process.argv.includes('--ribbon-rotation') || process.argv.includes('--ribbon-keepsake') || process.argv.includes('--stitch-signals') || process.argv.includes('--signal-hocket') || process.argv.includes('--hocket-spool') || process.argv.includes('--spool-coda') || process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot') || process.argv.includes('--pivot-mirror') || process.argv.includes('--mirror-bloom') || process.argv.includes('--bloom-spiral') || process.argv.includes('--spiral-crest') || process.argv.includes('--crest-tide');
   const browser = process.env.GUIDE_BROWSER === 'webkit' ? await webkit.launch()
     : await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot') || process.argv.includes('--pivot-mirror') || process.argv.includes('--mirror-bloom') || process.argv.includes('--bloom-spiral')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
+    if ((!flipOnly || ((process.argv.includes('--coda-unfold') || process.argv.includes('--unfold-echo') || process.argv.includes('--echo-cadence') || process.argv.includes('--cadence-refrain') || process.argv.includes('--refrain-pivot') || process.argv.includes('--pivot-mirror') || process.argv.includes('--mirror-bloom') || process.argv.includes('--bloom-spiral') || process.argv.includes('--spiral-crest') || process.argv.includes('--crest-tide')) && process.env.GUIDE_BROWSER !== 'webkit')) && url.protocol !== 'file:') {
       for (const width of [390,1280]) await offlineShortcut(browser,url.origin,width);
     }
     for (const touch of [false,true]) await play(browser,url.href,touch,flipOnly);
+    console.log('PASS Crest Tide: 3rd-crest-beat opening-pair swap unlock, 3-state voices, Kept vs Tide Lead/Partner -> Both and Both -> Partner ebb, unison, rest, button/card focus preservation, mid-pass non-leak, guest isolation, replacement and clearing.');
+    console.log('PASS Spiral Crest: 3rd-spiral-beat backward-rotated unlock, 3-state voices, Kept vs Crest Lead/Partner -> Both and Both -> Lead lift, guest isolation, replacement and clearing.');
     console.log('PASS Bloom Spiral: 3rd-bloom-beat rotated unlock, 3-state voices, Kept vs Spiral Lead -> Partner -> Both cycle, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
     console.log('PASS Mirror Bloom: 3rd-mirror-beat reverse unlock, 3-state voices, Kept vs Bloom Lead -> Both -> Partner cycle, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
     console.log('PASS Pivot Mirror: 3rd-pivot-beat unlock, 3-state voices, Kept vs Mirror Lead <-> Partner swap and Both symmetry, DOM/focus preservation, mid-pass non-leak, replacement and clearing.');
