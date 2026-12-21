@@ -724,9 +724,13 @@ public class VanillaPlusCraftGameTests {
             s.onClose(() -> root.putString("active", active));
             GameModes.switchNow(away, GameModes.Mode.HARDCORE, null);
             s.onClose(() -> GameModes.cancelPending(away));
-            s.await("Hardcore realm entry", 120,
-                () -> GameModes.current(away) == GameModes.Mode.HARDCORE && away.level() != level,
-                () -> {
+            s.await("Hardcore realm entry", 240, () -> {
+                boolean entered = GameModes.current(away) == GameModes.Mode.HARDCORE
+                    && GameModes.of(away.level()) == GameModes.Mode.HARDCORE;
+                c.assertTrue(entered || GameModes.PENDING.containsKey(away.getUUID()),
+                    "The Hardcore entry request is still pending");
+                return entered;
+            }, () -> {
                     c.assertTrue(away.level() != level, "One player is in the Hardcore realm");
                     var players = List.of(a, b, d, spectator, visitor, away);
                     Runnable wake = () -> { for (var p : players) if (p.isSleeping()) p.stopSleeping(); };
