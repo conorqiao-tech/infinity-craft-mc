@@ -23,7 +23,7 @@ Research date: 2026-12-20. Versions and dependencies were read from the Modrinth
 3. **Worldgen packs only affect chunks that have not been generated yet.** Chunks that already exist stay as they are, and you get hard seams at the border. Nullscape replaces the End's `dimension_type` (height 384). Changing an existing dimension's height under saved chunks is risky. Use a **fresh world**, or a fresh copy of the world, and follow the backup discipline in [WORLD_REFRESH.md](WORLD_REFRESH.md). The launcher never regenerates terrain for you.
 4. **Polymer mods must match the patched Polymer 0.18.5 snapshot5 jar.** Current upstream builds either require a newer Polymer or bundle newer Polymer modules (details below). Fabric Loader generally selects the highest version of a duplicated nested mod. A bundled `polymer-core 0.19.x` could therefore displace the patched 0.18.5 core, or mix modules from 0.18.5 and 0.19.x. Expect to rebuild each mod against the patched jar. That is source work, not a drop-in.
 5. **Upgrading the world to 26.4 is one-way.** 26.4 has world version 5136, and snapshot 5 has 5125. Switching to the 26.4 release to get matching packs would upgrade the world, and there is no going back. That would also require new Infinity, Polymer, Geyser and Via builds.
-6. **The launcher may reject extra jars.** Whether the launcher's dependency check accepts extra jars in `fabric/mods/` is **unverified**. Test on a copy.
+6. **Launcher jar cleanup:** `server/server.py` (`lines 74–92`) only removes superseded jars whose filenames start with `MANAGED_MODS` (`Infinity-Armor-`, `fabric-api-`, `polymer-bundled-`, `Floodgate-Fabric-`, `floodgate-fabric-`, `ViaFabric-`, `ViaVersion-`, `ViaBackwards-`) when they are not pinned in `dependencies.lock.json`. Other unmanaged jars in `fabric/mods/` are left alone; still test on a copy.
 
 ## Bedrock / Geyser behaviour (general)
 
@@ -77,7 +77,7 @@ Bedrock notes: these packs are mostly function, scoreboard and recipe based, so 
 
 ## Recommended evaluation procedure (on a copy only)
 
-1. **Back up.** Use Save & Stop, then confirm the launcher's stopped-world ZIP exists under `backups/`. `verify_backup.py` is a read-only checker for backup manifests. Copy the whole server folder to a separate test folder. Don't touch the live `fabric/world`.
+1. **Back up.** Use **Save & Stop**, then click **Back up stopped world** in the local host panel (`server/dashboard.html`) and confirm the stopped-world ZIP exists under `backups/` (**Save & Stop** alone does not create a backup; the launcher only creates an automatic backup before starting an existing world). `verify_backup.py` is a read-only checker for backup manifests. Copy the whole server folder to a separate test folder. Don't touch the live `fabric/world`.
 2. **Use a fresh world on the copy.** Set a new `level-name` in the copy's `fabric/server.properties` (and `level-type` if needed). Put the data pack zips in `<new world>/datapacks/` **before** the first start, so they shape the world from its first chunk.
 3. **Start the test server and check the console** for pack-format warnings and worldgen or registry parse errors. Then run `/version` (it reports data pack version 125) and `/datapack list`. Make sure each pack shows as enabled.
 4. **Check the world.** Teleport to unexplored areas (`/locate biome`, `/locate structure`). Confirm new terrain and structures appear, and that old chunks are untouched if you used a world copy.
@@ -94,4 +94,4 @@ Bedrock notes: these packs are mostly function, scoreboard and recipe based, so 
 - Whether vanilla or Bedrock clients can join with YUNG's API installed. Bedrock rendering of Friends&Foes mobs, Construction Wand items and Polydex tooltips.
 - Whether Dungeons and Taverns' language strings fall back cleanly without the client resource pack.
 - Amplified Nether's incompatibility with Incendium. Vanilla Tweaks' redistribution terms.
-- Whether the launcher's dependency check accepts extra jars in `fabric/mods/`.
+- How extra unmanaged jars interact with future launcher/runtime upgrades beyond `server/server.py`'s `MANAGED_MODS` cleanup list.

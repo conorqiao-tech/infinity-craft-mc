@@ -1,12 +1,15 @@
 package dev.convergence;
 
+import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -38,6 +41,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.component.Tool;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -54,11 +59,23 @@ import net.minecraft.world.phys.Vec3;
  */
 final class VanillaPlusCraft {
     static final String TIMBER_OFF = "vanilla_plus_timber_off";
-    static final int MAX_LOGS = 64, TIMBER_RADIUS = 8, TIMBER_HEIGHT = 32;
+    static final int MAX_LOGS = 64, TIMBER_RADIUS = 4, TIMBER_HEIGHT = 32, MIN_NATURAL_LEAVES = 2;
     static final int MENU_SIZE = 27, GUIDE = 4, CLOSE = 22, QUICK_REPEATS = 8;
     static final int SLEEP_STABLE_TICKS = 20, SLEEP_MESSAGE_GAP = 10;
+    private static final long NIGHT_START = 12542L, NIGHT_END = 23459L;
     private static final int MAIN_SLOTS = 36;
     private static final Map<GameModes.Mode, SleepVote> VOTES = new EnumMap<>(GameModes.Mode.class);
+    private static final Map<Block, Set<Block>> LOG_LEAVES = Map.of(
+        Blocks.OAK_LOG, Set.of(Blocks.OAK_LEAVES, Blocks.AZALEA_LEAVES, Blocks.FLOWERING_AZALEA_LEAVES),
+        Blocks.SPRUCE_LOG, Set.of(Blocks.SPRUCE_LEAVES),
+        Blocks.BIRCH_LOG, Set.of(Blocks.BIRCH_LEAVES),
+        Blocks.JUNGLE_LOG, Set.of(Blocks.JUNGLE_LEAVES),
+        Blocks.ACACIA_LOG, Set.of(Blocks.ACACIA_LEAVES),
+        Blocks.DARK_OAK_LOG, Set.of(Blocks.DARK_OAK_LEAVES),
+        Blocks.PALE_OAK_LOG, Set.of(Blocks.PALE_OAK_LEAVES),
+        Blocks.MANGROVE_LOG, Set.of(Blocks.MANGROVE_LEAVES),
+        Blocks.CHERRY_LOG, Set.of(Blocks.CHERRY_LEAVES),
+        Blocks.POPLAR_LOG, Set.of(Blocks.RED_POPLAR_LEAVES, Blocks.ORANGE_POPLAR_LEAVES, Blocks.YELLOW_POPLAR_LEAVES));
     private static boolean felling;
 
     private VanillaPlusCraft() {}
@@ -104,6 +121,13 @@ final class VanillaPlusCraft {
 
     static void register() {
         UseBlockCallback.EVENT.register(VanillaPlusCraft::use);
+        // Tell Polymer this vanilla-block open handled the click so follow-up use packets do not fire a held item.
+        PolymerBlockUtils.POLYMER_BLOCK_INTERACTION_CHECK.register(
+            (state, player, hand, stack, world, hit, result) ->
+                hand == InteractionHand.MAIN_HAND && state.is(Blocks.FLETCHING_TABLE)
+                    && result == InteractionResult.SUCCESS_SERVER
+                    && player.containerMenu instanceof Handler handler
+                    && handler.owner == player && handler.table.equals(hit.getBlockPos()));
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (player instanceof ServerPlayer p && world instanceof ServerLevel level) timber(p, level, pos, state);
         });
@@ -118,9 +142,14 @@ final class VanillaPlusCraft {
 
     // ---- Shared gates -------------------------------------------------------------------------
 
-    /** Active, alive, non-spectator players in a Survival, Hardcore or Creative world that matches their mode. */
+    private static boolean activePlayer(ServerPlayer p) {
+        return p != null && !p.isRemoved() && !p.hasDisconnected() && p.connection != null
+            && p.level().getServer().getPlayerList().getPlayer(p.getUUID()) == p;
+    }
+
+    /** Active, alive, non-spectator, non-Adventure players in a Survival, Hardcore or Creative world matching their mode. */
     static boolean usable(ServerPlayer p) {
-        if (!ServerMenu.allowed(p)) return false;
+        if (!ServerMenu.allowed(p) || p.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) return false;
         var mode = GameModes.current(p);
         return (mode == GameModes.Mode.SURVIVAL || mode == GameModes.Mode.HARDCORE || mode == GameModes.Mode.CREATIVE)
             && GameModes.of(p.level()) == mode;
@@ -143,9 +172,7 @@ final class VanillaPlusCraft {
         if (!(player instanceof ServerPlayer p) || !(level instanceof ServerLevel world) || hand != InteractionHand.MAIN_HAND
             || p.isShiftKeyDown() || !world.getBlockState(hit.getBlockPos()).is(Blocks.FLETCHING_TABLE)
             || custom(p.getMainHandItem()) || custom(p.getOffhandItem())) return InteractionResult.PASS;
-        if (open(p, hit.getBlockPos())) return InteractionResult.SUCCESS_SERVER;
-        if (!usable(p)) Convergence.say(p, Outcome.REFUSED.message);
-        return InteractionResult.PASS;
+        return open(p, hit.getBlockPos()) ? InteractionResult.SUCCESS_SERVER : InteractionResult.PASS;
     }
 
     static boolean open(ServerPlayer p, BlockPos table) {
@@ -185,8 +212,9 @@ final class VanillaPlusCraft {
         @Override public boolean stillValid(Player p) {
             return p == owner && owner.connection == connection && owner.containerMenu == this && usable(owner)
                 && owner.level() == world && GameModes.current(owner) == mode
-                && world.getBlockState(table).is(Blocks.FLETCHING_TABLE)
-                && owner.distanceToSqr(Vec3.atCenterOf(table)) <= 64;
+                && owner.distanceToSqr(Vec3.atCenterOf(table)) <= 64
+                && editable(owner, world, table)
+                && world.getBlockState(table).is(Blocks.FLETCHING_TABLE);
         }
         @Override public ItemStack quickMoveStack(Player p, int slot) { return ItemStack.EMPTY; }
         @Override public void setSelectedBundleItemIndex(int slot, int selected) {}
@@ -211,7 +239,15 @@ final class VanillaPlusCraft {
     }
 
     private static boolean plain(ItemStack stack, Item item) {
-        return stack.is(item) && !custom(stack);
+        return stack.is(item) && !custom(stack) && stack.getComponentsPatch().isEmpty();
+    }
+
+    private static boolean vanillaPotion(ItemStack stack) {
+        if (!stack.is(Items.POTION) || custom(stack)) return false;
+        if (!stack.getComponentsPatch().forget(type -> type == DataComponents.POTION_CONTENTS).isEmpty()) return false;
+        var contents = stack.get(DataComponents.POTION_CONTENTS);
+        return contents != null && contents.isPotionWithoutCustomEffects() && contents.hasEffects()
+            && contents.customColor().isEmpty() && contents.customName().isEmpty();
     }
 
     /** Any stack of an ingredient type above its normal limit blocks the whole recipe. */
@@ -221,13 +257,21 @@ final class VanillaPlusCraft {
         return false;
     }
 
+    /** Takes from the smallest matching stacks first so exact-fit stacks empty slots for outputs. */
     private static boolean take(List<ItemStack> slots, Predicate<ItemStack> wanted, int count) {
+        var matching = new ArrayList<Integer>();
         int available = 0;
-        for (var stack : slots) if (wanted.test(stack)) available += stack.getCount();
-        if (available < count) return false;
-        for (var stack : slots) {
-            if (count == 0) break;
+        for (int i = 0; i < slots.size(); i++) {
+            var stack = slots.get(i);
             if (!wanted.test(stack)) continue;
+            matching.add(i);
+            available += stack.getCount();
+        }
+        if (available < count) return false;
+        matching.sort(Comparator.comparingInt(i -> slots.get(i).getCount()));
+        for (int idx : matching) {
+            if (count == 0) break;
+            var stack = slots.get(idx);
             int used = Math.min(count, stack.getCount());
             stack.shrink(used);
             count -= used;
@@ -283,15 +327,12 @@ final class VanillaPlusCraft {
             case TIPPED_ARROWS -> {
                 if (oversized(slots, Items.ARROW, Items.POTION, Items.TIPPED_ARROW, Items.GLASS_BOTTLE)) yield Outcome.OVERSIZED;
                 int potion = -1;
-                for (int i = 0; i < slots.size() && potion < 0; i++) {
-                    var stack = slots.get(i);
-                    var contents = stack.get(DataComponents.POTION_CONTENTS);
-                    if (plain(stack, Items.POTION) && contents != null && contents.hasEffects()) potion = i;
-                }
+                for (int i = 0; i < slots.size() && potion < 0; i++)
+                    if (vanillaPotion(slots.get(i))) potion = i;
                 if (potion < 0) yield Outcome.MISSING;
                 PotionContents contents = slots.get(potion).get(DataComponents.POTION_CONTENTS);
                 if (!take(slots, s -> plain(s, Items.ARROW), 8)) yield Outcome.MISSING;
-                slots.get(potion).shrink(1);
+                slots.set(potion, ItemStack.EMPTY);
                 var arrows = new ItemStack(Items.TIPPED_ARROW, 8);
                 arrows.set(DataComponents.POTION_CONTENTS, contents);
                 yield give(slots, arrows) && give(slots, new ItemStack(Items.GLASS_BOTTLE)) ? Outcome.CRAFTED : Outcome.NO_ROOM;
@@ -324,6 +365,7 @@ final class VanillaPlusCraft {
     }
 
     static int setTimber(ServerPlayer p, boolean enabled) {
+        if (!activePlayer(p)) return 0;
         if (enabled) GameModes.state(p).remove(TIMBER_OFF);
         else GameModes.state(p).putBoolean(TIMBER_OFF, true);
         PlayerPersistence.save(p);
@@ -340,31 +382,88 @@ final class VanillaPlusCraft {
 
     /**
      * Fabric's break callback runs before vanilla wears the axe for the log the player broke, so one
-     * point is reserved for that pending break and one more is always left on the axe.
+     * break's wear is reserved for that pending break and one more is always left on the axe.
      */
     private static boolean axeReady(ServerPlayer p) {
         var axe = p.getMainHandItem();
-        return vanillaAxe(axe) && (p.hasInfiniteMaterials() || !axe.isDamageableItem() || axe.getDamageValue() < axe.getMaxDamage() - 2);
+        if (!vanillaAxe(axe)) return false;
+        if (p.hasInfiniteMaterials() || !axe.isDamageableItem()) return true;
+        Tool tool = axe.get(DataComponents.TOOL);
+        int perBreak = tool != null ? Math.max(0, tool.damagePerBlock()) : 1;
+        return perBreak == 0 || axe.getDamageValue() + 2L * perBreak < axe.getMaxDamage();
     }
 
     private static boolean trunk(BlockState state) {
-        return state.is(BlockTags.LOGS) && !net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().startsWith("stripped_");
+        return state.is(BlockTags.LOGS) && LOG_LEAVES.containsKey(state.getBlock());
     }
 
-    /** Matching logs above the broken one, joined face, edge or corner, within a tree-sized box. */
+    private static boolean matchingNaturalLeaf(ServerLevel level, BlockPos pos, Set<Block> leaves) {
+        if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return false;
+        var state = level.getBlockState(pos);
+        return state.getBlock() instanceof LeavesBlock && leaves.contains(state.getBlock())
+            && state.hasProperty(LeavesBlock.PERSISTENT) && !state.getValue(LeavesBlock.PERSISTENT);
+    }
+
+    private static int matchingNaturalLeafCount(ServerLevel level, BlockPos pos, Set<Block> leaves) {
+        int count = 0;
+        for (var face : Direction.values()) if (matchingNaturalLeaf(level, pos.relative(face), leaves)) count++;
+        return count;
+    }
+
+    /**
+     * Returns the broken log alone (1×1 trunk), or all four corners if the broken log belongs to a
+     * full 2×2 square of the same log species where every corner also continues straight up.
+     */
+    private static Set<BlockPos> trunkBase(ServerPlayer p, ServerLevel level, BlockPos origin, Block species) {
+        for (int ox = -1; ox <= 0; ox++) for (int oz = -1; oz <= 0; oz++) {
+            var square = new HashSet<BlockPos>();
+            boolean ok = true;
+            for (int dx = 0; dx <= 1 && ok; dx++) for (int dz = 0; dz <= 1 && ok; dz++) {
+                var corner = origin.offset(ox + dx, 0, oz + dz);
+                var above = corner.above();
+                boolean baseLog = corner.equals(origin) || (editable(p, level, corner) && level.getBlockState(corner).is(species));
+                boolean upLog = editable(p, level, above) && level.getBlockState(above).is(species);
+                if (!baseLog || !upLog) ok = false;
+                else square.add(corner.immutable());
+            }
+            if (ok) return square;
+        }
+        return Set.of(origin.immutable());
+    }
+
+    private static boolean inTrunk(BlockPos pos, Set<BlockPos> base) {
+        for (var root : base) if (pos.getX() == root.getX() && pos.getZ() == root.getZ()) return true;
+        return false;
+    }
+
+    /**
+     * Orthogonal (6-neighbor) upward search restricted to the trunk column(s) plus crown logs
+     * directly touching matching-species natural leaves, so adjacent cabin walls are never felled.
+     */
     static List<BlockPos> cluster(ServerPlayer p, ServerLevel level, BlockPos origin, Block species) {
+        var leaves = LOG_LEAVES.getOrDefault(species, Set.of());
+        if (leaves.isEmpty()) return List.of();
+        var base = trunkBase(p, level, origin, species);
         var found = new ArrayList<BlockPos>();
         var seen = new HashSet<BlockPos>();
         var queue = new ArrayDeque<BlockPos>();
         seen.add(origin.immutable());
         queue.add(origin.immutable());
+        for (var root : base) {
+            if (found.size() >= MAX_LOGS || !seen.add(root)) continue;
+            found.add(root);
+            queue.add(root);
+        }
         while (!queue.isEmpty() && found.size() < MAX_LOGS) {
             var at = queue.removeFirst();
-            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
-                var next = at.offset(dx, dy, dz);
-                if (found.size() >= MAX_LOGS || !seen.add(next) || next.getY() < origin.getY() || next.getY() > origin.getY() + TIMBER_HEIGHT
-                    || Math.abs(next.getX() - origin.getX()) > TIMBER_RADIUS || Math.abs(next.getZ() - origin.getZ()) > TIMBER_RADIUS
+            for (var dir : Direction.values()) {
+                var next = at.relative(dir);
+                if (found.size() >= MAX_LOGS || !seen.add(next) || next.getY() < origin.getY()
+                    || next.getY() > origin.getY() + TIMBER_HEIGHT
+                    || Math.abs(next.getX() - origin.getX()) > TIMBER_RADIUS
+                    || Math.abs(next.getZ() - origin.getZ()) > TIMBER_RADIUS
                     || !editable(p, level, next) || !level.getBlockState(next).is(species)) continue;
+                if (!inTrunk(next, base) && (next.getY() <= origin.getY() || matchingNaturalLeafCount(level, next, leaves) < MIN_NATURAL_LEAVES)) continue;
                 found.add(next);
                 queue.add(next);
             }
@@ -372,16 +471,19 @@ final class VanillaPlusCraft {
         return found;
     }
 
-    /** True only when generated (non-persistent) leaves touch the trunk; player-placed leaves are persistent. */
-    static boolean naturalCanopy(ServerLevel level, BlockPos origin, List<BlockPos> logs) {
-        var trunk = new ArrayList<BlockPos>(logs);
-        trunk.add(origin);
-        for (var log : trunk) for (var face : Direction.values()) {
-            var near = log.relative(face);
-            if (level.getChunkSource().getChunkNow(near.getX() >> 4, near.getZ() >> 4) == null) continue;
-            var state = level.getBlockState(near);
-            if (state.getBlock() instanceof LeavesBlock && state.hasProperty(LeavesBlock.PERSISTENT)
-                && !state.getValue(LeavesBlock.PERSISTENT)) return true;
+    /** True only when at least two distinct matching-species natural leaves touch upper cluster logs. */
+    static boolean naturalCanopy(ServerLevel level, BlockPos origin, Block species, List<BlockPos> logs) {
+        var leaves = LOG_LEAVES.getOrDefault(species, Set.of());
+        if (leaves.isEmpty()) return false;
+        var matched = new HashSet<BlockPos>();
+        for (var log : logs) {
+            if (log.getY() <= origin.getY()) continue;
+            for (var face : Direction.values()) {
+                var near = log.relative(face);
+                if (!matchingNaturalLeaf(level, near, leaves)) continue;
+                matched.add(near);
+                if (matched.size() >= MIN_NATURAL_LEAVES) return true;
+            }
         }
         return false;
     }
@@ -392,14 +494,14 @@ final class VanillaPlusCraft {
     }
 
     /**
-     * After vanilla breaks the first log, fell the rest of a natural tree through the player's own
-     * block-breaking path: protection hooks, drops, Fortune/Silk Touch, mined stats, exhaustion and
-     * Unbreaking-aware axe wear all stay vanilla. Stops before the axe's last durability point.
+     * After vanilla breaks the first log, fell up to 64 additional logs of a natural tree through
+     * the player's normal block-breaking path: protection hooks, drops, Fortune/Silk Touch, mined
+     * stats, exhaustion and Unbreaking-aware axe wear all stay vanilla.
      */
     static int timber(ServerPlayer p, ServerLevel level, BlockPos origin, BlockState broken) {
         if (!trunk(broken) || !timberReady(p, level)) return 0;
         var logs = cluster(p, level, origin, broken.getBlock());
-        if (logs.isEmpty() || !naturalCanopy(level, origin, logs)) return 0;
+        if (logs.isEmpty() || !naturalCanopy(level, origin, broken.getBlock(), logs)) return 0;
         int felled = 0;
         felling = true;
         try {
@@ -435,6 +537,33 @@ final class VanillaPlusCraft {
 
     enum SleepResult { IDLE, WAITING, SKIPPED }
 
+    enum SkipOutcome {
+        NONE(""),
+        NIGHT("night skipped"),
+        WEATHER("storm cleared"),
+        BOTH("night skipped and weather cleared");
+
+        final String text;
+
+        SkipOutcome(String text) { this.text = text; }
+    }
+
+    /** Clock-based night window (12542..23459), independent of thunderstorm skylight darkening. */
+    static boolean isNight(ServerLevel level) {
+        if (level.dimensionType().hasFixedTime() || level.dimensionType().defaultClock().isEmpty()) return false;
+        long timeOfDay = Math.floorMod(level.getDefaultClockTime(), 24000L);
+        return timeOfDay >= NIGHT_START && timeOfDay <= NIGHT_END;
+    }
+
+    private static boolean canSkipTime(ServerLevel level, boolean night) {
+        return night && level.getGameRules().get(GameRules.ADVANCE_TIME) && level.dimensionType().defaultClock().isPresent();
+    }
+
+    private static boolean canClearWeather(ServerLevel level) {
+        var weather = level.getWeatherData();
+        return (weather.isThundering() || weather.isRaining()) && level.getGameRules().get(GameRules.ADVANCE_WEATHER);
+    }
+
     /** Alive, non-spectator, active players in this mode's own world; other modes and dimensions never count. */
     static Tally tally(ServerLevel level, GameModes.Mode mode, Collection<? extends ServerPlayer> candidates) {
         var server = level.getServer();
@@ -457,7 +586,10 @@ final class VanillaPlusCraft {
     }
 
     static SleepResult tickVote(SleepVote vote, ServerLevel level, GameModes.Mode mode, Collection<? extends ServerPlayer> candidates, int now) {
-        if (mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE) return SleepResult.IDLE;
+        if ((mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE) || !level.canSleepThroughNights()) {
+            vote.reset();
+            return SleepResult.IDLE;
+        }
         var tally = tally(level, mode, candidates);
         if (tally.sleeping() == 0) { vote.reset(); return SleepResult.IDLE; }
         if ((tally.sleeping() != vote.sleeping || tally.total() != vote.total) && now - vote.sentAt >= SLEEP_MESSAGE_GAP) {
@@ -466,15 +598,17 @@ final class VanillaPlusCraft {
             vote.sentAt = now;
             announce(vote, tally, tally.text());
         }
-        // Leave daytime and clear skies alone, including right after vanilla's own night skip.
-        boolean night = level.isDarkOutside(), storm = level.getWeatherData().isThundering();
-        if (!tally.enough() || !(night || storm)) { vote.readySince = -1; return SleepResult.WAITING; }
+        // Check night from the clock (not weather-darkened skylight) and skip retrying when nothing can change.
+        boolean night = isNight(level), storm = level.getWeatherData().isThundering();
+        boolean actionable = canSkipTime(level, night) || (canClearWeather(level) && (storm || night));
+        if (!tally.enough() || !(night || storm) || !actionable) { vote.readySince = -1; return SleepResult.WAITING; }
         if (vote.readySince < 0) vote.readySince = now;
         if (now - vote.readySince < SLEEP_STABLE_TICKS) return SleepResult.WAITING;
-        if (!skip(level, night)) { vote.readySince = -1; return SleepResult.WAITING; }
+        var outcome = skip(level, night);
+        if (outcome == SkipOutcome.NONE) { vote.readySince = -1; return SleepResult.WAITING; }
         vote.reset();
         vote.sentAt = now;
-        announce(vote, tally, tally.sleeping() + "/" + tally.total() + " slept • " + (night ? "night skipped" : "storm cleared"));
+        announce(vote, tally, tally.sleeping() + "/" + tally.total() + " slept • " + outcome.text);
         return SleepResult.SKIPPED;
     }
 
@@ -483,23 +617,22 @@ final class VanillaPlusCraft {
         for (var p : tally.eligible()) p.sendOverlayMessage(Component.literal(text));
     }
 
-    /** Mirrors vanilla's own night skip, but only for the parts that apply now and respect the time/weather rules. */
-    static boolean skip(ServerLevel level, boolean night) {
-        var rules = level.getGameRules();
-        var weather = level.getWeatherData();
-        boolean changed = false;
+    /** Mirrors vanilla's own night skip, reporting accurately whether time, weather, or both changed. */
+    static SkipOutcome skip(ServerLevel level, boolean night) {
+        boolean movedTime = false, clearedWeather = false;
         var clock = level.dimensionType().defaultClock();
-        if (night && rules.get(GameRules.ADVANCE_TIME) && clock.isPresent())
-            changed = level.clockManager().moveToTimeMarker(clock.get(), ClockTimeMarkers.WAKE_UP_FROM_SLEEP)
+        if (canSkipTime(level, night) && clock.isPresent())
+            movedTime = level.clockManager().moveToTimeMarker(clock.get(), ClockTimeMarkers.WAKE_UP_FROM_SLEEP)
                 == net.minecraft.world.clock.ServerClockManager.MoveResult.MOVED;
-        if ((weather.isThundering() || weather.isRaining()) && rules.get(GameRules.ADVANCE_WEATHER)) {
+        if (canClearWeather(level)) {
             level.resetWeatherCycle();
-            changed = true;
+            clearedWeather = true;
         }
-        if (!changed) return false;
-        for (var p : List.copyOf(level.players())) if (p.isSleeping()) p.stopSleepInBed(false, true);
+        if (!movedTime && !clearedWeather) return SkipOutcome.NONE;
+        for (var p : List.copyOf(level.players())) if (p.isSleeping()) p.stopSleepInBed(false, false);
         level.updateSleepingPlayerList();
         level.updateSkyBrightness();
-        return true;
+        if (movedTime && clearedWeather) return SkipOutcome.BOTH;
+        return movedTime ? SkipOutcome.NIGHT : SkipOutcome.WEATHER;
     }
 }

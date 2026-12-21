@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -16,18 +17,26 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.component.ChargedProjectiles;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.Tool;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.BedBlock;
@@ -213,14 +222,80 @@ public class VanillaPlusCraftGameTests {
             c.assertValueEqual(inv.getItem(14).getDamageValue(), 0, "The crossbow's repair is capped at full durability");
             c.assertValueEqual(count(p, Items.STRING), 0, "The crossbow also uses two string");
 
-            inv.setItem(20, new ItemStack(Items.FLINT, 3));
-            inv.setItem(21, new ItemStack(Items.STICK, 3));
-            inv.setItem(22, new ItemStack(Items.FEATHER, 3));
+            inv.setItem(20, new ItemStack(Items.FLINT, 10));
+            inv.setItem(21, new ItemStack(Items.STICK, 10));
+            inv.setItem(22, new ItemStack(Items.FEATHER, 10));
             menu.clicked(VanillaPlusCraft.Recipe.BULK_ARROWS.slot, 0, ContainerInput.QUICK_MOVE, p);
-            c.assertValueEqual(count(p, Items.ARROW), 24, "Shift-click crafts every complete set it can");
-            c.assertValueEqual(count(p, Items.FLINT), 0, "Shift-click stops when an ingredient runs out");
+            c.assertValueEqual(count(p, Items.ARROW), 64, "Shift-click caps at eight crafts per click");
+            c.assertValueEqual(count(p, Items.FLINT), 2, "Two flint remain after the eight-craft cap");
+
+            inv.clearContent();
+            var hotbarBow = new ItemStack(Items.BOW);
+            hotbarBow.setDamageValue(200);
+            var bagBow = new ItemStack(Items.BOW);
+            bagBow.setDamageValue(200);
+            inv.setItem(0, bagBow);
+            inv.setItem(4, hotbarBow);
+            inv.setSelectedSlot(4);
+            inv.setItem(10, new ItemStack(Items.STRING, 2));
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.RESTRING), VanillaPlusCraft.Outcome.CRAFTED, "Restring prefers the selected hotbar bow");
+            c.assertValueEqual(inv.getItem(4).getDamageValue(), 200 - (hotbarBow.getMaxDamage() + 1) / 2, "Selected hotbar bow was restrung");
+            c.assertValueEqual(inv.getItem(0).getDamageValue(), 200, "Other bow in inventory was untouched");
+
+            // Exact-fit full inventory: arrow stacks 9 then 8 + potion must empty the 8-stack to fit both outputs.
+            inv.clearContent();
+            inv.setItem(0, new ItemStack(Items.ARROW, 9));
+            inv.setItem(1, new ItemStack(Items.ARROW, 8));
+            inv.setItem(2, potion());
+            for (int i = 3; i < 36; i++) inv.setItem(i, new ItemStack(Items.DIRT, 64));
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.TIPPED_ARROWS), VanillaPlusCraft.Outcome.CRAFTED,
+                "Tipped arrows empty the smallest exact-fit arrow stack so both outputs fit");
+            c.assertValueEqual(count(p, Items.ARROW), 9, "Nine arrows remain from the larger stack");
+            c.assertValueEqual(count(p, Items.TIPPED_ARROW), 8, "Eight tipped arrows fit");
+            c.assertValueEqual(count(p, Items.GLASS_BOTTLE), 1, "The glass bottle fits");
+
+            // Full inventory where two 9-arrow stacks cannot empty a second slot: refuse with NO_ROOM and lose nothing.
+            inv.clearContent();
+            inv.setItem(0, new ItemStack(Items.ARROW, 9));
+            inv.setItem(1, new ItemStack(Items.ARROW, 9));
+            inv.setItem(2, potion());
+            for (int i = 3; i < 36; i++) inv.setItem(i, new ItemStack(Items.DIRT, 64));
+            var noRoomTipped = snapshot(p);
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.TIPPED_ARROWS), VanillaPlusCraft.Outcome.NO_ROOM,
+                "Tipped arrows refuse when only one slot frees up for two outputs");
+            unchanged(c, p, noRoomTipped, "NO_ROOM tipped arrows refusal loses nothing");
+
             menu.clicked(VanillaPlusCraft.CLOSE, 0, ContainerInput.PICKUP, p);
             c.assertTrue(p.containerMenu == p.inventoryMenu, "Close returns to the inventory");
+
+            // Real two-packet sequence: opening the table with a charged crossbow suppresses follow-up item use.
+            p.connection.resetPosition();
+            for (var j : s.players) j.drain();
+            var charged = new ItemStack(Items.CROSSBOW);
+            charged.set(DataComponents.CHARGED_PROJECTILES, ChargedProjectiles.ofNonEmpty(List.of(new ItemStack(Items.ARROW))));
+            p.setItemInHand(InteractionHand.MAIN_HAND, charged);
+            var existingArrows = new HashSet<UUID>();
+            for (var arrow : c.getLevel().getEntitiesOfClass(AbstractArrow.class, s.area().inflate(16))) existingArrows.add(arrow.getUUID());
+            var hit = new BlockHitResult(Vec3.atCenterOf(table).add(0, .5, 0), Direction.UP, table, false);
+            p.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND, hit, 1));
+            c.assertTrue(p.containerMenu instanceof VanillaPlusCraft.Handler, "Crossbow click still opens the Fletching Table");
+            p.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 2, p.getYRot(), p.getXRot()));
+            var stillCharged = p.getMainHandItem().get(DataComponents.CHARGED_PROJECTILES);
+            c.assertTrue(stillCharged != null && !stillCharged.isEmpty(), "Follow-up use packet does not fire the charged crossbow");
+            c.assertTrue(c.getLevel().getEntitiesOfClass(AbstractArrow.class, s.area().inflate(16),
+                a -> !existingArrows.contains(a.getUUID())).isEmpty(), "No arrow projectile is spawned");
+            p.closeContainer();
+            // Sanity check: once the client tick ends, the same charged crossbow really does fire on handleUseItem.
+            try {
+                p.connection.handleClientTickEnd(net.minecraft.network.protocol.game.ServerboundClientTickEndPacket.INSTANCE);
+                p.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 3, p.getYRot(), p.getXRot()));
+                var afterTick = p.getMainHandItem().get(DataComponents.CHARGED_PROJECTILES);
+                c.assertTrue(afterTick == null || afterTick.isEmpty(), "After tick end, the crossbow fires normally");
+            } finally {
+                for (var arrow : c.getLevel().getEntitiesOfClass(AbstractArrow.class, s.area().inflate(16),
+                    a -> !existingArrows.contains(a.getUUID()))) arrow.discard();
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             s.succeed();
         });
     }
@@ -243,6 +318,31 @@ public class VanillaPlusCraftGameTests {
             var taggedFlint = snapshot(p);
             c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.BULK_ARROWS), VanillaPlusCraft.Outcome.MISSING, "Custom-data flint is never an ingredient");
             unchanged(c, p, taggedFlint, "The custom item stays");
+
+            var namedFlint = new ItemStack(Items.FLINT);
+            namedFlint.set(DataComponents.CUSTOM_NAME, Component.literal("Lucky Flint"));
+            inv.setItem(0, namedFlint);
+            var namedSnap = snapshot(p);
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.BULK_ARROWS), VanillaPlusCraft.Outcome.MISSING, "Named ingredients are rejected");
+            unchanged(c, p, namedSnap, "The named ingredient stays");
+
+            inv.clearContent();
+            inv.setItem(0, new ItemStack(Items.ARROW, 8));
+            var water = new ItemStack(Items.POTION);
+            water.set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.WATER));
+            inv.setItem(1, water);
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.TIPPED_ARROWS), VanillaPlusCraft.Outcome.MISSING, "Water bottles are refused");
+            var customEffectPotion = new ItemStack(Items.POTION);
+            customEffectPotion.set(DataComponents.POTION_CONTENTS,
+                new PotionContents(Optional.empty(), Optional.empty(), List.of(new MobEffectInstance(MobEffects.SPEED, 200)), Optional.empty()));
+            inv.setItem(1, customEffectPotion);
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.TIPPED_ARROWS), VanillaPlusCraft.Outcome.MISSING, "Custom-effect-only potions are refused");
+            var customColorPotion = new ItemStack(Items.POTION);
+            customColorPotion.set(DataComponents.POTION_CONTENTS,
+                new PotionContents(Optional.of(Potions.SWIFTNESS), Optional.of(0x123456), List.of(), Optional.empty()));
+            inv.setItem(1, customColorPotion);
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.TIPPED_ARROWS), VanillaPlusCraft.Outcome.MISSING, "Custom-color potions are refused");
+            c.assertValueEqual(count(p, Items.ARROW), 8, "Refused potions leave arrows intact");
 
             inv.clearContent();
             inv.setItem(0, new ItemStack(Items.FLINT, 2));
@@ -298,6 +398,12 @@ public class VanillaPlusCraftGameTests {
             } finally { GameModes.TRANSITIONS.remove(p.getUUID()); }
             p.setGameMode(GameType.SPECTATOR);
             c.assertFalse(VanillaPlusCraft.open(p, table), "Spectators cannot open the table");
+            p.setGameMode(GameType.ADVENTURE);
+            c.assertFalse(VanillaPlusCraft.open(p, table), "Adventure players cannot open the table");
+            c.assertValueEqual(VanillaPlusCraft.craft(p, VanillaPlusCraft.Recipe.RESTRING), VanillaPlusCraft.Outcome.REFUSED, "Adventure crafting is refused");
+            c.assertValueEqual(VanillaPlusCraft.use(p, c.getLevel(), InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(table).add(0, .5, 0), Direction.UP, table, false)), InteractionResult.PASS,
+                "Decorative or blocked clicks silently return PASS");
             p.setGameMode(GameType.SURVIVAL);
 
             inv.clearContent();
@@ -307,6 +413,54 @@ public class VanillaPlusCraftGameTests {
             inv.setItem(6, new ItemStack(Items.STRING, 2));
             use(p, table);
             var menu = menu(c, p);
+            var blocked = snapshot(p);
+            for (var input : List.of(ContainerInput.SWAP, ContainerInput.CLONE, ContainerInput.THROW, ContainerInput.PICKUP_ALL, ContainerInput.QUICK_CRAFT))
+                menu.clicked(VanillaPlusCraft.Recipe.RESTRING.slot, 0, input, p);
+            menu.clicked(-999, 0, ContainerInput.PICKUP, p);
+            menu.setCarried(new ItemStack(Items.DIRT));
+            menu.clicked(VanillaPlusCraft.Recipe.RESTRING.slot, 0, ContainerInput.PICKUP, p);
+            menu.setCarried(ItemStack.EMPTY);
+            unchanged(c, p, blocked, "Unsupported click types, outside clicks and carried cursors craft nothing");
+
+            var savedPos = p.position();
+            p.setPos(savedPos.x + 12, savedPos.y, savedPos.z);
+            menu.clicked(VanillaPlusCraft.Recipe.RESTRING.slot, 0, ContainerInput.PICKUP, p);
+            c.assertTrue(p.containerMenu == p.inventoryMenu, "Moving beyond eight blocks closes the screen");
+            unchanged(c, p, blocked, "A distant click crafts nothing");
+            p.setPos(savedPos.x, savedPos.y, savedPos.z);
+
+            use(p, table);
+            menu = menu(c, p);
+            var oldConnection = p.connection;
+            var border = c.getLevel().getWorldBorder();
+            double oldSize = border.getSize(), oldCx = border.getCenterX(), oldCz = border.getCenterZ();
+            try {
+                border.setCenter(table.getX() + 100, table.getZ() + 100);
+                border.setSize(4);
+                menu.clicked(VanillaPlusCraft.Recipe.RESTRING.slot, 0, ContainerInput.PICKUP, p);
+            } finally {
+                border.setCenter(oldCx, oldCz);
+                border.setSize(oldSize);
+            }
+            c.assertTrue(p.containerMenu == p.inventoryMenu, "Losing editable permission closes the screen");
+            unchanged(c, p, blocked, "Permission-loss click crafts nothing");
+
+            use(p, table);
+            menu = menu(c, p);
+            var staleConn = new NativePlayConnection(c.getLevel().registryAccess());
+            try {
+                p.connection = new net.minecraft.server.network.ServerGamePacketListenerImpl(
+                    s.server, staleConn.connection, p, net.minecraft.server.network.CommonListenerCookie.createInitial(p.getGameProfile(), false));
+                menu.clicked(VanillaPlusCraft.Recipe.RESTRING.slot, 0, ContainerInput.PICKUP, p);
+                unchanged(c, p, blocked, "A replaced connection cannot click an old screen");
+            } finally {
+                p.connection = oldConnection;
+                staleConn.channel.finishAndReleaseAll();
+                p.closeContainer();
+            }
+
+            use(p, table);
+            menu = menu(c, p);
             p.setGameMode(GameType.SPECTATOR);
             var stale = snapshot(p);
             menu.clicked(VanillaPlusCraft.Recipe.RESTRING.slot, 0, ContainerInput.PICKUP, p);
@@ -367,7 +521,7 @@ public class VanillaPlusCraftGameTests {
     }
 
     private static void clear(Scenario s, int x, int z) {
-        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) for (int y = 2; y <= 8; y++)
+        for (int dx = -2; dx <= 4; dx++) for (int dz = -2; dz <= 2; dz++) for (int y = 2; y <= 9; y++)
             s.set(x + dx, y, z + dz, Blocks.AIR.defaultBlockState());
         s.clearDrops();
     }
@@ -409,7 +563,47 @@ public class VanillaPlusCraftGameTests {
             p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Convergence.ITEMS.get("convergence:axe")));
             c.assertFalse(VanillaPlusCraft.vanillaAxe(p.getMainHandItem()), "The powered axe is not a vanilla axe");
             p.gameMode.destroyBlock(logs.getFirst());
-            c.assertTrue(standing(level, logs) >= 4, "Custom convergence tools never trigger Sneak-Timber");
+            c.assertValueEqual(standing(level, logs), 4, "Custom convergence tools break only the targeted log");
+            clear(s, 5, 5);
+
+            // Cabin wall touching a natural oak tree orthogonally and diagonally must stay untouched.
+            logs = tree(s, 5, 5, 5, natural());
+            var cabin = new ArrayList<BlockPos>();
+            for (int x = 6; x <= 8; x++) for (int y = 2; y <= 4; y++) cabin.add(s.set(x, y, 5, Blocks.OAK_LOG.defaultBlockState()));
+            cabin.add(s.set(6, 3, 6, Blocks.OAK_LOG.defaultBlockState()));
+            cabin.add(s.set(7, 3, 6, Blocks.OAK_LOG.defaultBlockState()));
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_AXE));
+            p.gameMode.destroyBlock(logs.getFirst());
+            c.assertValueEqual(standing(level, logs), 0, "The natural tree itself is felled");
+            c.assertValueEqual(standing(level, cabin), cabin.size(), "Adjacent orthogonal and diagonal cabin logs stay standing");
+            clear(s, 5, 5);
+
+            // Single natural leaf or mismatched leaf species must not trigger Sneak-Timber.
+            logs = tree(s, 5, 5, 5, null);
+            s.set(6, 6, 5, natural());
+            p.gameMode.destroyBlock(logs.getFirst());
+            c.assertValueEqual(standing(level, logs), 4, "One natural leaf is not enough");
+            clear(s, 5, 5);
+            logs = tree(s, 5, 5, 5, Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, false).setValue(LeavesBlock.DISTANCE, 1));
+            p.gameMode.destroyBlock(logs.getFirst());
+            c.assertValueEqual(standing(level, logs), 4, "Mismatched leaf species does not qualify an oak trunk");
+            clear(s, 5, 5);
+
+            // Verified 2x2 oak trunk with matching natural canopy fells cleanly.
+            var giant = new ArrayList<BlockPos>();
+            for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++)
+                for (int y = 2; y <= 5; y++) giant.add(s.set(5 + dx, y, 5 + dz, Blocks.OAK_LOG.defaultBlockState()));
+            for (int dx = -1; dx <= 2; dx++) for (int dz = -1; dz <= 2; dz++)
+                if (dx < 0 || dx > 1 || dz < 0 || dz > 1) s.set(5 + dx, 5, 5 + dz, natural());
+            p.gameMode.destroyBlock(giant.getFirst());
+            c.assertValueEqual(standing(level, giant), 0, "A verified 2x2 natural tree fells completely");
+            clear(s, 5, 5);
+
+            // Adventure mode refuses Sneak-Timber even with a vanilla axe.
+            logs = tree(s, 5, 5, 5, natural());
+            p.setGameMode(GameType.ADVENTURE);
+            c.assertFalse(VanillaPlusCraft.timberReady(p, level), "Adventure mode disables Sneak-Timber");
+            p.setGameMode(GameType.SURVIVAL);
             clear(s, 5, 5);
 
             logs = tree(s, 5, 5, 5, natural());
@@ -422,8 +616,12 @@ public class VanillaPlusCraftGameTests {
             dispatcher.performPrefixedCommand(p.createCommandSourceStack(), "timber off");
             c.assertFalse(VanillaPlusCraft.timberEnabled(p), "/timber off disables it");
             c.assertTrue(GameModes.state(p).getBooleanOr(VanillaPlusCraft.TIMBER_OFF, false), "The choice is saved on the character");
+            c.assertFalse(VanillaPlusCraft.timberEnabled(new CommonsGameTests().reloadDisk(p)), "/timber off persists to disk");
             p.gameMode.destroyBlock(logs.get(1));
             c.assertValueEqual(standing(level, logs), 3, "With /timber off only one log breaks");
+            var stalePlayer = new ServerPlayer(s.server, level, p.getGameProfile(), p.clientInformation());
+            c.assertValueEqual(VanillaPlusCraft.setTimber(stalePlayer, true), 0, "Stale player cannot mutate /timber");
+            c.assertFalse(VanillaPlusCraft.timberEnabled(p), "Active player's /timber setting stays off");
             dispatcher.performPrefixedCommand(p.createCommandSourceStack(), "timber");
             c.assertTrue(VanillaPlusCraft.timberEnabled(p), "/timber toggles it back on");
             level.getGameRules().set(GameRules.BLOCK_DROPS, false, level.getServer());
@@ -441,6 +639,20 @@ public class VanillaPlusCraftGameTests {
             c.assertValueEqual(standing(level, logs), 3, "A nearly broken axe fells only while it has spare durability");
             c.assertTrue(p.getMainHandItem().is(Items.IRON_AXE), "Sneak-Timber never breaks the axe");
             c.assertValueEqual(p.getMainHandItem().getDamageValue(), p.getMainHandItem().getMaxDamage() - 1, "The axe keeps its last point");
+            clear(s, 5, 5);
+
+            // Custom TOOL.damagePerBlock() = 3 must reserve 2 * 3 = 6 durability points so the axe survives.
+            logs = tree(s, 5, 5, 5, natural());
+            var heavy = new ItemStack(Items.IRON_AXE);
+            var baseTool = heavy.get(DataComponents.TOOL);
+            heavy.set(DataComponents.TOOL, new Tool(baseTool.rules(), baseTool.defaultMiningSpeed(), 3, baseTool.canDestroyBlocksInCreative()));
+            heavy.setDamageValue(heavy.getMaxDamage() - 7);
+            p.setItemInHand(InteractionHand.MAIN_HAND, heavy);
+            p.gameMode.destroyBlock(logs.getFirst());
+            c.assertValueEqual(standing(level, logs), 3, "High damagePerBlock axe fells only one extra log before stopping");
+            c.assertTrue(p.getMainHandItem().is(Items.IRON_AXE), "High damagePerBlock axe never breaks");
+            c.assertValueEqual(p.getMainHandItem().getDamageValue(), p.getMainHandItem().getMaxDamage() - 1,
+                "High damagePerBlock axe preserves its last point");
             p.setShiftKeyDown(false);
             s.succeed();
         });
@@ -485,46 +697,88 @@ public class VanillaPlusCraftGameTests {
             c.assertValueEqual(hardcore.total(), 1, "The Hardcore realm counts its own player");
 
             var weather = Weather.of(level);
+            var clock = level.dimensionType().defaultClock().orElseThrow();
+            long originalClock = level.clockManager().getInstance(clock).totalTicks();
+            long dayStart = originalClock - Math.floorMod(originalClock, 24000L);
             boolean advance = level.getGameRules().get(GameRules.ADVANCE_WEATHER);
-            var vote = new VanillaPlusCraft.SleepVote();
-            try {
-                level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
-                var w = level.getWeatherData();
-                w.setRaining(true); w.setThundering(true); w.setRainTime(6000); w.setThunderTime(6000);
-
-                s.sleep(a, 1);
-                c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 0), VanillaPlusCraft.SleepResult.WAITING, "One of three is not enough");
-                c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Progress names the mode-scoped count");
-                s.sleep(b, 3);
-                VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 5);
-                c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Rapid changes are not spammed");
-                b.stopSleeping();
-                c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 8), VanillaPlusCraft.SleepResult.WAITING, "Jumping out again cancels the vote");
-                s.sleep(b, 3);
-                c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10), VanillaPlusCraft.SleepResult.WAITING, "The threshold must hold briefly");
-                c.assertValueEqual(vote.message, "2/3 sleeping (50% needed to skip night/storm)", "The update arrives after the short gap");
-                c.assertTrue(w.isThundering(), "The storm is still there while stabilizing");
-                c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10 + VanillaPlusCraft.SLEEP_STABLE_TICKS),
-                    VanillaPlusCraft.SleepResult.SKIPPED, "Two of three sleeping clears the storm");
-                c.assertFalse(w.isThundering() || w.isRaining(), "Thunder and rain are cleared");
-                c.assertFalse(a.isSleeping() || b.isSleeping(), "Sleepers wake up");
-                c.assertTrue(vote.message.contains("2/3 slept"), "The result is announced: " + vote.message);
-
-                w.setRaining(true); w.setThundering(true);
-                var other = new VanillaPlusCraft.SleepVote();
-                s.sleep(visitor, 9);
-                for (int t = 0; t <= 40; t += 10)
-                    c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.SURVIVAL, players, t), VanillaPlusCraft.SleepResult.IDLE, "A sleeper from another mode does not start a vote");
-                c.assertTrue(w.isThundering(), "Another mode's sleeper leaves the storm alone");
-                visitor.stopSleeping();
-                c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.ADVENTURE, players, 50), VanillaPlusCraft.SleepResult.IDLE, "Only Survival and Hardcore vote");
-            } finally {
-                wake.run();
-                weather.restore(level);
+            boolean advanceTime = level.getGameRules().get(GameRules.ADVANCE_TIME);
+            int sleepPct = level.getGameRules().get(GameRules.PLAYERS_SLEEPING_PERCENTAGE);
+            s.onClose(() -> {
+                level.clockManager().setTotalTicks(clock, originalClock);
                 level.getGameRules().set(GameRules.ADVANCE_WEATHER, advance, server);
-            }
-            GameModes.switchNow(away, GameModes.Mode.SURVIVAL, null);
-            s.succeed();
+                level.getGameRules().set(GameRules.ADVANCE_TIME, advanceTime, server);
+                level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, sleepPct, server);
+            });
+            level.clockManager().setTotalTicks(clock, dayStart + 6000);
+            var w = level.getWeatherData();
+            w.setRaining(true); w.setThundering(true); w.setRainTime(6000); w.setThunderTime(6000);
+            level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
+            level.getGameRules().set(GameRules.ADVANCE_TIME, true, server);
+            level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
+            s.later(3, () -> {
+                var vote = new VanillaPlusCraft.SleepVote();
+                try {
+                    c.assertFalse(VanillaPlusCraft.isNight(level), "Noon thunderstorm is still daytime by the clock");
+                    long beforeNoonStorm = level.clockManager().getInstance(clock).totalTicks();
+
+                    s.sleep(a, 1);
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 0), VanillaPlusCraft.SleepResult.WAITING, "One of three is not enough");
+                    c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Progress names the mode-scoped count");
+                    s.sleep(b, 3);
+                    VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 5);
+                    c.assertValueEqual(vote.message, "1/3 sleeping (50% needed to skip night/storm)", "Rapid changes are not spammed");
+                    b.stopSleeping();
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 8), VanillaPlusCraft.SleepResult.WAITING, "Jumping out again cancels the vote");
+                    s.sleep(b, 3);
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10), VanillaPlusCraft.SleepResult.WAITING, "The threshold must hold briefly");
+                    c.assertValueEqual(vote.message, "2/3 sleeping (50% needed to skip night/storm)", "The update arrives after the short gap");
+                    c.assertTrue(w.isThundering(), "The storm is still there while stabilizing");
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(vote, level, GameModes.Mode.SURVIVAL, players, 10 + VanillaPlusCraft.SLEEP_STABLE_TICKS),
+                        VanillaPlusCraft.SleepResult.SKIPPED, "Two of three sleeping clears the storm");
+                    c.assertFalse(w.isThundering() || w.isRaining(), "Thunder and rain are cleared");
+                    c.assertValueEqual(level.clockManager().getInstance(clock).totalTicks(), beforeNoonStorm,
+                        "A daytime thunderstorm must NOT advance the clock to the next morning");
+                    c.assertFalse(a.isSleeping() || b.isSleeping(), "Sleepers wake up");
+                    c.assertValueEqual(vote.message, "2/3 slept • storm cleared", "Daytime storm skip announces storm cleared");
+
+                    // ADVANCE_WEATHER = false during a daytime storm leaves the storm untouched.
+                    w.setRaining(true); w.setThundering(true);
+                    level.getGameRules().set(GameRules.ADVANCE_WEATHER, false, server);
+                    var blockedWeather = new VanillaPlusCraft.SleepVote();
+                    s.sleep(a, 1);
+                    s.sleep(b, 3);
+                    VanillaPlusCraft.tickVote(blockedWeather, level, GameModes.Mode.SURVIVAL, players, 0);
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(blockedWeather, level, GameModes.Mode.SURVIVAL, players, 40),
+                        VanillaPlusCraft.SleepResult.WAITING, "With ADVANCE_WEATHER=false daytime storm is left alone");
+                    c.assertTrue(w.isThundering(), "Storm remains when weather cycle is frozen");
+                    a.stopSleeping(); b.stopSleeping();
+                    level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
+
+                    // players_sleeping_percentage > 100 disables the vote completely.
+                    level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 101, server);
+                    var disabledVote = new VanillaPlusCraft.SleepVote();
+                    s.sleep(a, 1);
+                    s.sleep(b, 3);
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(disabledVote, level, GameModes.Mode.SURVIVAL, players, 0),
+                        VanillaPlusCraft.SleepResult.IDLE, "players_sleeping_percentage > 100 disables sleep skipping");
+                    c.assertTrue(w.isThundering(), "Storm stays when sleep percentage exceeds 100");
+                    a.stopSleeping(); b.stopSleeping();
+                    level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
+
+                    var other = new VanillaPlusCraft.SleepVote();
+                    s.sleep(visitor, 9);
+                    for (int t = 0; t <= 40; t += 10)
+                        c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.SURVIVAL, players, t), VanillaPlusCraft.SleepResult.IDLE, "A sleeper from another mode does not start a vote");
+                    c.assertTrue(w.isThundering(), "Another mode's sleeper leaves the storm alone");
+                    visitor.stopSleeping();
+                    c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.ADVENTURE, players, 50), VanillaPlusCraft.SleepResult.IDLE, "Only Survival and Hardcore vote");
+                } finally {
+                    wake.run();
+                    weather.restore(level);
+                }
+                GameModes.switchNow(away, GameModes.Mode.SURVIVAL, null);
+                s.succeed();
+            });
         });
     }
 
@@ -568,25 +822,48 @@ public class VanillaPlusCraftGameTests {
                     long midnight = level.clockManager().getInstance(clock).totalTicks();
                     var night = new VanillaPlusCraft.SleepVote();
                     boolean advance = level.getGameRules().get(GameRules.ADVANCE_TIME);
+                    boolean advanceWeather = level.getGameRules().get(GameRules.ADVANCE_WEATHER);
                     try {
                         level.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+                        level.getGameRules().set(GameRules.ADVANCE_WEATHER, false, server);
                         s.sleep(a, 2);
                         VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 0);
                         c.assertValueEqual(VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 40), VanillaPlusCraft.SleepResult.WAITING,
                             "With the daylight cycle frozen nothing is skipped");
                         c.assertTrue(a.isSleeping(), "Nobody is woken when nothing changes");
-                        level.getGameRules().set(GameRules.ADVANCE_TIME, true, server);
-                        c.assertValueEqual(VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 41), VanillaPlusCraft.SleepResult.WAITING, "Stabilization restarts");
-                        c.assertValueEqual(night.message, "1/2 sleeping (50% needed to skip night/storm)", "Half of two players is enough");
+
+                        // Rainy night with ADVANCE_TIME=false and ADVANCE_WEATHER=true must announce "storm cleared" (not "night skipped").
+                        level.getWeatherData().setRaining(true);
+                        level.getWeatherData().setThundering(false);
+                        level.getWeatherData().setRainTime(6000);
+                        level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
+                        VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 41);
                         c.assertValueEqual(VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 41 + VanillaPlusCraft.SLEEP_STABLE_TICKS),
-                            VanillaPlusCraft.SleepResult.SKIPPED, "One of two sleeping skips the night");
+                            VanillaPlusCraft.SleepResult.SKIPPED, "Rainy night clears rain when ADVANCE_WEATHER=true");
+                        c.assertFalse(level.getWeatherData().isRaining(), "Rain is cleared");
+                        c.assertValueEqual(level.clockManager().getInstance(clock).totalTicks(), midnight, "Night clock stays unchanged when ADVANCE_TIME=false");
+                        c.assertValueEqual(night.message, "1/2 slept • storm cleared", "Rain-only clear never falsely claims night skipped");
+
+                        // Night thunderstorm with both rules enabled announces "night skipped and weather cleared".
+                        level.getWeatherData().setRaining(true);
+                        level.getWeatherData().setThundering(true);
+                        level.getWeatherData().setRainTime(6000);
+                        level.getWeatherData().setThunderTime(6000);
+                        level.getGameRules().set(GameRules.ADVANCE_TIME, true, server);
+                        s.sleep(a, 2);
+                        c.assertValueEqual(VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 80), VanillaPlusCraft.SleepResult.WAITING, "Stabilization restarts");
+                        c.assertValueEqual(night.message, "1/2 sleeping (50% needed to skip night/storm)", "Half of two players is enough");
+                        c.assertValueEqual(VanillaPlusCraft.tickVote(night, level, GameModes.Mode.SURVIVAL, players, 80 + VanillaPlusCraft.SLEEP_STABLE_TICKS),
+                            VanillaPlusCraft.SleepResult.SKIPPED, "One of two sleeping skips the night and storm");
                         long morning = level.clockManager().getInstance(clock).totalTicks();
                         c.assertTrue(morning > midnight && Math.floorMod(morning, 24000L) < 12000, "The clock moves forward to morning: " + morning);
+                        c.assertFalse(level.getWeatherData().isRaining() || level.getWeatherData().isThundering(), "Storm is cleared alongside skipping night");
                         c.assertFalse(a.isSleeping(), "The sleeper wakes up");
-                        c.assertTrue(night.message.contains("night skipped"), "The skip is announced: " + night.message);
+                        c.assertValueEqual(night.message, "1/2 slept • night skipped and weather cleared", "Both actions are announced accurately");
                     } finally {
                         a.stopSleeping();
                         level.getGameRules().set(GameRules.ADVANCE_TIME, advance, server);
+                        level.getGameRules().set(GameRules.ADVANCE_WEATHER, advanceWeather, server);
                     }
                     s.succeed();
                 });
