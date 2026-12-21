@@ -76,7 +76,9 @@ record StarPrint(String composer, List<StarLoom.Chart> notes) {
             boolean prismarine = held.is(Items.PRISMARINE_SHARD);
             boolean diamond = held.is(Items.DIAMOND);
             boolean nautilus = held.is(Items.NAUTILUS_SHELL);
-            boolean hocketTool = feather || flint || copper || gold || iron || quartz || lapis || emerald || prismarine || diamond || nautilus;
+            boolean heart = held.is(Items.HEART_OF_THE_SEA);
+            boolean scute = held.is(Items.TURTLE_SCUTE);
+            boolean hocketTool = feather || flint || copper || gold || iron || quartz || lapis || emerald || prismarine || diamond || nautilus || heart || scute;
             if ((listenSignal || held.is(Items.STICK) || hocketTool) && held.getComponentsPatch().isEmpty()) {
                 var ribbon = RibbonKeepsake.read(frame.getItem());
                 if (ribbon != null && hocketTool && StitchSignals.playHocket(p, frame, ribbon, held.getItem()))

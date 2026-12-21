@@ -10,6 +10,8 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -2655,6 +2657,481 @@ public class FolioSoundcheckGameTests {
         var locked = signal(g, reader, frame, Items.NAUTILUS_SHELL, false);
         c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain nautilus shell rotates the frame " + when);
         c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Bloom Spiral")), "No Bloom Spiral " + when);
+    }
+
+    private static void heartLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.HEART_OF_THE_SEA, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain heart of the sea rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Spiral Crest")), "No Spiral Crest " + when);
+    }
+
+    private static int soundPackets(List<Packet<?>> packets) {
+        return (int) packets.stream().filter(p -> p instanceof ClientboundSoundPacket || p instanceof ClientboundSoundEntityPacket).count();
+    }
+
+    private static void scuteLocked(GameTestHelper c, EncoreDuetGameTests.Gallery g, int reader, ItemFrame frame, String when) {
+        int rotation = frame.getRotation();
+        var locked = signal(g, reader, frame, Items.TURTLE_SCUTE, false);
+        c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Plain turtle scute rotates the frame " + when);
+        c.assertTrue(overlays(locked).stream().noneMatch(s -> s.contains("Crest Tide")), "No Crest Tide " + when);
+    }
+
+    @GameTest public void crestTideLocksUntilThirdCrestBeatSwapsOpeningPairAndEbbsTogetherToPartnerWithoutMutating(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "TideMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var shared = original.get(3).notes().getLast();
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float sharedPitch = NoteBlock.getPitchFromNote(shared.note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            String leadLabels = original.get(0).notes().stream().map(n -> n.label).collect(java.util.stream.Collectors.joining(" + "));
+            String partnerLabels = partner.notes().stream().map(n -> n.label).collect(java.util.stream.Collectors.joining(" + "));
+            String togetherLabels = java.util.stream.Stream.concat(original.get(0).notes().stream(), partner.notes().stream())
+                .distinct().map(n -> n.label).collect(java.util.stream.Collectors.joining(" + "));
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (boolean flip : List.of(false, true, false)) signal(g, 2, frame, Items.GOLD_INGOT, flip);
+            for (boolean back : List.of(false, true, true, false, true, false)) signal(g, 2, frame, Items.IRON_INGOT, back);
+            for (boolean accent : List.of(true, false, true)) signal(g, 2, frame, Items.QUARTZ, accent);
+            for (boolean hush : List.of(false, false, true)) signal(g, 2, frame, Items.LAPIS_LAZULI, hush);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (boolean bloom : List.of(false, true, true)) signal(g, 2, frame, Items.DIAMOND, bloom);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            // Crest = [Outer LEAD (Beat 1), Center (Beat 4), Outer PARTNER (Beat 2)].
+            // Kept Crest pass unlocks Tide on Beat 3/3 and swaps opening pair [1, 0, 2]:
+            // Tide = [Center (Beat 4), Outer LEAD (Beat 1), Outer PARTNER (Beat 2)].
+            scuteLocked(c, g, 2, frame, "before any Crest beat");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            scuteLocked(c, g, 2, frame, "after one Crest beat");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Center) • Beat 4");
+            scuteLocked(c, g, 2, frame, "after two Crest beats");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 3/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            int rotation = frame.getRotation();
+            String expCenterKept = "Crest Tide • Beat 1/3 • Kept (Center) • Beat 4 • Rest";
+            String expCenterTide = "Crest Tide • Beat 1/3 • Tide (Center) • Beat 4 • Rest";
+            String expLeadKept = "Crest Tide • Beat 2/3 • Kept (Solo) • Beat 1 • " + leadLabels;
+            String expPartnerKept = "Crest Tide • Beat 3/3 • Kept (Partner) • Beat 2 • " + partnerLabels;
+            String expTogetherBeat2Tide = "Crest Tide • Beat 2/3 • Tide (Together) • Beat 1 + 2 • " + togetherLabels;
+            String expTogetherBeat3Tide = "Crest Tide • Beat 3/3 • Tide (Together) • Beat 1 + 2 • " + togetherLabels;
+            String expTogetherBeat2Kept = "Crest Tide • Beat 2/3 • Kept (Together) • Beat 1 + 2 • " + togetherLabels;
+            String expPartnerBeat2Tide = "Crest Tide • Beat 2/3 • Tide (Partner) • Beat 2 • " + partnerLabels;
+            var tBeat1 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, tBeat1, expCenterKept);
+            c.assertValueEqual(overlays(tBeat1), List.of(expCenterKept), "Exact overlay for resting Tide Beat 1 Kept (Center)");
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked tide leaves the frame in place");
+            foldSparks(c, g, 2, frame, tBeat1, List.of(2), "Tide Beat 1 Center");
+            var tBeat2 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, tBeat2, expLeadKept, high, low);
+            c.assertValueEqual(overlays(tBeat2), List.of(expLeadKept), "Exact overlay for sounding Tide Beat 2 Kept (Solo)");
+            foldSparks(c, g, 2, frame, tBeat2, List.of(0), "Tide Beat 2 Kept Solo lights only lead column");
+            var tBeat3 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, tBeat3, expPartnerKept, sharedPitch, third);
+            c.assertValueEqual(overlays(tBeat3), List.of(expPartnerKept), "Exact overlay for sounding Tide Beat 3 Kept (Partner)");
+            foldSparks(c, g, 2, frame, tBeat3, List.of(4), "Tide Beat 3 Kept Partner lights only partner column");
+            // Sneak-tap keeps Center unchanged, swells LEAD -> BOTH and PARTNER -> BOTH without mutating captured tideVoices.
+            var centerTide = signal(g, 2, frame, Items.TURTLE_SCUTE, true);
+            check(c, centerTide, expCenterTide);
+            c.assertValueEqual(overlays(centerTide), List.of(expCenterTide), "Exact overlay for resting Tide Beat 1 Tide (Center)");
+            foldSparks(c, g, 2, frame, centerTide, List.of(2), "Tide Center stays single");
+            var leadToBoth = signal(g, 2, frame, Items.TURTLE_SCUTE, true);
+            check(c, leadToBoth, expTogetherBeat2Tide, high, low, third);
+            c.assertValueEqual(overlays(leadToBoth), List.of(expTogetherBeat2Tide), "Exact overlay for Tide Solo -> Together");
+            foldSparks(c, g, 2, frame, leadToBoth, List.of(0, 4), "Tide Solo -> Together lights both columns");
+            var partnerToBoth = signal(g, 2, frame, Items.TURTLE_SCUTE, true);
+            check(c, partnerToBoth, expTogetherBeat3Tide, high, low, third);
+            c.assertValueEqual(overlays(partnerToBoth), List.of(expTogetherBeat3Tide), "Exact overlay for Tide Partner -> Together");
+            foldSparks(c, g, 2, frame, partnerToBoth, List.of(0, 4), "Tide Partner -> Together lights both columns");
+            // Subsequent Kept pass proves saved tideVoices were never mutated.
+            var keptCenterAfter = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            c.assertValueEqual(overlays(keptCenterAfter), List.of(expCenterKept), "Kept preserves Center after Tide pass");
+            check(c, keptCenterAfter, expCenterKept);
+            var keptLeadAfter = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, keptLeadAfter, expLeadKept, high, low);
+            c.assertValueEqual(overlays(keptLeadAfter), List.of(expLeadKept), "Same-slot Kept preserves Solo without mutation");
+            foldSparks(c, g, 2, frame, keptLeadAfter, List.of(0), "Same-slot Kept preserves Solo column");
+            var keptPartnerAfter = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, keptPartnerAfter, expPartnerKept, sharedPitch, third);
+            c.assertValueEqual(overlays(keptPartnerAfter), List.of(expPartnerKept), "Same-slot Kept preserves Partner without mutation");
+            foldSparks(c, g, 2, frame, keptPartnerAfter, List.of(4), "Same-slot Kept preserves Partner column");
+            // Second Crest pass lifts Beat 1 LEAD -> BOTH -> swapped Tide has [Center, Outer BOTH, Outer PARTNER] to test BOTH -> PARTNER!
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), expCenterKept);
+            var bothToPartner = signal(g, 2, frame, Items.TURTLE_SCUTE, true);
+            check(c, bothToPartner, expPartnerBeat2Tide, sharedPitch, third);
+            c.assertValueEqual(overlays(bothToPartner), List.of(expPartnerBeat2Tide), "Exact overlay for Tide Together -> Partner");
+            foldSparks(c, g, 2, frame, bothToPartner, List.of(4), "Tide Together -> Partner lights only partner column");
+            check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), expPartnerKept, sharedPitch, third);
+            check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), expCenterKept);
+            g.drain(0);
+            var keptTogetherAfter = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, keptTogetherAfter, expTogetherBeat2Kept, high, low, third);
+            c.assertValueEqual(overlays(keptTogetherAfter), List.of(expTogetherBeat2Kept), "Same-slot Kept preserves Together after BOTH -> PARTNER ebb");
+            foldSparks(c, g, 2, frame, keptTogetherAfter, List.of(0, 4), "Same-slot Kept preserves Together columns");
+            var observer = g.drain(0);
+            c.assertTrue(overlays(observer).isEmpty() && notes(observer).isEmpty()
+                && particles(observer, ParticleTypes.END_ROD).isEmpty()
+                && particles(observer, ParticleTypes.WAX_OFF).isEmpty()
+                && particles(observer, ParticleTypes.DUST).isEmpty(),
+                "Only the performer hears and sees the tide");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void crestTideRetainsMidPassReplacementsResetsPassVoicesSilencesRestingPicksAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "TideScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            String unisonLabels = RibbonKeepsake.read(paper).stitches().get(0).notes().stream()
+                .map(n -> n.label).collect(java.util.stream.Collectors.joining(" + "));
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, i == 1);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, i == 2);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.DIAMOND, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            // Crest = [Center (3=Rest), Inner PARTNER (4=Rest), Outer TOGETHER (1+5)].
+            // Tide swaps opening pair [1, 0, 2] -> [Inner PARTNER (4=Rest), Center (3=Rest), Outer TOGETHER (1+5)].
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            scuteLocked(c, g, 1, frame, "for a visitor without Stitch Signals");
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.TURTLE_SCUTE));
+            int offHandRot = frame.getRotation();
+            g.drain(2);
+            player.setPos(frame.position().add(0, -1, -1.3));
+            player.connection.handleInteract(new ServerboundInteractPacket(frame.getId(), InteractionHand.OFF_HAND, Vec3.ZERO, false));
+            c.assertValueEqual(frame.getRotation(), (offHandRot + 1) % 8, "Off-hand turtle scute rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Crest Tide")), "Off-hand turtle scute never plays the tide");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.TURTLE_SCUTE, 1, "Scute"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named turtle scute rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Crest Tide")), "Named turtle scute never plays the tide");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.TURTLE_SCUTE, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Turtle scute on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Crest Tide")), "Tide stays on its own frame");
+            var empty = g.frames.get(2);
+            empty.setItem(ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.TURTLE_SCUTE, 2));
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, empty, false);
+            c.assertTrue(empty.getItem().is(Items.TURTLE_SCUTE) && player.getMainHandItem().getCount() == 1,
+                "Plain turtle scute mounts into an empty frame even while Crest Tide is unlocked");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Crest Tide")), "Empty frame never plays the tide");
+            // Advance Tide to Beat 2 (nonzero cursor slot 1), play an abandoned 2-beat Crest prefix [Center, Partner]
+            // then replace Crest via 3 Nautilus beats: stale crestPassVoices reset while Tide retains slot 1 (Center, Beat 3 • Rest).
+            var restingPartner = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, restingPartner, "Crest Tide • Beat 1/3 • Kept (Partner) • Beat 4 • Rest");
+            c.assertValueEqual(soundPackets(restingPartner), 0, "Resting Tide Partner sends zero sound packets of any source");
+            foldSparks(c, g, 2, frame, restingPartner, List.of(3), "Tide Beat 1 Partner lights only partner column");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, true), "Spiral Crest • Beat 1/3 • Crest (Center) • Beat 3 • Rest");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            // Partial spool refill (flint) and partial Crest beat (1 heart) also retain Tide at slot 1.
+            signal(g, 2, frame, Items.FLINT, false);
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            var retainedBeat2 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, retainedBeat2, "Crest Tide • Beat 2/3 • Kept (Center) • Beat 3 • Rest");
+            c.assertValueEqual(soundPackets(retainedBeat2), 0, "Resting Tide Center sends zero sound packets of any source");
+            foldSparks(c, g, 2, frame, retainedBeat2, List.of(2), "Tide Beat 2 Center lights only center column");
+            // Second partial Crest beat retains Tide at slot 2; Beat 3 Together dedups shared unison pitches [a, b].
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            var unisonTogether = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, unisonTogether, "Crest Tide • Beat 3/3 • Kept (Together) • Beat 1 + 5 • " + unisonLabels, a, b);
+            c.assertValueEqual(notes(unisonTogether).size(), 2, "Shared unison pitches dedup to two tones");
+            foldSparks(c, g, 2, frame, unisonTogether, List.of(0, 4), "Tide Beat 3 Together lights outer columns");
+            // Complete the varied Crest pass [Center (3), Inner TOGETHER (2+4), Outer SOLO (1)] while Tide cursor is nonzero (slot 1).
+            // It differs from the abandoned [Center, Partner] prefix, so stale voice reuse would replay Partner instead of Together:
+            // genuine snapshot replacement swaps opening pair [1, 0, 2] and resets cursor from slot 1 back to Beat 1/3!
+            check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 1/3 • Kept (Partner) • Beat 4 • Rest");
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            var replacedBeat1 = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, replacedBeat1, "Crest Tide • Beat 1/3 • Kept (Together) • Beat 2 + 4 • Rest");
+            c.assertValueEqual(soundPackets(replacedBeat1), 0, "Replaced resting Tide Together sends zero sound packets of any source");
+            foldSparks(c, g, 2, frame, replacedBeat1, List.of(1, 3), "Replaced Tide Beat 1 Together lights inner pair");
+            // Unlock independent original Tide for player 1 on the same frame and interleave both players with offset cursors.
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.COPPER_INGOT, i == 1);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, i == 2);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 1, frame, Items.EMERALD, false);
+            signal(g, 1, frame, Items.EMERALD, true);
+            signal(g, 1, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.DIAMOND, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.NAUTILUS_SHELL, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.HEART_OF_THE_SEA, false);
+            // P2 is at slot 1 (Beat 2/3 Center); P1 starts at slot 0 (Beat 1/3 Inner Partner).
+            check(c, signal(g, 1, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 1/3 • Kept (Partner) • Beat 4 • Rest");
+            check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 2/3 • Kept (Center) • Beat 3 • Rest");
+            // P1 must still be on its own Beat 2 right after P2's Beat 2; a shared cursor would have advanced P1 to Beat 3.
+            check(c, signal(g, 1, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 2/3 • Kept (Center) • Beat 3 • Rest");
+            // P1 Beat 3 replays its own original Together snapshot, unlike P2's replaced Solo on the same slot.
+            check(c, signal(g, 1, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 3/3 • Kept (Together) • Beat 1 + 5 • " + unisonLabels, a, b);
+            // Cursors are now offset (P1 wrapped to slot 0, P2 at slot 2). Partial Signal Hocket retains P2 Tide;
+            // P1 Stitch Signals restart clears P1 while leaving P2 intact at slot 2.
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            scuteLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            var p2Solo = signal(g, 2, frame, Items.TURTLE_SCUTE, false);
+            check(c, p2Solo, "Crest Tide • Beat 3/3 • Kept (Solo) • Beat 1 • " + unisonLabels, a, b);
+            foldSparks(c, g, 2, frame, p2Solo, List.of(0), "P2 replaced Tide Beat 3 Solo lights only lead column");
+            // Beat 5 of Signal Hocket clears P2 Tide; re-unlocking needs 3 fresh Crest beats.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            scuteLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.DIAMOND, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            scuteLocked(c, g, 2, frame, "after two fresh Crest beats");
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, signal(g, 2, frame, Items.TURTLE_SCUTE, false), "Crest Tide • Beat 1/3 • Kept (Solo) • Beat 2 • Rest");
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            scuteLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void spiralCrestLocksUntilThirdSpiralBeatRotatesBackwardAndLiftsWithoutMutating(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CrestMode")) {
+            var ribbon = RibbonKeepsake.read(mountSignalRibbon(g, c));
+            var frame = g.frames.getFirst();
+            var original = ribbon.stitches();
+            var shared = original.get(3).notes().getLast();
+            var unique = java.util.Arrays.stream(StarLoom.Chart.values())
+                .filter(n -> !original.get(0).notes().contains(n)).findFirst().orElseThrow();
+            var partner = new RibbonKeepsake.Stitch(original.get(3).source(), original.get(3).lane(),
+                original.get(3).role(), List.of(shared, unique));
+            frame.setItem(new RibbonKeepsake(ribbon.voice(),
+                List.of(original.get(0), partner, original.get(1), original.get(2))).paper());
+            finishSignals(g, 2, frame, c);
+            g.drain(0);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float high = NoteBlock.getPitchFromNote(score.chart().note), low = NoteBlock.getPitchFromNote(score.pitch().note);
+            float sharedPitch = NoteBlock.getPitchFromNote(shared.note);
+            float third = NoteBlock.getPitchFromNote(unique.note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (boolean last : List.of(false, true, true, true, false)) signal(g, 2, frame, Items.FLINT, last);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (boolean flip : List.of(false, true, false)) signal(g, 2, frame, Items.GOLD_INGOT, flip);
+            for (boolean back : List.of(false, true, true, false, true, false)) signal(g, 2, frame, Items.IRON_INGOT, back);
+            for (boolean accent : List.of(true, false, true)) signal(g, 2, frame, Items.QUARTZ, accent);
+            for (boolean hush : List.of(false, false, true)) signal(g, 2, frame, Items.LAPIS_LAZULI, hush);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (boolean bloom : List.of(false, true, true)) signal(g, 2, frame, Items.DIAMOND, bloom);
+            // Spiral = [Center (Beat 4), Outer PARTNER (Beat 2), Outer LEAD (Beat 1)].
+            // Kept Spiral pass unlocks Crest on Beat 3/3 and rotates backward 1 beat [3, 1, 2]:
+            // Crest = [Outer LEAD (Beat 1), Center (Beat 4), Outer PARTNER (Beat 2)].
+            heartLocked(c, g, 2, frame, "before any Spiral beat");
+            check(c, signal(g, 2, frame, Items.NAUTILUS_SHELL, false), "Bloom Spiral • Beat 1/3 • Kept (Center) • Beat 4");
+            heartLocked(c, g, 2, frame, "after one Spiral beat");
+            check(c, signal(g, 2, frame, Items.NAUTILUS_SHELL, false), "Bloom Spiral • Beat 2/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            heartLocked(c, g, 2, frame, "after two Spiral beats");
+            check(c, signal(g, 2, frame, Items.NAUTILUS_SHELL, false), "Bloom Spiral • Beat 3/3 • Kept (Solo) • Beat 1 • ", high, low);
+            int rotation = frame.getRotation();
+            var cBeat1 = signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, cBeat1, "Spiral Crest • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            c.assertValueEqual(frame.getRotation(), rotation, "An unlocked crest leaves the frame in place");
+            foldSparks(c, g, 2, frame, cBeat1, List.of(0), "Crest Beat 1 Kept Solo lights only lead column");
+            var cBeat2 = signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            check(c, cBeat2, "Spiral Crest • Beat 2/3 • Crest (Center) • Beat 4");
+            c.assertTrue(overlays(cBeat2).stream().anyMatch(s -> s.contains("Rest")), "A silent crest center stays a rest");
+            foldSparks(c, g, 2, frame, cBeat2, List.of(2), "Crest Beat 2 Center");
+            var cBeat3 = signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, cBeat3, "Spiral Crest • Beat 3/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, cBeat3, List.of(4), "Crest Beat 3 Kept Partner lights only partner column");
+            // Sneak-tap lifts LEAD -> BOTH and PARTNER -> BOTH without mutating captured crestVoices.
+            var leadToBoth = signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            check(c, leadToBoth, "Spiral Crest • Beat 1/3 • Crest (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, leadToBoth, List.of(0, 4), "Crest Solo -> Together lights both columns");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Center) • Beat 4");
+            var partnerToBoth = signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            check(c, partnerToBoth, "Spiral Crest • Beat 3/3 • Crest (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, partnerToBoth, List.of(0, 4), "Crest Partner -> Together lights both columns");
+            var keptLeadAfter = signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, keptLeadAfter, "Spiral Crest • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, keptLeadAfter, List.of(0), "Same-slot Kept preserves Solo without mutation");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Center) • Beat 4");
+            var keptPartnerAfter = signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, keptPartnerAfter, "Spiral Crest • Beat 3/3 • Kept (Partner) • Beat 2 • ", sharedPitch, third);
+            foldSparks(c, g, 2, frame, keptPartnerAfter, List.of(4), "Same-slot Kept preserves Partner without mutation");
+            // Second Spiral pass lifts Beat 2 PARTNER -> BOTH -> rotated Crest has [Outer LEAD, Center, Outer BOTH] to test BOTH -> LEAD!
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, true);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Center) • Beat 4");
+            var bothToLead = signal(g, 2, frame, Items.HEART_OF_THE_SEA, true);
+            check(c, bothToLead, "Spiral Crest • Beat 3/3 • Crest (Solo) • Beat 1 • ", high, low);
+            foldSparks(c, g, 2, frame, bothToLead, List.of(0), "Crest Together -> Solo lights only lead column");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Solo) • Beat 1 • ", high, low);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Center) • Beat 4");
+            g.drain(0);
+            var keptTogetherAfter = signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, keptTogetherAfter, "Spiral Crest • Beat 3/3 • Kept (Together) • Beat 1 + 2", high, low, third);
+            foldSparks(c, g, 2, frame, keptTogetherAfter, List.of(0, 4), "Same-slot Kept preserves Together after BOTH -> LEAD lift");
+            var observer = g.drain(0);
+            c.assertTrue(overlays(observer).isEmpty() && notes(observer).isEmpty()
+                && particles(observer, ParticleTypes.END_ROD).isEmpty()
+                && particles(observer, ParticleTypes.WAX_OFF).isEmpty()
+                && particles(observer, ParticleTypes.DUST).isEmpty(),
+                "Only the performer hears and sees the crest");
+        }
+        c.succeed();
+    }
+
+    @GameTest public void spiralCrestRetainsMidPassReplacementsResetsPassVoicesSilencesRestingPicksAndIsolatesTwoUnlockedPlayers(GameTestHelper c) {
+        try (var g = new EncoreDuetGameTests.Gallery(c, "CrestScope")) {
+            var paper = mountSignalRibbon(g, c);
+            var frame = g.frames.getFirst();
+            finishSignals(g, 2, frame, c);
+            var score = CodaScorefoldGameTests.strip().swatch().mark().score();
+            float a = NoteBlock.getPitchFromNote(score.chart().note), b = NoteBlock.getPitchFromNote(score.pitch().note);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, i == 1);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, i == 2);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            signal(g, 2, frame, Items.EMERALD, false);
+            signal(g, 2, frame, Items.EMERALD, true);
+            signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.DIAMOND, false);
+            // Spiral = [Inner PARTNER (4=Rest), Outer TOGETHER (1+5), Center (3=Rest)] -> Crest = [Center (3=Rest), Inner PARTNER (4=Rest), Outer TOGETHER (1+5)].
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            heartLocked(c, g, 1, frame, "for a visitor without Stitch Signals");
+            var player = g.players.get(2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.HEART_OF_THE_SEA));
+            int offHandRot = frame.getRotation();
+            g.drain(2);
+            player.setPos(frame.position().add(0, -1, -1.3));
+            player.connection.handleInteract(new ServerboundInteractPacket(frame.getId(), InteractionHand.OFF_HAND, Vec3.ZERO, false));
+            c.assertValueEqual(frame.getRotation(), (offHandRot + 1) % 8, "Off-hand heart of the sea rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Spiral Crest")), "Off-hand heart of the sea never plays the crest");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, CommonsEvents.named(Items.HEART_OF_THE_SEA, 1, "Orb"));
+            int rotation = frame.getRotation();
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, frame, false);
+            c.assertValueEqual(frame.getRotation(), (rotation + 1) % 8, "Named heart of the sea rotates the frame");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Spiral Crest")), "Named heart of the sea never plays the crest");
+            var other = g.frames.get(1);
+            other.setItem(paper.copy());
+            int otherRot = other.getRotation();
+            var offFrame = signal(g, 2, other, Items.HEART_OF_THE_SEA, false);
+            c.assertValueEqual(other.getRotation(), (otherRot + 1) % 8, "Heart of the sea on another frame rotates that frame");
+            c.assertTrue(overlays(offFrame).stream().noneMatch(s -> s.contains("Spiral Crest")), "Crest stays on its own frame");
+            var empty = g.frames.get(2);
+            empty.setItem(ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.HEART_OF_THE_SEA, 2));
+            g.drain(2);
+            GalleryTrailGameTests.visit(player, empty, false);
+            c.assertTrue(empty.getItem().is(Items.HEART_OF_THE_SEA) && player.getMainHandItem().getCount() == 1,
+                "Plain heart of the sea mounts into an empty frame even while Spiral Crest is unlocked");
+            c.assertTrue(overlays(g.drain(2)).stream().noneMatch(s -> s.contains("Spiral Crest")), "Empty frame never plays the crest");
+            // Advance Crest to Beat 2 (index = 1), play 2 Spiral beats then replace Spiral via 3 Diamond beats:
+            // stale spiralPassVoices must clear while Crest retains Beat 2 (Inner Partner, Beat 4 • Rest).
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Center) • Beat 3");
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, true);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, true);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.DIAMOND, false);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            var retainedBeat2 = signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            check(c, retainedBeat2, "Spiral Crest • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            foldSparks(c, g, 2, frame, retainedBeat2, List.of(3), "Crest Beat 2 Partner lights only partner column");
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 3/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // Beat 3 of fresh Spiral replaces Crest and resets cursor from Beat 2 to Beat 1 cleanly.
+            signal(g, 2, frame, Items.HEART_OF_THE_SEA, false);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Center) • Beat 3");
+            // Unlock independent Crest for player 1 on the same frame and interleave both players.
+            finishSignals(g, 1, frame, c);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FEATHER, i == 3);
+            for (int i = 0; i < 5; i++) signal(g, 1, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.COPPER_INGOT, i == 1);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.LAPIS_LAZULI, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.DIAMOND, false);
+            for (int i = 0; i < 3; i++) signal(g, 1, frame, Items.NAUTILUS_SHELL, false);
+            check(c, signal(g, 1, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Center) • Beat 3");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 2/3 • Kept (Partner) • Beat 4 • Rest");
+            // Partial Signal Hocket retains P2 Crest; P1 Stitch Signals restart leaves P2 intact.
+            for (int i = 0; i < 4; i++) signal(g, 2, frame, Items.FEATHER, false);
+            signal(g, 1, frame, Items.AMETHYST_SHARD, false);
+            heartLocked(c, g, 1, frame, "after player 1 restarts Stitch Signals");
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 3/3 • Kept (Together) • Beat 1 + 5", a, b);
+            // Beat 5 of Signal Hocket clears Crest; re-unlocking needs 3 fresh Nautilus beats.
+            check(c, signal(g, 2, frame, Items.FEATHER, false), "Beat 5/5");
+            heartLocked(c, g, 2, frame, "after a new five-beat Hocket");
+            for (int i = 0; i < 5; i++) signal(g, 2, frame, Items.FLINT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.COPPER_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.GOLD_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.IRON_INGOT, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.QUARTZ, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.LAPIS_LAZULI, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.EMERALD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.PRISMARINE_SHARD, false);
+            for (int i = 0; i < 3; i++) signal(g, 2, frame, Items.DIAMOND, false);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            heartLocked(c, g, 2, frame, "after two fresh Spiral beats");
+            signal(g, 2, frame, Items.NAUTILUS_SHELL, false);
+            check(c, signal(g, 2, frame, Items.HEART_OF_THE_SEA, false), "Spiral Crest • Beat 1/3 • Kept (Center) • Beat 3");
+            signal(g, 2, frame, Items.AMETHYST_SHARD, false);
+            heartLocked(c, g, 2, frame, "after a fresh Stitch Signals round");
+        }
+        c.succeed();
     }
 
     @GameTest public void bloomSpiralLocksUntilThirdBloomBeatRotatesPassAndCyclesInwardWithoutMutating(GameTestHelper c) {
