@@ -713,17 +713,17 @@ public class DeepslateIllagerBaseGameTests {
                 "Refusal must never force-load 4-block halo chunk (128, 129)");
 
             // Verify exact EntitySectionStorage upper-bound formula box.maxX + 2.0 (where box.maxX = maxX_inclusive + 1.0):
-            // at originX = 2047 (maxX_inclusive = 2065 -> box.maxX = 2066 -> +2 = 2068), chunk 129 is in the margin.
+            // at originX = 2043 (maxX_inclusive = 2061 -> old (maxX+2)>>4 = 128, fixed box.maxX+2 = 2064 -> chunk 129).
             for (int cx = 127; cx <= 130; cx++) {
                 level.getChunk(cx, 129);
             }
-            var entitiesUnloadedRes = callPlaceAsPlayer(op, new BlockPos(2047, origin.getY(), 2042), false, null);
+            var entitiesUnloadedRes = callPlaceAsPlayer(op, new BlockPos(2043, origin.getY(), 2042), false, null);
             c.assertValueEqual(entitiesUnloadedRes.code(), 0, "Refuses unloaded entity-margin chunk");
             c.assertTrue(entitiesUnloadedRes.output().contains("entities in chunk"),
                 "Entity-load refusal reports reason: " + entitiesUnloadedRes.output());
-            c.assertTrue(level.getChunkSource().getChunkNow(130, 129) != null
-                && !level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(129, 129)),
-                "Neighbor entity-margin chunk (129, 129) has pending entities");
+            c.assertTrue(level.getChunkSource().getChunkNow(129, 128) != null
+                && !level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(129, 128)),
+                "Neighbor entity-margin chunk (129, 128) is loaded with pending entities");
 
             try {
                 for (GameModes.Mode disallowed : List.of(

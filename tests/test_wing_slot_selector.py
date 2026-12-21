@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 import unittest
 
-from tests.test_combined_convergence_elytra import marker_value
+from test_combined_convergence_elytra import marker_value
 
 
 ROOT = Path(__file__).resolve().parents[1]

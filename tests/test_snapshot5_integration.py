@@ -79,6 +79,7 @@ class HelperMigrationTests(unittest.TestCase):
         converted["Motion"] = [0.0, -0.1, 0.0]
         summary = self.verify(original, converted, registration)
         self.assertEqual(summary, self.verify(original, converted, registration, version="2.13.0-explore.52"))
+        self.assertEqual(summary, self.verify(original, converted, registration, version="2.13.0-explore.53"))
         self.assertEqual(summary, {"migration_applied": True, "existing_marker_preserved": False,
             "changed_attribute_ids": ["minecraft:armor", "minecraft:armor_toughness", "minecraft:attack_damage", "minecraft:max_health"],
             "materialized_attribute_ids": [], "marker_added": True})

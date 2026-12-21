@@ -1952,9 +1952,11 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
         _require(entry["version"].value == PALETTE_VERSION, f"Unexpected palette version: {entry['version'].value}")
         bname = entry["name"].value
         _require(bname != "minecraft:cobweb", "Java ID minecraft:cobweb is invalid on Bedrock; use minecraft:web")
-        if bname.endswith("_slab") and "top_slot_bit" in entry["states"]:
-            _require(entry["states"]["top_slot_bit"].value in (0, 1),
-                     f"Invalid top_slot_bit {entry['states']['top_slot_bit'].value} on {bname}")
+        if bname.endswith("_slab"):
+            _require("top_slot_bit" in entry["states"], f"Slab {bname} missing required top_slot_bit state")
+            top_slot = entry["states"]["top_slot_bit"]
+            _require(isinstance(top_slot, TagByte) and top_slot.value in (0, 1),
+                     f"Invalid top_slot_bit {top_slot!r} on {bname}")
 
     # Verify every block_position_data entry matches its block & coordinates
     bpd = struct_tag["palette"]["default"]["block_position_data"]
