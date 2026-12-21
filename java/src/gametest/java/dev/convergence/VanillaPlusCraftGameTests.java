@@ -619,6 +619,14 @@ public class VanillaPlusCraftGameTests {
                 "Cutting the flush cabin wall log removes only that wall log");
             c.assertValueEqual(standing(level, realTrunk), realTrunk.size(),
                 "Cutting the flush cabin wall log leaves all 16 trunk logs standing");
+            level.setBlock(flushWall.getFirst(), Blocks.OAK_LOG.defaultBlockState(), Block.UPDATE_CLIENTS);
+            // Consecutive trunk cuts: break far trunk (6,2,5) leaving a hole, then near trunk (5,2,5).
+            p.gameMode.destroyBlock(realTrunk.get(8));
+            p.gameMode.destroyBlock(realTrunk.getFirst());
+            c.assertValueEqual(standing(level, flushWall), flushWall.size(),
+                "Consecutive trunk cuts beside a flush wall leave all 4 wall logs standing");
+            c.assertValueEqual(standing(level, realTrunk), realTrunk.size() - 2,
+                "Consecutive trunk cuts only break the two targeted trunk logs");
             clear(s, 5, 5);
 
             // Adventure mode refuses Sneak-Timber even with a vanilla axe.
@@ -719,9 +727,15 @@ public class VanillaPlusCraftGameTests {
             c.assertValueEqual(hardcore.total(), 1, "The Hardcore realm counts its own player");
 
             var weather = Weather.of(level);
-            float origRainLevel = level.getRainLevel(1.0f), origThunderLevel = level.getThunderLevel(1.0f);
-            float origRawThunder = origRainLevel > 0.0f ? origThunderLevel / origRainLevel
-                : (weather.thundering() ? 1.0f : 0.0f);
+            float origRainLevel = level.getRainLevel(1.0f);
+            float origRawThunder;
+            try {
+                var thunderField = net.minecraft.world.level.Level.class.getDeclaredField("thunderLevel");
+                thunderField.setAccessible(true);
+                origRawThunder = thunderField.getFloat(level);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Could not read raw thunderLevel", e);
+            }
             var clock = level.dimensionType().defaultClock().orElseThrow();
             long originalClock = level.clockManager().getInstance(clock).totalTicks();
             long dayStart = originalClock - Math.floorMod(originalClock, 24000L);
@@ -806,7 +820,6 @@ public class VanillaPlusCraftGameTests {
                     c.assertValueEqual(VanillaPlusCraft.tickVote(other, level, GameModes.Mode.ADVENTURE, players, 50), VanillaPlusCraft.SleepResult.IDLE, "Only Survival and Hardcore vote");
                 } finally {
                     wake.run();
-                    weather.restore(level);
                 }
                 GameModes.switchNow(away, GameModes.Mode.SURVIVAL, null);
                 s.succeed();

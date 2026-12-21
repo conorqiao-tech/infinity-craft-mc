@@ -425,8 +425,9 @@ final class VanillaPlusCraft {
 
     /**
      * Returns the broken log alone (1×1 trunk), all four corners if the broken log belongs to a
-     * unique full 2×2 square of the same log species continuing straight up with no overlapping
-     * 2×2 square, or empty if ambiguous (for example, a cabin wall flush against a 2×2 trunk).
+     * unique full 2×2 square of the same log species continuing straight up with an empty same-species
+     * 8-position perimeter at origin Y and Y+1 (failing closed on unloaded perimeter chunks), or empty
+     * if ambiguous (for example, a cabin wall flush against a 2×2 trunk or consecutive partial cuts).
      */
     private static Set<BlockPos> trunkBase(ServerPlayer p, ServerLevel level, BlockPos origin, Block species) {
         var candidates = new ArrayList<Set<BlockPos>>();
@@ -441,10 +442,14 @@ final class VanillaPlusCraft {
         }
         if (candidates.size() > 1) return Set.of();
         if (candidates.isEmpty()) return Set.of(origin.immutable());
-        // Refuse if any cell in the selected 2×2 square also belongs to an overlapping 2×2 square.
-        for (int cx = bx - 1; cx <= bx + 1; cx++) for (int cz = bz - 1; cz <= bz + 1; cz++) {
-            if (cx == bx && cz == bz) continue;
-            if (!squareAt(p, level, origin, species, cx, cz).isEmpty()) return Set.of();
+        int[][] perimeter = {
+            {bx - 1, bz}, {bx - 1, bz + 1}, {bx + 2, bz}, {bx + 2, bz + 1},
+            {bx, bz - 1}, {bx + 1, bz - 1}, {bx, bz + 2}, {bx + 1, bz + 2}
+        };
+        for (var xz : perimeter) for (int dy = 0; dy <= 1; dy++) {
+            var side = new BlockPos(xz[0], origin.getY() + dy, xz[1]);
+            if (level.getChunkSource().getChunkNow(side.getX() >> 4, side.getZ() >> 4) == null) return Set.of();
+            if (level.getBlockState(side).is(species)) return Set.of();
         }
         return candidates.getFirst();
     }
