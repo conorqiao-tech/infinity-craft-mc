@@ -62,7 +62,7 @@ final class VanillaPlusCraft {
     static final int MAX_LOGS = 64, TIMBER_RADIUS = 4, TIMBER_HEIGHT = 32, MIN_NATURAL_LEAVES = 2;
     static final int MENU_SIZE = 27, GUIDE = 4, CLOSE = 22, QUICK_REPEATS = 8;
     static final int SLEEP_STABLE_TICKS = 20, SLEEP_MESSAGE_GAP = 10;
-    private static final long NIGHT_START = 12542L, NIGHT_END = 23459L;
+    private static final long NIGHT_START = 12523L, NIGHT_END = 23477L;
     private static final int MAIN_SLOTS = 36;
     private static final Map<GameModes.Mode, SleepVote> VOTES = new EnumMap<>(GameModes.Mode.class);
     private static final Map<Block, Set<Block>> LOG_LEAVES = Map.of(
@@ -411,10 +411,12 @@ final class VanillaPlusCraft {
     }
 
     /**
-     * Returns the broken log alone (1×1 trunk), or all four corners if the broken log belongs to a
-     * full 2×2 square of the same log species where every corner also continues straight up.
+     * Returns the broken log alone (1×1 trunk), all four corners if the broken log belongs to a
+     * unique full 2×2 square of the same log species continuing straight up, or empty if ambiguous
+     * (for example, a cabin wall flush against a 2×2 trunk).
      */
     private static Set<BlockPos> trunkBase(ServerPlayer p, ServerLevel level, BlockPos origin, Block species) {
+        var candidates = new ArrayList<Set<BlockPos>>();
         for (int ox = -1; ox <= 0; ox++) for (int oz = -1; oz <= 0; oz++) {
             var square = new HashSet<BlockPos>();
             boolean ok = true;
@@ -426,9 +428,10 @@ final class VanillaPlusCraft {
                 if (!baseLog || !upLog) ok = false;
                 else square.add(corner.immutable());
             }
-            if (ok) return square;
+            if (ok) candidates.add(square);
         }
-        return Set.of(origin.immutable());
+        if (candidates.size() > 1) return Set.of();
+        return candidates.isEmpty() ? Set.of(origin.immutable()) : candidates.getFirst();
     }
 
     private static boolean inTrunk(BlockPos pos, Set<BlockPos> base) {
@@ -444,6 +447,7 @@ final class VanillaPlusCraft {
         var leaves = LOG_LEAVES.getOrDefault(species, Set.of());
         if (leaves.isEmpty()) return List.of();
         var base = trunkBase(p, level, origin, species);
+        if (base.isEmpty()) return List.of();
         var found = new ArrayList<BlockPos>();
         var seen = new HashSet<BlockPos>();
         var queue = new ArrayDeque<BlockPos>();
@@ -480,7 +484,7 @@ final class VanillaPlusCraft {
             if (log.getY() <= origin.getY()) continue;
             for (var face : Direction.values()) {
                 var near = log.relative(face);
-                if (!matchingNaturalLeaf(level, near, leaves)) continue;
+                if (near.getY() <= origin.getY() || !matchingNaturalLeaf(level, near, leaves)) continue;
                 matched.add(near);
                 if (matched.size() >= MIN_NATURAL_LEAVES) return true;
             }
@@ -540,7 +544,8 @@ final class VanillaPlusCraft {
     enum SkipOutcome {
         NONE(""),
         NIGHT("night skipped"),
-        WEATHER("storm cleared"),
+        STORM("storm cleared"),
+        RAIN("weather cleared"),
         BOTH("night skipped and weather cleared");
 
         final String text;
@@ -548,7 +553,7 @@ final class VanillaPlusCraft {
         SkipOutcome(String text) { this.text = text; }
     }
 
-    /** Clock-based night window (12542..23459), independent of thunderstorm skylight darkening. */
+    /** Exact clear-weather night window (12523..23477), independent of thunderstorm skylight darkening. */
     static boolean isNight(ServerLevel level) {
         if (level.dimensionType().hasFixedTime() || level.dimensionType().defaultClock().isEmpty()) return false;
         long timeOfDay = Math.floorMod(level.getDefaultClockTime(), 24000L);
@@ -619,7 +624,7 @@ final class VanillaPlusCraft {
 
     /** Mirrors vanilla's own night skip, reporting accurately whether time, weather, or both changed. */
     static SkipOutcome skip(ServerLevel level, boolean night) {
-        boolean movedTime = false, clearedWeather = false;
+        boolean movedTime = false, clearedWeather = false, wasThundering = level.getWeatherData().isThundering();
         var clock = level.dimensionType().defaultClock();
         if (canSkipTime(level, night) && clock.isPresent())
             movedTime = level.clockManager().moveToTimeMarker(clock.get(), ClockTimeMarkers.WAKE_UP_FROM_SLEEP)
@@ -633,6 +638,7 @@ final class VanillaPlusCraft {
         level.updateSleepingPlayerList();
         level.updateSkyBrightness();
         if (movedTime && clearedWeather) return SkipOutcome.BOTH;
-        return movedTime ? SkipOutcome.NIGHT : SkipOutcome.WEATHER;
+        if (movedTime) return SkipOutcome.NIGHT;
+        return wasThundering ? SkipOutcome.STORM : SkipOutcome.RAIN;
     }
 }

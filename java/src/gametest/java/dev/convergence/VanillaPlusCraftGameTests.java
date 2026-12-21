@@ -599,6 +599,22 @@ public class VanillaPlusCraftGameTests {
             c.assertValueEqual(standing(level, giant), 0, "A verified 2x2 natural tree fells completely");
             clear(s, 5, 5);
 
+            // Ambiguous 2x2: cabin wall flush against a real 2x2 trunk must not be absorbed.
+            var realTrunk = new ArrayList<BlockPos>();
+            for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++)
+                for (int y = 2; y <= 5; y++) realTrunk.add(s.set(5 + dx, y, 5 + dz, Blocks.OAK_LOG.defaultBlockState()));
+            for (int dx = -1; dx <= 2; dx++) for (int dz = -1; dz <= 2; dz++)
+                if (dx < 0 || dx > 1 || dz < 0 || dz > 1) s.set(5 + dx, 5, 5 + dz, natural());
+            var flushWall = new ArrayList<BlockPos>();
+            for (int dz = 0; dz <= 1; dz++) for (int y = 2; y <= 3; y++)
+                flushWall.add(s.set(4, y, 5 + dz, Blocks.OAK_LOG.defaultBlockState()));
+            p.gameMode.destroyBlock(realTrunk.getFirst());
+            c.assertValueEqual(standing(level, flushWall), flushWall.size(),
+                "Cabin wall flush against a 2x2 trunk stays completely standing");
+            c.assertValueEqual(standing(level, realTrunk), realTrunk.size() - 1,
+                "Ambiguous 2x2 candidate refuses felling instead of absorbing the wall");
+            clear(s, 5, 5);
+
             // Adventure mode refuses Sneak-Timber even with a vanilla axe.
             logs = tree(s, 5, 5, 5, natural());
             p.setGameMode(GameType.ADVENTURE);
@@ -697,6 +713,7 @@ public class VanillaPlusCraftGameTests {
             c.assertValueEqual(hardcore.total(), 1, "The Hardcore realm counts its own player");
 
             var weather = Weather.of(level);
+            float origRainLevel = level.getRainLevel(1.0f), origThunderLevel = level.getThunderLevel(1.0f);
             var clock = level.dimensionType().defaultClock().orElseThrow();
             long originalClock = level.clockManager().getInstance(clock).totalTicks();
             long dayStart = originalClock - Math.floorMod(originalClock, 24000L);
@@ -705,6 +722,9 @@ public class VanillaPlusCraftGameTests {
             int sleepPct = level.getGameRules().get(GameRules.PLAYERS_SLEEPING_PERCENTAGE);
             s.onClose(() -> {
                 level.clockManager().setTotalTicks(clock, originalClock);
+                level.setRainLevel(origRainLevel);
+                level.setThunderLevel(origThunderLevel);
+                level.updateSkyBrightness();
                 level.getGameRules().set(GameRules.ADVANCE_WEATHER, advance, server);
                 level.getGameRules().set(GameRules.ADVANCE_TIME, advanceTime, server);
                 level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, sleepPct, server);
@@ -712,12 +732,15 @@ public class VanillaPlusCraftGameTests {
             level.clockManager().setTotalTicks(clock, dayStart + 6000);
             var w = level.getWeatherData();
             w.setRaining(true); w.setThundering(true); w.setRainTime(6000); w.setThunderTime(6000);
+            level.setRainLevel(1.0f);
+            level.setThunderLevel(1.0f);
             level.getGameRules().set(GameRules.ADVANCE_WEATHER, true, server);
             level.getGameRules().set(GameRules.ADVANCE_TIME, true, server);
             level.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
             s.later(3, () -> {
                 var vote = new VanillaPlusCraft.SleepVote();
                 try {
+                    c.assertTrue(level.isDarkOutside(), "Noon thunderstorm darkens the sky enough for isDarkOutside()");
                     c.assertFalse(VanillaPlusCraft.isNight(level), "Noon thunderstorm is still daytime by the clock");
                     long beforeNoonStorm = level.clockManager().getInstance(clock).totalTicks();
 
@@ -832,7 +855,7 @@ public class VanillaPlusCraftGameTests {
                             "With the daylight cycle frozen nothing is skipped");
                         c.assertTrue(a.isSleeping(), "Nobody is woken when nothing changes");
 
-                        // Rainy night with ADVANCE_TIME=false and ADVANCE_WEATHER=true must announce "storm cleared" (not "night skipped").
+                        // Rainy night with ADVANCE_TIME=false and ADVANCE_WEATHER=true must announce "weather cleared" (not "night skipped").
                         level.getWeatherData().setRaining(true);
                         level.getWeatherData().setThundering(false);
                         level.getWeatherData().setRainTime(6000);
@@ -842,7 +865,7 @@ public class VanillaPlusCraftGameTests {
                             VanillaPlusCraft.SleepResult.SKIPPED, "Rainy night clears rain when ADVANCE_WEATHER=true");
                         c.assertFalse(level.getWeatherData().isRaining(), "Rain is cleared");
                         c.assertValueEqual(level.clockManager().getInstance(clock).totalTicks(), midnight, "Night clock stays unchanged when ADVANCE_TIME=false");
-                        c.assertValueEqual(night.message, "1/2 slept • storm cleared", "Rain-only clear never falsely claims night skipped");
+                        c.assertValueEqual(night.message, "1/2 slept • weather cleared", "Rain-only clear announces weather cleared, not night skipped");
 
                         // Night thunderstorm with both rules enabled announces "night skipped and weather cleared".
                         level.getWeatherData().setRaining(true);
