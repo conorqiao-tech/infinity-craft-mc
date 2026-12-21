@@ -695,29 +695,35 @@ public class DeepslateIllagerBaseGameTests {
                 border.setSize(oldSize);
             }
 
-            // 4-block halo chunk check at originZ mod 16 == 12 (z+18 is in chunk 128, z+22 is in chunk 129).
-            // Pre-load (127..130, 127..128) so refusal must specifically hit the unloaded halo chunk (128, 129).
+            // 4-block halo chunk check at originZ == 2042:
+            //   maxZ inclusive = 2060 -> 2-block halo (2062) stays inside chunk 128, while 4-block halo (2064) reaches chunk 129.
+            // Pre-load (127..130, 127..128) so Pass 1 MUST hit unloaded halo chunk (127, 129) or (128, 129).
             for (int cx = 127; cx <= 130; cx++) {
                 for (int cz = 127; cz <= 128; cz++) {
                     level.getChunk(cx, cz);
                 }
             }
-            BlockPos farHaloOrigin = new BlockPos(2048, origin.getY(), 2044);
+            BlockPos farHaloOrigin = new BlockPos(2048, origin.getY(), 2042);
             var unloadedRes = callPlaceAsPlayer(op, farHaloOrigin, false, null);
             c.assertValueEqual(unloadedRes.code(), 0, "Refuses unloaded 4-block halo chunk footprint");
             c.assertTrue(unloadedRes.output().contains("not loaded")
                 && (unloadedRes.output().contains("(127, 129)") || unloadedRes.output().contains("(128, 129)")),
-                "Unloaded refusal names halo chunk in z=129: " + unloadedRes.output());
+                "Unloaded refusal specifically hits 4-block halo row z=129 (beyond 2-block halo): " + unloadedRes.output());
             c.assertTrue(level.getChunkSource().getChunkNow(128, 129) == null,
                 "Refusal must never force-load 4-block halo chunk (128, 129)");
-            // Now materialize the remaining halo row without ticking entity loading; Pass 2 must refuse unloaded entities.
+
+            // Verify exact EntitySectionStorage upper-bound formula box.maxX + 2.0 (where box.maxX = maxX_inclusive + 1.0):
+            // at originX = 2047 (maxX_inclusive = 2065 -> box.maxX = 2066 -> +2 = 2068), chunk 129 is in the margin.
             for (int cx = 127; cx <= 130; cx++) {
                 level.getChunk(cx, 129);
             }
-            var entitiesUnloadedRes = callPlaceAsPlayer(op, farHaloOrigin, false, null);
-            c.assertValueEqual(entitiesUnloadedRes.code(), 0, "Refuses 2-block margin chunk with unloaded entities");
+            var entitiesUnloadedRes = callPlaceAsPlayer(op, new BlockPos(2047, origin.getY(), 2042), false, null);
+            c.assertValueEqual(entitiesUnloadedRes.code(), 0, "Refuses unloaded entity-margin chunk");
             c.assertTrue(entitiesUnloadedRes.output().contains("entities in chunk"),
                 "Entity-load refusal reports reason: " + entitiesUnloadedRes.output());
+            c.assertTrue(level.getChunkSource().getChunkNow(130, 129) != null
+                && !level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(129, 129)),
+                "Neighbor entity-margin chunk (129, 129) has pending entities");
 
             try {
                 for (GameModes.Mode disallowed : List.of(

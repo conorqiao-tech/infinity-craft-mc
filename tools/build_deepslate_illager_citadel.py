@@ -1887,16 +1887,6 @@ SOLID_LANTERN_SUPPORT = {
     "minecraft:polished_blackstone",
     "minecraft:polished_blackstone_bricks",
 }
-NON_SOLID_ATTACHMENT_SUPPORT = {
-    "minecraft:air",
-    "minecraft:water",
-    "minecraft:flowing_water",
-    "minecraft:lava",
-    "minecraft:flowing_lava",
-    "minecraft:web",
-    "minecraft:carpet",
-    "minecraft:snow_layer",
-}
 
 
 def _require(condition: bool, message: str) -> None:
@@ -1956,11 +1946,15 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
     for idx in secondary:
         _require(idx == -1, f"Expected secondary layer -1, got {idx}")
 
-    # Verify every palette entry has required keys, version, and Bedrock block IDs
+    # Validate slab top_slot_bit on EVERY slab in the palette, not just lantern supports
     for entry in palette:
         _require("name" in entry and "states" in entry and "version" in entry, "Palette entry missing required keys")
         _require(entry["version"].value == PALETTE_VERSION, f"Unexpected palette version: {entry['version'].value}")
-        _require(entry["name"].value != "minecraft:cobweb", "Java ID minecraft:cobweb is invalid on Bedrock; use minecraft:web")
+        bname = entry["name"].value
+        _require(bname != "minecraft:cobweb", "Java ID minecraft:cobweb is invalid on Bedrock; use minecraft:web")
+        if bname.endswith("_slab") and "top_slot_bit" in entry["states"]:
+            _require(entry["states"]["top_slot_bit"].value in (0, 1),
+                     f"Invalid top_slot_bit {entry['states']['top_slot_bit'].value} on {bname}")
 
     # Verify every block_position_data entry matches its block & coordinates
     bpd = struct_tag["palette"]["default"]["block_position_data"]
@@ -2047,14 +2041,21 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
             ent = _neighbor_entry(nx, ny, nz)
             return "minecraft:air" if ent is None else ent["name"].value
 
-        if bname in ("minecraft:wall_banner", "minecraft:ladder"):
+        if bname == "minecraft:wall_banner":
             fdir = states["facing_direction"].value
             dx, dy, dz = face_back_offset[fdir]
             anchor = _neighbor_name(x + dx, y + dy, z + dz)
-            _require(anchor not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported {bname} at {(x,y,z)} (facing {fdir}, anchor {anchor})")
+            _require(anchor in SOLID_LANTERN_SUPPORT or anchor == "minecraft:iron_bars",
+                     f"Unsupported wall_banner at {(x,y,z)} (facing {fdir}, anchor {anchor})")
+        elif bname == "minecraft:ladder":
+            fdir = states["facing_direction"].value
+            dx, dy, dz = face_back_offset[fdir]
+            anchor = _neighbor_name(x + dx, y + dy, z + dz)
+            _require(anchor in SOLID_LANTERN_SUPPORT,
+                     f"Unsupported ladder at {(x,y,z)} (facing {fdir}, anchor {anchor})")
         elif bname == "minecraft:standing_banner":
             below = _neighbor_name(x, y - 1, z)
-            _require(below not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported standing_banner at {(x,y,z)} (below {below})")
+            _require(below in SOLID_LANTERN_SUPPORT, f"Unsupported standing_banner at {(x,y,z)} (below {below})")
         elif bname in ("minecraft:lantern", "minecraft:soul_lantern"):
             hanging = states["hanging"].value == 1
             support = _neighbor_entry(x, y + 1, z) if hanging else _neighbor_entry(x, y - 1, z)
@@ -2063,10 +2064,10 @@ def validate_roundtrip_bytes(raw: bytes, label: str = "<memory>") -> TagCompound
                      f"{None if support is None else support['name'].value}")
         elif bname == "minecraft:bell":
             above = _neighbor_name(x, y + 1, z)
-            _require(above not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported bell at {(x,y,z)} (above {above})")
+            _require(above in SOLID_LANTERN_SUPPORT, f"Unsupported bell at {(x,y,z)} (above {above})")
         elif bname in ("minecraft:campfire", "minecraft:soul_campfire"):
             below = _neighbor_name(x, y - 1, z)
-            _require(below not in NON_SOLID_ATTACHMENT_SUPPORT, f"Unsupported campfire at {(x,y,z)} (below {below})")
+            _require(below in SOLID_LANTERN_SUPPORT, f"Unsupported campfire at {(x,y,z)} (below {below})")
 
     # Stats & count enforcement BEFORE printing PASSED
     counts = Counter(palette[pid]["name"].value for pid in primary)

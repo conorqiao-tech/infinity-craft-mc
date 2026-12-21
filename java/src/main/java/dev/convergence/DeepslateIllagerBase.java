@@ -12,6 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -339,7 +340,7 @@ public final class DeepslateIllagerBase {
         }
 
         // Pass 1: verify all chunks in footprint + 4-block neighbor halo are already materialized
-        // (edge banner setChanged() -> conductor -> comparator -> comparator read reaches up to 4 blocks out).
+        // (covers container setChanged() -> conductor -> comparator -> double-chest/wire reads; banners use blockEntityChanged()).
         int minChunkX = (minX - 4) >> 4;
         int maxChunkX = (maxX + 4) >> 4;
         int minChunkZ = (minZ - 4) >> 4;
@@ -351,11 +352,12 @@ public final class DeepslateIllagerBase {
                 }
             }
         }
-        // Pass 2: verify entity storage is loaded across the 2-block horizontal EntitySectionStorage margin.
-        int entMinChunkX = (minX - 2) >> 4;
-        int entMaxChunkX = (maxX + 2) >> 4;
-        int entMinChunkZ = (minZ - 2) >> 4;
-        int entMaxChunkZ = (maxZ + 2) >> 4;
+        // Pass 2: verify entity storage is loaded across the exact EntitySectionStorage query bounds
+        // (box.min - 2.0 .. box.max + 2.0, where box.max = maxBlock + 1.0).
+        int entMinChunkX = SectionPos.posToSectionCoord(box.minX - 2.0);
+        int entMaxChunkX = SectionPos.posToSectionCoord(box.maxX + 2.0);
+        int entMinChunkZ = SectionPos.posToSectionCoord(box.minZ - 2.0);
+        int entMaxChunkZ = SectionPos.posToSectionCoord(box.maxZ + 2.0);
         for (int cx = entMinChunkX; cx <= entMaxChunkX; cx++) {
             for (int cz = entMinChunkZ; cz <= entMaxChunkZ; cz++) {
                 if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
@@ -422,7 +424,7 @@ public final class DeepslateIllagerBase {
                 }
             } catch (RuntimeException secondary) {
                 failures++;
-                if (primary != null) primary.addSuppressed(secondary);
+                if (primary != null && primary != secondary) primary.addSuppressed(secondary);
             }
         }
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -440,7 +442,7 @@ public final class DeepslateIllagerBase {
                         }
                     } catch (RuntimeException secondary) {
                         failures++;
-                        if (primary != null) primary.addSuppressed(secondary);
+                        if (primary != null && primary != secondary) primary.addSuppressed(secondary);
                     }
                 }
             }
@@ -516,22 +518,28 @@ public final class DeepslateIllagerBase {
 
     private static void placeOminousWallBanner(ServerLevel level, BlockPos origin, int dx, int dy, int dz, Direction facing, ItemStack template) {
         BlockPos pos = origin.offset(dx, dy, dz);
-        set(level, origin, dx, dy, dz, wallBanner(facing));
+        BlockState state = wallBanner(facing);
+        set(level, origin, dx, dy, dz, state);
         if (!(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
             throw new IllegalStateException("Missing BannerBlockEntity at " + pos);
         }
         banner.applyComponentsFromItemStack(template);
-        banner.setChanged();
+        // Mark chunk unsaved and sync clients without calling updateNeighbourForOutputSignal()
+        // (avoids transitive comparator/double-chest/redstone chunk reads past the outer keep edge).
+        level.blockEntityChanged(pos);
+        level.sendBlockUpdated(pos, state, state, Block.UPDATE_CLIENTS);
     }
 
     private static void placeOminousFloorBanner(ServerLevel level, BlockPos origin, int dx, int dy, int dz, int rotation, ItemStack template) {
         BlockPos pos = origin.offset(dx, dy, dz);
-        set(level, origin, dx, dy, dz, Blocks.BANNER.white().defaultBlockState().setValue(BannerBlock.ROTATION, rotation));
+        BlockState state = Blocks.BANNER.white().defaultBlockState().setValue(BannerBlock.ROTATION, rotation);
+        set(level, origin, dx, dy, dz, state);
         if (!(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
             throw new IllegalStateException("Missing BannerBlockEntity at " + pos);
         }
         banner.applyComponentsFromItemStack(template);
-        banner.setChanged();
+        level.blockEntityChanged(pos);
+        level.sendBlockUpdated(pos, state, state, Block.UPDATE_CLIENTS);
     }
 
     static void buildStructure(ServerLevel level, BlockPos origin, ItemStack ominousBanner) {
