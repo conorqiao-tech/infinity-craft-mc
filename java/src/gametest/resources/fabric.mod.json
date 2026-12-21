@@ -120,7 +120,8 @@
       "dev.convergence.PennantFanfareGameTests",
       "dev.convergence.CodaPostcardGameTests",
       "dev.convergence.CommunityEssentialsGameTests",
-      "dev.convergence.DeepslateIllagerBaseGameTests"
+      "dev.convergence.DeepslateIllagerBaseGameTests",
+      "dev.convergence.VanillaPlusCraftGameTests"
     ]
   },
   "mixins": [
@@ -217,7 +218,8 @@
       "dev.convergence.PennantFanfareGameTests",
       "dev.convergence.CodaPostcardGameTests",
       "dev.convergence.CommunityEssentialsGameTests",
-      "dev.convergence.DeepslateIllagerBaseGameTests"
+      "dev.convergence.DeepslateIllagerBaseGameTests",
+      "dev.convergence.VanillaPlusCraftGameTests"
     ]
   },
   "depends": {
