@@ -41,8 +41,10 @@ import net.minecraft.world.entity.npc.villager.VillagerData;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.block.AbstractFurnaceBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -91,7 +93,7 @@ final class WorldInspect {
     static final int MAX_HUD_LEN = 120;
 
     private static final Pattern SECTION_CODE = Pattern.compile("§.");
-    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\x00-\\x1F\\x7F]+");
+    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202F\\u2060-\\u206F\\uFEFF]+");
     private static final Pattern MULTI_SPACE = Pattern.compile(" {2,}");
 
     private static final String[] NOTE_NAMES = {
@@ -209,10 +211,14 @@ final class WorldInspect {
     }
 
     private static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
-        int minCx = Math.min(Mth.floor(start.x), Mth.floor(end.x)) >> 4;
-        int maxCx = Math.max(Mth.floor(start.x), Mth.floor(end.x)) >> 4;
-        int minCz = Math.min(Mth.floor(start.z), Mth.floor(end.z)) >> 4;
-        int maxCz = Math.max(Mth.floor(start.z), Mth.floor(end.z)) >> 4;
+        double sx = Mth.lerp(-1.0E-7, start.x, end.x);
+        double sz = Mth.lerp(-1.0E-7, start.z, end.z);
+        double ex = Mth.lerp(-1.0E-7, end.x, start.x);
+        double ez = Mth.lerp(-1.0E-7, end.z, start.z);
+        int minCx = Math.min(Mth.floor(sx), Mth.floor(ex)) >> 4;
+        int maxCx = Math.max(Mth.floor(sx), Mth.floor(ex)) >> 4;
+        int minCz = Math.min(Mth.floor(sz), Mth.floor(ez)) >> 4;
+        int maxCz = Math.max(Mth.floor(sz), Mth.floor(ez)) >> 4;
         for (int cx = minCx; cx <= maxCx; cx++) {
             for (int cz = minCz; cz <= maxCz; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) == null) {
@@ -221,6 +227,14 @@ final class WorldInspect {
             }
         }
         return true;
+    }
+
+    private static BlockHitResult clipLava(ServerLevel level, Vec3 start, Vec3 end) {
+        return BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+            FluidState fluid = world.getFluidState(pos);
+            if (!fluid.is(FluidTags.LAVA)) return null;
+            return fluid.getShape(world, pos).clip(start, end, pos);
+        }, world -> null);
     }
 
     static boolean spatialAllowed(ServerPlayer player, ServerLevel level, BlockPos pos) {
@@ -240,18 +254,17 @@ final class WorldInspect {
 
         BlockHitResult blockHit = level.clip(new ClipContext(
             eye, maxEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-        BlockHitResult fluidHit = level.clip(new ClipContext(
-            eye, maxEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
         BlockHitResult effectiveHit = blockHit;
         double maxDist = blockHit.getType() == HitResult.Type.BLOCK
             ? Math.min(INSPECT_REACH, eye.distanceTo(blockHit.getLocation()))
             : INSPECT_REACH;
-        if (fluidHit.getType() == HitResult.Type.BLOCK
-            && level.getFluidState(fluidHit.getBlockPos()).is(FluidTags.LAVA)) {
-            double lavaDist = Math.min(INSPECT_REACH, eye.distanceTo(fluidHit.getLocation()));
+        Vec3 blockEnd = blockHit.getType() == HitResult.Type.BLOCK ? blockHit.getLocation() : maxEnd;
+        BlockHitResult lavaHit = clipLava(level, eye, blockEnd);
+        if (lavaHit != null) {
+            double lavaDist = Math.min(INSPECT_REACH, eye.distanceTo(lavaHit.getLocation()));
             if (lavaDist <= maxDist) {
                 maxDist = lavaDist;
-                effectiveHit = fluidHit;
+                effectiveHit = lavaHit;
             }
         }
 
@@ -267,7 +280,8 @@ final class WorldInspect {
                 && entity.isAlive()
                 && !entity.isSpectator()
                 && !entity.isInvisible()
-                && !living.hasEffect(MobEffects.INVISIBILITY),
+                && !living.hasEffect(MobEffects.INVISIBILITY)
+                && !(entity instanceof Player targetPlayer && targetPlayer.isDiscrete()),
             maxDist * maxDist
         );
         if (entityHit != null && entityHit.getEntity() instanceof LivingEntity living) {
@@ -287,9 +301,16 @@ final class WorldInspect {
             if (targetPlayer.isDiscrete()) {
                 return null;
             }
-            return capHud(sanitize(targetPlayer.getDisplayName().getString(), MAX_NAME_LEN));
+            String display = sanitize(targetPlayer.getDisplayName().getString(), MAX_NAME_LEN);
+            if (display.isEmpty()) {
+                display = sanitize(targetPlayer.getGameProfile().name(), MAX_NAME_LEN);
+            }
+            return capHud(display);
         }
         String name = sanitize(entity.getDisplayName().getString(), MAX_NAME_LEN);
+        if (name.isEmpty()) {
+            name = sanitize(entity.getType().getDescription().getString(), MAX_NAME_LEN);
+        }
         String hp = formatHealth(entity.getHealth()) + "/" + formatHealth(entity.getMaxHealth());
         if (entity instanceof AbstractHorse horse) {
             if (horse instanceof Llama || horse instanceof Camel) {
@@ -546,12 +567,37 @@ final class WorldInspect {
     }
 
     private static String formatStackLabel(ItemStack stack) {
+        String base = sanitize(stack.getItem().getName(stack).getString(), MAX_NAME_LEN);
+        if (base.isEmpty()) base = "Item";
         String hover = sanitize(stack.getHoverName().getString(), MAX_NAME_LEN);
-        if (stack.has(DataComponents.CUSTOM_NAME)) {
-            String base = sanitize(stack.getItem().getName(stack).getString(), MAX_NAME_LEN);
+        boolean renamed = stack.getCustomName() != null || stack.has(DataComponents.WRITTEN_BOOK_CONTENT);
+        if (renamed) {
+            if (hover.isEmpty() || hover.equals(base)) {
+                return base;
+            }
             return hover + " (" + base + ")";
         }
-        return hover;
+        return hover.isEmpty() ? base : hover;
+    }
+
+    private static String formatFirstEntryFit(String prefix, int count, ItemStack sample, String baseLabel, String moreSuffix) {
+        String full = prefix + count + "x " + baseLabel + moreSuffix;
+        if (full.codePointCount(0, full.length()) <= MAX_HUD_LEN) {
+            return full;
+        }
+        String base = sanitize(sample.getItem().getName(sample).getString(), MAX_NAME_LEN);
+        if (base.isEmpty()) base = "Item";
+        String tag = " (" + base + ")";
+        boolean renamed = sample.getCustomName() != null || sample.has(DataComponents.WRITTEN_BOOK_CONTENT);
+        if (renamed && baseLabel.endsWith(tag)) {
+            int budget = MAX_HUD_LEN - (prefix + count + "x " + tag + moreSuffix).codePointCount(0, (prefix + count + "x " + tag + moreSuffix).length());
+            if (budget >= 2) {
+                String trimmedHover = truncateCodePoints(baseLabel.substring(0, baseLabel.length() - tag.length()), budget);
+                return prefix + count + "x " + trimmedHover + tag + moreSuffix;
+            }
+            return prefix + count + "x " + base + moreSuffix;
+        }
+        return capHud(full);
     }
 
     private static String summarizeContainer(Container container, String name) {
@@ -575,12 +621,39 @@ final class WorldInspect {
                 .thenComparing(entry -> labels.get(entry.getKey())))
             .limit(3)
             .toList();
-        List<String> summary = new ArrayList<>(top.size());
-        for (Map.Entry<StackKey, Integer> entry : top) {
-            summary.add(entry.getValue() + "x " + labels.get(entry.getKey()));
+        String prefix = name + " · " + used + "/" + total + " slots · ";
+        StringBuilder out = new StringBuilder(prefix);
+        int included = 0;
+        for (int i = 0; i < top.size(); i++) {
+            Map.Entry<StackKey, Integer> entry = top.get(i);
+            String part = entry.getValue() + "x " + labels.get(entry.getKey());
+            String sep = included == 0 ? "" : ", ";
+            int remainingAfter = counts.size() - (included + 1);
+            String suffixAfter = remainingAfter > 0 ? ", +" + remainingAfter + " more" : "";
+            String candidate = out.toString() + sep + part + suffixAfter;
+            if (candidate.codePointCount(0, candidate.length()) <= MAX_HUD_LEN) {
+                out.append(sep).append(part);
+                included++;
+            } else if (included == 0) {
+                String moreSuffix = counts.size() > 1 ? ", +" + (counts.size() - 1) + " more" : "";
+                return formatFirstEntryFit(prefix, entry.getValue(), entry.getKey().sample, labels.get(entry.getKey()), moreSuffix);
+            } else {
+                break;
+            }
         }
-        String suffix = counts.size() > 3 ? ", +" + (counts.size() - 3) + " more" : "";
-        return name + " · " + used + "/" + total + " slots · " + String.join(", ", summary) + suffix;
+        int remaining = counts.size() - included;
+        if (remaining > 0) {
+            out.append(", +").append(remaining).append(" more");
+        }
+        return out.toString();
+    }
+
+    static String truncateCodePoints(String raw, int maxCodePoints) {
+        if (raw == null || raw.isEmpty() || maxCodePoints <= 0) return "";
+        if (raw.codePointCount(0, raw.length()) <= maxCodePoints) return raw;
+        if (maxCodePoints == 1) return "…";
+        int end = raw.offsetByCodePoints(0, maxCodePoints - 1);
+        return raw.substring(0, end).trim() + "…";
     }
 
     static String sanitize(String raw, int maxLen) {
@@ -589,16 +662,12 @@ final class WorldInspect {
         cleaned = cleaned.replace("§", "");
         cleaned = CONTROL_CHARS.matcher(cleaned).replaceAll(" ");
         cleaned = MULTI_SPACE.matcher(cleaned).replaceAll(" ").trim();
-        if (cleaned.length() > maxLen) {
-            return cleaned.substring(0, Math.max(1, maxLen - 1)).trim() + "…";
-        }
-        return cleaned;
+        return truncateCodePoints(cleaned, maxLen);
     }
 
     static String capHud(String text) {
         if (text == null) return null;
-        if (text.length() <= MAX_HUD_LEN) return text;
-        return text.substring(0, MAX_HUD_LEN - 1).trim() + "…";
+        return truncateCodePoints(text, MAX_HUD_LEN);
     }
 
     private static String formatAge(String name, int age, int maxAge) {
@@ -615,7 +684,7 @@ final class WorldInspect {
     }
 
     private static String formatHealth(double value) {
-        if (value > 0.0 && value < 0.05) {
+        if (value > 0.0 && value < 0.1) {
             return "0.1";
         }
         return formatNumber(value);

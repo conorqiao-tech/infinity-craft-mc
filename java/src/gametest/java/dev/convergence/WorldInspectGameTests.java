@@ -6,7 +6,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -23,6 +22,7 @@ import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.server.network.Filterable;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
@@ -39,6 +39,7 @@ import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -162,6 +163,7 @@ public class WorldInspectGameTests {
         private final List<Entity> trackedEntities = new ArrayList<>();
         private final List<ChunkPos> ticketedChunks = new ArrayList<>();
         private final TicketType ticket = nextTicket();
+        private boolean scenarioClosed;
 
         Scenario(GameTestHelper c, Consumer<Scenario> body) {
             super(c);
@@ -184,6 +186,7 @@ public class WorldInspectGameTests {
         /** Run after delay without NativeSessionFixture.guard() pre-draining overlay packets. */
         void afterRaw(int ticks, Runnable action) {
             c.runAfterDelay(ticks, () -> {
+                if (scenarioClosed) return;
                 try {
                     action.run();
                 } catch (RuntimeException | Error failure) {
@@ -240,6 +243,7 @@ public class WorldInspectGameTests {
         }
 
         @Override void cleanup() {
+            scenarioClosed = true;
             ServerLevel level = c.getLevel();
             try {
                 for (Entity entity : trackedEntities) {
@@ -331,23 +335,37 @@ public class WorldInspectGameTests {
                     List<String> dedupBar = drainOverlay(joined);
                     c.assertTrue(dedupBar.isEmpty(), "Unchanged HUD target is deduplicated: " + dedupBar);
 
-                    // Open a container menu; live HUD must suppress updates & clear cache.
-                    joined.player.openMenu(new SimpleMenuProvider(
-                        (syncId, inv, pl) -> ChestMenu.threeRows(syncId, inv, new SimpleContainer(27)),
-                        Component.literal("Test Menu")));
+                    // Wait HUD_REFRESH_TICKS with menu closed: MUST re-send refresh overlay.
                     s.afterRaw(WorldInspect.HUD_REFRESH_TICKS, () -> {
-                        List<String> menuBar = drainOverlay(joined);
-                        c.assertTrue(menuBar.isEmpty(), "HUD stays silent while a container menu is open: " + menuBar);
-                        c.assertFalse(WorldInspect.hasCachedNotice(joined.player.getUUID()), "Menu clears cached notice");
-                        joined.player.closeContainer();
+                        List<String> refreshBar = drainOverlay(joined);
+                        c.assertTrue(!refreshBar.isEmpty() && refreshBar.stream().anyMatch(m -> m.contains("5/8")),
+                            "Live HUD refreshes overlay after 30 ticks: " + refreshBar);
 
-                        s.reconnect(joined, reconnected -> {
-                            c.assertTrue(WorldInspect.isEnabled(reconnected.player), "Toggle persists across reconnect");
-                            c.assertFalse(WorldInspect.hasCachedNotice(reconnected.player.getUUID()), "Disconnect clears runtime HUD cache");
-                            var off = run(reconnected, "inspect off");
-                            c.assertValueEqual(off.code(), 1, "/inspect off succeeds");
-                            c.assertFalse(WorldInspect.isEnabled(reconnected.player), "Inspector turns OFF");
-                            s.succeed();
+                        // Open a container menu; live HUD must suppress updates & clear cache.
+                        joined.player.openMenu(new SimpleMenuProvider(
+                            (syncId, inv, pl) -> ChestMenu.threeRows(syncId, inv, new SimpleContainer(27)),
+                            Component.literal("Test Menu")));
+                        s.afterRaw(WorldInspect.HUD_INTERVAL_TICKS, () -> {
+                            List<String> menuBar = drainOverlay(joined);
+                            c.assertTrue(menuBar.isEmpty(), "HUD stays silent while a container menu is open: " + menuBar);
+                            c.assertFalse(WorldInspect.hasCachedNotice(joined.player.getUUID()), "Menu clears cached notice");
+                            joined.player.closeContainer();
+
+                            // Close menu and tick once so cache is RE-POPULATED before testing disconnect cleanup.
+                            s.afterRaw(WorldInspect.HUD_INTERVAL_TICKS, () -> {
+                                drainOverlay(joined);
+                                c.assertTrue(WorldInspect.hasCachedNotice(joined.player.getUUID()),
+                                    "Cache is populated right before disconnect");
+                                s.reconnect(joined, reconnected -> {
+                                    c.assertTrue(WorldInspect.isEnabled(reconnected.player), "Toggle persists across reconnect");
+                                    c.assertFalse(WorldInspect.hasCachedNotice(reconnected.player.getUUID()),
+                                        "Disconnect clears populated runtime HUD cache");
+                                    var off = run(reconnected, "inspect off");
+                                    c.assertValueEqual(off.code(), 1, "/inspect off succeeds");
+                                    c.assertFalse(WorldInspect.isEnabled(reconnected.player), "Inspector turns OFF");
+                                    s.succeed();
+                                });
+                            });
                         });
                     });
                 });
@@ -543,20 +561,70 @@ public class WorldInspectGameTests {
             c.assertTrue(rTrapped.chat().contains("Chest") && !rTrapped.chat().contains("Trapped") && !rTrapped.chat().contains("TNT"),
                 "Trapped chest hides trap and contents: " + rTrapped.chat());
 
-            // 5. Anti-spoof grouping + formatting sanitization + 120-char HUD cap.
+            // 5. Anti-spoof grouping, written books, empty-sanitized fallback, Unicode bidi/C1/emoji safety, and intact (Dirt) under 120-char cap.
             s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
             BlockPos spoofPos = s.set(2, 3, 4, Blocks.CHEST.defaultBlockState());
             if (c.getLevel().getBlockEntity(spoofPos) instanceof ChestBlockEntity spoofChest) {
                 ItemStack fakeDiamond = new ItemStack(Items.DIRT, 64);
-                fakeDiamond.set(DataComponents.CUSTOM_NAME, Component.literal("§c§kDiamond\nFake\rNameVeryLongIdentifier123456"));
+                fakeDiamond.set(DataComponents.CUSTOM_NAME, Component.literal("§c\u202E\u0085😀Diamond\nFake\rNameVeryLongIdentifier123456"));
                 spoofChest.setItem(0, fakeDiamond);
                 spoofChest.setItem(1, new ItemStack(Items.DIAMOND, 1));
+                ItemStack fakeBook = new ItemStack(Items.WRITTEN_BOOK, 1);
+                fakeBook.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(
+                    Filterable.passThrough("Netherite Ingot"), "Author", 0, List.of(), true));
+                spoofChest.setItem(2, fakeBook);
             }
             var rSpoof = run(joined, "inspect now");
-            c.assertTrue(!rSpoof.chat().contains("65x Diamond") && !rSpoof.chat().contains("§") && !rSpoof.chat().contains("\n"),
-                "Renamed Dirt never merges with Diamond and strips §/newline: " + rSpoof.chat());
-            c.assertTrue(rSpoof.chat().contains("(Dirt)") && rSpoof.actionBar().length() <= WorldInspect.MAX_HUD_LEN,
-                "Shows base item name and caps overlay length: " + rSpoof.actionBar());
+            c.assertTrue(!rSpoof.chat().contains("65x Diamond") && !rSpoof.chat().contains("§")
+                    && !rSpoof.chat().contains("\n") && !rSpoof.chat().contains("\u202E") && !rSpoof.chat().contains("\u0085"),
+                "Renamed Dirt never merges with Diamond and strips §/newline/bidi/C1: " + rSpoof.chat());
+            c.assertTrue(rSpoof.chat().contains("(Dirt)") && rSpoof.chat().contains("(Written Book)"),
+                "Shows base names for both renamed Dirt and signed Written Book: " + rSpoof.chat());
+            c.assertTrue(rSpoof.actionBar().codePointCount(0, rSpoof.actionBar().length()) <= WorldInspect.MAX_HUD_LEN,
+                "Overlay stays within 120 code points: " + rSpoof.actionBar());
+
+            // 5b. 3-stack long-name chest MUST fit under 120 code points without chopping (Dirt)/(Cobblestone) or splitting surrogates.
+            s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
+            BlockPos longPos = s.set(2, 3, 4, Blocks.CHEST.defaultBlockState());
+            if (c.getLevel().getBlockEntity(longPos) instanceof ChestBlockEntity longChest) {
+                ItemStack a = new ItemStack(Items.DIRT, 64);
+                a.set(DataComponents.CUSTOM_NAME, Component.literal("AlphaLongItemNameForHudCap😀12345"));
+                ItemStack b = new ItemStack(Items.COBBLESTONE, 32);
+                b.set(DataComponents.CUSTOM_NAME, Component.literal("BetaLongItemNameForHudCap123456"));
+                ItemStack d = new ItemStack(Items.OAK_PLANKS, 16);
+                d.set(DataComponents.CUSTOM_NAME, Component.literal("GammaLongItemNameForHudCap12345"));
+                longChest.setItem(0, a);
+                longChest.setItem(1, b);
+                longChest.setItem(2, d);
+            }
+            var rLong = run(joined, "inspect now");
+            String barText = rLong.actionBar();
+            boolean validSurrogates = true;
+            for (int i = 0; i < barText.length(); i++) {
+                char ch = barText.charAt(i);
+                if (Character.isHighSurrogate(ch)) {
+                    if (i + 1 >= barText.length() || !Character.isLowSurrogate(barText.charAt(i + 1))) validSurrogates = false;
+                    else i++;
+                } else if (Character.isLowSurrogate(ch)) {
+                    validSurrogates = false;
+                }
+            }
+            c.assertTrue(validSurrogates && barText.codePointCount(0, barText.length()) <= WorldInspect.MAX_HUD_LEN,
+                "Long summary keeps valid Unicode surrogates within 120 code points: " + barText);
+            c.assertTrue(barText.contains("(Dirt)") && barText.contains("(Cobblestone)") && barText.contains("+1 more"),
+                "Truncation drops trailing entry cleanly instead of slicing base label: " + barText);
+
+            // 5c. Empty-after-sanitization custom name falls back cleanly without leading " (Oak Planks)".
+            s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
+            BlockPos emptyNamePos = s.set(2, 3, 4, Blocks.CHEST.defaultBlockState());
+            if (c.getLevel().getBlockEntity(emptyNamePos) instanceof ChestBlockEntity emptyChest) {
+                ItemStack blank = new ItemStack(Items.OAK_PLANKS, 16);
+                blank.set(DataComponents.CUSTOM_NAME, Component.literal("§c"));
+                emptyChest.setItem(0, blank);
+            }
+            var rBlank = run(joined, "inspect now");
+            c.assertTrue(rBlank.chat().contains("16x Oak Planks") && !rBlank.chat().contains(" (Oak Planks)"),
+                "Empty-after-sanitization custom name falls back cleanly: " + rBlank.chat());
 
             // 6. Double chest summarizes combined slots; loot OR lock on paired half masks both.
             s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
@@ -636,6 +704,14 @@ public class WorldInspectGameTests {
             var rInvis = run(joined, "inspect now");
             c.assertTrue(!rInvis.chat().contains("~Speed") && !rInvis.chat().contains("~Jump"),
                 "Skips entity with same-tick INVISIBILITY effect: " + rInvis.chat());
+            horse.removeAllEffects();
+
+            // Solid wall in front of horse blocks entity inspection.
+            s.set(2, 3, 3, Blocks.STONE.defaultBlockState());
+            var rHorseWall = run(joined, "inspect now");
+            c.assertTrue(!rHorseWall.chat().contains("~Speed") && rHorseWall.chat().contains("Stone"),
+                "Solid wall blocks horse inspection: " + rHorseWall.chat());
+            s.set(2, 3, 3, Blocks.AIR.defaultBlockState());
             horse.discard();
 
             // Llama MUST NOT show horse ~Speed/~Jump estimates.
@@ -676,7 +752,8 @@ public class WorldInspectGameTests {
                 "Wolf shows ownership without leaking raw UUID: " + rWolf.chat());
             wolf.discard();
 
-            // Other player shows name only (no HP/armor); sneaking hides them.
+            // Other player shows name only (no HP/armor); sneaking player passes straight through to block behind!
+            BlockPos backStone = s.set(2, 3, 6, Blocks.STONE.defaultBlockState());
             other.player.connection.teleport(entityPos.x, entityPos.y, entityPos.z, 0f, 0f);
             other.drain();
             other.player.setShiftKeyDown(false);
@@ -686,9 +763,10 @@ public class WorldInspectGameTests {
                 && !rPeer.chat().contains("HP") && !rPeer.chat().contains("Armor"),
                 "Other player shows name only without HP/armor: " + rPeer.chat());
             other.player.setShiftKeyDown(true);
+            aimAt(joined, Vec3.atCenterOf(backStone));
             var rSneak = run(joined, "inspect now");
-            c.assertTrue(!rSneak.chat().contains(other.player.getName().getString()),
-                "Sneaking player is hidden from WorldInspect: " + rSneak.chat());
+            c.assertTrue(!rSneak.chat().contains(other.player.getName().getString()) && rSneak.chat().contains("Stone"),
+                "Sneaking player is transparent and does not swallow block behind: " + rSneak.chat());
             other.player.setShiftKeyDown(false);
 
             // Disallowed game modes & transfer states refused.
@@ -724,16 +802,21 @@ public class WorldInspectGameTests {
             joined.player.setGameMode(GameType.SURVIVAL);
             GameModes.state(joined.player).putString("active", GameModes.Mode.SURVIVAL.name());
 
-            // Lava occludes a chest behind it.
-            BlockPos chestPos = s.set(2, 3, 5, Blocks.CHEST.defaultBlockState());
+            // Mixed-fluid occlusion: water -> air -> lava -> chest MUST still stop at lava and hide chest behind it
+            // (1-block air gap prevents water and lava from turning into obsidian on placement).
+            BlockPos chestPos = s.set(2, 3, 6, Blocks.CHEST.defaultBlockState());
             if (c.getLevel().getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
                 chest.setItem(0, new ItemStack(Items.DIAMOND, 4));
             }
-            s.set(2, 3, 4, Blocks.LAVA.defaultBlockState());
+            s.set(2, 3, 3, Blocks.WATER.defaultBlockState());
+            s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
+            s.set(2, 3, 5, Blocks.LAVA.defaultBlockState());
             aimAt(joined, Vec3.atCenterOf(chestPos));
-            var rLava = run(joined, "inspect now");
-            c.assertTrue(rLava.chat().contains("Lava") && !rLava.chat().contains("Chest") && !rLava.chat().contains("Diamond"),
-                "Lava occludes chest behind it: " + rLava.chat());
+            var rMixed = run(joined, "inspect now");
+            c.assertTrue(rMixed.chat().contains("Lava") && !rMixed.chat().contains("Chest") && !rMixed.chat().contains("Diamond"),
+                "Mixed water+lava still occludes chest behind lava: " + rMixed.chat());
+            s.set(2, 3, 3, Blocks.AIR.defaultBlockState());
+            s.set(2, 3, 5, Blocks.AIR.defaultBlockState());
 
             // Barrier is hidden outside Creative.
             BlockPos barrierPos = s.set(2, 3, 4, Blocks.BARRIER.defaultBlockState());
@@ -742,8 +825,11 @@ public class WorldInspectGameTests {
             c.assertValueEqual(rBarrier.code(), 0, "Barrier hidden in Survival");
             c.assertTrue(!rBarrier.chat().contains("Barrier"), "Survival does not reveal Barrier: " + rBarrier.chat());
 
-            // World border hides blocks beyond it.
-            s.set(2, 3, 4, Blocks.STONE.defaultBlockState());
+            // World border hides blocks beyond it (baseline proves stone inspects BEFORE shrinking border).
+            BlockPos stonePos = s.set(2, 3, 4, Blocks.STONE.defaultBlockState());
+            aimAt(joined, Vec3.atCenterOf(stonePos));
+            var rBeforeBorder = run(joined, "inspect now");
+            c.assertValueEqual(rBeforeBorder.code(), 1, "Stone inspects cleanly inside world border");
             var border = c.getLevel().getWorldBorder();
             double oldX = border.getCenterX();
             double oldZ = border.getCenterZ();
