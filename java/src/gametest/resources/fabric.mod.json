@@ -122,7 +122,8 @@
       "dev.convergence.CommunityEssentialsGameTests",
       "dev.convergence.DeepslateIllagerBaseGameTests",
       "dev.convergence.VanillaPlusCraftGameTests",
-      "dev.convergence.WorldInspectGameTests"
+      "dev.convergence.WorldInspectGameTests",
+      "dev.convergence.DisplayCraftGameTests"
     ]
   },
   "mixins": [
@@ -221,7 +222,8 @@
       "dev.convergence.CommunityEssentialsGameTests",
       "dev.convergence.DeepslateIllagerBaseGameTests",
       "dev.convergence.VanillaPlusCraftGameTests",
-      "dev.convergence.WorldInspectGameTests"
+      "dev.convergence.WorldInspectGameTests",
+      "dev.convergence.DisplayCraftGameTests"
     ]
   },
   "depends": {
