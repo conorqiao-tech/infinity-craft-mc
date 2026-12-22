@@ -428,7 +428,7 @@ def main():
         "Start-Dynu-Mac.command", "DYNU_JOINING.md", "dynu_joining.py",
         "ASTRAL_WILDS.md", "INFINI_ECONOMY.md", "ADMIN_ROLE_LIFECYCLE.md",
         "COMMUNITY_ESSENTIALS.md", "RECOMMENDED_MODS.md", "DEEPSLATE_ILLAGER_BASE.md",
-        "VANILLA_PLUS_CRAFT.md", "WORLDGEN_DATAPACKS.md"]}
+        "VANILLA_PLUS_CRAFT.md", "WORLDGEN_DATAPACKS.md", "WORLD_INSPECT.md"]}
     for pin in sorted((server / "setup").glob("*.txt")):
         entries["setup/" + pin.name] = pin.read_bytes()
     for file in lock["bundled"]:
