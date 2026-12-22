@@ -8,11 +8,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
@@ -20,33 +24,43 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.Container;
 import net.minecraft.world.RandomizableContainer;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.animal.camel.Camel;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.animal.equine.Llama;
+import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.npc.villager.VillagerData;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.AbstractFurnaceBlock;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.BrewingStandBlock;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CocoaBlock;
 import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.InfestedBlock;
 import net.minecraft.world.level.block.LayeredCauldronBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
 import net.minecraft.world.level.block.NoteBlock;
 import net.minecraft.world.level.block.RedstoneWireBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.SweetBerryBushBlock;
+import net.minecraft.world.level.block.TrappedChestBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
@@ -54,15 +68,16 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.ChiseledBookShelfBlockEntity;
+import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.properties.ComparatorMode;
+import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.core.BlockPos;
 
 /** Server-side read-only Jade/WTHIT-style block and entity inspector for Java and Bedrock crossplay. */
 final class WorldInspect {
@@ -72,10 +87,34 @@ final class WorldInspect {
     static final double INSPECT_REACH = 5.0;
     static final int HUD_INTERVAL_TICKS = 5;
     static final int HUD_REFRESH_TICKS = 30;
+    static final int MAX_NAME_LEN = 28;
+    static final int MAX_HUD_LEN = 120;
+
+    private static final Pattern SECTION_CODE = Pattern.compile("§.");
+    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\x00-\\x1F\\x7F]+");
+    private static final Pattern MULTI_SPACE = Pattern.compile(" {2,}");
 
     private static final String[] NOTE_NAMES = {
         "F#", "G", "G#", "A", "A#", "B", "C", "C#", "D", "D#", "E", "F"
     };
+
+    private static final class StackKey {
+        final ItemStack sample;
+        final int hash;
+
+        StackKey(ItemStack stack) {
+            this.sample = stack.copyWithCount(1);
+            this.hash = ItemStack.hashItemAndComponents(this.sample);
+        }
+
+        @Override public int hashCode() {
+            return hash;
+        }
+
+        @Override public boolean equals(Object obj) {
+            return obj instanceof StackKey other && ItemStack.isSameItemSameComponents(sample, other.sample);
+        }
+    }
 
     private record LastNotice(String text, int sentTick) {}
     private static final Map<UUID, LastNotice> LAST_NOTICE = new HashMap<>();
@@ -119,6 +158,13 @@ final class WorldInspect {
             CommunityServer.say(player, "Saved inspector settings need host review; existing data was preserved.");
             return 0;
         }
+        if (GameModes.state(player).contains(STATE_KEY) && isEnabled(player) == enabled) {
+            if (!enabled) {
+                LAST_NOTICE.remove(player.getUUID());
+            }
+            CommunityServer.say(player, "World Inspector HUD is already " + (enabled ? "ON" : "OFF") + ".");
+            return 1;
+        }
         CompoundTag next = rawState(player).copy();
         next.putInt("format", FORMAT_VERSION);
         next.putBoolean(ENABLED_KEY, enabled);
@@ -136,15 +182,8 @@ final class WorldInspect {
     }
 
     static boolean inspectAllowed(ServerPlayer player) {
-        if (!isCurrentPlayer(player)
-            || !player.connection.isAcceptingMessages()
-            || !player.isAlive()
-            || player.isSpectator()
+        if (!ServerMenu.allowed(player)
             || player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) {
-            return false;
-        }
-        UUID id = player.getUUID();
-        if (GameModes.PENDING.containsKey(id) || GameModes.OPERATOR_TRANSFERS.containsKey(id)) {
             return false;
         }
         GameModes.Mode mode = GameModes.current(player);
@@ -169,14 +208,53 @@ final class WorldInspect {
         return 1;
     }
 
+    private static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
+        int minCx = Math.min(Mth.floor(start.x), Mth.floor(end.x)) >> 4;
+        int maxCx = Math.max(Mth.floor(start.x), Mth.floor(end.x)) >> 4;
+        int minCz = Math.min(Mth.floor(start.z), Mth.floor(end.z)) >> 4;
+        int maxCz = Math.max(Mth.floor(start.z), Mth.floor(end.z)) >> 4;
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                if (level.getChunkSource().getChunkNow(cx, cz) == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    static boolean spatialAllowed(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null
+            && level.getWorldBorder().isWithinBounds(pos)
+            && level.mayInteract(player, pos);
+    }
+
     static String inspectTarget(ServerPlayer player) {
         ServerLevel level = player.level();
         Vec3 eye = player.getEyePosition();
         Vec3 look = player.getViewVector(1.0F);
-        HitResult blockHit = player.pick(INSPECT_REACH, 1.0F, false);
+        Vec3 maxEnd = eye.add(look.scale(INSPECT_REACH));
+        if (!rayChunksLoaded(level, eye, maxEnd)) {
+            return null;
+        }
+
+        BlockHitResult blockHit = level.clip(new ClipContext(
+            eye, maxEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        BlockHitResult fluidHit = level.clip(new ClipContext(
+            eye, maxEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
+        BlockHitResult effectiveHit = blockHit;
         double maxDist = blockHit.getType() == HitResult.Type.BLOCK
             ? Math.min(INSPECT_REACH, eye.distanceTo(blockHit.getLocation()))
             : INSPECT_REACH;
+        if (fluidHit.getType() == HitResult.Type.BLOCK
+            && level.getFluidState(fluidHit.getBlockPos()).is(FluidTags.LAVA)) {
+            double lavaDist = Math.min(INSPECT_REACH, eye.distanceTo(fluidHit.getLocation()));
+            if (lavaDist <= maxDist) {
+                maxDist = lavaDist;
+                effectiveHit = fluidHit;
+            }
+        }
+
         Vec3 clippedEnd = eye.add(look.scale(maxDist));
         AABB searchBox = new AABB(eye, clippedEnd).inflate(1.0);
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(
@@ -184,34 +262,48 @@ final class WorldInspect {
             eye,
             clippedEnd,
             searchBox,
-            entity -> entity instanceof LivingEntity
+            entity -> entity instanceof LivingEntity living
                 && entity != player
                 && entity.isAlive()
                 && !entity.isSpectator()
-                && !entity.isInvisible(),
+                && !entity.isInvisible()
+                && !living.hasEffect(MobEffects.INVISIBILITY),
             maxDist * maxDist
         );
         if (entityHit != null && entityHit.getEntity() instanceof LivingEntity living) {
+            if (!spatialAllowed(player, level, living.blockPosition())) {
+                return null;
+            }
             return formatEntity(player, living);
         }
-        if (blockHit instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-            return formatBlock(player, level, hit.getBlockPos());
+        if (effectiveHit.getType() == HitResult.Type.BLOCK) {
+            return formatBlock(player, level, effectiveHit.getBlockPos());
         }
         return null;
     }
 
     static String formatEntity(ServerPlayer viewer, LivingEntity entity) {
-        String name = entity.getDisplayName().getString();
-        String hp = formatNumber(entity.getHealth()) + "/" + formatNumber(entity.getMaxHealth());
+        if (entity instanceof Player targetPlayer) {
+            if (targetPlayer.isDiscrete()) {
+                return null;
+            }
+            return capHud(sanitize(targetPlayer.getDisplayName().getString(), MAX_NAME_LEN));
+        }
+        String name = sanitize(entity.getDisplayName().getString(), MAX_NAME_LEN);
+        String hp = formatHealth(entity.getHealth()) + "/" + formatHealth(entity.getMaxHealth());
         if (entity instanceof AbstractHorse horse) {
+            if (horse instanceof Llama || horse instanceof Camel) {
+                String base = name + " · HP " + hp;
+                return capHud(horse.isTamed() ? base + " · Tamed" : base);
+            }
             double speedBps = horse.getAttributeValue(Attributes.MOVEMENT_SPEED) * 42.16;
             double j = horse.getAttributeValue(Attributes.JUMP_STRENGTH);
             double jumpBlocks = Math.max(0.0,
                 -0.1817584952 * j * j * j + 3.689713992 * j * j + 2.128599134 * j - 0.343930367);
             String base = name + " · HP " + hp
-                + " · Speed " + formatDecimal(speedBps) + " b/s"
-                + " · Jump " + formatDecimal(jumpBlocks) + " b";
-            return horse.isTamed() ? base + " · Tamed" : base;
+                + " · ~Speed " + formatDecimal(speedBps) + " b/s"
+                + " · ~Jump " + formatDecimal(jumpBlocks) + " b";
+            return capHud(horse.isTamed() ? base + " · Tamed" : base);
         }
         if (entity instanceof TamableAnimal pet) {
             String status;
@@ -221,76 +313,88 @@ final class WorldInspect {
             } else {
                 status = "Wild";
             }
-            return name + " · HP " + hp + " · " + status;
+            return capHud(name + " · HP " + hp + " · " + status);
         }
         if (entity instanceof Villager villager) {
             VillagerData data = villager.getVillagerData();
-            String profession = data.profession().unwrapKey()
-                .map(key -> titleCase(key.identifier().getPath()))
-                .orElse("Villager");
-            return profession + " (Lv " + data.level() + ") · HP " + hp;
+            String path = data.profession().unwrapKey()
+                .map(key -> key.identifier().getPath())
+                .orElse("none");
+            String profession = "none".equals(path) ? "Villager" : titleCase(path);
+            String label = villager.hasCustomName() ? name + " (" + profession + ")" : profession;
+            return capHud(label + " (Lv " + data.level() + ") · HP " + hp);
         }
         double armor = entity.getAttributeValue(Attributes.ARMOR);
         if (armor > 0.0) {
-            return name + " · HP " + hp + " · Armor " + formatNumber(armor);
+            return capHud(name + " · HP " + hp + " · Armor " + formatNumber(armor));
         }
-        return name + " · HP " + hp;
+        return capHud(name + " · HP " + hp);
     }
 
     static String formatBlock(ServerPlayer player, ServerLevel level, BlockPos pos) {
-        if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
-            || !level.getWorldBorder().isWithinBounds(pos)
-            || !level.mayInteract(player, pos)) {
+        if (!spatialAllowed(player, level, pos)) {
             return null;
         }
         BlockState state = level.getBlockState(pos);
         Block block = state.getBlock();
-        String name = block.getName().getString();
+        if (GameModes.current(player) != GameModes.Mode.CREATIVE
+            && (block == Blocks.BARRIER || block == Blocks.STRUCTURE_VOID || block == Blocks.LIGHT)) {
+            return null;
+        }
+        if (block instanceof InfestedBlock infested) {
+            return capHud(sanitize(infested.getHostBlock().getName().getString(), MAX_NAME_LEN));
+        }
+        if (block instanceof TrappedChestBlock) {
+            return capHud(sanitize(Blocks.CHEST.getName().getString(), MAX_NAME_LEN));
+        }
 
+        String name = sanitize(block.getName().getString(), MAX_NAME_LEN);
         if (block instanceof CropBlock crop) {
-            return formatAge(name, crop.getAge(state), crop.getMaxAge());
+            return capHud(formatAge(name, crop.getAge(state), crop.getMaxAge()));
         }
         if (block instanceof NetherWartBlock) {
-            return formatAge(name, state.getValue(NetherWartBlock.AGE), NetherWartBlock.MAX_AGE);
+            return capHud(formatAge(name, state.getValue(NetherWartBlock.AGE), NetherWartBlock.MAX_AGE));
         }
         if (block instanceof CocoaBlock) {
-            return formatAge(name, state.getValue(CocoaBlock.AGE), CocoaBlock.MAX_AGE);
+            return capHud(formatAge(name, state.getValue(CocoaBlock.AGE), CocoaBlock.MAX_AGE));
         }
         if (block instanceof SweetBerryBushBlock) {
-            return formatAge(name, state.getValue(SweetBerryBushBlock.AGE), SweetBerryBushBlock.MAX_AGE);
+            return capHud(formatAge(name, state.getValue(SweetBerryBushBlock.AGE), SweetBerryBushBlock.MAX_AGE));
         }
         if (block instanceof ComposterBlock) {
             int levelVal = state.getValue(ComposterBlock.LEVEL);
-            return levelVal >= ComposterBlock.READY
+            return capHud(levelVal >= ComposterBlock.READY
                 ? name + " · Ready ✓"
-                : name + " · " + levelVal + "/" + ComposterBlock.READY;
+                : name + " · " + levelVal + "/" + ComposterBlock.READY);
         }
         if (block instanceof RespawnAnchorBlock) {
             int charges = state.getValue(RespawnAnchorBlock.CHARGE);
-            return name + " · " + charges + "/" + RespawnAnchorBlock.MAX_CHARGES + " charges";
+            return capHud(name + " · " + charges + "/" + RespawnAnchorBlock.MAX_CHARGES + " charges");
         }
         if (block instanceof LayeredCauldronBlock) {
             int fill = state.getValue(LayeredCauldronBlock.LEVEL);
-            return name + " · " + fill + "/" + LayeredCauldronBlock.MAX_FILL_LEVEL;
+            return capHud(name + " · " + fill + "/" + LayeredCauldronBlock.MAX_FILL_LEVEL);
         }
         if (block instanceof NoteBlock) {
             int note = state.getValue(NoteBlock.NOTE);
-            String noteLabel = noteName(note);
-            String instrument = titleCase(state.getValue(NoteBlock.INSTRUMENT).getSerializedName());
-            String base = name + " · " + noteLabel + " (" + instrument + ")";
-            return state.getValue(NoteBlock.POWERED) ? base + " · Powered" : base;
+            NoteBlockInstrument instrument = state.getValue(NoteBlock.INSTRUMENT);
+            String instrumentName = titleCase(instrument.getSerializedName());
+            String base = instrument.isTunable()
+                ? name + " · " + noteName(note) + " (" + instrumentName + ")"
+                : name + " · (" + instrumentName + ")";
+            return capHud(state.getValue(NoteBlock.POWERED) ? base + " · Powered" : base);
         }
         if (block instanceof RedstoneWireBlock) {
-            return name + " · Power " + state.getValue(RedstoneWireBlock.POWER) + "/15";
+            return capHud(name + " · Power " + state.getValue(RedstoneWireBlock.POWER) + "/15");
         }
         if (block instanceof RepeaterBlock) {
             int delay = state.getValue(RepeaterBlock.DELAY);
-            String base = name + " · Delay " + delay + (delay == 1 ? " tick" : " ticks");
-            return state.getValue(RepeaterBlock.LOCKED) ? base + " · Locked" : base;
+            String base = name + " · Delay " + delay + (delay == 1 ? " redstone tick" : " redstone ticks");
+            return capHud(state.getValue(RepeaterBlock.LOCKED) ? base + " · Locked" : base);
         }
         if (block instanceof ComparatorBlock) {
             ComparatorMode mode = state.getValue(ComparatorBlock.MODE);
-            return name + " · " + (mode == ComparatorMode.SUBTRACT ? "Subtract" : "Compare");
+            return capHud(name + " · " + (mode == ComparatorMode.SUBTRACT ? "Subtract" : "Compare"));
         }
 
         BlockEntity be = level.getBlockEntity(pos);
@@ -298,24 +402,27 @@ final class WorldInspect {
             int bees = hive.getOccupantCount();
             int honey = BeehiveBlockEntity.getHoneyLevel(state);
             String base = name + " · Bees " + bees + "/" + BeehiveBlockEntity.MAX_OCCUPANTS + " · Honey " + honey + "/5";
-            return hive.isSedated() ? base + " · Sedated" : base;
+            return capHud(hive.isSedated() ? base + " · Sedated" : base);
         }
         if (be instanceof ChiseledBookShelfBlockEntity shelf) {
-            return name + " · " + shelf.count() + "/" + ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE + " books";
+            return capHud(name + " · " + shelf.count() + "/" + ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE + " books");
         }
         if (be instanceof ChestBlockEntity chest && block instanceof ChestBlock chestBlock) {
-            return formatChest(player, level, pos, state, chestBlock, chest, name);
+            return capHud(formatChest(player, level, pos, state, chestBlock, chest, name));
+        }
+        if (be instanceof ShulkerBoxBlockEntity shulker && block instanceof ShulkerBoxBlock) {
+            return capHud(formatShulkerBox(player, level, pos, state, shulker, name));
         }
         if (be instanceof AbstractFurnaceBlockEntity furnace) {
-            return formatFurnace(player, state, furnace, name);
+            return capHud(formatFurnace(player, state, furnace, name));
         }
         if (be instanceof BrewingStandBlockEntity stand) {
-            return formatBrewingStand(player, state, stand, name);
+            return capHud(formatBrewingStand(player, stand, name));
         }
         if (be instanceof BaseContainerBlockEntity container) {
-            return formatGenericContainer(player, container, name);
+            return capHud(formatGenericContainer(player, container, name));
         }
-        return name;
+        return capHud(name);
     }
 
     private static String formatChest(
@@ -335,9 +442,7 @@ final class WorldInspect {
         }
         if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
             BlockPos otherPos = ChestBlock.getConnectedBlockPos(pos, state);
-            if (level.getChunkSource().getChunkNow(otherPos.getX() >> 4, otherPos.getZ() >> 4) == null
-                || !level.getWorldBorder().isWithinBounds(otherPos)
-                || !level.mayInteract(player, otherPos)) {
+            if (!spatialAllowed(player, level, otherPos)) {
                 return name + " · Paired half unavailable";
             }
             if (!(level.getBlockEntity(otherPos) instanceof ChestBlockEntity other)) {
@@ -357,6 +462,35 @@ final class WorldInspect {
         return summarizeContainer(container, name);
     }
 
+    private static String formatShulkerBox(
+        ServerPlayer player,
+        ServerLevel level,
+        BlockPos pos,
+        BlockState state,
+        ShulkerBoxBlockEntity shulker,
+        String name
+    ) {
+        if (shulker.getLootTable() != null) {
+            return name + " · Unopened loot container";
+        }
+        if (shulker.isLocked() || !shulker.canOpen(player)) {
+            return name + " · Locked";
+        }
+        if (shulker.getAnimationStatus() == ShulkerBoxBlockEntity.AnimationStatus.CLOSED) {
+            Direction facing = state.getValue(ShulkerBoxBlock.FACING);
+            BlockPos lidPos = pos.relative(facing);
+            if (level.getChunkSource().getChunkNow(lidPos.getX() >> 4, lidPos.getZ() >> 4) == null) {
+                return name + " · Blocked";
+            }
+            AABB lidSpace = Shulker.getProgressDeltaAabb(1.0F, facing, 0.0F, 0.5F, Vec3.atBottomCenterOf(pos))
+                .deflate(1.0E-6);
+            if (!level.noCollision(lidSpace)) {
+                return name + " · Blocked";
+            }
+        }
+        return summarizeContainer(shulker, name);
+    }
+
     private static String formatFurnace(
         ServerPlayer player,
         BlockState state,
@@ -372,15 +506,14 @@ final class WorldInspect {
         ItemStack input = furnace.getItem(0);
         ItemStack fuel = furnace.getItem(1);
         ItemStack result = furnace.getItem(2);
-        if (!input.isEmpty()) parts.add("In: " + input.getCount() + "x " + input.getHoverName().getString());
-        if (!fuel.isEmpty()) parts.add("Fuel: " + fuel.getCount() + "x " + fuel.getHoverName().getString());
-        if (!result.isEmpty()) parts.add("Out: " + result.getCount() + "x " + result.getHoverName().getString());
+        if (!input.isEmpty()) parts.add("In: " + input.getCount() + "x " + formatStackLabel(input));
+        if (!fuel.isEmpty()) parts.add("Fuel: " + fuel.getCount() + "x " + formatStackLabel(fuel));
+        if (!result.isEmpty()) parts.add("Out: " + result.getCount() + "x " + formatStackLabel(result));
         return parts.isEmpty() ? name + " · " + status : name + " · " + status + " · " + String.join(", ", parts);
     }
 
     private static String formatBrewingStand(
         ServerPlayer player,
-        BlockState state,
         BrewingStandBlockEntity stand,
         String name
     ) {
@@ -389,10 +522,7 @@ final class WorldInspect {
         }
         int bottles = 0;
         for (int i = 0; i < 3; i++) {
-            boolean hasBottle = i < BrewingStandBlock.HAS_BOTTLE.length
-                && state.hasProperty(BrewingStandBlock.HAS_BOTTLE[i])
-                && state.getValue(BrewingStandBlock.HAS_BOTTLE[i]);
-            if (hasBottle || !stand.getItem(i).isEmpty()) {
+            if (!stand.getItem(i).isEmpty()) {
                 bottles++;
             }
         }
@@ -400,8 +530,8 @@ final class WorldInspect {
         parts.add(bottles + "/3 bottles");
         ItemStack ingredient = stand.getItem(3);
         ItemStack fuel = stand.getItem(4);
-        if (!ingredient.isEmpty()) parts.add("Reagent: " + ingredient.getHoverName().getString());
-        if (!fuel.isEmpty()) parts.add("Fuel: " + fuel.getCount() + "x " + fuel.getHoverName().getString());
+        if (!ingredient.isEmpty()) parts.add("Reagent: " + formatStackLabel(ingredient));
+        if (!fuel.isEmpty()) parts.add("Fuel: " + fuel.getCount() + "x " + formatStackLabel(fuel));
         return name + " · " + String.join(" · ", parts);
     }
 
@@ -415,31 +545,60 @@ final class WorldInspect {
         return summarizeContainer(container, name);
     }
 
+    private static String formatStackLabel(ItemStack stack) {
+        String hover = sanitize(stack.getHoverName().getString(), MAX_NAME_LEN);
+        if (stack.has(DataComponents.CUSTOM_NAME)) {
+            String base = sanitize(stack.getItem().getName(stack).getString(), MAX_NAME_LEN);
+            return hover + " (" + base + ")";
+        }
+        return hover;
+    }
+
     private static String summarizeContainer(Container container, String name) {
         int total = container.getContainerSize();
         int used = 0;
-        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<StackKey, Integer> counts = new LinkedHashMap<>();
+        Map<StackKey, String> labels = new HashMap<>();
         for (int i = 0; i < total; i++) {
             ItemStack stack = container.getItem(i);
             if (stack.isEmpty()) continue;
             used++;
-            String label = stack.getHoverName().getString();
-            counts.merge(label, stack.getCount(), Integer::sum);
+            StackKey key = new StackKey(stack);
+            counts.merge(key, stack.getCount(), Integer::sum);
+            labels.computeIfAbsent(key, k -> formatStackLabel(stack));
         }
         if (used == 0) {
             return name + " · Empty (0/" + total + " slots)";
         }
-        List<Map.Entry<String, Integer>> top = counts.entrySet().stream()
-            .sorted(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder())
-                .thenComparing(Map.Entry.comparingByKey()))
+        List<Map.Entry<StackKey, Integer>> top = counts.entrySet().stream()
+            .sorted(Map.Entry.<StackKey, Integer>comparingByValue(Comparator.reverseOrder())
+                .thenComparing(entry -> labels.get(entry.getKey())))
             .limit(3)
             .toList();
         List<String> summary = new ArrayList<>(top.size());
-        for (Map.Entry<String, Integer> entry : top) {
-            summary.add(entry.getValue() + "x " + entry.getKey());
+        for (Map.Entry<StackKey, Integer> entry : top) {
+            summary.add(entry.getValue() + "x " + labels.get(entry.getKey()));
         }
         String suffix = counts.size() > 3 ? ", +" + (counts.size() - 3) + " more" : "";
         return name + " · " + used + "/" + total + " slots · " + String.join(", ", summary) + suffix;
+    }
+
+    static String sanitize(String raw, int maxLen) {
+        if (raw == null || raw.isEmpty()) return "";
+        String cleaned = SECTION_CODE.matcher(raw).replaceAll("");
+        cleaned = cleaned.replace("§", "");
+        cleaned = CONTROL_CHARS.matcher(cleaned).replaceAll(" ");
+        cleaned = MULTI_SPACE.matcher(cleaned).replaceAll(" ").trim();
+        if (cleaned.length() > maxLen) {
+            return cleaned.substring(0, Math.max(1, maxLen - 1)).trim() + "…";
+        }
+        return cleaned;
+    }
+
+    static String capHud(String text) {
+        if (text == null) return null;
+        if (text.length() <= MAX_HUD_LEN) return text;
+        return text.substring(0, MAX_HUD_LEN - 1).trim() + "…";
     }
 
     private static String formatAge(String name, int age, int maxAge) {
@@ -453,6 +612,13 @@ final class WorldInspect {
     static String noteName(int note) {
         int clamped = Math.max(0, Math.min(24, note));
         return NOTE_NAMES[clamped % 12] + (3 + (clamped + 6) / 12);
+    }
+
+    private static String formatHealth(double value) {
+        if (value > 0.0 && value < 0.05) {
+            return "0.1";
+        }
+        return formatNumber(value);
     }
 
     private static String formatNumber(double value) {
@@ -485,7 +651,10 @@ final class WorldInspect {
         if (tick % HUD_INTERVAL_TICKS != 0) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
-            if (!isEnabled(player) || !inspectAllowed(player) || !InfinityJourney.emptyScreen(player)) {
+            if (!isEnabled(player)
+                || !inspectAllowed(player)
+                || !InfinityJourney.emptyScreen(player)
+                || ConcertStage.current(player) != null) {
                 LAST_NOTICE.remove(id);
                 continue;
             }
@@ -500,10 +669,6 @@ final class WorldInspect {
                 player.sendOverlayMessage(Component.literal(text));
             }
         }
-    }
-
-    static void clearCacheFor(UUID uuid) {
-        LAST_NOTICE.remove(uuid);
     }
 
     static boolean hasCachedNotice(UUID uuid) {
@@ -530,7 +695,13 @@ final class WorldInspect {
                     return player == null ? 0 : inspectNow(player);
                 }))));
         ServerTickEvents.END_SERVER_TICK.register(WorldInspect::tickServer);
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> LAST_NOTICE.remove(handler.player.getUUID()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            UUID id = handler.player.getUUID();
+            ServerPlayer current = server.getPlayerList().getPlayer(id);
+            if (current == null || current == handler.player) {
+                LAST_NOTICE.remove(id);
+            }
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> LAST_NOTICE.clear());
     }
 }

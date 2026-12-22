@@ -7,38 +7,41 @@ A lightweight, read-only, server-side **Jade / WTHIT**-style inspector for **Jav
 ## Commands
 
 - `/inspect` — Toggle the live action-bar HUD **ON / OFF** (default **OFF** so the action bar stays uncluttered until opted in).
-- `/inspect on` / `/inspect off` — Explicitly enable or disable the live HUD.
+- `/inspect on` / `/inspect off` — Explicitly enable or disable the live HUD (skips saving when the setting is already in the requested state).
 - `/inspect now` — Run a one-shot inspection of the aimed block or visible living entity within **5 blocks** (sends to both action bar and private chat).
 
 Your toggle preference is persisted per player in `world_inspect_v1` (`format = 1`). Unknown or future-format saved compounds are preserved untouched rather than overwritten.
 
 ## What It Shows
 
-- **Crops (`Wheat`, `Carrots`, `Potatoes`, `Beetroot`, `Nether Wart`, `Cocoa`, `Sweet Berry Bush`):** `Mature ✓` or exact growth percentage and age (`age/max`).
+- **Crops (`Wheat`, `Carrots`, `Potatoes`, `Beetroot`, `Nether Wart`, `Cocoa`, `Sweet Berry Bush`):** `Mature ✓` or growth percentage and age (`age/max`).
 - **Beehives & Bee Nests:** occupant count (`Bees x/3`), honey level (`Honey x/5`), and `Sedated` status.
 - **Furnaces / Blast Furnaces / Smokers:** `Lit` / `Idle` plus input/fuel/output item summary (only when unlocked).
-- **Brewing Stands:** bottle count (`x/3 bottles`), reagent, and fuel summary (only when unlocked).
-- **Note Blocks:** exact musical pitch (`F#3`–`F#5`), instrument name, and `Powered` state.
-- **Composters, Respawn Anchors, Layered Cauldrons, Chiseled Bookshelves:** exact fill, charge, or book counts.
-- **Redstone Wire, Repeaters & Comparators:** exact signal power (`0–15`), repeater delay/lock state, and comparator mode (`Compare` / `Subtract`).
-- **Chests, Double Chests, Barrels, Shulker Boxes, Hoppers, Dispensers & Droppers:** slot usage (`used/total`) and top 3 item stacks.
-- **Horses, Donkeys, Mules & Camels:** HP, exact movement speed in **blocks/sec**, jump height in **blocks**, and `Tamed` status.
+- **Brewing Stands:** actual occupied bottle slots (`x/3 bottles`), reagent, and fuel summary (only when unlocked).
+- **Note Blocks:** pitch (`F#3`–`F#5` standard two-octave note scale) for tunable instruments, instrument name, and `Powered` state. Non-tunable mob-head instruments display the instrument name only.
+- **Composters, Respawn Anchors, Layered Cauldrons, Chiseled Bookshelves:** fill, charge, or book counts.
+- **Redstone Wire, Repeaters & Comparators:** wire signal power (`0–15`), repeater delay in **redstone ticks** + lock state, and comparator mode (`Compare` / `Subtract`).
+- **Chests, Double Chests, Barrels, Shulker Boxes, Hoppers, Dispensers & Droppers:** slot usage (`used/total`) and top 3 distinct item stacks (grouped by item identity and components, never merged solely by custom name). Custom-renamed items append their base item name so renamed items cannot masquerade as another item.
+- **Horses, Donkeys & Mules:** HP, approximate movement speed (`~Speed` in blocks/sec), approximate jump height (`~Jump` in blocks), and `Tamed` status. Llamas and Camels show HP and `Tamed` status only (no horse jump/speed estimate).
 - **Tamed Pets:** HP, `Tamed (yours)` / `Tamed` / `Wild`, and `Sitting` status (never leaks raw owner UUIDs).
-- **Villagers:** profession, level, and HP.
-- **Other living mobs:** HP and armor (if > 0).
+- **Villagers:** custom name (if set), profession (`Villager` when unemployed), level, and HP.
+- **Other Players:** display name only (no HP or armor; hidden while sneaking).
+- **Other Living Mobs:** HP (positive HP under `0.05` displays as `0.1`) and armor (if > 0).
 
 ## Safety & Anti-Leak Guarantees
 
-- **Strictly read-only:** Never modifies blocks, inventories, entities, or world state.
-- **Zero loot-table generation:** Checks `getLootTable() != null` before reading any container slot (including both halves of a double chest) and reports `Unopened loot container` without unpacking loot.
-- **Locks & paired chests enforced:** Checks `isLocked()` and `canOpen(player)` on furnaces, brewing stands, single containers, and **both halves** of a double chest independently; blocked chests (`ChestBlock.getContainer(..., false) == null`) report `Blocked` without exposing slots.
-- **Line-of-sight & stealth safety:** Entity raycasts are clipped to the block crosshair hit distance (`<= 5.0` blocks) and skip spectators, dead entities, and invisible entities (`isInvisible()`).
-- **Mode isolation:** Available only in `SURVIVAL`, `HARDCORE`, or `CREATIVE` matching the active world mode, while alive, non-spectator, non-Adventure, and not switching modes. Live HUD updates every `5` ticks only when no container/menu screen is open (`InfinityJourney.emptyScreen`), deduplicates unchanged text (refreshing every `30` ticks), and clears per-player cache on disconnect and server stop.
+- **Strictly read-only & zero forced chunk loads:** Never modifies blocks, inventories, entities, or world state. Preflights every chunk along the 5-block ray with `getChunkNow` before raycasting so unloaded chunks are never force-loaded.
+- **Zero loot-table generation:** Checks `getLootTable() != null` before reading any container slot (including both halves of a double chest, barrels, and shulker boxes) and reports `Unopened loot container` without unpacking loot.
+- **Locks, obstructions & traps enforced:** Checks `isLocked()` / `canOpen(player)` on furnaces, brewing stands, single containers, shulker boxes, and **both halves** of a double chest independently (locked containers stay masked until unlocked). Blocked chests and obstructed shulker boxes report `Blocked` without exposing slots. **Trapped chests** display simply as `Chest` without reading contents so traps are never spoiled silently.
+- **Disguised & technical blocks:** Infested blocks display as their host block (`Stone`, `Cobblestone`, etc.). Invisible technical blocks (`Barrier`, `Structure Void`, `Light`) stay hidden outside Creative.
+- **Line-of-sight & stealth safety:** Lava occludes targets behind it. Entity raycasts are clipped to the block/lava hit distance (`<= 5.0` blocks), require loaded chunks + world border + `mayInteract`, and skip spectators, dead entities, and invisible entities (both `isInvisible()` and same-tick `MobEffects.INVISIBILITY`).
+- **Text sanitization & Bedrock HUD cap:** Strips formatting codes (`§`), newlines, and control characters from custom entity/item names, truncates individual names to `28` characters, and caps final HUD output to `120` characters.
+- **Mode & overlay coordination:** Requires `ServerMenu.allowed(player)` (blocking stale sessions, `PENDING`, `OPERATOR_TRANSFERS`, and `TRANSITIONS`), matching `SURVIVAL`/`HARDCORE`/`CREATIVE` mode and world, alive, non-spectator, non-Adventure. Live HUD updates every `5` ticks (refreshing unchanged text every `30` ticks) only when no container/menu screen is open (`InfinityJourney.emptyScreen`) and no `BannerConcert` (`ConcertStage`) performance is active. Note: while active, the live HUD shares the vanilla action bar and may overwrite other transient overlays (such as sleep votes).
 
 ## Manual QA Checklist
 
-1. Toggle `/inspect on`, aim at wheat, beehives, note blocks, repeaters, and a horse; confirm smooth action-bar updates without chat spam.
+1. Toggle `/inspect on`, aim at wheat, beehives, note blocks (including mob-head instruments), repeaters, and a horse; confirm smooth action-bar updates without chat spam and verify `BannerConcert` pauses the HUD.
 2. Disconnect and reconnect; confirm `/inspect` preference persists.
-3. Aim at an unopened dungeon loot chest, locked chest, blocked chest, and half-locked double chest; confirm contents are never revealed and the loot table remains intact.
-4. Aim through stone walls or at an invisible player/mob; confirm nothing behind the wall or invisible is shown.
-5. Check live Bedrock / iPad action-bar readability and touch-friendly command flow.
+3. Aim at an unopened dungeon loot chest/barrel, locked chest/furnace/brewing stand, blocked chest/shulker box, half-locked double chest, trapped chest, and infested stone; confirm contents/disguises are never revealed and loot tables remain intact.
+4. Aim through stone walls or lava, at a renamed Dirt block named `"Diamond"`, at another player (standing and sneaking), and at an invisible player/mob; confirm anti-leak and anti-spoof behavior.
+5. Check live Bedrock / iPad action-bar readability (`<= 120` chars) and touch-friendly command flow.
