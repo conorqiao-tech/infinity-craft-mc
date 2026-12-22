@@ -285,6 +285,11 @@ public class WorldInspectGameTests {
             GameModes.state(joined.player).putString("active", GameModes.Mode.SURVIVAL.name());
 
             c.assertFalse(WorldInspect.isEnabled(joined.player), "Inspector defaults OFF");
+            var offInitial = run(joined, "inspect off");
+            c.assertValueEqual(offInitial.code(), 1, "Initial /inspect off is idempotent");
+            c.assertTrue(offInitial.chat().contains("already OFF")
+                    && !GameModes.state(joined.player).contains(WorldInspect.STATE_KEY),
+                "Initial /inspect off skips redundant save: " + offInitial.chat());
             var on = run(joined, "inspect on");
             c.assertValueEqual(on.code(), 1, "/inspect on succeeds");
             c.assertTrue(WorldInspect.isEnabled(joined.player), "Inspector turns ON");
@@ -323,7 +328,7 @@ public class WorldInspectGameTests {
             var server = c.getLevel().getServer();
             int startTick = server.getTickCount();
             // Trigger one live tick window aligned to HUD_INTERVAL_TICKS (without guard() pre-draining overlays).
-            int waitFirst = WorldInspect.HUD_INTERVAL_TICKS - (startTick % WorldInspect.HUD_INTERVAL_TICKS);
+            int waitFirst = Math.floorMod(-startTick, WorldInspect.HUD_INTERVAL_TICKS);
             s.afterRaw(waitFirst + 1, () -> {
                 List<String> firstBar = drainOverlay(joined);
                 c.assertTrue(!firstBar.isEmpty() && firstBar.stream().anyMatch(m -> m.contains("5/8")),
@@ -335,35 +340,40 @@ public class WorldInspectGameTests {
                     List<String> dedupBar = drainOverlay(joined);
                     c.assertTrue(dedupBar.isEmpty(), "Unchanged HUD target is deduplicated: " + dedupBar);
 
-                    // Wait HUD_REFRESH_TICKS with menu closed: MUST re-send refresh overlay.
-                    s.afterRaw(WorldInspect.HUD_REFRESH_TICKS, () -> {
-                        List<String> refreshBar = drainOverlay(joined);
-                        c.assertTrue(!refreshBar.isEmpty() && refreshBar.stream().anyMatch(m -> m.contains("5/8")),
-                            "Live HUD refreshes overlay after 30 ticks: " + refreshBar);
+                    // Silence must persist through tick 25; unchanged target MUST re-send once at tick 30.
+                    s.afterRaw(WorldInspect.HUD_REFRESH_TICKS - 2 * WorldInspect.HUD_INTERVAL_TICKS, () -> {
+                        List<String> silentBar = drainOverlay(joined);
+                        c.assertTrue(silentBar.isEmpty(), "HUD stays silent through tick 25 before refresh: " + silentBar);
 
-                        // Open a container menu; live HUD must suppress updates & clear cache.
-                        joined.player.openMenu(new SimpleMenuProvider(
-                            (syncId, inv, pl) -> ChestMenu.threeRows(syncId, inv, new SimpleContainer(27)),
-                            Component.literal("Test Menu")));
                         s.afterRaw(WorldInspect.HUD_INTERVAL_TICKS, () -> {
-                            List<String> menuBar = drainOverlay(joined);
-                            c.assertTrue(menuBar.isEmpty(), "HUD stays silent while a container menu is open: " + menuBar);
-                            c.assertFalse(WorldInspect.hasCachedNotice(joined.player.getUUID()), "Menu clears cached notice");
-                            joined.player.closeContainer();
+                            List<String> refreshBar = drainOverlay(joined);
+                            c.assertTrue(refreshBar.size() == 1 && refreshBar.get(0).contains("5/8"),
+                                "Live HUD refreshes overlay exactly once at tick 30: " + refreshBar);
 
-                            // Close menu and tick once so cache is RE-POPULATED before testing disconnect cleanup.
+                            // Open a container menu; live HUD must suppress updates & clear cache.
+                            joined.player.openMenu(new SimpleMenuProvider(
+                                (syncId, inv, pl) -> ChestMenu.threeRows(syncId, inv, new SimpleContainer(27)),
+                                Component.literal("Test Menu")));
                             s.afterRaw(WorldInspect.HUD_INTERVAL_TICKS, () -> {
-                                drainOverlay(joined);
-                                c.assertTrue(WorldInspect.hasCachedNotice(joined.player.getUUID()),
-                                    "Cache is populated right before disconnect");
-                                s.reconnect(joined, reconnected -> {
-                                    c.assertTrue(WorldInspect.isEnabled(reconnected.player), "Toggle persists across reconnect");
-                                    c.assertFalse(WorldInspect.hasCachedNotice(reconnected.player.getUUID()),
-                                        "Disconnect clears populated runtime HUD cache");
-                                    var off = run(reconnected, "inspect off");
-                                    c.assertValueEqual(off.code(), 1, "/inspect off succeeds");
-                                    c.assertFalse(WorldInspect.isEnabled(reconnected.player), "Inspector turns OFF");
-                                    s.succeed();
+                                List<String> menuBar = drainOverlay(joined);
+                                c.assertTrue(menuBar.isEmpty(), "HUD stays silent while a container menu is open: " + menuBar);
+                                c.assertFalse(WorldInspect.hasCachedNotice(joined.player.getUUID()), "Menu clears cached notice");
+                                joined.player.closeContainer();
+
+                                // Close menu and tick once so cache is RE-POPULATED before testing disconnect cleanup.
+                                s.afterRaw(WorldInspect.HUD_INTERVAL_TICKS, () -> {
+                                    drainOverlay(joined);
+                                    c.assertTrue(WorldInspect.hasCachedNotice(joined.player.getUUID()),
+                                        "Cache is populated right before disconnect");
+                                    s.reconnect(joined, reconnected -> {
+                                        c.assertTrue(WorldInspect.isEnabled(reconnected.player), "Toggle persists across reconnect");
+                                        c.assertFalse(WorldInspect.hasCachedNotice(reconnected.player.getUUID()),
+                                            "Disconnect clears populated runtime HUD cache");
+                                        var off = run(reconnected, "inspect off");
+                                        c.assertValueEqual(off.code(), 1, "/inspect off succeeds");
+                                        c.assertFalse(WorldInspect.isEnabled(reconnected.player), "Inspector turns OFF");
+                                        s.succeed();
+                                    });
                                 });
                             });
                         });
@@ -458,6 +468,25 @@ public class WorldInspectGameTests {
             c.assertTrue(rFurn.chat().contains("Lit") && rFurn.chat().contains("4x") && rFurn.chat().contains("2x"),
                 "Reports lit furnace slots: " + rFurn.chat());
 
+            // Long renamed furnace slots preserve (Base) labels and drop trailing entries cleanly.
+            if (c.getLevel().getBlockEntity(furnPos) instanceof FurnaceBlockEntity furnace) {
+                ItemStack longIn = new ItemStack(Items.IRON_ORE, 1);
+                longIn.set(DataComponents.CUSTOM_NAME, Component.literal("AAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+                ItemStack longFuel = new ItemStack(Items.COAL, 1);
+                longFuel.set(DataComponents.CUSTOM_NAME, Component.literal("BBBBBBBBBBBBBBBBBBBBBBBBBBBB"));
+                ItemStack longOut = new ItemStack(Items.IRON_INGOT, 1);
+                longOut.set(DataComponents.CUSTOM_NAME, Component.literal("CCCCCCCCCCCCCCCCCCCCCCCCCCCC"));
+                furnace.setItem(0, longIn);
+                furnace.setItem(1, longFuel);
+                furnace.setItem(2, longOut);
+            }
+            var rFurnLong = run(joined, "inspect now");
+            String furnBar = rFurnLong.actionBar();
+            c.assertTrue(furnBar.codePointCount(0, furnBar.length()) <= WorldInspect.MAX_HUD_LEN
+                    && furnBar.contains("(Iron Ore)") && furnBar.contains("(Coal)")
+                    && furnBar.contains("+1 more"),
+                "Long furnace summary preserves base labels under 120 code points: " + furnBar);
+
             // Locked furnace & locked brewing stand hide contents.
             if (c.getLevel().getBlockEntity(furnPos) instanceof FurnaceBlockEntity furnace) {
                 lockBlockEntity(c.getLevel(), furnace, "FurnaceKey");
@@ -477,10 +506,24 @@ public class WorldInspectGameTests {
             c.assertTrue(rBrew.chat().contains("1/3 bottles") && rBrew.chat().contains("Nether Wart"),
                 "Brewing stand reports actual slot bottle count: " + rBrew.chat());
             if (c.getLevel().getBlockEntity(brewPos) instanceof BrewingStandBlockEntity stand) {
+                ItemStack longReagent = new ItemStack(Items.FERMENTED_SPIDER_EYE);
+                longReagent.set(DataComponents.CUSTOM_NAME, Component.literal("AAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+                ItemStack spoofFuel = new ItemStack(Items.BLAZE_POWDER, 4);
+                spoofFuel.set(DataComponents.CUSTOM_NAME, Component.literal("Diamond"));
+                stand.setItem(3, longReagent);
+                stand.setItem(4, spoofFuel);
+            }
+            var rBrewLong = run(joined, "inspect now");
+            String brewBar = rBrewLong.actionBar();
+            c.assertTrue(brewBar.codePointCount(0, brewBar.length()) <= WorldInspect.MAX_HUD_LEN
+                    && brewBar.contains("(Fermented Spider Eye)") && brewBar.contains("(Blaze Powder)"),
+                "Long brewing stand summary preserves both base labels under 120 code points: " + brewBar);
+            if (c.getLevel().getBlockEntity(brewPos) instanceof BrewingStandBlockEntity stand) {
                 lockBlockEntity(c.getLevel(), stand, "BrewKey");
             }
             var rBrewLock = run(joined, "inspect now");
-            c.assertTrue(rBrewLock.chat().contains("Locked") && !rBrewLock.chat().contains("Nether Wart"),
+            c.assertTrue(rBrewLock.chat().contains("Locked") && !rBrewLock.chat().contains("Nether Wart")
+                    && !rBrewLock.chat().contains("Fermented Spider Eye"),
                 "Locked brewing stand hides contents: " + rBrewLock.chat());
             s.succeed();
         })));
@@ -611,20 +654,30 @@ public class WorldInspectGameTests {
             }
             c.assertTrue(validSurrogates && barText.codePointCount(0, barText.length()) <= WorldInspect.MAX_HUD_LEN,
                 "Long summary keeps valid Unicode surrogates within 120 code points: " + barText);
-            c.assertTrue(barText.contains("(Dirt)") && barText.contains("(Cobblestone)") && barText.contains("+1 more"),
-                "Truncation drops trailing entry cleanly instead of slicing base label: " + barText);
+            c.assertTrue(WorldInspect.truncateCodePoints("AlphaLongItemNameForHudCap😀12345", 28)
+                    .equals("AlphaLongItemNameForHudCap😀…"),
+                "Code-point truncation preserves emoji at UTF-16 cut boundary");
+            c.assertTrue(barText.contains("😀") && barText.contains("(Dirt)")
+                    && barText.contains("(Cobblestone)") && barText.contains("+1 more"),
+                "Truncation preserves emoji and drops trailing entry cleanly instead of slicing base label: " + barText);
 
-            // 5c. Empty-after-sanitization custom name falls back cleanly without leading " (Oak Planks)".
+            // 5c. Empty-after-sanitization custom names (§c and invisible format chars) fall back cleanly.
             s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
             BlockPos emptyNamePos = s.set(2, 3, 4, Blocks.CHEST.defaultBlockState());
             if (c.getLevel().getBlockEntity(emptyNamePos) instanceof ChestBlockEntity emptyChest) {
                 ItemStack blank = new ItemStack(Items.OAK_PLANKS, 16);
                 blank.set(DataComponents.CUSTOM_NAME, Component.literal("§c"));
                 emptyChest.setItem(0, blank);
+                ItemStack invisName = new ItemStack(Items.COBBLESTONE, 8);
+                invisName.set(DataComponents.CUSTOM_NAME, Component.literal("\u061C\u00AD\u034F\u180E"));
+                emptyChest.setItem(1, invisName);
             }
             var rBlank = run(joined, "inspect now");
-            c.assertTrue(rBlank.chat().contains("16x Oak Planks") && !rBlank.chat().contains(" (Oak Planks)"),
-                "Empty-after-sanitization custom name falls back cleanly: " + rBlank.chat());
+            c.assertTrue(rBlank.chat().contains("16x Oak Planks") && !rBlank.chat().contains(" (Oak Planks)")
+                    && rBlank.chat().contains("8x Cobblestone") && !rBlank.chat().contains(" (Cobblestone)")
+                    && !rBlank.chat().contains("\u061C") && !rBlank.chat().contains("\u00AD")
+                    && !rBlank.chat().contains("\u034F") && !rBlank.chat().contains("\u180E"),
+                "Empty-after-sanitization custom names fall back cleanly: " + rBlank.chat());
 
             // 6. Double chest summarizes combined slots; loot OR lock on paired half masks both.
             s.set(2, 3, 4, Blocks.AIR.defaultBlockState());
@@ -693,10 +746,13 @@ public class WorldInspectGameTests {
             c.assertTrue(rHorse.chat().contains("~Speed") && rHorse.chat().contains("~Jump") && rHorse.chat().contains("Tamed"),
                 "Reports horse ~Speed, ~Jump, and Tamed: " + rHorse.chat());
 
-            // Nearly-dead mob renders 0.1 instead of 0.
+            // Nearly-dead mob renders 0.1 monotonically instead of 0.
             horse.setHealth(0.04F);
             var rLowHp = run(joined, "inspect now");
             c.assertTrue(rLowHp.chat().contains("HP 0.1/"), "Tiny positive HP never displays as 0: " + rLowHp.chat());
+            horse.setHealth(0.05F);
+            var rLowHpFive = run(joined, "inspect now");
+            c.assertTrue(rLowHpFive.chat().contains("HP 0.1/"), "0.05 HP stays monotonic at 0.1: " + rLowHpFive.chat());
             horse.setHealth(horse.getMaxHealth());
 
             // Same-tick MobEffects.INVISIBILITY MUST hide entity without manually calling setInvisible(true).
@@ -736,6 +792,12 @@ public class WorldInspectGameTests {
             var rVillager = run(joined, "inspect now");
             c.assertTrue(rVillager.chat().contains("Villager") && !rVillager.chat().contains("None"),
                 "Unemployed villager renders cleanly: " + rVillager.chat());
+            villager.setCustomName(Component.literal("§c\u061C"));
+            var rVillagerBlank = run(joined, "inspect now");
+            c.assertTrue(rVillagerBlank.chat().contains("Villager (Lv")
+                    && !rVillagerBlank.chat().contains("Villager (Villager)")
+                    && !rVillagerBlank.chat().contains("\u061C"),
+                "Empty-sanitized villager name avoids duplicate label: " + rVillagerBlank.chat());
             villager.discard();
 
             // Tamed wolf never leaks owner UUID.
@@ -830,6 +892,8 @@ public class WorldInspectGameTests {
             aimAt(joined, Vec3.atCenterOf(stonePos));
             var rBeforeBorder = run(joined, "inspect now");
             c.assertValueEqual(rBeforeBorder.code(), 1, "Stone inspects cleanly inside world border");
+            c.assertTrue(rBeforeBorder.chat().contains("Stone"),
+                "Pre-border baseline actually targets Stone: " + rBeforeBorder.chat());
             var border = c.getLevel().getWorldBorder();
             double oldX = border.getCenterX();
             double oldZ = border.getCenterZ();

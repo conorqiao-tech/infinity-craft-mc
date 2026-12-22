@@ -93,7 +93,7 @@ final class WorldInspect {
     static final int MAX_HUD_LEN = 120;
 
     private static final Pattern SECTION_CODE = Pattern.compile("§.");
-    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u202F\\u2060-\\u206F\\uFEFF]+");
+    private static final Pattern CONTROL_CHARS = Pattern.compile("[\\u0000-\\u001F\\u007F-\\u009F\\u00AD\\u034F\\u061C\\u180E\\u200B-\\u200F\\u2028-\\u202F\\u2060-\\u206F\\uFEFF]+");
     private static final Pattern MULTI_SPACE = Pattern.compile(" {2,}");
 
     private static final String[] NOTE_NAMES = {
@@ -160,7 +160,7 @@ final class WorldInspect {
             CommunityServer.say(player, "Saved inspector settings need host review; existing data was preserved.");
             return 0;
         }
-        if (GameModes.state(player).contains(STATE_KEY) && isEnabled(player) == enabled) {
+        if (isEnabled(player) == enabled) {
             if (!enabled) {
                 LAST_NOTICE.remove(player.getUUID());
             }
@@ -342,7 +342,8 @@ final class WorldInspect {
                 .map(key -> key.identifier().getPath())
                 .orElse("none");
             String profession = "none".equals(path) ? "Villager" : titleCase(path);
-            String label = villager.hasCustomName() ? name + " (" + profession + ")" : profession;
+            String custom = villager.getCustomName() == null ? "" : sanitize(villager.getCustomName().getString(), MAX_NAME_LEN);
+            String label = !custom.isEmpty() && !custom.equals(profession) ? custom + " (" + profession + ")" : profession;
             return capHud(label + " (Lv " + data.level() + ") · HP " + hp);
         }
         double armor = entity.getAttributeValue(Attributes.ARMOR);
@@ -512,6 +513,8 @@ final class WorldInspect {
         return summarizeContainer(shulker, name);
     }
 
+    private record LabeledSlot(String prefix, ItemStack stack) {}
+
     private static String formatFurnace(
         ServerPlayer player,
         BlockState state,
@@ -523,14 +526,14 @@ final class WorldInspect {
         }
         boolean lit = state.hasProperty(AbstractFurnaceBlock.LIT) && state.getValue(AbstractFurnaceBlock.LIT);
         String status = lit ? "Lit" : "Idle";
-        List<String> parts = new ArrayList<>();
+        List<LabeledSlot> slots = new ArrayList<>();
         ItemStack input = furnace.getItem(0);
         ItemStack fuel = furnace.getItem(1);
         ItemStack result = furnace.getItem(2);
-        if (!input.isEmpty()) parts.add("In: " + input.getCount() + "x " + formatStackLabel(input));
-        if (!fuel.isEmpty()) parts.add("Fuel: " + fuel.getCount() + "x " + formatStackLabel(fuel));
-        if (!result.isEmpty()) parts.add("Out: " + result.getCount() + "x " + formatStackLabel(result));
-        return parts.isEmpty() ? name + " · " + status : name + " · " + status + " · " + String.join(", ", parts);
+        if (!input.isEmpty()) slots.add(new LabeledSlot("In: " + input.getCount() + "x ", input));
+        if (!fuel.isEmpty()) slots.add(new LabeledSlot("Fuel: " + fuel.getCount() + "x ", fuel));
+        if (!result.isEmpty()) slots.add(new LabeledSlot("Out: " + result.getCount() + "x ", result));
+        return formatLabeledSlots(name + " · " + status, ", ", slots);
     }
 
     private static String formatBrewingStand(
@@ -547,13 +550,69 @@ final class WorldInspect {
                 bottles++;
             }
         }
-        List<String> parts = new ArrayList<>();
-        parts.add(bottles + "/3 bottles");
+        List<LabeledSlot> slots = new ArrayList<>();
         ItemStack ingredient = stand.getItem(3);
         ItemStack fuel = stand.getItem(4);
-        if (!ingredient.isEmpty()) parts.add("Reagent: " + formatStackLabel(ingredient));
-        if (!fuel.isEmpty()) parts.add("Fuel: " + fuel.getCount() + "x " + formatStackLabel(fuel));
-        return name + " · " + String.join(" · ", parts);
+        if (!ingredient.isEmpty()) slots.add(new LabeledSlot("Reagent: ", ingredient));
+        if (!fuel.isEmpty()) slots.add(new LabeledSlot("Fuel: " + fuel.getCount() + "x ", fuel));
+        return formatLabeledSlots(name + " · " + bottles + "/3 bottles", " · ", slots);
+    }
+
+    private static String formatLabeledSlots(String header, String entrySep, List<LabeledSlot> slots) {
+        if (slots.isEmpty()) {
+            return header;
+        }
+        StringBuilder out = new StringBuilder(header);
+        int included = 0;
+        for (int i = 0; i < slots.size(); i++) {
+            LabeledSlot slot = slots.get(i);
+            String sep = included == 0 ? " · " : entrySep;
+            int remainingAfter = slots.size() - (included + 1);
+            String suffixAfter = remainingAfter > 0 ? entrySep + "+" + remainingAfter + " more" : "";
+            int used = out.toString().codePointCount(0, out.length())
+                + sep.codePointCount(0, sep.length())
+                + suffixAfter.codePointCount(0, suffixAfter.length());
+            String fitted = fitStackEntry(slot.prefix(), slot.stack(), MAX_HUD_LEN - used);
+            if (fitted != null) {
+                out.append(sep).append(fitted);
+                included++;
+            } else if (included == 0) {
+                String base = sanitize(slot.stack().getItem().getName(slot.stack()).getString(), MAX_NAME_LEN);
+                if (base.isEmpty()) base = "Item";
+                return capHud(header + " · " + slot.prefix() + base + suffixAfter);
+            } else {
+                break;
+            }
+        }
+        int remaining = slots.size() - included;
+        if (remaining > 0) {
+            out.append(entrySep).append("+").append(remaining).append(" more");
+        }
+        return out.toString();
+    }
+
+    private static String fitStackEntry(String prefix, ItemStack stack, int budget) {
+        String full = prefix + formatStackLabel(stack);
+        if (full.codePointCount(0, full.length()) <= budget) {
+            return full;
+        }
+        String base = sanitize(stack.getItem().getName(stack).getString(), MAX_NAME_LEN);
+        if (base.isEmpty()) base = "Item";
+        String hover = sanitize(stack.getHoverName().getString(), MAX_NAME_LEN);
+        boolean renamed = stack.getCustomName() != null || stack.has(DataComponents.WRITTEN_BOOK_CONTENT);
+        if (renamed && !hover.isEmpty() && !hover.equals(base)) {
+            String tag = " (" + base + ")";
+            int fixedLen = prefix.codePointCount(0, prefix.length()) + tag.codePointCount(0, tag.length());
+            int hoverBudget = budget - fixedLen;
+            if (hoverBudget >= 2) {
+                return prefix + truncateCodePoints(hover, hoverBudget) + tag;
+            }
+        }
+        String plain = prefix + base;
+        if (plain.codePointCount(0, plain.length()) <= budget) {
+            return plain;
+        }
+        return null;
     }
 
     private static String formatGenericContainer(ServerPlayer player, BaseContainerBlockEntity container, String name) {
