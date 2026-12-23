@@ -1,0 +1,575 @@
+package dev.convergence;
+
+import com.mojang.authlib.GameProfile;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** Native connected-session GameTests for EnderPouch mechanics, persistence, locks, and security guards. */
+public class EnderPouchGameTests {
+    private static long ticketSequence = 3700L;
+
+    private static final class Scenario extends NativeSessionFixture {
+        private final Consumer<Scenario> body;
+        private final List<Runnable> undo = new ArrayList<>();
+        private final Set<ChunkPos> leasedChunks = new LinkedHashSet<>();
+        private final TicketType ticket = new TicketType(
+            ++ticketSequence,
+            TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION | TicketType.FLAG_KEEP_DIMENSION_ACTIVE
+        );
+
+        Scenario(GameTestHelper c, Consumer<Scenario> body) {
+            super(c);
+            this.body = body;
+            BlockPos originPos = c.absolutePos(new BlockPos(2, 2, 2));
+            ChunkPos origin = new ChunkPos(originPos.getX() >> 4, originPos.getZ() >> 4);
+            leasedChunks.add(origin);
+            c.getLevel().getChunkSource().addTicketWithRadius(ticket, origin, 2);
+        }
+
+        @Override
+        void start() {
+            body.accept(this);
+        }
+
+        Joined survivorSession(String name, int x) {
+            Joined joined = join(name, x);
+            ServerPlayer p = joined.player;
+            p.setGameMode(GameType.SURVIVAL);
+            p.getInventory().clearContent();
+            p.getEnderChestInventory().clearContent();
+            p.setShiftKeyDown(false);
+            return joined;
+        }
+
+        void onClose(Runnable action) {
+            undo.add(action);
+        }
+
+        void await(String label, int remaining, BooleanSupplier ready, Runnable next) {
+            if (ready.getAsBoolean()) {
+                next.run();
+                return;
+            }
+            c.assertTrue(remaining > 0, label + " did not complete in time");
+            later(1, () -> await(label, remaining - 1, ready, next));
+        }
+
+        AABB area() {
+            return new AABB(
+                Vec3.atCenterOf(c.absolutePos(new BlockPos(-4, -2, -4))),
+                Vec3.atCenterOf(c.absolutePos(new BlockPos(14, 12, 14)))
+            );
+        }
+
+        @Override
+        void cleanup() {
+            RuntimeException problem = null;
+            try {
+                for (int i = undo.size() - 1; i >= 0; i--) {
+                    try {
+                        undo.get(i).run();
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
+                    }
+                }
+                for (ItemEntity drop : c.getLevel().getEntitiesOfClass(ItemEntity.class, area())) {
+                    drop.discard();
+                }
+            } finally {
+                for (ChunkPos chunk : leasedChunks) {
+                    c.getLevel().getChunkSource().removeTicketWithRadius(ticket, chunk, 2);
+                }
+                leasedChunks.clear();
+            }
+            if (problem != null) throw problem;
+        }
+    }
+
+    private static void run(GameTestHelper c, Consumer<Scenario> body) {
+        NativeSessionFixture.startSerialized(c, () -> new Scenario(c, body));
+    }
+
+    private static ServerPlayer reloadFromDisk(ServerPlayer source) {
+        try {
+            var file = GameModes.savedPlayerFile(source.level().getServer(), source.getUUID());
+            CompoundTag disk = NbtIo.readCompressed(file, NbtAccounter.create(64L * 1024L * 1024L));
+            ServerPlayer fresh = new ServerPlayer(
+                source.level().getServer(),
+                source.level(),
+                new GameProfile(UUID.randomUUID(), NativeSessionFixture.nativeProfileName("ep-disk-read")),
+                source.clientInformation()
+            );
+            fresh.load(TagValueInput.create(ProblemReporter.DISCARDING, source.registryAccess(), disk));
+            return fresh;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to reload player data from disk", e);
+        }
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void sneakUseAndCommandOpenGenuineEnderChestAndPersistToDisk(GameTestHelper c) {
+        run(c, s -> {
+            ServerPlayer p = s.survivorSession("ep-open", 2).player;
+            p.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            p.getInventory().setItem(1, new ItemStack(Items.DIAMOND, 12));
+            p.getInventory().setSelectedSlot(0);
+            p.setShiftKeyDown(true);
+
+            InteractionResult result = UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND);
+            c.assertValueEqual(result, InteractionResult.SUCCESS, "Sneak + right-click plain Ender Chest opens Ender Pouch");
+            c.assertTrue(p.containerMenu instanceof EnderPouch.Handler, "Genuine EnderPouch handler is active");
+            EnderPouch.Handler menu = (EnderPouch.Handler) p.containerMenu;
+            c.assertTrue(menu.getContainer() == p.getEnderChestInventory(), "Menu wraps genuine vanilla PlayerEnderChestContainer");
+            c.assertValueEqual(menu.getContainer().getContainerSize(), 27, "Wrapped Ender Chest has exact 27 slots");
+
+            // Hotbar slot 1 maps to menu slot 55 (27 chest + 27 main + 1).
+            menu.clicked(55, 0, ContainerInput.QUICK_MOVE, p);
+            c.assertTrue(p.getInventory().getItem(1).isEmpty(), "Shift-click removes diamonds from hotbar");
+            c.assertTrue(p.getEnderChestInventory().getItem(0).is(Items.DIAMOND), "Diamonds land in genuine Ender Chest");
+            c.assertValueEqual(p.getEnderChestInventory().getItem(0).getCount(), 12, "Exact diamond count deposited");
+
+            p.closeContainer();
+            c.assertTrue(p.containerMenu == p.inventoryMenu, "Closing returns player to inventory screen");
+
+            ServerPlayer diskCopy = reloadFromDisk(p);
+            c.assertTrue(diskCopy.getEnderChestInventory().getItem(0).is(Items.DIAMOND), "Deposited diamonds persisted to disk on close");
+            c.assertValueEqual(diskCopy.getEnderChestInventory().getItem(0).getCount(), 12, "Persisted diamond count matches");
+
+            // Wait for 60-tick cooldown, then open via /echest command and withdraw via real clicked(...).
+            s.later(EnderPouch.COOLDOWN_TICKS, () -> {
+                p.setShiftKeyDown(false);
+                s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "echest");
+                c.assertTrue(p.containerMenu instanceof EnderPouch.Handler, "/echest opens Ender Pouch while carrying a plain Ender Chest");
+                EnderPouch.Handler cmdMenu = (EnderPouch.Handler) p.containerMenu;
+                cmdMenu.clicked(0, 0, ContainerInput.QUICK_MOVE, p);
+                c.assertTrue(p.getEnderChestInventory().getItem(0).isEmpty(), "Shift-click withdraws diamonds from Ender Chest");
+                int diamonds = 0;
+                for (int i = 0; i < 36; i++) {
+                    if (p.getInventory().getItem(i).is(Items.DIAMOND)) diamonds += p.getInventory().getItem(i).getCount();
+                }
+                c.assertValueEqual(diamonds, 12, "All 12 diamonds returned to player inventory");
+                p.closeContainer();
+
+                ServerPlayer diskAfterWithdraw = reloadFromDisk(p);
+                c.assertTrue(diskAfterWithdraw.getEnderChestInventory().getItem(0).isEmpty(), "Withdrawn empty Ender Chest persisted to disk");
+                s.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void requiresPlainEnderChestInSurvivalAndHardcoreWhileCreativeIsExempt(GameTestHelper c) {
+        run(c, s -> {
+            ServerPlayer p = s.survivorSession("ep-plain", 2).player;
+            // Missing Ender Chest.
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.NO_ENDER_CHEST, "Survival without Ender Chest is refused");
+
+            // Custom-named Ender Chest.
+            ItemStack named = new ItemStack(Items.ENDER_CHEST, 1);
+            named.set(DataComponents.CUSTOM_NAME, Component.literal("Not Plain"));
+            p.getInventory().setItem(0, named);
+            p.getInventory().setSelectedSlot(0);
+            p.setShiftKeyDown(true);
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "Custom-named Ender Chest passes through UseItemCallback"
+            );
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.NO_ENDER_CHEST, "Custom-named Ender Chest refused by /echest");
+
+            // CUSTOM_DATA Ender Chest.
+            ItemStack tagged = new ItemStack(Items.ENDER_CHEST, 1);
+            CompoundTag customTag = new CompoundTag();
+            customTag.putBoolean("special", true);
+            tagged.set(DataComponents.CUSTOM_DATA, CustomData.of(customTag));
+            p.getInventory().setItem(0, tagged);
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "CUSTOM_DATA Ender Chest passes through UseItemCallback"
+            );
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.NO_ENDER_CHEST, "CUSTOM_DATA Ender Chest refused by /echest");
+
+            // Oversized 65 stack of Ender Chests.
+            ItemStack oversized = new ItemStack(Items.ENDER_CHEST, 65);
+            p.getInventory().setItem(0, oversized);
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "Oversized 65 Ender Chest stack passes through UseItemCallback"
+            );
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.NO_ENDER_CHEST, "Oversized 65 Ender Chest stack refused by /echest");
+            c.assertValueEqual(p.getInventory().getItem(0).getCount(), 65, "Oversized stack untouched on refusal");
+
+            // Offhand-only plain Ender Chest is not in 0..35.
+            p.getInventory().setItem(0, ItemStack.EMPTY);
+            p.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.ENDER_CHEST, 1));
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.OFF_HAND),
+                InteractionResult.PASS,
+                "Offhand UseItemCallback passes through"
+            );
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.NO_ENDER_CHEST, "Offhand-only Ender Chest refused by /echest");
+
+            // Hardcore requires a plain Ender Chest; Creative is exempt from carrying one.
+            ServerPlayer hc = s.survivorSession("ep-hc", 5).player;
+            ServerPlayer cr = s.survivorSession("ep-cr", 8).player;
+            GameModes.switchNow(hc, GameModes.Mode.HARDCORE, null);
+            GameModes.switchNow(cr, GameModes.Mode.CREATIVE, null);
+            s.onClose(() -> GameModes.cancelPending(hc));
+            s.onClose(() -> GameModes.cancelPending(cr));
+
+            s.await("Hardcore and Creative mode entry", 240, () ->
+                GameModes.current(hc) == GameModes.Mode.HARDCORE
+                    && GameModes.of(hc.level()) == GameModes.Mode.HARDCORE
+                    && GameModes.current(cr) == GameModes.Mode.CREATIVE
+                    && GameModes.of(cr.level()) == GameModes.Mode.CREATIVE
+                    && cr.isCreative(),
+                () -> s.later(5, () -> {
+                    // Close any CreativeGearPicker auto-opened on entry.
+                    if (cr.containerMenu != cr.inventoryMenu) cr.closeContainer();
+                    hc.getInventory().clearContent();
+                    cr.getInventory().clearContent();
+
+                    c.assertValueEqual(EnderPouch.open(hc, false), EnderPouch.OpenResult.NO_ENDER_CHEST, "Hardcore refuses without plain Ender Chest");
+                    hc.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+                    c.assertValueEqual(EnderPouch.open(hc, false), EnderPouch.OpenResult.OPENED, "Hardcore opens with plain Ender Chest");
+                    c.assertTrue(hc.containerMenu instanceof EnderPouch.Handler, "Hardcore opens EnderPouch handler");
+                    hc.closeContainer();
+
+                    c.assertValueEqual(EnderPouch.open(cr, false), EnderPouch.OpenResult.OPENED, "Creative opens without carrying an Ender Chest");
+                    c.assertTrue(cr.containerMenu instanceof EnderPouch.Handler, "Creative opens EnderPouch handler");
+                    c.assertTrue(cr.containerMenu.stillValid(cr), "Creative EnderPouch stays valid with 0 carried Ender Chests");
+                    cr.closeContainer();
+                    s.succeed();
+                })
+            );
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void cooldownIsEnforcedAndRetainedAcrossReconnect(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined first = s.survivorSession("ep-cd", 2);
+            ServerPlayer p1 = first.player;
+            p1.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            c.assertValueEqual(EnderPouch.open(p1, false), EnderPouch.OpenResult.OPENED, "Initial open succeeds");
+            p1.closeContainer();
+            c.assertValueEqual(EnderPouch.open(p1, false), EnderPouch.OpenResult.COOLDOWN, "Immediate reopen blocked by 60-tick cooldown");
+            PlayerPersistence.save(p1);
+
+            s.reconnect(first, reconnected -> {
+                ServerPlayer p2 = reconnected.player;
+                p2.setGameMode(GameType.SURVIVAL);
+                c.assertTrue(EnderPouch.countPlainEnderChests(p2) >= 1, "Reconnected player retains plain Ender Chest");
+                int remaining = EnderPouch.cooldownRemaining(p2, s.server.getTickCount());
+                c.assertTrue(remaining > 0, "Cooldown is retained across disconnect/reconnect");
+                c.assertValueEqual(EnderPouch.open(p2, false), EnderPouch.OpenResult.COOLDOWN, "Reopen still blocked after reconnect");
+
+                s.later(remaining, () -> {
+                    c.assertValueEqual(EnderPouch.open(p2, false), EnderPouch.OpenResult.OPENED, "Open succeeds once 60-tick cooldown expires");
+                    p2.closeContainer();
+                    s.succeed();
+                });
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void combatLockIsEnforcedAndRetainedAcrossReconnect(GameTestHelper c) {
+        run(c, s -> {
+            // Taking damage while an Ender Pouch is already open in Survival immediately closes it with zero item loss.
+            ServerPlayer pOpen = s.survivorSession("ep-open-dmg", 5).player;
+            pOpen.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            pOpen.getInventory().setItem(1, new ItemStack(Items.DIAMOND, 5));
+            pOpen.getInventory().setItem(2, new ItemStack(Items.EMERALD, 3));
+            c.assertValueEqual(EnderPouch.open(pOpen, false), EnderPouch.OpenResult.OPENED, "Open succeeds before taking damage");
+            EnderPouch.Handler openMenu = (EnderPouch.Handler) pOpen.containerMenu;
+            openMenu.clicked(55, 0, ContainerInput.QUICK_MOVE, pOpen); // Deposit 5 diamonds.
+            openMenu.clicked(56, 0, ContainerInput.PICKUP, pOpen); // Hold 3 emeralds on cursor.
+            c.assertValueEqual(pOpen.getEnderChestInventory().getItem(0).getCount(), 5, "Diamonds deposited prior to damage");
+            c.assertValueEqual(openMenu.getCarried().getCount(), 3, "Emeralds held on cursor prior to damage");
+
+            pOpen.setPermanentlyInvulnerable(false);
+            boolean hitOpen = pOpen.hurtServer(pOpen.level(), pOpen.level().damageSources().generic(), 2.0F);
+            c.assertTrue(hitOpen, "Player with open Ender Pouch takes real server damage");
+            c.assertTrue(pOpen.containerMenu == pOpen.inventoryMenu, "Taking damage immediately closes an already-open Ender Pouch");
+            c.assertFalse(openMenu.stillValid(pOpen), "Handler.stillValid rejects owner while combat-locked");
+            c.assertValueEqual(pOpen.getEnderChestInventory().getItem(0).getCount(), 5, "Stored diamonds preserved on combat-forced close");
+            int returnedEmeralds = 0;
+            for (int i = 0; i < 36; i++) {
+                if (pOpen.getInventory().getItem(i).is(Items.EMERALD)) returnedEmeralds += pOpen.getInventory().getItem(i).getCount();
+            }
+            c.assertValueEqual(returnedEmeralds, 3, "Cursor emeralds returned safely to inventory on combat-forced close");
+            ServerPlayer reloadedOpen = reloadFromDisk(pOpen);
+            c.assertValueEqual(reloadedOpen.getEnderChestInventory().getItem(0).getCount(), 5, "Stored diamonds persisted to disk on combat-forced close");
+            int diskEmeralds = 0;
+            for (int i = 0; i < 36; i++) {
+                if (reloadedOpen.getInventory().getItem(i).is(Items.EMERALD)) diskEmeralds += reloadedOpen.getInventory().getItem(i).getCount();
+            }
+            c.assertValueEqual(diskEmeralds, 3, "Returned cursor emeralds persisted to disk on combat-forced close");
+
+            NativeSessionFixture.Joined first = s.survivorSession("ep-combat", 2);
+            ServerPlayer p1 = first.player;
+            p1.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            p1.setPermanentlyInvulnerable(false);
+            boolean damaged = p1.hurtServer(p1.level(), p1.level().damageSources().generic(), 2.0F);
+            c.assertTrue(damaged, "Player takes real server damage firing AFTER_DAMAGE");
+            c.assertTrue(p1.hurtTime > 0, "hurtTime is positive immediately after damage");
+            c.assertValueEqual(EnderPouch.open(p1, false), EnderPouch.OpenResult.COMBAT_LOCKED, "Combat lock blocks opening after damage");
+            PlayerPersistence.save(p1);
+
+            s.reconnect(first, reconnected -> {
+                ServerPlayer p2 = reconnected.player;
+                p2.setGameMode(GameType.SURVIVAL);
+                int remaining = EnderPouch.combatLockRemaining(p2, s.server.getTickCount());
+                c.assertTrue(remaining > 0, "100-tick combat lock is retained across disconnect/reconnect");
+                c.assertValueEqual(EnderPouch.open(p2, false), EnderPouch.OpenResult.COMBAT_LOCKED, "Combat lock still blocks after reconnect");
+
+                s.later(remaining, () -> {
+                    c.assertValueEqual(EnderPouch.open(p2, false), EnderPouch.OpenResult.OPENED, "Open succeeds once 100-tick combat lock expires");
+                    p2.closeContainer();
+                    s.succeed();
+                });
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void securityGuardsBlockForeignNavigatorOversizedAndLastEnderChestLoss(GameTestHelper c) {
+        run(c, s -> {
+            ServerPlayer owner = s.survivorSession("ep-owner", 2).player;
+            ServerPlayer foreign = s.survivorSession("ep-foreign", 5).player;
+            ServerPlayer owner2 = s.survivorSession("ep-owner2", 8).player;
+
+            owner.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            owner.getInventory().setItem(1, ServerMenu.navigator(owner));
+            owner.getInventory().setItem(2, CreativeGearPicker.picker());
+            owner.getInventory().setItem(3, new ItemStack(Items.DIAMOND, 65));
+            owner.getInventory().setItem(4, new ItemStack(Items.EMERALD, 4));
+
+            c.assertValueEqual(EnderPouch.open(owner, false), EnderPouch.OpenResult.OPENED, "Owner opens Ender Pouch");
+            EnderPouch.Handler menu = (EnderPouch.Handler) owner.containerMenu;
+
+            // Foreign player click and quick-move are completely ignored without closing owner's screen.
+            c.assertFalse(menu.stillValid(foreign), "Foreign player fails stillValid");
+            menu.clicked(58, 0, ContainerInput.QUICK_MOVE, foreign);
+            menu.quickMoveStack(foreign, 58);
+            c.assertTrue(owner.containerMenu == menu, "Foreign click never closes owner's menu");
+            c.assertTrue(owner.getEnderChestInventory().isEmpty(), "Foreign click never moves items");
+
+            // ServerMenu navigator placement blocked via QUICK_MOVE, SWAP, PICKUP, and slot mayPlace.
+            c.assertFalse(menu.getSlot(0).mayPlace(ServerMenu.navigator(owner)), "Guarded slot rejects ServerMenu navigator");
+            menu.clicked(55, 0, ContainerInput.QUICK_MOVE, owner);
+            menu.clicked(0, 1, ContainerInput.SWAP, owner);
+            c.assertTrue(ServerMenu.isNavigator(owner.getInventory().getItem(1)), "Navigator stays in hotbar slot 1");
+            c.assertTrue(owner.getEnderChestInventory().isEmpty(), "Navigator never enters Ender Chest");
+
+            // CreativeGearPicker navigator placement blocked.
+            c.assertFalse(menu.getSlot(0).mayPlace(CreativeGearPicker.picker()), "Guarded slot rejects CreativeGearPicker");
+            menu.clicked(56, 0, ContainerInput.QUICK_MOVE, owner);
+            menu.clicked(0, 2, ContainerInput.SWAP, owner);
+            c.assertTrue(CreativeGearPicker.isPicker(owner.getInventory().getItem(2)), "CreativeGearPicker stays in hotbar slot 2");
+            c.assertTrue(owner.getEnderChestInventory().isEmpty(), "CreativeGearPicker never enters Ender Chest");
+
+            // Oversized stack placement blocked without losing items.
+            c.assertFalse(menu.getSlot(0).mayPlace(new ItemStack(Items.DIAMOND, 65)), "Guarded slot rejects oversized stack");
+            menu.clicked(57, 0, ContainerInput.QUICK_MOVE, owner);
+            menu.clicked(0, 3, ContainerInput.SWAP, owner);
+            c.assertValueEqual(owner.getInventory().getItem(3).getCount(), 65, "Oversized diamond stack stays intact in hotbar slot 3");
+            c.assertTrue(owner.getEnderChestInventory().isEmpty(), "Oversized stack never enters Ender Chest");
+
+            // Moving the last plain Ender Chest into the pouch is blocked via QUICK_MOVE and SWAP.
+            menu.clicked(54, 0, ContainerInput.QUICK_MOVE, owner);
+            menu.clicked(0, 0, ContainerInput.SWAP, owner);
+            c.assertTrue(EnderPouch.isPlainEnderChest(owner.getInventory().getItem(0)), "Last plain Ender Chest stays in hotbar slot 0");
+            c.assertTrue(owner.getEnderChestInventory().isEmpty(), "Last plain Ender Chest never enters pouch");
+            c.assertTrue(owner.containerMenu == menu, "Blocked self-storage keeps screen open");
+
+            // Legitimate emerald deposit still works.
+            menu.clicked(58, 0, ContainerInput.QUICK_MOVE, owner);
+            c.assertValueEqual(owner.getEnderChestInventory().getItem(0).getCount(), 4, "Legitimate emeralds deposit into pouch");
+
+            // Dropping the last carried Ender Chest immediately closes the menu without losing items.
+            menu.clicked(54, 0, ContainerInput.THROW, owner);
+            c.assertTrue(owner.containerMenu == owner.inventoryMenu, "Dropping last Ender Chest immediately closes pouch");
+            c.assertTrue(owner.getInventory().getItem(0).isEmpty(), "Dropped Ender Chest left hotbar");
+            c.assertValueEqual(owner.getEnderChestInventory().getItem(0).getCount(), 4, "Pouch emeralds preserved on forced close");
+            List<ItemEntity> droppedChests = c.getLevel().getEntitiesOfClass(
+                ItemEntity.class,
+                s.area(),
+                e -> e.getItem().is(Items.ENDER_CHEST)
+            );
+            c.assertTrue(!droppedChests.isEmpty(), "Dropped Ender Chest exists in world (no item loss)");
+
+            // External removal of the last carried Ender Chest closes on next server tick without losing carried item.
+            owner2.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            owner2.getInventory().setItem(1, new ItemStack(Items.GOLD_INGOT, 3));
+            c.assertValueEqual(EnderPouch.open(owner2, false), EnderPouch.OpenResult.OPENED, "Second owner opens pouch");
+            EnderPouch.Handler menu2 = (EnderPouch.Handler) owner2.containerMenu;
+            menu2.clicked(55, 0, ContainerInput.PICKUP, owner2); // 3 gold ingots now on cursor.
+            c.assertValueEqual(menu2.getCarried().getCount(), 3, "Gold ingots held on cursor");
+            owner2.getInventory().setItem(0, ItemStack.EMPTY); // Lose last Ender Chest externally.
+            c.assertFalse(menu2.stillValid(owner2), "stillValid immediately detects missing Ender Chest");
+
+            s.later(1, () -> {
+                c.assertTrue(owner2.containerMenu == owner2.inventoryMenu, "Server tick closes pouch cleanly when last Ender Chest disappears");
+                int gold = 0;
+                for (int i = 0; i < 36; i++) {
+                    if (owner2.getInventory().getItem(i).is(Items.GOLD_INGOT)) gold += owner2.getInventory().getItem(i).getCount();
+                }
+                c.assertValueEqual(gold, 3, "Cursor gold ingots returned safely to inventory on close");
+                s.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void togglePersistenceUnknownNbtAndEligibilityRefusals(GameTestHelper c) {
+        run(c, s -> {
+            // Sanitizer hardening checks.
+            String dirty = "§aHello§l §kWorld\u202E\u200B\n\r\t\0!" + "§";
+            String cleaned = EnderPouch.sanitize(dirty, EnderPouch.MAX_OVERLAY_CODE_POINTS);
+            c.assertValueEqual(cleaned, "Hello World!", "Sanitizer strips §. pairs, stray §, ISO controls, and Character.FORMAT");
+            String longText = "é".repeat(150) + "\uD83D\uDD25".repeat(20);
+            String capped = EnderPouch.sanitize(longText, EnderPouch.MAX_OVERLAY_CODE_POINTS);
+            c.assertValueEqual(capped.codePointCount(0, capped.length()), 120, "Sanitizer caps overlays at exact 120 Unicode code points");
+
+            NativeSessionFixture.Joined session = s.survivorSession("ep-prefs", 2);
+            ServerPlayer p = session.player;
+            p.getInventory().setItem(0, new ItemStack(Items.ENDER_CHEST, 1));
+            p.getInventory().setSelectedSlot(0);
+
+            // Non-sneak pass-through.
+            p.setShiftKeyDown(false);
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "Non-sneak right-click passes through"
+            );
+
+            // /echest off persists format=1, enabled=false and blocks opens.
+            s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "echest off");
+            c.assertFalse(EnderPouch.isEnabled(p), "/echest off disables Ender Pouch");
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.DISABLED, "/echest refused while OFF");
+            p.setShiftKeyDown(true);
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "Sneak + right-click passes through while OFF"
+            );
+            ServerPlayer reloadedOff = reloadFromDisk(p);
+            c.assertFalse(EnderPouch.isEnabled(reloadedOff), "/echest off persisted to disk");
+            CompoundTag persistedTag = GameModes.state(reloadedOff).getCompoundOrEmpty(EnderPouch.STATE_KEY);
+            c.assertValueEqual(persistedTag.getIntOr("format", -1), 1, "Saved NBT uses format = 1");
+
+            // /echest status and /echest on.
+            c.assertValueEqual(EnderPouch.showStatus(p), 1, "/echest status succeeds");
+            s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "echest on");
+            c.assertTrue(EnderPouch.isEnabled(p), "/echest on re-enables Ender Pouch");
+
+            // Unknown future format NBT is strictly preserved untouched.
+            CompoundTag future = new CompoundTag();
+            future.putInt("format", 2);
+            future.putBoolean("enabled", true);
+            future.putString("future_field", "keep_me");
+            GameModes.state(p).put(EnderPouch.STATE_KEY, future.copy());
+            c.assertFalse(EnderPouch.writable(p), "Future format = 2 is rejected as non-writable");
+            c.assertValueEqual(EnderPouch.setEnabled(p, false), 0, "/echest off refuses to overwrite future format");
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.UNRECOGNIZED_STATE, "/echest refuses future format");
+            c.assertValueEqual(
+                GameModes.state(p).getCompoundOrEmpty(EnderPouch.STATE_KEY),
+                future,
+                "Unknown future-format compound preserved untouched"
+            );
+
+            // Corrupt field type in format = 1 also preserved untouched.
+            CompoundTag corrupt = new CompoundTag();
+            corrupt.putInt("format", 1);
+            corrupt.putString("enabled", "not_a_boolean");
+            GameModes.state(p).put(EnderPouch.STATE_KEY, corrupt.copy());
+            c.assertFalse(EnderPouch.writable(p), "Wrong enabled field type rejected");
+            c.assertValueEqual(EnderPouch.setEnabled(p, true), 0, "Corrupt format = 1 compound not overwritten");
+            c.assertValueEqual(
+                GameModes.state(p).getCompoundOrEmpty(EnderPouch.STATE_KEY),
+                corrupt,
+                "Corrupt field-type compound preserved untouched"
+            );
+            GameModes.state(p).remove(EnderPouch.STATE_KEY);
+
+            // Adventure GameType refusal.
+            p.setGameMode(GameType.ADVENTURE);
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "Adventure game type refused");
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "Adventure game type passes through UseItemCallback"
+            );
+            p.setGameMode(GameType.SURVIVAL);
+
+            // Wrong mode and corrupted mode string refusals (caught safely).
+            String prevActive = GameModes.state(p).getStringOr("active", "SURVIVAL");
+            GameModes.state(p).putString("active", "HUB");
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "HUB mode in Survival world refused");
+            GameModes.state(p).putString("active", "BOGUS_FUTURE_MODE");
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "Corrupted mode string caught safely");
+            GameModes.state(p).putString("active", prevActive);
+
+            // Open screen refusal without clobbering existing screen.
+            SimpleContainer otherBox = new SimpleContainer(27);
+            p.openMenu(new SimpleMenuProvider(
+                (sync, inv, who) -> ChestMenu.threeRows(sync, inv, otherBox),
+                Component.literal("Other Chest")
+            ));
+            var existingMenu = p.containerMenu;
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "Open screen blocks /echest");
+            c.assertValueEqual(
+                UseItemCallback.EVENT.invoker().interact(p, p.level(), InteractionHand.MAIN_HAND),
+                InteractionResult.PASS,
+                "Open screen passes through UseItemCallback"
+            );
+            c.assertTrue(p.containerMenu == existingMenu, "Existing open screen remains undisturbed");
+            p.closeContainer();
+
+            // Stale / disconnected player refusal.
+            session.close();
+            c.assertFalse(EnderPouch.isCurrentPlayer(p), "Disconnected player fails isCurrentPlayer");
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "Stale player cannot open Ender Pouch");
+            c.assertValueEqual(EnderPouch.setEnabled(p, false), 0, "Stale player cannot toggle Ender Pouch");
+            s.succeed();
+        });
+    }
+}

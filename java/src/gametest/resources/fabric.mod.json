@@ -123,7 +123,13 @@
       "dev.convergence.DeepslateIllagerBaseGameTests",
       "dev.convergence.VanillaPlusCraftGameTests",
       "dev.convergence.WorldInspectGameTests",
-      "dev.convergence.DisplayCraftGameTests"
+      "dev.convergence.DisplayCraftGameTests",
+      "dev.convergence.BountyBoardGameTests",
+      "dev.convergence.CropHarvesterHoeGameTests",
+      "dev.convergence.AutoToolSwapGameTests",
+      "dev.convergence.TradeCycleGameTests",
+      "dev.convergence.EnderPouchGameTests",
+      "dev.convergence.ItemMagnetGameTests"
     ]
   },
   "mixins": [
@@ -223,7 +229,13 @@
       "dev.convergence.DeepslateIllagerBaseGameTests",
       "dev.convergence.VanillaPlusCraftGameTests",
       "dev.convergence.WorldInspectGameTests",
-      "dev.convergence.DisplayCraftGameTests"
+      "dev.convergence.DisplayCraftGameTests",
+      "dev.convergence.BountyBoardGameTests",
+      "dev.convergence.CropHarvesterHoeGameTests",
+      "dev.convergence.AutoToolSwapGameTests",
+      "dev.convergence.TradeCycleGameTests",
+      "dev.convergence.EnderPouchGameTests",
+      "dev.convergence.ItemMagnetGameTests"
     ]
   },
   "depends": {
