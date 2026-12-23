@@ -180,6 +180,10 @@ public final class DisplayCraft {
                 }
                 return InteractionResult.FAIL;
             }
+            if (entity instanceof ItemFrame frame && !isProtectedFrame(frame)
+                && frame.getItem().isEmpty() && isDisplayManaged(frame)) {
+                onFrameItemChanged(frame);
+            }
             if (!(player instanceof ServerPlayer sp)
                 || hand != InteractionHand.MAIN_HAND
                 || !sp.isShiftKeyDown()
@@ -201,7 +205,8 @@ public final class DisplayCraft {
                 return InteractionResult.PASS;
             }
             if (entity instanceof ArmorStand stand) {
-                if (isProtectedStand(stand) || !targetAllowed(sp, stand)) {
+                if (isProtectedStand(stand)
+                    || (!targetAllowed(sp, stand) && raycastTarget(sp, ArmorStand.class) != stand)) {
                     return InteractionResult.PASS;
                 }
                 if (held.is(Items.STICK) && held.getComponentsPatch().isEmpty()) {
@@ -279,7 +284,7 @@ public final class DisplayCraft {
     }
 
     public static boolean isWaxProtected(ItemFrame frame) {
-        return frame != null && !isProtectedFrame(frame) && isWaxed(frame);
+        return frame != null && !isProtectedFrame(frame) && isWaxed(frame) && !frame.getItem().isEmpty();
     }
 
     public static boolean shouldBlockFrameDamage(ItemFrame frame, DamageSource source) {
@@ -292,7 +297,7 @@ public final class DisplayCraft {
         if (frame == null || isProtectedFrame(frame) || !frame.getItem().isEmpty() || !isDisplayManaged(frame)) {
             return;
         }
-        if (frame.isInvisible()) {
+        if (frame.isInvisible() && isManagedHidden(frame)) {
             frame.setInvisible(false);
         }
         if (isManagedHidden(frame)) {
@@ -308,7 +313,7 @@ public final class DisplayCraft {
         if (frame == null || isProtectedFrame(frame) || !frame.getItem().isEmpty() || !isDisplayManaged(frame)) {
             return;
         }
-        if (frame.isInvisible()) {
+        if (frame.isInvisible() && isManagedHidden(frame)) {
             frame.setInvisible(false);
         }
         if (isManagedHidden(frame)) {
@@ -370,6 +375,7 @@ public final class DisplayCraft {
             || frame.isRemoved()
             || frame.isInvulnerable()
             || ((DisplayCraftItemFrameAccess) frame).infinity$isFixed()
+            || (frame.isInvisible() && !isManagedHidden(frame))
             || hasForeignFrameTag(frame)
             || isProtectedFrameItem(frame.getItem());
     }
@@ -417,8 +423,14 @@ public final class DisplayCraft {
             return true;
         }
         if (entity instanceof ArmorStand) {
-            Vec3 headTarget = new Vec3(box.getCenter().x, box.minY + (box.maxY - box.minY) * 0.85, box.getCenter().z);
-            return hasLineOfSightPoint(player, headTarget);
+            double cx = box.getCenter().x;
+            double cz = box.getCenter().z;
+            Vec3 headTarget = new Vec3(cx, box.minY + (box.maxY - box.minY) * 0.85, cz);
+            if (hasLineOfSightPoint(player, headTarget)) {
+                return true;
+            }
+            Vec3 crownTarget = new Vec3(cx, box.maxY - 0.05, cz);
+            return hasLineOfSightPoint(player, crownTarget);
         }
         return false;
     }
@@ -471,22 +483,24 @@ public final class DisplayCraft {
     }
 
     private static Vec3 clampRayToLoadedChunks(ServerLevel level, Vec3 start, Vec3 dir, double maxDist) {
-        if (level.getChunkSource().getChunkNow(Mth.floor(start.x) >> 4, Mth.floor(start.z) >> 4) == null) {
+        if (!rayChunksLoaded(level, start, start)) {
             return null;
         }
         Vec3 fullEnd = start.add(dir.scale(maxDist));
         if (rayChunksLoaded(level, start, fullEnd)) {
             return fullEnd;
         }
-        double safe = 0.0;
-        for (double step = 0.25; step <= maxDist; step += 0.25) {
-            Vec3 candidate = start.add(dir.scale(step));
-            if (!rayChunksLoaded(level, start, candidate)) {
-                break;
+        double lo = 0.0;
+        double hi = maxDist;
+        for (int i = 0; i < 12; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (rayChunksLoaded(level, start, start.add(dir.scale(mid)))) {
+                lo = mid;
+            } else {
+                hi = mid;
             }
-            safe = step;
         }
-        return safe > 0.0 ? start.add(dir.scale(safe)) : null;
+        return lo > 1.0E-4 ? start.add(dir.scale(lo)) : null;
     }
 
     static <T extends Entity> T raycastTarget(ServerPlayer player, Class<T> type) {
@@ -615,13 +629,17 @@ public final class DisplayCraft {
                 feedback(sp, "Could not hide this Item Frame.", chatFeedback);
                 return InteractionResult.FAIL;
             }
+            if (!free) {
+                held.hurtAndBreak(1, sp, hand);
+            }
+            frame.setInvisible(true);
         } else {
+            if (!free) {
+                held.hurtAndBreak(1, sp, hand);
+            }
+            frame.setInvisible(false);
             frame.removeTag(HIDDEN_TAG);
         }
-        if (!free) {
-            held.hurtAndBreak(1, sp, hand);
-        }
-        frame.setInvisible(nextInvisible);
         playSound(sp.level(), frame, SoundEvents.SHEEP_SHEAR);
         feedback(sp, nextInvisible ? "Item Frame is now invisible." : "Item Frame is now visible.", chatFeedback);
         return InteractionResult.SUCCESS_SERVER;
@@ -880,7 +898,7 @@ public final class DisplayCraft {
         int highlighted = 0;
         int restored = 0;
         for (ItemFrame frame : level.getEntitiesOfClass(ItemFrame.class, box,
-            entity -> !isProtectedFrame(entity) && entity.isInvisible() && isDisplayManaged(entity))) {
+            entity -> !isProtectedFrame(entity) && entity.isInvisible() && isManagedHidden(entity))) {
             double surfaceDist = closestPoint(frame.getBoundingBox(), eye).distanceTo(eye);
             if (surfaceDist > REVEAL_RADIUS) continue;
             BlockPos pos = frame.blockPosition();

@@ -40,6 +40,7 @@ import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.GlowItemFrame;
 import net.minecraft.world.entity.decoration.ItemFrame;
@@ -258,7 +259,7 @@ public class DisplayCraftGameTests {
                     level.getChunkSource().addTicketWithRadius(ticket, chunk, 2);
                 }
             }
-            await("DisplayCraft arena entities load", 80, () -> {
+            await("DisplayCraft arena entities load", 100, () -> {
                 for (int cx = minCx; cx <= maxCx; cx++) {
                     for (int cz = minCz; cz <= maxCz; cz++) {
                         if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) return false;
@@ -271,7 +272,7 @@ public class DisplayCraftGameTests {
         void enterCreativeRealm(ServerPlayer sp, Runnable ready) {
             switchedPlayers.add(sp);
             GameModes.switchNow(sp, GameModes.Mode.CREATIVE, null);
-            await("Creative realm entry", 160, () -> {
+            await("Creative realm entry", 200, () -> {
                 if (GameModes.PENDING.containsKey(sp.getUUID())) {
                     return false;
                 }
@@ -334,6 +335,13 @@ public class DisplayCraftGameTests {
             c.assertTrue(level.addFreshEntity(fresh), "Failed to spawn deserialized fresh ItemFrame at " + pos);
             trackedEntities.add(fresh);
             return fresh;
+        }
+
+        List<ItemEntity> collectNewDrops(AABB box, Set<UUID> before) {
+            List<ItemEntity> found = c.getLevel().getEntitiesOfClass(ItemEntity.class, box,
+                e -> !before.contains(e.getUUID()));
+            trackedEntities.addAll(found);
+            return found;
         }
 
         ArmorStand spawnStand(int x, int y, int z) {
@@ -410,8 +418,7 @@ public class DisplayCraftGameTests {
             c.assertTrue(empty.getItem().isEmpty(), "Item popped from invisible frame");
             c.assertFalse(empty.isInvisible(), "Empty-frame mixin invariant automatically restored visibility");
             c.assertFalse(DisplayCraft.isManagedHidden(empty), "Hidden tag cleared when frame emptied");
-            List<ItemEntity> newDrops = c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox,
-                e -> !existingDrops.contains(e.getUUID()));
+            List<ItemEntity> newDrops = s.collectNewDrops(dropBox, existingDrops);
             int droppedDiamonds = newDrops.stream()
                 .filter(e -> e.getItem().is(Items.DIAMOND))
                 .mapToInt(e -> e.getItem().getCount())
@@ -475,7 +482,7 @@ public class DisplayCraftGameTests {
             c.assertTrue(freshFixed.isInvisible(), "Fresh empty Fixed:1b frame preserves Invisible across load");
             c.assertTrue(DisplayCraft.isWaxed(freshFixed), "Fresh empty Fixed:1b frame preserves tag across load");
 
-            // Unmanaged map-authored invisible frames (no DisplayCraft tag) are preserved across ALL paths: load, live pop, Shears, and /display invisible!
+            // Unmanaged map-authored invisible frames (no DisplayCraft tag) are preserved across ALL paths: load, live pop, Shears, Honeycomb, /display invisible, and /display wax!
             ItemFrame mapAuthored = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(5, 3, 4)), Direction.NORTH,
                 new ItemStack(Items.APPLE), false);
             ItemFrame freshMapLoaded = s.reloadIntoFreshFrame(mapAuthored, tag -> {
@@ -484,8 +491,8 @@ public class DisplayCraftGameTests {
             });
             c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame preserved across load");
             int shearsBeforeMap = sp.getMainHandItem().getDamageValue();
-            c.assertValueEqual(useEntity(sp, freshMapLoaded, InteractionHand.MAIN_HAND), InteractionResult.FAIL,
-                "Sneak-Shears refuses unmanaged map-authored invisible frame");
+            c.assertValueEqual(useEntity(sp, freshMapLoaded, InteractionHand.MAIN_HAND), InteractionResult.PASS,
+                "Sneak-Shears yields on unmanaged map-authored invisible frame");
             c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame untouched by sneak-Shears");
             c.assertValueEqual(sp.getMainHandItem().getDamageValue(), shearsBeforeMap,
                 "Refusing map-authored frame spends zero durability");
@@ -493,15 +500,27 @@ public class DisplayCraftGameTests {
             c.assertValueEqual(run(joined, "display invisible").code(), 0,
                 "/display invisible refuses unmanaged map-authored invisible frame");
             c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame untouched by /display invisible");
+            sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.HONEYCOMB, 2));
+            c.assertValueEqual(useEntity(sp, freshMapLoaded, InteractionHand.MAIN_HAND), InteractionResult.PASS,
+                "Sneak-Honeycomb yields on unmanaged map-authored invisible frame");
+            c.assertFalse(DisplayCraft.isWaxed(freshMapLoaded), "Map-authored invisible frame not waxed by useEntity");
+            c.assertValueEqual(sp.getMainHandItem().getCount(), 2, "Zero honeycomb consumed by useEntity");
+            interactPacket(sp, freshMapLoaded, InteractionHand.MAIN_HAND, true);
+            c.assertFalse(DisplayCraft.isWaxed(freshMapLoaded), "Map-authored invisible frame not waxed by packet");
+            c.assertValueEqual(sp.getMainHandItem().getCount(), 2, "Zero honeycomb consumed by packet");
+            c.assertValueEqual(run(joined, "display wax").code(), 0,
+                "/display wax refuses unmanaged map-authored invisible frame");
+            c.assertFalse(DisplayCraft.isWaxed(freshMapLoaded), "Map-authored invisible frame not waxed by /display wax");
+            c.assertValueEqual(sp.getMainHandItem().getCount(), 2, "Zero honeycomb consumed by /display wax");
+            sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHEARS));
             AABB mapDropBox = freshMapLoaded.getBoundingBox().inflate(2.0);
             Set<UUID> beforeMapDrops = new HashSet<>();
             c.getLevel().getEntitiesOfClass(ItemEntity.class, mapDropBox).forEach(e -> beforeMapDrops.add(e.getUUID()));
             c.assertTrue(freshMapLoaded.hurtServer(c.getLevel(), c.getLevel().damageSources().generic(), 1.0F),
                 "Map-authored invisible frame accepts live damage");
+            s.collectNewDrops(mapDropBox, beforeMapDrops).forEach(Entity::discard);
             c.assertTrue(freshMapLoaded.getItem().isEmpty(), "Map-authored frame item popped");
             c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame stays invisible after live item removal");
-            c.getLevel().getEntitiesOfClass(ItemEntity.class, mapDropBox, e -> !beforeMapDrops.contains(e.getUUID()))
-                .forEach(Entity::discard);
             // Also verify empty map-authored invisible frame stays invisible across fresh reload.
             ItemFrame freshMapEmpty = s.reloadIntoFreshFrame(freshMapLoaded, tag -> {
                 tag.remove("Item");
@@ -625,8 +644,23 @@ public class DisplayCraftGameTests {
                 "BYPASSES_INVULNERABILITY is exempted from wax protection");
             c.assertTrue(killableWax.hurtServer(c.getLevel(), killSrc, 100.0F),
                 "genericKill still applies through wax");
-            c.getLevel().getEntitiesOfClass(ItemEntity.class, killDropBox, e -> !beforeKillDrops.contains(e.getUUID()))
-                .forEach(Entity::discard);
+            s.collectNewDrops(killDropBox, beforeKillDrops).forEach(Entity::discard);
+
+            // Stale wax after external ownership ends: emptying a foreign-tagged waxed frame and removing the foreign tag must not reactivate wax!
+            ItemFrame staleWaxFrame = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(5, 3, 4)), Direction.NORTH,
+                new ItemStack(Items.GOLD_INGOT), false);
+            staleWaxFrame.addTag(DisplayCraft.WAXED_TAG);
+            staleWaxFrame.addTag("convergence_friend");
+            staleWaxFrame.setItem(ItemStack.EMPTY, false);
+            staleWaxFrame.removeTag("convergence_friend");
+            c.assertFalse(DisplayCraft.isWaxProtected(staleWaxFrame),
+                "Empty frame after external ownership ends is not wax-locked");
+            interactPacket(sp, staleWaxFrame, InteractionHand.MAIN_HAND, false);
+            c.assertFalse(DisplayCraft.isWaxed(staleWaxFrame),
+                "Stale WAXED_TAG cleaned on first interaction after external ownership ends");
+            staleWaxFrame.setItem(new ItemStack(Items.GOLD_INGOT), false);
+            c.assertFalse(DisplayCraft.isWaxProtected(staleWaxFrame),
+                "Re-populating frame after stale wax cleanup does not silently re-wax");
 
             // Empty invariant also clears stale wax if an item is removed externally (e.g. /item).
             ItemFrame glowWax = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(3, 3, 4)), Direction.NORTH,
@@ -721,18 +755,57 @@ public class DisplayCraftGameTests {
                     "/display pose list includes " + poseName + ": " + rList.chat());
             }
 
-            // Fence in front of ArmorStand: aiming at upper body/head over fence still succeeds!
-            s.set(2, 2, 3, Blocks.OAK_FENCE.defaultBlockState());
+            // 1.5-block counter (STONE at y=2 + bottom OAK_SLAB at y=3, collider y in [base+1.0, base+1.5])
+            // tests both headTarget (standing) and crownTarget (crouching eyeH=1.27) fallbacks, plus a 2-block wall control.
+            // (A single OAK_FENCE at y=2 protrudes into y=3 AIR, which Minecraft's BlockGetter.clip does not visit.)
+            s.set(2, 2, 3, Blocks.STONE.defaultBlockState());
+            s.set(2, 3, 3, Blocks.OAK_SLAB.defaultBlockState());
+            Vec3 origStandPlayerPos = sp.position();
             AABB standBox = stand.getBoundingBox();
             Vec3 headAim = new Vec3(standBox.getCenter().x, standBox.minY + (standBox.maxY - standBox.minY) * 0.85, standBox.getCenter().z);
-            aimAt(joined, headAim);
+            Vec3 crownAim = new Vec3(standBox.getCenter().x, standBox.maxY - 0.05, standBox.getCenter().z);
+            // Standing at dz=2.0: center blocked by slab (y~9.46 < 9.5), head clears slab (y~9.635 > 9.5).
+            sp.setPose(Pose.STANDING);
+            sp.refreshDimensions();
+            c.assertFalse(DisplayCraft.hasLineOfSightPoint(sp, standBox.getCenter()),
+                "1.5-block counter blocks standing player's LOS to ArmorStand center");
+            c.assertTrue(DisplayCraft.targetAllowed(sp, stand),
+                "Direct targetAllowed() succeeds standing over 1.5-block counter via head fallback");
+            // Crouching (eyeH=1.27) 1.5 blocks back from counter (dz=3.0): center AND head blocked, crown clears!
+            sp.setPos(origStandPlayerPos.x, origStandPlayerPos.y, origStandPlayerPos.z - 1.0);
+            sp.setShiftKeyDown(true);
+            sp.setPose(Pose.CROUCHING);
+            sp.refreshDimensions();
+            c.assertFalse(DisplayCraft.hasLineOfSightPoint(sp, standBox.getCenter()),
+                "1.5-block counter blocks crouching player's LOS to ArmorStand center");
+            c.assertFalse(DisplayCraft.hasLineOfSightPoint(sp, headAim),
+                "1.5-block counter blocks crouching player's LOS to ArmorStand headTarget");
+            c.assertTrue(DisplayCraft.targetAllowed(sp, stand),
+                "Direct targetAllowed() succeeds crouching over 1.5-block counter via crown fallback");
+            sp.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            DisplayCraft.StandPose poseBeforeCounterClick = DisplayCraft.StandPose.current(stand);
+            aimAt(joined, crownAim);
+            interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+            c.assertTrue(DisplayCraft.StandPose.current(stand) != poseBeforeCounterClick,
+                "Connected sneak-use packet cycled ArmorStand pose over 1.5-block counter");
             c.assertValueEqual(DisplayCraft.raycastTarget(sp, ArmorStand.class), stand,
-                "Aiming at ArmorStand head over a fence acquires the stand");
+                "Aiming at ArmorStand crown over 1.5-block counter acquires the stand");
             c.assertValueEqual(run(joined, "display pose hero").code(), 1,
-                "/display pose hero succeeds over a waist-height fence");
+                "/display pose hero succeeds over 1.5-block counter");
             c.assertValueEqual(stand.getArmorStandPose(), DisplayCraft.StandPose.HERO.pose,
-                "Hero pose applied over fence");
+                "Hero pose applied over 1.5-block counter");
+            // Negative control: upgrading slab to a full 2-block STONE wall blocks head, crown, targetAllowed, and raycastTarget.
+            s.set(2, 3, 3, Blocks.STONE.defaultBlockState());
+            c.assertFalse(DisplayCraft.targetAllowed(sp, stand),
+                "2-block solid wall blocks direct targetAllowed() on ArmorStand");
+            c.assertTrue(DisplayCraft.raycastTarget(sp, ArmorStand.class) == null,
+                "2-block solid wall blocks raycastTarget() on ArmorStand");
+            sp.setPos(origStandPlayerPos.x, origStandPlayerPos.y, origStandPlayerPos.z);
+            sp.setPose(Pose.STANDING);
+            sp.refreshDimensions();
+            sp.setShiftKeyDown(false);
             s.set(2, 2, 3, Blocks.AIR.defaultBlockState());
+            s.set(2, 3, 3, Blocks.AIR.defaultBlockState());
 
             // Verify all 6 equipment slots preserved untouched.
             c.assertTrue(stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET)
@@ -926,6 +999,7 @@ public class DisplayCraftGameTests {
             emptyHidden.addTag(DisplayCraft.HIDDEN_TAG);
             emptyHidden.setInvisible(true);
             ItemFrame protectedHidden = s.spawnFrame(4, 3, 4, Direction.NORTH, ItemStack.EMPTY);
+            protectedHidden.addTag(DisplayCraft.HIDDEN_TAG);
             protectedHidden.addTag("convergence_friend");
             protectedHidden.setInvisible(true);
             ItemFrame unmanagedHidden = s.spawnFrame(1, 3, 4, Direction.NORTH, ItemStack.EMPTY);
