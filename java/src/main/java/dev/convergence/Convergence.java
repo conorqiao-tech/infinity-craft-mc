@@ -331,6 +331,7 @@ public class Convergence implements ModInitializer {
       AdminStats.register();
       VanillaPlusCraft.register();
       WorldInspect.register();
+      DisplayCraft.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()

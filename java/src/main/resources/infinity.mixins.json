@@ -38,7 +38,10 @@
     "TntBudgetMixin",
     "BlastRadiusMixin",
     "AdminOperatorProvenanceMixin",
-    "AgentDimensionsMixin"
+    "AgentDimensionsMixin",
+    "DisplayCraftArmorStandAccess",
+    "DisplayCraftItemFrameAccess",
+    "DisplayCraftItemFrameMixin"
   ],
   "injectors": {
     "defaultRequire": 1
