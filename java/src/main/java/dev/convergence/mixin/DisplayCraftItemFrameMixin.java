@@ -80,6 +80,16 @@ public abstract class DisplayCraftItemFrameMixin {
 
     @Inject(
         method = "setItem(Lnet/minecraft/world/item/ItemStack;Z)V",
+        at = @At("HEAD")
+    )
+    private void infinity$clearStaleWaxOnRefill(ItemStack stack, boolean updateNeighbors, CallbackInfo ci) {
+        if (!this.infinity$loading) {
+            DisplayCraft.onFrameItemReplacing((ItemFrame) (Object) this, stack);
+        }
+    }
+
+    @Inject(
+        method = "setItem(Lnet/minecraft/world/item/ItemStack;Z)V",
         at = @At("TAIL")
     )
     private void infinity$resetEmptyManagedFrame(ItemStack stack, boolean updateNeighbors, CallbackInfo ci) {

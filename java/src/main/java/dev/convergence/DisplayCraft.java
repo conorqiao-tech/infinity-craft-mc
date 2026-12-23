@@ -180,10 +180,6 @@ public final class DisplayCraft {
                 }
                 return InteractionResult.FAIL;
             }
-            if (entity instanceof ItemFrame frame && !isProtectedFrame(frame)
-                && frame.getItem().isEmpty() && isDisplayManaged(frame)) {
-                onFrameItemChanged(frame);
-            }
             if (!(player instanceof ServerPlayer sp)
                 || hand != InteractionHand.MAIN_HAND
                 || !sp.isShiftKeyDown()
@@ -290,6 +286,19 @@ public final class DisplayCraft {
     public static boolean shouldBlockFrameDamage(ItemFrame frame, DamageSource source) {
         return isWaxProtected(frame)
             && (source == null || !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY));
+    }
+
+    /** Clears stale wax before an empty, unprotected frame accepts a new item (e.g. after external ownership ends). */
+    public static void onFrameItemReplacing(ItemFrame frame, ItemStack nextStack) {
+        if (frame == null
+            || nextStack == null
+            || nextStack.isEmpty()
+            || isProtectedFrame(frame)
+            || !frame.getItem().isEmpty()
+            || !isWaxed(frame)) {
+            return;
+        }
+        frame.removeTag(WAXED_TAG);
     }
 
     /** Enforces the invariant on live item changes: empty DisplayCraft-managed Item Frames become visible and untagged, leaving protected and map-authored frames untouched. */
@@ -552,12 +561,12 @@ public final class DisplayCraft {
         boolean free,
         boolean chatFeedback
     ) {
-        if (isWaxed(frame)) {
-            feedback(sp, "Item Frame is already waxed.", chatFeedback);
-            return InteractionResult.FAIL;
-        }
         if (frame.getItem().isEmpty()) {
             feedback(sp, "Place an item in the frame before waxing it.", chatFeedback);
+            return InteractionResult.FAIL;
+        }
+        if (isWaxed(frame)) {
+            feedback(sp, "Item Frame is already waxed.", chatFeedback);
             return InteractionResult.FAIL;
         }
         if (!frame.addTag(WAXED_TAG)) {
@@ -582,7 +591,7 @@ public final class DisplayCraft {
         boolean free,
         boolean chatFeedback
     ) {
-        if (!isWaxed(frame)) {
+        if (!isWaxProtected(frame)) {
             feedback(sp, "Item Frame is not waxed.", chatFeedback);
             return InteractionResult.FAIL;
         }
@@ -831,7 +840,7 @@ public final class DisplayCraft {
             feedback(sp, "Look at an editable Item Frame within 5 blocks.", true);
             return 0;
         }
-        if (isWaxed(frame)) {
+        if (isWaxProtected(frame)) {
             feedback(sp, "Item Frame is waxed — sneak-use an Axe or /display unwax first.", true);
             return 0;
         }

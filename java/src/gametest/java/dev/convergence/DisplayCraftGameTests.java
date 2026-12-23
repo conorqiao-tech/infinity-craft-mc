@@ -415,10 +415,10 @@ public class DisplayCraftGameTests {
             c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox).forEach(e -> existingDrops.add(e.getUUID()));
             c.assertTrue(empty.hurtServer(c.getLevel(), c.getLevel().damageSources().generic(), 1.0F),
                 "Unwaxed invisible frame accepts damage");
+            List<ItemEntity> newDrops = s.collectNewDrops(dropBox, existingDrops);
             c.assertTrue(empty.getItem().isEmpty(), "Item popped from invisible frame");
             c.assertFalse(empty.isInvisible(), "Empty-frame mixin invariant automatically restored visibility");
             c.assertFalse(DisplayCraft.isManagedHidden(empty), "Hidden tag cleared when frame emptied");
-            List<ItemEntity> newDrops = s.collectNewDrops(dropBox, existingDrops);
             int droppedDiamonds = newDrops.stream()
                 .filter(e -> e.getItem().is(Items.DIAMOND))
                 .mapToInt(e -> e.getItem().getCount())
@@ -426,27 +426,37 @@ public class DisplayCraftGameTests {
             c.assertValueEqual(droppedDiamonds, 1, "Exactly one diamond item dropped cleanly");
             newDrops.forEach(Entity::discard);
 
-            // Managed empty invisible frame refuses Shears toggle with zero durability loss (directs to /display reveal).
+            // Managed empty invisible frame refuses Spectator and Shears interactions with zero state/tag/durability mutation.
             empty.addTag(DisplayCraft.HIDDEN_TAG);
             empty.setInvisible(true);
+            sp.setGameMode(GameType.SPECTATOR);
+            c.assertValueEqual(useEntity(sp, empty, InteractionHand.MAIN_HAND), InteractionResult.PASS,
+                "Spectator interaction passes through empty managed invisible frame");
+            c.assertTrue(empty.isInvisible(), "Spectator interaction preserves Invisible on empty managed frame");
+            c.assertTrue(DisplayCraft.isManagedHidden(empty), "Spectator interaction preserves HIDDEN_TAG on empty managed frame");
+            sp.setGameMode(GameType.SURVIVAL);
             int shearsBeforeEmptyRefusal = sp.getMainHandItem().getDamageValue();
             c.assertValueEqual(useEntity(sp, empty, InteractionHand.MAIN_HAND), InteractionResult.FAIL,
                 "Empty invisible frame refuses Shears toggle");
+            c.assertTrue(empty.isInvisible(), "Refused Sneak-Shears preserves Invisible on empty managed frame");
+            c.assertTrue(DisplayCraft.isManagedHidden(empty), "Refused Sneak-Shears preserves HIDDEN_TAG on empty managed frame");
             c.assertValueEqual(sp.getMainHandItem().getDamageValue(), shearsBeforeEmptyRefusal,
                 "Empty invisible frame refusal spends zero durability");
             empty.setInvisible(false);
             empty.removeTag(DisplayCraft.HIDDEN_TAG);
 
             // P2-01 fresh-instance entity-data / world-load round-trip:
-            // 1) Populated managed frame preserves visibility + tags across fresh deserialization.
+            // 1) Populated managed frame (hidden + waxed) preserves visibility + tags across fresh deserialization.
             // 2) Stripping Item while leaving Invisible:1b reconciles cleanly AFTER readAdditionalSaveData completes.
             empty.setItem(new ItemStack(Items.DIAMOND), false);
             interactPacket(sp, empty, InteractionHand.MAIN_HAND, true);
             c.assertTrue(empty.isInvisible() && DisplayCraft.isManagedHidden(empty), "Regular frame re-hidden");
+            empty.addTag(DisplayCraft.WAXED_TAG);
             ItemFrame freshPopulated = s.reloadIntoFreshFrame(empty, tag -> {});
             c.assertTrue(freshPopulated.getItem().is(Items.DIAMOND) && freshPopulated.isInvisible()
-                    && DisplayCraft.isManagedHidden(freshPopulated),
-                "Fresh deserialized populated managed frame preserves Item, Invisible, and HIDDEN_TAG");
+                    && DisplayCraft.isManagedHidden(freshPopulated) && DisplayCraft.isWaxed(freshPopulated),
+                "Fresh deserialized populated managed frame preserves Item, Invisible, HIDDEN_TAG, and WAXED_TAG");
+            empty.removeTag(DisplayCraft.WAXED_TAG);
             ItemFrame freshEmptyRegular = s.reloadIntoFreshFrame(freshPopulated, tag -> {
                 tag.remove("Item");
                 tag.putBoolean("Invisible", true);
@@ -646,7 +656,8 @@ public class DisplayCraftGameTests {
                 "genericKill still applies through wax");
             s.collectNewDrops(killDropBox, beforeKillDrops).forEach(Entity::discard);
 
-            // Stale wax after external ownership ends: emptying a foreign-tagged waxed frame and removing the foreign tag must not reactivate wax!
+            // Stale wax after external ownership ends: emptying a foreign-tagged waxed frame and removing the foreign tag
+            // must not charge /display unwax durability or reactivate wax on direct setItem() refill without any interaction.
             ItemFrame staleWaxFrame = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(5, 3, 4)), Direction.NORTH,
                 new ItemStack(Items.GOLD_INGOT), false);
             staleWaxFrame.addTag(DisplayCraft.WAXED_TAG);
@@ -655,12 +666,31 @@ public class DisplayCraftGameTests {
             staleWaxFrame.removeTag("convergence_friend");
             c.assertFalse(DisplayCraft.isWaxProtected(staleWaxFrame),
                 "Empty frame after external ownership ends is not wax-locked");
-            interactPacket(sp, staleWaxFrame, InteractionHand.MAIN_HAND, false);
-            c.assertFalse(DisplayCraft.isWaxed(staleWaxFrame),
-                "Stale WAXED_TAG cleaned on first interaction after external ownership ends");
+            sp.setGameMode(GameType.SPECTATOR);
+            sp.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            c.assertValueEqual(useEntity(sp, staleWaxFrame, InteractionHand.MAIN_HAND), InteractionResult.PASS,
+                "Spectator interaction passes through empty stale-waxed frame");
+            c.assertTrue(DisplayCraft.isWaxed(staleWaxFrame),
+                "Spectator interaction does not mutate stale WAXED_TAG");
+            sp.setGameMode(GameType.SURVIVAL);
+            aimAt(joined, staleWaxFrame.getBoundingBox().getCenter());
+            sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_AXE));
+            int axeBeforeStaleUnwax = sp.getMainHandItem().getDamageValue();
+            c.assertValueEqual(run(joined, "display unwax").code(), 0,
+                "/display unwax refuses empty stale-waxed frame");
+            c.assertValueEqual(sp.getMainHandItem().getDamageValue(), axeBeforeStaleUnwax,
+                "Refused /display unwax on empty stale-waxed frame spends zero Axe durability");
+            sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.HONEYCOMB, 1));
+            c.assertValueEqual(run(joined, "display wax").code(), 0,
+                "/display wax refuses empty stale-waxed frame");
+            c.assertValueEqual(sp.getMainHandItem().getCount(), 1,
+                "Refused /display wax on empty stale-waxed frame consumes zero Honeycomb");
+            sp.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             staleWaxFrame.setItem(new ItemStack(Items.GOLD_INGOT), false);
+            c.assertFalse(DisplayCraft.isWaxed(staleWaxFrame),
+                "Direct setItem() refill clears stale WAXED_TAG without intervening interaction");
             c.assertFalse(DisplayCraft.isWaxProtected(staleWaxFrame),
-                "Re-populating frame after stale wax cleanup does not silently re-wax");
+                "Direct setItem() refill after external ownership ends does not silently re-wax");
 
             // Empty invariant also clears stale wax if an item is removed externally (e.g. /item).
             ItemFrame glowWax = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(3, 3, 4)), Direction.NORTH,
@@ -800,6 +830,37 @@ public class DisplayCraftGameTests {
                 "2-block solid wall blocks direct targetAllowed() on ArmorStand");
             c.assertTrue(DisplayCraft.raycastTarget(sp, ArmorStand.class) == null,
                 "2-block solid wall blocks raycastTarget() on ArmorStand");
+            // Independent raycastTarget fallback test: straddle stand across x = pillar+1 so pillar blocks all 3 center sightlines
+            // (targetAllowed == false) while an aimed ray still reaches the exposed right edge (raycastTarget == stand).
+            Vec3 origStandPos = stand.position();
+            BlockPos pillarPos = c.absolutePos(new BlockPos(2, 2, 3));
+            stand.setPos(pillarPos.getX() + 1.0, origStandPos.y, origStandPos.z);
+            sp.setPos(pillarPos.getX() + 0.95, origStandPlayerPos.y, pillarPos.getZ() - 1.0);
+            sp.setPose(Pose.STANDING);
+            sp.refreshDimensions();
+            sp.setShiftKeyDown(true);
+            sp.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            AABB edgeBox = stand.getBoundingBox();
+            c.assertFalse(DisplayCraft.targetAllowed(sp, stand),
+                "Pillar blocks all three center sightlines (targetAllowed false)");
+            Vec3 exposedEdgeAim = new Vec3(pillarPos.getX() + 1.20, edgeBox.getCenter().y, edgeBox.getCenter().z);
+            aimAt(joined, exposedEdgeAim);
+            c.assertValueEqual(DisplayCraft.raycastTarget(sp, ArmorStand.class), stand,
+                "Exposed stand edge clears pillar in raycastTarget()");
+            DisplayCraft.StandPose poseBeforeEdgeClick = DisplayCraft.StandPose.current(stand);
+            interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+            c.assertTrue(DisplayCraft.StandPose.current(stand) != poseBeforeEdgeClick,
+                "Connected sneak-use packet cycled pose via raycastTarget fallback when targetAllowed was false");
+            Vec3 occludedEdgeAim = new Vec3(pillarPos.getX() + 0.80, edgeBox.getCenter().y, edgeBox.getCenter().z);
+            aimAt(joined, occludedEdgeAim);
+            c.assertTrue(DisplayCraft.raycastTarget(sp, ArmorStand.class) == null,
+                "Occluded stand edge is rejected by raycastTarget()");
+            DisplayCraft.StandPose poseBeforeOccludedClick = DisplayCraft.StandPose.current(stand);
+            c.assertValueEqual(useEntity(sp, stand, InteractionHand.MAIN_HAND), InteractionResult.PASS,
+                "Occluded sneak-use yields PASS through DisplayCraft");
+            c.assertValueEqual(DisplayCraft.StandPose.current(stand), poseBeforeOccludedClick,
+                "Occluded sneak-use leaves ArmorStand pose unchanged");
+            stand.setPos(origStandPos.x, origStandPos.y, origStandPos.z);
             sp.setPos(origStandPlayerPos.x, origStandPlayerPos.y, origStandPlayerPos.z);
             sp.setPose(Pose.STANDING);
             sp.refreshDimensions();
