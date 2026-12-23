@@ -54,7 +54,8 @@ public final class DisplayCraft {
     static final String HIDDEN_TAG = "display_craft_hidden";
     static final String POSE_TAG_PREFIX = "display_craft_pose:";
     static final double MAX_REACH = 5.0;
-    private static final double RAYCAST_EPSILON = 1.0E-3;
+    /** Candidate ray exceeds MAX_REACH past the largest ArmorStand/ItemFrame AABB diagonal (~2.15 blocks) so oblique rays reach entities whose closest surface is <= MAX_REACH. */
+    private static final double RAYCAST_PROBE_REACH = MAX_REACH + 2.5;
     static final double REVEAL_RADIUS = 8.0;
     static final double REVEAL_EMPTY_RADIUS = 5.0;
     private static final List<String> POSE_NAMES = Arrays.stream(StandPose.values())
@@ -286,9 +287,9 @@ public final class DisplayCraft {
             && (source == null || !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY));
     }
 
-    /** Enforces the invariant on live item changes: any empty unprotected Item Frame becomes visible and unwaxed. */
+    /** Enforces the invariant on live item changes: empty DisplayCraft-managed Item Frames become visible and untagged, leaving protected and map-authored frames untouched. */
     public static void onFrameItemChanged(ItemFrame frame) {
-        if (frame == null || isProtectedFrame(frame) || !frame.getItem().isEmpty()) {
+        if (frame == null || isProtectedFrame(frame) || !frame.getItem().isEmpty() || !isDisplayManaged(frame)) {
             return;
         }
         if (frame.isInvisible()) {
@@ -398,10 +399,9 @@ public final class DisplayCraft {
             Math.clamp(point.z, box.minZ, box.maxZ));
     }
 
-    static boolean hasLineOfSight(ServerPlayer player, Entity entity) {
+    static boolean hasLineOfSightPoint(ServerPlayer player, Vec3 target) {
         ServerLevel level = player.level();
         Vec3 eye = player.getEyePosition();
-        Vec3 target = entity.getBoundingBox().getCenter();
         if (!rayChunksLoaded(level, eye, target)) {
             return false;
         }
@@ -411,7 +411,23 @@ public final class DisplayCraft {
             || eye.distanceTo(hit.getLocation()) >= eye.distanceTo(target) - 0.05;
     }
 
+    static boolean hasLineOfSight(ServerPlayer player, Entity entity) {
+        AABB box = entity.getBoundingBox();
+        if (hasLineOfSightPoint(player, box.getCenter())) {
+            return true;
+        }
+        if (entity instanceof ArmorStand) {
+            Vec3 headTarget = new Vec3(box.getCenter().x, box.minY + (box.maxY - box.minY) * 0.85, box.getCenter().z);
+            return hasLineOfSightPoint(player, headTarget);
+        }
+        return false;
+    }
+
     static boolean targetAllowed(ServerPlayer player, Entity entity) {
+        return targetAllowed(player, entity, null);
+    }
+
+    static boolean targetAllowed(ServerPlayer player, Entity entity, Vec3 aimPoint) {
         if (entity == null || !entity.isAlive() || entity.isRemoved() || player.level() != entity.level()) {
             return false;
         }
@@ -430,7 +446,9 @@ public final class DisplayCraft {
         if (closestPoint(entity.getBoundingBox(), eye).distanceTo(eye) > MAX_REACH) {
             return false;
         }
-        return hasLineOfSight(player, entity);
+        return aimPoint != null
+            ? hasLineOfSightPoint(player, aimPoint)
+            : hasLineOfSight(player, entity);
     }
 
     private static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
@@ -452,20 +470,39 @@ public final class DisplayCraft {
         return true;
     }
 
+    private static Vec3 clampRayToLoadedChunks(ServerLevel level, Vec3 start, Vec3 dir, double maxDist) {
+        if (level.getChunkSource().getChunkNow(Mth.floor(start.x) >> 4, Mth.floor(start.z) >> 4) == null) {
+            return null;
+        }
+        Vec3 fullEnd = start.add(dir.scale(maxDist));
+        if (rayChunksLoaded(level, start, fullEnd)) {
+            return fullEnd;
+        }
+        double safe = 0.0;
+        for (double step = 0.25; step <= maxDist; step += 0.25) {
+            Vec3 candidate = start.add(dir.scale(step));
+            if (!rayChunksLoaded(level, start, candidate)) {
+                break;
+            }
+            safe = step;
+        }
+        return safe > 0.0 ? start.add(dir.scale(safe)) : null;
+    }
+
     static <T extends Entity> T raycastTarget(ServerPlayer player, Class<T> type) {
         ServerLevel level = player.level();
         Vec3 eye = player.getEyePosition();
         Vec3 look = player.getViewVector(1.0F);
-        double probeReach = MAX_REACH + RAYCAST_EPSILON;
-        Vec3 maxEnd = eye.add(look.scale(probeReach));
-        if (!rayChunksLoaded(level, eye, maxEnd)) {
+        Vec3 maxEnd = clampRayToLoadedChunks(level, eye, look, RAYCAST_PROBE_REACH);
+        if (maxEnd == null) {
             return null;
         }
+        double loadedReach = eye.distanceTo(maxEnd);
         BlockHitResult blockHit = level.clip(new ClipContext(
             eye, maxEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         double maxDist = blockHit.getType() == HitResult.Type.BLOCK
-            ? Math.min(probeReach, eye.distanceTo(blockHit.getLocation()))
-            : probeReach;
+            ? Math.min(loadedReach, eye.distanceTo(blockHit.getLocation()))
+            : loadedReach;
         Vec3 blockEnd = eye.add(look.scale(maxDist));
         AABB box = new AABB(eye, blockEnd).inflate(1.0);
         // Intentionally includes invisible entities so /display can manage invisible Item Frames.
@@ -477,7 +514,7 @@ public final class DisplayCraft {
             return null;
         }
         T entity = type.cast(hit.getEntity());
-        return targetAllowed(player, entity) ? entity : null;
+        return targetAllowed(player, entity, hit.getLocation()) ? entity : null;
     }
 
     private static void playSound(ServerLevel level, Entity entity, SoundEvent sound) {
@@ -554,14 +591,22 @@ public final class DisplayCraft {
         boolean free,
         boolean chatFeedback
     ) {
+        if (frame.isInvisible() && !isManagedHidden(frame)) {
+            feedback(sp, "That invisible Item Frame is not managed by DisplayCraft.", chatFeedback);
+            return InteractionResult.FAIL;
+        }
         if (!frame.isInvisible() && CrossplaySupport.bedrock(sp)) {
             feedback(sp,
                 "Invisible Item Frames are currently Java-only (Bedrock renders frames visibly). Waxing and Armor Stand tools work on Bedrock.",
                 true);
             return InteractionResult.FAIL;
         }
-        if (!frame.isInvisible() && frame.getItem().isEmpty()) {
-            feedback(sp, "Place an item in the frame before making it invisible.", chatFeedback);
+        if (frame.getItem().isEmpty()) {
+            feedback(sp,
+                frame.isInvisible()
+                    ? "Use /display reveal to restore empty invisible Item Frames."
+                    : "Place an item in the frame before making it invisible.",
+                chatFeedback);
             return InteractionResult.FAIL;
         }
         boolean nextInvisible = !frame.isInvisible();
@@ -772,6 +817,10 @@ public final class DisplayCraft {
             feedback(sp, "Item Frame is waxed — sneak-use an Axe or /display unwax first.", true);
             return 0;
         }
+        if (frame.isInvisible() && !isManagedHidden(frame)) {
+            feedback(sp, "That invisible Item Frame is not managed by DisplayCraft.", true);
+            return 0;
+        }
         if (!frame.isInvisible() && CrossplaySupport.bedrock(sp)) {
             feedback(sp,
                 "Invisible Item Frames are currently Java-only (Bedrock renders frames visibly). Waxing and Armor Stand tools work on Bedrock.",
@@ -831,7 +880,7 @@ public final class DisplayCraft {
         int highlighted = 0;
         int restored = 0;
         for (ItemFrame frame : level.getEntitiesOfClass(ItemFrame.class, box,
-            entity -> !isProtectedFrame(entity) && entity.isInvisible())) {
+            entity -> !isProtectedFrame(entity) && entity.isInvisible() && isDisplayManaged(entity))) {
             double surfaceDist = closestPoint(frame.getBoundingBox(), eye).distanceTo(eye);
             if (surfaceDist > REVEAL_RADIUS) continue;
             BlockPos pos = frame.blockPosition();

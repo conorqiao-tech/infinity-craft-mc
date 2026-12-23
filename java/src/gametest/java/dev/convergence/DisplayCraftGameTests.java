@@ -5,8 +5,10 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -18,6 +20,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -83,32 +86,36 @@ public class DisplayCraftGameTests {
         return ticket;
     }
 
-    private record CommandResult(int code, String chat, String actionBar) {}
+    private record CommandResult(int code, String chat, String actionBar, int glowParticles) {}
     private record SavedBlock(ServerLevel level, BlockPos pos, BlockState state, CompoundTag beTag) {}
     private record LeasedChunk(ServerLevel level, TicketType ticket, ChunkPos pos) {}
 
-    private static void collectPackets(Packet<?> packet, List<String> chat, List<String> bar, int[] particles) {
+    private static void collectPackets(Packet<?> packet, List<String> chat, List<String> bar, int[] particles, int[] glowParticles) {
         if (packet instanceof ClientboundBundlePacket bundle) {
-            bundle.subPackets().forEach(p -> collectPackets(p, chat, bar, particles));
+            bundle.subPackets().forEach(p -> collectPackets(p, chat, bar, particles, glowParticles));
         } else if (packet instanceof ClientboundSystemChatPacket system) {
             if (system.overlay()) {
                 bar.add(system.content().getString());
             } else {
                 chat.add(system.content().getString());
             }
-        } else if (packet instanceof ClientboundLevelParticlesPacket) {
+        } else if (packet instanceof ClientboundLevelParticlesPacket lp) {
             particles[0]++;
+            if (lp.particle().getType() == ParticleTypes.GLOW) {
+                glowParticles[0]++;
+            }
         }
     }
 
-    private static int countParticlePackets(NativeSessionFixture.Joined joined) {
+    private static int countGlowParticlePackets(NativeSessionFixture.Joined joined) {
         List<String> chat = new ArrayList<>();
         List<String> bar = new ArrayList<>();
         int[] particles = new int[1];
+        int[] glow = new int[1];
         for (Packet<?> packet : joined.wire.drain()) {
-            collectPackets(packet, chat, bar, particles);
+            collectPackets(packet, chat, bar, particles, glow);
         }
-        return particles[0];
+        return glow[0];
     }
 
     private static CommandResult run(NativeSessionFixture.Joined joined, String command) {
@@ -116,6 +123,7 @@ public class DisplayCraftGameTests {
         List<String> chat = new ArrayList<>();
         List<String> bar = new ArrayList<>();
         int[] particles = new int[1];
+        int[] glow = new int[1];
         int code;
         try {
             code = joined.player.level().getServer().getCommands().getDispatcher()
@@ -125,9 +133,9 @@ public class DisplayCraftGameTests {
             code = 0;
         }
         for (Packet<?> packet : joined.wire.drain()) {
-            collectPackets(packet, chat, bar, particles);
+            collectPackets(packet, chat, bar, particles, glow);
         }
-        return new CommandResult(code, String.join(" | ", chat), String.join(" | ", bar));
+        return new CommandResult(code, String.join(" | ", chat), String.join(" | ", bar), glow[0]);
     }
 
     private static void aimAt(NativeSessionFixture.Joined joined, Vec3 target) {
@@ -250,7 +258,7 @@ public class DisplayCraftGameTests {
                     level.getChunkSource().addTicketWithRadius(ticket, chunk, 2);
                 }
             }
-            await("DisplayCraft arena entities load", 120, () -> {
+            await("DisplayCraft arena entities load", 80, () -> {
                 for (int cx = minCx; cx <= maxCx; cx++) {
                     for (int cz = minCz; cz <= maxCz; cz++) {
                         if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) return false;
@@ -263,7 +271,7 @@ public class DisplayCraftGameTests {
         void enterCreativeRealm(ServerPlayer sp, Runnable ready) {
             switchedPlayers.add(sp);
             GameModes.switchNow(sp, GameModes.Mode.CREATIVE, null);
-            await("Creative realm entry", 240, () -> {
+            await("Creative realm entry", 160, () -> {
                 if (GameModes.PENDING.containsKey(sp.getUUID())) {
                     return false;
                 }
@@ -307,6 +315,25 @@ public class DisplayCraftGameTests {
             c.assertTrue(level.addFreshEntity(frame), "Failed to spawn ItemFrame at " + framePos);
             trackedEntities.add(frame);
             return frame;
+        }
+
+        ItemFrame reloadIntoFreshFrame(ItemFrame source, Consumer<CompoundTag> mutator) {
+            var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, source.registryAccess());
+            source.saveWithoutId(out);
+            CompoundTag tag = out.buildResult();
+            mutator.accept(tag);
+            ServerLevel level = (ServerLevel) source.level();
+            BlockPos pos = source.blockPosition();
+            Direction facing = source.getDirection();
+            boolean glow = source instanceof GlowItemFrame;
+            source.discard();
+            ItemFrame fresh = glow
+                ? new GlowItemFrame(level, pos, facing)
+                : new ItemFrame(level, pos, facing);
+            fresh.load(TagValueInput.create(ProblemReporter.DISCARDING, fresh.registryAccess(), tag));
+            c.assertTrue(level.addFreshEntity(fresh), "Failed to spawn deserialized fresh ItemFrame at " + pos);
+            trackedEntities.add(fresh);
+            return fresh;
         }
 
         ArmorStand spawnStand(int x, int y, int z) {
@@ -374,68 +401,114 @@ public class DisplayCraftGameTests {
             c.assertValueEqual(empty.getRotation(), 0, "Sneak-Shears did not rotate framed item");
             c.assertValueEqual(sp.getMainHandItem().getDamageValue(), 1, "Shears took 1 durability");
 
-            // Real ItemFrame.hurtServer pops the diamond AND mixin auto-restores visibility (even without AttackEntityCallback!).
+            // Real ItemFrame.hurtServer pops the diamond AND mixin auto-restores visibility; snapshot existing UUIDs and count exact dropped quantity!
             AABB dropBox = empty.getBoundingBox().inflate(2.0);
-            int beforeDrops = c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox, e -> e.getItem().is(Items.DIAMOND)).size();
+            Set<UUID> existingDrops = new HashSet<>();
+            c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox).forEach(e -> existingDrops.add(e.getUUID()));
             c.assertTrue(empty.hurtServer(c.getLevel(), c.getLevel().damageSources().generic(), 1.0F),
                 "Unwaxed invisible frame accepts damage");
             c.assertTrue(empty.getItem().isEmpty(), "Item popped from invisible frame");
             c.assertFalse(empty.isInvisible(), "Empty-frame mixin invariant automatically restored visibility");
             c.assertFalse(DisplayCraft.isManagedHidden(empty), "Hidden tag cleared when frame emptied");
-            int afterDrops = c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox, e -> e.getItem().is(Items.DIAMOND)).size();
-            c.assertValueEqual(afterDrops, beforeDrops + 1, "Exactly one diamond dropped cleanly");
-            c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox, e -> e.getItem().is(Items.DIAMOND))
-                .forEach(Entity::discard);
+            List<ItemEntity> newDrops = c.getLevel().getEntitiesOfClass(ItemEntity.class, dropBox,
+                e -> !existingDrops.contains(e.getUUID()));
+            int droppedDiamonds = newDrops.stream()
+                .filter(e -> e.getItem().is(Items.DIAMOND))
+                .mapToInt(e -> e.getItem().getCount())
+                .sum();
+            c.assertValueEqual(droppedDiamonds, 1, "Exactly one diamond item dropped cleanly");
+            newDrops.forEach(Entity::discard);
 
-            // P2-01 entity-data / world-load reconciliation: stripping Item while leaving Invisible:1b on DisplayCraft-managed
-            // regular & glow frames reconciles cleanly AFTER ItemFrame.readAdditionalSaveData completes.
+            // Managed empty invisible frame refuses Shears toggle with zero durability loss (directs to /display reveal).
+            empty.addTag(DisplayCraft.HIDDEN_TAG);
+            empty.setInvisible(true);
+            int shearsBeforeEmptyRefusal = sp.getMainHandItem().getDamageValue();
+            c.assertValueEqual(useEntity(sp, empty, InteractionHand.MAIN_HAND), InteractionResult.FAIL,
+                "Empty invisible frame refuses Shears toggle");
+            c.assertValueEqual(sp.getMainHandItem().getDamageValue(), shearsBeforeEmptyRefusal,
+                "Empty invisible frame refusal spends zero durability");
+            empty.setInvisible(false);
+            empty.removeTag(DisplayCraft.HIDDEN_TAG);
+
+            // P2-01 fresh-instance entity-data / world-load round-trip:
+            // 1) Populated managed frame preserves visibility + tags across fresh deserialization.
+            // 2) Stripping Item while leaving Invisible:1b reconciles cleanly AFTER readAdditionalSaveData completes.
             empty.setItem(new ItemStack(Items.DIAMOND), false);
             interactPacket(sp, empty, InteractionHand.MAIN_HAND, true);
             c.assertTrue(empty.isInvisible() && DisplayCraft.isManagedHidden(empty), "Regular frame re-hidden");
-            reloadWithTag(empty, tag -> {
+            ItemFrame freshPopulated = s.reloadIntoFreshFrame(empty, tag -> {});
+            c.assertTrue(freshPopulated.getItem().is(Items.DIAMOND) && freshPopulated.isInvisible()
+                    && DisplayCraft.isManagedHidden(freshPopulated),
+                "Fresh deserialized populated managed frame preserves Item, Invisible, and HIDDEN_TAG");
+            ItemFrame freshEmptyRegular = s.reloadIntoFreshFrame(freshPopulated, tag -> {
                 tag.remove("Item");
                 tag.putBoolean("Invisible", true);
             });
-            c.assertTrue(empty.getItem().isEmpty(), "Reloaded regular frame is empty");
-            c.assertFalse(empty.isInvisible(), "Reloaded empty managed regular frame reconciled to visible");
-            c.assertFalse(DisplayCraft.isManagedHidden(empty), "Reloaded empty managed regular frame cleared hidden tag");
+            c.assertTrue(freshEmptyRegular.getItem().isEmpty(), "Reloaded fresh regular frame is empty");
+            c.assertFalse(freshEmptyRegular.isInvisible(), "Reloaded fresh empty managed regular frame reconciled to visible");
+            c.assertFalse(DisplayCraft.isManagedHidden(freshEmptyRegular), "Reloaded fresh empty managed regular frame cleared hidden tag");
 
-            // GlowItemFrame shares visibility toggle + full NBT load reconciliation (both hidden and waxed tags).
+            // GlowItemFrame shares visibility toggle + fresh-instance NBT load reconciliation (both hidden and waxed tags).
             ItemFrame glow = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(3, 3, 4)), Direction.NORTH,
                 new ItemStack(Items.EMERALD), true);
             interactPacket(sp, glow, InteractionHand.MAIN_HAND, true);
             c.assertTrue(glow.isInvisible() && DisplayCraft.isManagedHidden(glow), "Glow frame is invisible");
             glow.addTag(DisplayCraft.WAXED_TAG);
-            reloadWithTag(glow, tag -> {
+            ItemFrame freshGlow = s.reloadIntoFreshFrame(glow, tag -> {
                 tag.remove("Item");
                 tag.putBoolean("Invisible", true);
             });
-            c.assertTrue(glow.getItem().isEmpty(), "Reloaded glow frame is empty");
-            c.assertFalse(glow.isInvisible(), "Reloaded empty managed glow frame reconciled to visible");
-            c.assertFalse(DisplayCraft.isWaxed(glow), "Reloaded empty managed glow frame cleared wax tag");
-            c.assertFalse(DisplayCraft.isManagedHidden(glow), "Reloaded empty managed glow frame cleared hidden tag");
+            c.assertTrue(freshGlow.getItem().isEmpty(), "Reloaded fresh glow frame is empty");
+            c.assertFalse(freshGlow.isInvisible(), "Reloaded fresh empty managed glow frame reconciled to visible");
+            c.assertFalse(DisplayCraft.isWaxed(freshGlow), "Reloaded fresh empty managed glow frame cleared wax tag");
+            c.assertFalse(DisplayCraft.isManagedHidden(freshGlow), "Reloaded fresh empty managed glow frame cleared hidden tag");
 
-            // Empty Fixed:1b frame preserves Invisible:1b and WAXED_TAG across readAdditionalSaveData (fixed loads after setItem!).
+            // Empty Fixed:1b fresh frame preserves Invisible:1b and WAXED_TAG across readAdditionalSaveData (fixed loads after setItem!).
             ItemFrame fixedReload = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(4, 3, 4)), Direction.NORTH,
                 ItemStack.EMPTY, false);
             fixedReload.addTag(DisplayCraft.WAXED_TAG);
-            reloadWithTag(fixedReload, tag -> {
+            ItemFrame freshFixed = s.reloadIntoFreshFrame(fixedReload, tag -> {
                 tag.remove("Item");
                 tag.putBoolean("Invisible", true);
                 tag.putBoolean("Fixed", true);
             });
-            c.assertTrue(fixedReload.isInvisible(), "Empty Fixed:1b frame preserves Invisible across load");
-            c.assertTrue(DisplayCraft.isWaxed(fixedReload), "Empty Fixed:1b frame preserves tag across load");
+            c.assertTrue(freshFixed.isInvisible(), "Fresh empty Fixed:1b frame preserves Invisible across load");
+            c.assertTrue(DisplayCraft.isWaxed(freshFixed), "Fresh empty Fixed:1b frame preserves tag across load");
 
-            // Unmanaged map-authored empty invisible frame (no DisplayCraft tag) is preserved across load.
+            // Unmanaged map-authored invisible frames (no DisplayCraft tag) are preserved across ALL paths: load, live pop, Shears, and /display invisible!
             ItemFrame mapAuthored = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(5, 3, 4)), Direction.NORTH,
-                ItemStack.EMPTY, false);
-            reloadWithTag(mapAuthored, tag -> {
+                new ItemStack(Items.APPLE), false);
+            ItemFrame freshMapLoaded = s.reloadIntoFreshFrame(mapAuthored, tag -> {
+                tag.putBoolean("Invisible", true);
+                tag.putBoolean("Fixed", false);
+            });
+            c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame preserved across load");
+            int shearsBeforeMap = sp.getMainHandItem().getDamageValue();
+            c.assertValueEqual(useEntity(sp, freshMapLoaded, InteractionHand.MAIN_HAND), InteractionResult.FAIL,
+                "Sneak-Shears refuses unmanaged map-authored invisible frame");
+            c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame untouched by sneak-Shears");
+            c.assertValueEqual(sp.getMainHandItem().getDamageValue(), shearsBeforeMap,
+                "Refusing map-authored frame spends zero durability");
+            aimAt(joined, freshMapLoaded.getBoundingBox().getCenter());
+            c.assertValueEqual(run(joined, "display invisible").code(), 0,
+                "/display invisible refuses unmanaged map-authored invisible frame");
+            c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame untouched by /display invisible");
+            AABB mapDropBox = freshMapLoaded.getBoundingBox().inflate(2.0);
+            Set<UUID> beforeMapDrops = new HashSet<>();
+            c.getLevel().getEntitiesOfClass(ItemEntity.class, mapDropBox).forEach(e -> beforeMapDrops.add(e.getUUID()));
+            c.assertTrue(freshMapLoaded.hurtServer(c.getLevel(), c.getLevel().damageSources().generic(), 1.0F),
+                "Map-authored invisible frame accepts live damage");
+            c.assertTrue(freshMapLoaded.getItem().isEmpty(), "Map-authored frame item popped");
+            c.assertTrue(freshMapLoaded.isInvisible(), "Map-authored invisible frame stays invisible after live item removal");
+            c.getLevel().getEntitiesOfClass(ItemEntity.class, mapDropBox, e -> !beforeMapDrops.contains(e.getUUID()))
+                .forEach(Entity::discard);
+            // Also verify empty map-authored invisible frame stays invisible across fresh reload.
+            ItemFrame freshMapEmpty = s.reloadIntoFreshFrame(freshMapLoaded, tag -> {
                 tag.remove("Item");
                 tag.putBoolean("Invisible", true);
                 tag.putBoolean("Fixed", false);
             });
-            c.assertTrue(mapAuthored.isInvisible(), "Map-authored empty invisible frame preserved across load");
+            c.assertTrue(freshMapEmpty.isInvisible(), "Fresh empty map-authored invisible frame preserved across load");
 
             // Bedrock/Geyser player cannot hide visible Item Frame via sneak-Shears or /display invisible (zero durability loss).
             ItemFrame bedrockFrame = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(1, 3, 4)), Direction.NORTH,
@@ -461,10 +534,12 @@ public class DisplayCraftGameTests {
                 BlockPos creativeFramePos = sp.blockPosition().offset(0, 1, 2);
                 ItemFrame creativeFrame = s.spawnFrame(sp.level(), creativeFramePos, Direction.NORTH,
                     new ItemStack(Items.GOLD_INGOT), false);
+                creativeFrame.addTag(DisplayCraft.HIDDEN_TAG);
                 creativeFrame.setInvisible(true);
                 sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHEARS));
                 interactPacket(sp, creativeFrame, InteractionHand.MAIN_HAND, true);
-                c.assertFalse(creativeFrame.isInvisible(), "Frame visible again via packet in Creative world");
+                c.assertFalse(creativeFrame.isInvisible(), "Managed frame visible again via packet in Creative world");
+                c.assertFalse(DisplayCraft.isManagedHidden(creativeFrame), "Hidden tag cleared in Creative world");
                 c.assertValueEqual(sp.getMainHandItem().getDamageValue(), 0, "Creative toggle spends zero durability");
                 s.succeed();
             });
@@ -520,19 +595,38 @@ public class DisplayCraftGameTests {
             c.assertTrue(frame.survives(), "Waxed frame survives() == true even with support block removed");
             s.setInLevel(c.getLevel(), supportPos, Blocks.STONE.defaultBlockState());
             c.assertTrue(frame.getItem().is(Items.EMERALD), "Waxed frame kept its Emerald");
-            c.assertFalse(PlayerBlockBreakEvents.BEFORE.invoker().beforeBlockBreak(
-                    c.getLevel(), sp, supportPos, c.getLevel().getBlockState(supportPos), null),
-                "Support block break is blocked while waxed frame is attached");
+            // Verify real ServerPlayerGameMode.destroyBlock is blocked while waxed frame is attached.
+            c.assertFalse(sp.gameMode.destroyBlock(supportPos),
+                "Real gameMode.destroyBlock on support block is blocked while waxed frame is attached");
+            c.assertTrue(c.getLevel().getBlockState(supportPos).is(Blocks.STONE),
+                "Support block remained intact after blocked destroyBlock");
 
-            // DamageTypeTags.BYPASSES_INVULNERABILITY (e.g., /kill genericKill) still bypasses wax as documented.
+            // External-tag precedence: adding a foreign tag yields DisplayCraft control cleanly; removing it restores enforcement.
+            frame.addTag("convergence_friend");
+            c.assertFalse(DisplayCraft.isWaxProtected(frame), "Foreign tag takes precedence over wax lock");
+            c.assertValueEqual(useEntity(sp, frame, InteractionHand.MAIN_HAND), InteractionResult.PASS,
+                "Foreign-tagged frame passes through DisplayCraft");
+            aimAt(joined, frame.getBoundingBox().getCenter());
+            sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_AXE));
+            c.assertValueEqual(run(joined, "display unwax").code(), 0,
+                "/display unwax yields to foreign-tagged frame");
+            frame.removeTag("convergence_friend");
+            c.assertTrue(DisplayCraft.isWaxProtected(frame), "Removing foreign tag restores wax lock");
+
+            // DamageTypeTags.BYPASSES_INVULNERABILITY (e.g., /kill genericKill) still bypasses wax as documented; clean up spawned drop.
             ItemFrame killableWax = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(4, 3, 4)), Direction.NORTH,
                 new ItemStack(Items.IRON_INGOT), false);
             killableWax.addTag(DisplayCraft.WAXED_TAG);
+            AABB killDropBox = killableWax.getBoundingBox().inflate(2.0);
+            Set<UUID> beforeKillDrops = new HashSet<>();
+            c.getLevel().getEntitiesOfClass(ItemEntity.class, killDropBox).forEach(e -> beforeKillDrops.add(e.getUUID()));
             var killSrc = c.getLevel().damageSources().genericKill();
             c.assertFalse(DisplayCraft.shouldBlockFrameDamage(killableWax, killSrc),
                 "BYPASSES_INVULNERABILITY is exempted from wax protection");
             c.assertTrue(killableWax.hurtServer(c.getLevel(), killSrc, 100.0F),
                 "genericKill still applies through wax");
+            c.getLevel().getEntitiesOfClass(ItemEntity.class, killDropBox, e -> !beforeKillDrops.contains(e.getUUID()))
+                .forEach(Entity::discard);
 
             // Empty invariant also clears stale wax if an item is removed externally (e.g. /item).
             ItemFrame glowWax = s.spawnFrame(c.getLevel(), c.absolutePos(new BlockPos(3, 3, 4)), Direction.NORTH,
@@ -587,45 +681,58 @@ public class DisplayCraftGameTests {
             c.assertFalse(stand.showArms(), "New armor stand starts without arms");
             c.assertTrue(stand.showBasePlate(), "New armor stand starts with base plate");
 
-            sp.setShiftKeyDown(true);
             sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK, 2));
-            c.assertValueEqual(useEntity(sp, stand, InteractionHand.MAIN_HAND), InteractionResult.SUCCESS_SERVER,
-                "Sneak-Stick adds arms");
-            c.assertTrue(stand.showArms(), "Stand now has arms");
+            interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+            c.assertTrue(stand.showArms(), "Stand now has arms via connected packet");
             c.assertValueEqual(sp.getMainHandItem().getCount(), 1, "1 stick consumed");
-            c.assertValueEqual(useEntity(sp, stand, InteractionHand.MAIN_HAND), InteractionResult.FAIL,
-                "Second stick refused when arms already enabled");
-            c.assertValueEqual(sp.getMainHandItem().getCount(), 1, "No extra stick consumed");
+            interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+            c.assertValueEqual(sp.getMainHandItem().getCount(), 1, "No extra stick consumed when arms already enabled");
 
             stand.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_SWORD));
             stand.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
 
             sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHEARS));
-            c.assertValueEqual(useEntity(sp, stand, InteractionHand.MAIN_HAND), InteractionResult.SUCCESS_SERVER,
-                "Shears hide base plate");
-            c.assertFalse(stand.showBasePlate(), "Base plate hidden");
+            interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+            c.assertFalse(stand.showBasePlate(), "Base plate hidden via connected packet");
             c.assertValueEqual(sp.getMainHandItem().getDamageValue(), 1, "Shears took 1 durability");
-            c.assertValueEqual(useEntity(sp, stand, InteractionHand.MAIN_HAND), InteractionResult.SUCCESS_SERVER,
-                "Shears restore base plate");
-            c.assertTrue(stand.showBasePlate(), "Base plate restored");
+            interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+            c.assertTrue(stand.showBasePlate(), "Base plate restored via connected packet");
 
-            // Cycle through ALL 9 poses and assert actual ArmorStandPose rotations + wraparound.
+            // Cycle through ALL 9 poses via connected packet against an independent 9-name contract + wraparound.
+            List<String> expectedPoseOrder = List.of(
+                "attention", "salute", "wave", "point", "hero", "guard", "celebrate", "sit", "default");
+            c.assertValueEqual(expectedPoseOrder.size(), 9, "Independent 9-pose contract");
             sp.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
-            DisplayCraft.StandPose[] all = DisplayCraft.StandPose.values();
-            for (int i = 1; i <= all.length; i++) {
-                DisplayCraft.StandPose expected = all[i % all.length];
-                c.assertValueEqual(useEntity(sp, stand, InteractionHand.MAIN_HAND), InteractionResult.SUCCESS_SERVER,
-                    "Cycle step " + i);
-                c.assertValueEqual(DisplayCraft.StandPose.current(stand), expected, "Tag matches " + expected.id);
-                c.assertValueEqual(stand.getArmorStandPose(), expected.pose, "Actual pose rotations match " + expected.id);
+            for (int i = 0; i < expectedPoseOrder.size(); i++) {
+                String expectedName = expectedPoseOrder.get(i);
+                DisplayCraft.StandPose expected = DisplayCraft.StandPose.byName(expectedName);
+                c.assertTrue(expected != null, "Pose exists for " + expectedName);
+                interactPacket(sp, stand, InteractionHand.MAIN_HAND, true);
+                c.assertValueEqual(DisplayCraft.StandPose.current(stand), expected, "Tag matches " + expectedName);
+                c.assertValueEqual(stand.getArmorStandPose(), expected.pose, "Actual pose rotations match " + expectedName);
             }
 
             aimAt(joined, stand.getBoundingBox().getCenter());
             c.assertValueEqual(run(joined, "display pose wave").code(), 1, "/display pose wave succeeds");
             c.assertValueEqual(stand.getArmorStandPose(), DisplayCraft.StandPose.WAVE.pose, "Wave pose applied");
             var rList = run(joined, "display pose list");
-            c.assertTrue(rList.code() == 1 && rList.chat().contains("salute") && rList.chat().contains("sit"),
-                "/display pose list enumerates poses: " + rList.chat());
+            for (String poseName : expectedPoseOrder) {
+                c.assertTrue(rList.code() == 1 && rList.chat().contains(poseName),
+                    "/display pose list includes " + poseName + ": " + rList.chat());
+            }
+
+            // Fence in front of ArmorStand: aiming at upper body/head over fence still succeeds!
+            s.set(2, 2, 3, Blocks.OAK_FENCE.defaultBlockState());
+            AABB standBox = stand.getBoundingBox();
+            Vec3 headAim = new Vec3(standBox.getCenter().x, standBox.minY + (standBox.maxY - standBox.minY) * 0.85, standBox.getCenter().z);
+            aimAt(joined, headAim);
+            c.assertValueEqual(DisplayCraft.raycastTarget(sp, ArmorStand.class), stand,
+                "Aiming at ArmorStand head over a fence acquires the stand");
+            c.assertValueEqual(run(joined, "display pose hero").code(), 1,
+                "/display pose hero succeeds over a waist-height fence");
+            c.assertValueEqual(stand.getArmorStandPose(), DisplayCraft.StandPose.HERO.pose,
+                "Hero pose applied over fence");
+            s.set(2, 2, 3, Blocks.AIR.defaultBlockState());
 
             // Verify all 6 equipment slots preserved untouched.
             c.assertTrue(stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET)
@@ -673,6 +780,7 @@ public class DisplayCraftGameTests {
             ItemFrame customFrame = s.spawnFrame(4, 3, 4, Direction.NORTH,
                 new ItemStack(Convergence.ITEMS.get("convergence:mace")));
             ItemFrame navFrame = s.spawnFrame(5, 3, 4, Direction.NORTH, ServerMenu.navigator(sp));
+            ItemFrame pickerFrame = s.spawnFrame(5, 4, 4, Direction.NORTH, CreativeGearPicker.picker());
             ItemStack customDataPaper = new ItemStack(Items.PAPER);
             CompoundTag customPayload = new CompoundTag();
             customPayload.putString("star_print", "synthetic");
@@ -699,7 +807,7 @@ public class DisplayCraftGameTests {
             }
 
             sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.HONEYCOMB, 2));
-            for (ItemFrame guarded : List.of(foreignFrame, customFrame, navFrame, customDataFrame, invulnFrame, fixedFrame)) {
+            for (ItemFrame guarded : List.of(foreignFrame, customFrame, navFrame, pickerFrame, customDataFrame, invulnFrame, fixedFrame)) {
                 c.assertValueEqual(useEntity(sp, guarded, InteractionHand.MAIN_HAND), InteractionResult.PASS,
                     "Protected frame refused");
                 c.assertFalse(DisplayCraft.isWaxed(guarded), "Protected frame not waxed");
@@ -813,12 +921,15 @@ public class DisplayCraftGameTests {
             c.assertValueEqual(run(joined, "display unwax").code(), 1, "Survival /display unwax works");
             c.assertValueEqual(sp.getMainHandItem().getDamageValue(), 1, "Survival /display unwax cost 1 durability");
 
-            // Populated invisible frame stays hidden; empty unprotected frame restores; protected frame stays hidden; particles private!
+            // Populated managed invisible frame stays hidden; empty managed frame restores; protected AND unmanaged map-authored frames stay untouched; particles private!
             ItemFrame emptyHidden = s.spawnFrame(3, 3, 4, Direction.NORTH, ItemStack.EMPTY);
+            emptyHidden.addTag(DisplayCraft.HIDDEN_TAG);
             emptyHidden.setInvisible(true);
             ItemFrame protectedHidden = s.spawnFrame(4, 3, 4, Direction.NORTH, ItemStack.EMPTY);
             protectedHidden.addTag("convergence_friend");
             protectedHidden.setInvisible(true);
+            ItemFrame unmanagedHidden = s.spawnFrame(1, 3, 4, Direction.NORTH, ItemStack.EMPTY);
+            unmanagedHidden.setInvisible(true);
 
             // P2-02: open container AND occupied cursor allow read-only highlighting while suppressing empty-frame mutation!
             sp.openMenu(new SimpleMenuProvider(
@@ -827,8 +938,8 @@ public class DisplayCraftGameTests {
             try {
                 var openMenuReveal = run(joined, "display reveal");
                 c.assertTrue(openMenuReveal.code() == 1 && openMenuReveal.chat().contains("Highlighted 2")
-                        && openMenuReveal.chat().contains("close menus"),
-                    "Open menu /display reveal highlights read-only: " + openMenuReveal.chat());
+                        && openMenuReveal.chat().contains("close menus") && openMenuReveal.glowParticles() >= 2,
+                    "Open menu /display reveal highlights managed frames read-only: " + openMenuReveal.chat());
                 c.assertTrue(emptyHidden.isInvisible(), "Open menu prevented empty-frame restoration");
             } finally {
                 sp.closeContainer();
@@ -838,8 +949,8 @@ public class DisplayCraftGameTests {
             try {
                 var cursorReveal = run(joined, "display reveal");
                 c.assertTrue(cursorReveal.code() == 1 && cursorReveal.chat().contains("Highlighted 2")
-                        && cursorReveal.chat().contains("close menus"),
-                    "Carried cursor /display reveal highlights read-only: " + cursorReveal.chat());
+                        && cursorReveal.chat().contains("close menus") && cursorReveal.glowParticles() >= 2,
+                    "Carried cursor /display reveal highlights managed frames read-only: " + cursorReveal.chat());
                 c.assertTrue(emptyHidden.isInvisible(), "Carried cursor prevented empty-frame restoration");
             } finally {
                 sp.containerMenu.setCarried(ItemStack.EMPTY);
@@ -848,44 +959,38 @@ public class DisplayCraftGameTests {
             joined.drain();
             bystander.drain();
             var rReveal = run(joined, "display reveal");
+            int otherParticles = countGlowParticlePackets(bystander);
             c.assertTrue(rReveal.code() == 1 && rReveal.chat().contains("Highlighted 2")
                     && rReveal.chat().contains("restored 1") && !rReveal.actionBar().isEmpty(),
-                "/display reveal highlights invisible frames, sends dual feedback, and restores only unprotected empty ones: " + rReveal.chat());
-            c.assertTrue(frame.isInvisible(), "Populated invisible frame remains invisible");
-            c.assertFalse(emptyHidden.isInvisible(), "Empty invisible frame restored to visible");
+                "/display reveal highlights managed invisible frames, sends dual feedback, and restores only empty managed ones: " + rReveal.chat());
+            c.assertTrue(rReveal.glowParticles() >= 2 && otherParticles == 0,
+                "Reveal GLOW particles are private to initiator (init=" + rReveal.glowParticles() + ", other=" + otherParticles + ")");
+            c.assertTrue(frame.isInvisible(), "Populated managed invisible frame remains invisible");
+            c.assertFalse(emptyHidden.isInvisible(), "Empty managed invisible frame restored to visible");
             c.assertTrue(protectedHidden.isInvisible(), "Protected empty frame untouched");
+            c.assertTrue(unmanagedHidden.isInvisible(), "Unmanaged map-authored empty invisible frame untouched by /display reveal");
 
-            // Re-run reveal while measuring particle packet counts directly (run() drains packets internally).
-            emptyHidden.setInvisible(true);
-            joined.drain();
-            bystander.drain();
-            try {
-                c.getLevel().getServer().getCommands().getDispatcher()
-                    .execute("display reveal", sp.createCommandSourceStack());
-            } catch (CommandSyntaxException ex) {
-                throw new AssertionError(ex);
+            // Isolate boundaryFrame cleanly so Highlighted counts measure ONLY boundaryFrame!
+            frame.setInvisible(false);
+            frame.removeTag(DisplayCraft.HIDDEN_TAG);
+            for (int bx = 5; bx <= 10; bx++) {
+                for (int by = 2; by <= 7; by++) {
+                    for (int bz = 0; bz <= 8; bz++) {
+                        s.set(bx, by, bz, Blocks.AIR.defaultBlockState());
+                    }
+                }
             }
-            int initParticles = countParticlePackets(joined);
-            int otherParticles = countParticlePackets(bystander);
-            c.assertTrue(initParticles >= 2 && otherParticles == 0,
-                "Reveal particles are private to initiator (init=" + initParticles + ", other=" + otherParticles + ")");
-
-            // P2-03: unified 5.0-block closest-point boundary consistency (direct targetAllowed, raycastTarget, and /display reveal).
-            for (int lz = 2; lz <= 7; lz++) {
-                s.set(6, 2, lz, Blocks.AIR.defaultBlockState());
-                s.set(6, 3, lz, Blocks.AIR.defaultBlockState());
-                s.set(6, 4, lz, Blocks.AIR.defaultBlockState());
-            }
-            ItemFrame boundaryFrame = s.spawnFrame(6, 3, 8, Direction.NORTH, ItemStack.EMPTY);
+            ItemFrame boundaryFrame = s.spawnFrame(6, 6, 8, Direction.NORTH, ItemStack.EMPTY);
+            boundaryFrame.addTag(DisplayCraft.HIDDEN_TAG);
             boundaryFrame.setInvisible(true);
             Vec3 oldPlayerPos = sp.position();
             double frontZ = boundaryFrame.getBoundingBox().minZ;
-            double eyeY = boundaryFrame.getBoundingBox().getCenter().y;
-            double feetY = eyeY - sp.getEyeHeight();
-            double centerX = boundaryFrame.getBoundingBox().getCenter().x;
-            // Place eye at 4.98875 blocks from front surface (center is 5.02000 > 5.0!): ALL three paths must accept!
-            sp.setPos(centerX, feetY, frontZ - 4.98875);
-            aimAt(joined, boundaryFrame.getBoundingBox().getCenter());
+            Vec3 center = boundaryFrame.getBoundingBox().getCenter();
+            double feetAtCenterY = center.y - sp.getEyeHeight();
+
+            // Straight-on 4.98875 surface (center 5.02 > 5.0): ALL three paths accept!
+            sp.setPos(center.x, feetAtCenterY, frontZ - 4.98875);
+            aimAt(joined, center);
             c.assertTrue(DisplayCraft.targetAllowed(sp, boundaryFrame),
                 "Surface at 4.98875 (center 5.02) accepted by targetAllowed");
             c.assertValueEqual(DisplayCraft.raycastTarget(sp, ItemFrame.class), boundaryFrame,
@@ -894,10 +999,11 @@ public class DisplayCraftGameTests {
             c.assertFalse(boundaryFrame.isInvisible(),
                 "Surface at 4.98875 (center 5.02) restored by /display reveal");
 
-            // Exact 5.00000 surface boundary: raycastTarget epsilon + inclusive closestPoint both accept!
+            // Exact 5.00000 surface boundary: ALL three paths accept!
+            boundaryFrame.addTag(DisplayCraft.HIDDEN_TAG);
             boundaryFrame.setInvisible(true);
-            sp.setPos(centerX, feetY, frontZ - 5.0);
-            aimAt(joined, boundaryFrame.getBoundingBox().getCenter());
+            sp.setPos(center.x, feetAtCenterY, frontZ - 5.0);
+            aimAt(joined, center);
             c.assertTrue(DisplayCraft.targetAllowed(sp, boundaryFrame),
                 "Exact 5.0 surface accepted by targetAllowed");
             c.assertValueEqual(DisplayCraft.raycastTarget(sp, ItemFrame.class), boundaryFrame,
@@ -905,16 +1011,52 @@ public class DisplayCraftGameTests {
             c.assertValueEqual(run(joined, "display reveal").code(), 1, "Exact 5.0 reveal succeeds");
             c.assertFalse(boundaryFrame.isInvisible(), "Exact 5.0 surface restored by /display reveal");
 
-            // Just outside 5.0 (5.01 surface): targetAllowed & raycast refuse, /display reveal highlights without restoring!
+            // Horizontal oblique (dx=3.6, dz=3.6 -> closestPoint=4.81005 <= 5.0, aimed ray=5.04697 > 5.001): ALL three paths accept!
+            boundaryFrame.addTag(DisplayCraft.HIDDEN_TAG);
             boundaryFrame.setInvisible(true);
-            sp.setPos(centerX, feetY, frontZ - 5.01);
-            aimAt(joined, boundaryFrame.getBoundingBox().getCenter());
+            sp.setPos(center.x + 3.6, feetAtCenterY, center.z - 3.6);
+            aimAt(joined, center);
+            c.assertTrue(DisplayCraft.targetAllowed(sp, boundaryFrame),
+                "Horizontal oblique (closestPoint 4.81, ray 5.05) accepted by targetAllowed");
+            c.assertValueEqual(DisplayCraft.raycastTarget(sp, ItemFrame.class), boundaryFrame,
+                "Horizontal oblique (closestPoint 4.81, ray 5.05) accepted by raycastTarget");
+            c.assertValueEqual(run(joined, "display reveal").code(), 1, "Horizontal oblique reveal succeeds");
+            c.assertFalse(boundaryFrame.isInvisible(), "Horizontal oblique empty frame restored by /display reveal");
+
+            // Vertical oblique (dy=-3.6, dz=3.6 -> closestPoint=4.81005 <= 5.0, aimed ray=5.04697 > 5.001): targetAllowed and raycastTarget accept!
+            boundaryFrame.addTag(DisplayCraft.HIDDEN_TAG);
+            boundaryFrame.setInvisible(true);
+            sp.setPos(center.x, feetAtCenterY - 3.6, center.z - 3.6);
+            aimAt(joined, center);
+            c.assertTrue(DisplayCraft.targetAllowed(sp, boundaryFrame),
+                "Vertical oblique (closestPoint 4.81, ray 5.05) accepted by targetAllowed");
+            c.assertValueEqual(DisplayCraft.raycastTarget(sp, ItemFrame.class), boundaryFrame,
+                "Vertical oblique (closestPoint 4.81, ray 5.05) accepted by raycastTarget");
+
+            // Just outside 5.0 (5.01 surface): targetAllowed & raycast refuse; /display reveal delivers GLOW highlight (1) without restoring!
+            sp.setPos(center.x, feetAtCenterY, frontZ - 5.01);
+            aimAt(joined, center);
             c.assertFalse(DisplayCraft.targetAllowed(sp, boundaryFrame), "5.01 surface refused by targetAllowed");
             c.assertTrue(DisplayCraft.raycastTarget(sp, ItemFrame.class) == null, "5.01 surface refused by raycastTarget");
             var outsideReveal = run(joined, "display reveal");
-            c.assertTrue(outsideReveal.code() == 1 && outsideReveal.chat().contains("restored 0"),
-                "5.01 surface highlighted without restoration: " + outsideReveal.chat());
+            c.assertTrue(outsideReveal.code() == 1 && outsideReveal.chat().contains("Highlighted 1")
+                    && outsideReveal.chat().contains("restored 0") && outsideReveal.glowParticles() == 1,
+                "5.01 surface emits GLOW highlight without restoration: " + outsideReveal);
             c.assertTrue(boundaryFrame.isInvisible(), "5.01 empty frame stays invisible");
+
+            // Exact 8.0 surface boundary: highlighted with GLOW particle, not restored!
+            sp.setPos(center.x, feetAtCenterY, frontZ - 8.0);
+            var at8Reveal = run(joined, "display reveal");
+            c.assertTrue(at8Reveal.code() == 1 && at8Reveal.chat().contains("Highlighted 1")
+                    && at8Reveal.chat().contains("restored 0") && at8Reveal.glowParticles() == 1,
+                "Exact 8.0 surface highlighted with GLOW particle: " + at8Reveal);
+
+            // Just outside 8.0 (8.01 surface): NOT highlighted, 0 GLOW particles!
+            sp.setPos(center.x, feetAtCenterY, frontZ - 8.01);
+            var beyond8Reveal = run(joined, "display reveal");
+            c.assertTrue(beyond8Reveal.code() == 1 && beyond8Reveal.chat().contains("Highlighted 0")
+                    && beyond8Reveal.chat().contains("restored 0") && beyond8Reveal.glowParticles() == 0,
+                "8.01 surface emits zero highlights/particles: " + beyond8Reveal);
             sp.setPos(oldPlayerPos.x, oldPlayerPos.y, oldPlayerPos.z);
 
             // Armor stand Survival tool checks & consumption assertions.
