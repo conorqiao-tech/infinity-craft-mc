@@ -43,7 +43,7 @@ Opening Ender Pouch requires all of the following:
 - **Guarded slots & clicks:** blocks placing, swapping, quick-moving, or drag-placing `ServerMenu` navigators, `CreativeGearPicker` items, and oversized stacks (`count > maxStackSize`).
 - **Last Ender Chest protection:** outside Creative, moving your last carried plain Ender Chest into the pouch via Shift-click or hotbar swap is blocked. Dropping or otherwise losing your last carried plain Ender Chest immediately closes the screen cleanly (on click or on the next server tick) without losing stored or cursor items.
 - **Session binding:** only the opening player on the same connection, dimension, and mode may interact with the menu; foreign clicks are ignored without disturbing the owner's screen.
-- **Immediate save on close:** closing the pouch returns any cursor item to inventory and calls `PlayerPersistence.save(owner)` immediately.
+- **Immediate save on close:** closing the pouch returns any carried cursor item to inventory when space permits (otherwise vanilla drops any remainder on a full inventory or disconnect) and calls `PlayerPersistence.save(owner)` immediately.
 - **Forward-compatible NBT:** player toggle state is saved under `ender_pouch_v1` (`format = 1`, `enabled` byte) inside `GameModes.state(player)`. Unknown future formats or unexpected field types are never overwritten and remain untouched.
 - **Sanitized feedback:** all action-bar overlays strip `§.` formatting pairs, stray `§`, ISO control characters, and Unicode `Character.FORMAT` code points, and are capped at `<= 120` Unicode code points.
 

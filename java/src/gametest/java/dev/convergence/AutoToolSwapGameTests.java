@@ -294,6 +294,11 @@ public class AutoToolSwapGameTests {
 
             c.assertTrue(s.command(p, "autotool protect on") > 0, "/autotool protect on succeeds");
             c.assertTrue(AutoToolSwap.isProtectDurability(p), "Durability protection is restored to ON");
+            // Sword mining consumes 2 durability per block, so threshold scales to 2 * damagePerBlock() = 4 remaining.
+            c.assertTrue(AutoToolSwap.isLowDurability(damaged(Items.DIAMOND_SWORD, 4)),
+                "Sword with 4 durability (<= 2 mining uses) is protected");
+            c.assertFalse(AutoToolSwap.isLowDurability(damaged(Items.DIAMOND_SWORD, 5)),
+                "Sword with 5 durability (> 2 mining uses) remains eligible");
             s.succeed();
         });
     }

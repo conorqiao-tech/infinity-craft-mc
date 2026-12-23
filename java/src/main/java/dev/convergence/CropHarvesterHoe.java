@@ -294,7 +294,7 @@ final class CropHarvesterHoe {
         if (hand != InteractionHand.MAIN_HAND || !p.isShiftKeyDown() || hit == null || hit.getType() != HitResult.Type.BLOCK) {
             return InteractionResult.PASS;
         }
-        if (!playerEligible(p, world) || !isEnabled(p)) {
+        if (!playerEligible(p, world) || !InfinityJourney.emptyScreen(p) || !isEnabled(p)) {
             return InteractionResult.PASS;
         }
         ItemStack held = p.getMainHandItem();

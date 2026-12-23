@@ -598,6 +598,14 @@ final class EnderPouch {
 
         @Override
         public void removed(Player player) {
+            if (!closed && player == owner && owner.isAlive() && !getCarried().isEmpty()) {
+                ItemStack carried = getCarried().copy();
+                if (owner.getInventory().add(carried) && carried.isEmpty()) {
+                    setCarried(ItemStack.EMPTY);
+                } else {
+                    setCarried(carried);
+                }
+            }
             super.removed(player);
             if (closed) return;
             closed = true;

@@ -253,7 +253,8 @@ final class BountyBoard {
     }
 
     enum RerollOutcome {
-        REROLLED("Rerolled 3 fresh bounties."),
+        REROLLED("Rerolled incomplete bounties."),
+        ALL_COMPLETE("All 3 contracts are complete — claim them before rerolling."),
         REFUSED("Bounty Board is only available in Survival and Hardcore mode."),
         UNSUPPORTED_FORMAT("Saved bounty board data uses a newer format and was preserved untouched."),
         COOLDOWN("Reroll is cooling down.");
@@ -290,11 +291,19 @@ final class BountyBoard {
         return mode == GameModes.Mode.SURVIVAL || mode == GameModes.Mode.HARDCORE;
     }
 
+    static GameModes.Mode safeMode(ServerPlayer p) {
+        try {
+            return GameModes.current(p);
+        } catch (IllegalStateException ignored) {
+            return null;
+        }
+    }
+
     /** Active, alive, non-spectator, non-Creative, non-Adventure player in Survival or Hardcore matching their world. */
     static boolean usable(ServerPlayer p) {
         if (!activePlayer(p) || !ServerMenu.allowed(p)) return false;
         if (p.isCreative() || p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) return false;
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
         return eligibleMode(mode) && GameModes.of(p.level()) == mode;
     }
 
@@ -381,18 +390,27 @@ final class BountyBoard {
             if (!saved.contains(key)) continue;
             CompoundTag board = saved.getCompound(key).orElse(null);
             if (board == null) return false;
-            if (board.contains("completed") && !(board.get("completed") instanceof IntTag)) return false;
-            if (board.contains("roll_seq") && !(board.get("roll_seq") instanceof IntTag)) return false;
+            if (board.contains("completed")
+                && (!(board.get("completed") instanceof IntTag completedTag) || completedTag.value() < 0)) {
+                return false;
+            }
+            if (board.contains("roll_seq")
+                && (!(board.get("roll_seq") instanceof IntTag seqTag) || seqTag.value() < 0)) {
+                return false;
+            }
             if (board.contains("last_reroll_tick") && !(board.get("last_reroll_tick") instanceof LongTag)) return false;
             for (Category cat : Category.values()) {
                 if (!board.contains(cat.key)) continue;
                 CompoundTag slot = board.getCompound(cat.key).orElse(null);
                 if (slot == null) return false;
-                if (slot.contains("id") && !(slot.get("id") instanceof StringTag)) return false;
-                if (slot.contains("progress") && !(slot.get("progress") instanceof IntTag)) return false;
-                if (slot.contains("target") && !(slot.get("target") instanceof IntTag)) return false;
-                if (slot.contains("emeralds") && !(slot.get("emeralds") instanceof IntTag)) return false;
-                if (slot.contains("xp") && !(slot.get("xp") instanceof IntTag)) return false;
+                if (!(slot.get("id") instanceof StringTag idTag)) return false;
+                ContractDef def = ContractDef.byId(cat, idTag.value());
+                if (def == null) return false;
+                if (!(slot.get("progress") instanceof IntTag progTag)
+                    || progTag.value() < 0 || progTag.value() > def.target) return false;
+                if (!(slot.get("target") instanceof IntTag targetTag) || targetTag.value() != def.target) return false;
+                if (!(slot.get("emeralds") instanceof IntTag emeraldsTag) || emeraldsTag.value() != def.emeralds) return false;
+                if (!(slot.get("xp") instanceof IntTag xpTag) || xpTag.value() != def.xp) return false;
             }
         }
         return true;
@@ -469,12 +487,17 @@ final class BountyBoard {
         return board;
     }
 
-    static boolean saveBoard(ServerPlayer p, GameModes.Mode mode, Board board) {
+    private static boolean writeBoardToState(ServerPlayer p, GameModes.Mode mode, Board board) {
         if (!eligibleMode(mode) || !writable(p)) return false;
         CompoundTag next = rawState(p).copy();
         next.putInt("format", FORMAT_VERSION);
         next.put(modeKey(mode), board.save());
         GameModes.state(p).put(STATE_KEY, next);
+        return true;
+    }
+
+    static boolean saveBoard(ServerPlayer p, GameModes.Mode mode, Board board) {
+        if (!writeBoardToState(p, mode, board)) return false;
         PlayerPersistence.save(p);
         return true;
     }
@@ -507,7 +530,8 @@ final class BountyBoard {
             || level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
             || !level.getWorldBorder().isWithinBounds(pos)) return;
 
-        GameModes.Mode mode = GameModes.current(killer);
+        GameModes.Mode mode = safeMode(killer);
+        if (!eligibleMode(mode)) return;
         Board board = readBoard(killer, mode);
         if (board == null) return;
         Contract contract = board.get(Category.SLAYER);
@@ -528,7 +552,8 @@ final class BountyBoard {
         if (!usable(p) || !editable(p, level, pos) || !writable(p)) return;
         if (!Boolean.TRUE.equals(level.getGameRules().get(GameRules.BLOCK_DROPS))) return;
 
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode)) return;
         Board board = readBoard(p, mode);
         if (board == null) return;
 
@@ -598,7 +623,8 @@ final class BountyBoard {
     static ClaimOutcome claimContract(ServerPlayer p, Category category) {
         if (!usable(p)) return ClaimOutcome.REFUSED;
         if (!writable(p)) return ClaimOutcome.UNSUPPORTED_FORMAT;
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode)) return ClaimOutcome.REFUSED;
         Board board = ensureBoard(p, mode);
         if (board == null) return ClaimOutcome.UNSUPPORTED_FORMAT;
         Contract contract = board.get(category);
@@ -612,13 +638,12 @@ final class BountyBoard {
         ItemStack reward = new ItemStack(Items.EMERALD, contract.emeralds);
         if (!give(slots, reward)) return ClaimOutcome.NO_ROOM;
 
-        // Commit order: roll fresh contract + increment completed + persist FIRST (anti-dupe),
-        // then mutate inventory + grant XP + persist final inventory/XP state.
+        // Stage contract replacement, inventory reward, and XP together, then persist ONE coherent snapshot.
         board.rollSeq = board.rollSeq == Integer.MAX_VALUE ? 1 : board.rollSeq + 1;
         Contract next = rollContract(p.getUUID(), mode, category, board.rollSeq, contract.def.id);
         board.set(category, next);
         if (board.completed < Integer.MAX_VALUE) board.completed++;
-        saveBoard(p, mode, board);
+        if (!writeBoardToState(p, mode, board)) return ClaimOutcome.UNSUPPORTED_FORMAT;
 
         for (int i = 0; i < MAIN_SLOTS; i++) {
             if (!ItemStack.matches(inventory.getItem(i), slots.get(i))) {
@@ -657,14 +682,23 @@ final class BountyBoard {
     static RerollOutcome reroll(ServerPlayer p, long now) {
         if (!usable(p)) return RerollOutcome.REFUSED;
         if (!writable(p)) return RerollOutcome.UNSUPPORTED_FORMAT;
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode)) return RerollOutcome.REFUSED;
         Board board = ensureBoard(p, mode);
         if (board == null) return RerollOutcome.UNSUPPORTED_FORMAT;
         if (remainingRerollTicks(board, now) > 0L) return RerollOutcome.COOLDOWN;
 
+        int rerolled = 0;
+        for (Category cat : Category.values()) {
+            Contract prev = board.get(cat);
+            if (prev == null || !prev.isComplete()) rerolled++;
+        }
+        if (rerolled == 0) return RerollOutcome.ALL_COMPLETE;
+
         board.rollSeq = board.rollSeq == Integer.MAX_VALUE ? 1 : board.rollSeq + 1;
         for (Category cat : Category.values()) {
             Contract prev = board.get(cat);
+            if (prev != null && prev.isComplete()) continue;
             String prevId = prev != null ? prev.def.id : null;
             board.set(cat, rollContract(p.getUUID(), mode, cat, board.rollSeq, prevId));
         }
@@ -674,7 +708,8 @@ final class BountyBoard {
 
         p.level().playSound(null, p.getX(), p.getY(), p.getZ(),
             SoundEvents.VILLAGER_WORK_CARTOGRAPHER, SoundSource.PLAYERS, 0.8F, 1.05F);
-        overlay(p, "Bounty Board rerolled (" + mode.name() + "): 3 fresh contracts ready!");
+        overlay(p, "Bounty Board rerolled (" + mode.name() + "): " + rerolled
+            + " fresh " + (rerolled == 1 ? "contract" : "contracts") + " ready!");
         return RerollOutcome.REROLLED;
     }
 
@@ -694,7 +729,11 @@ final class BountyBoard {
             CommunityServer.say(p, "Close your current screen and empty your cursor before opening the Bounty Board.");
             return 0;
         }
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode)) {
+            CommunityServer.say(p, ClaimOutcome.REFUSED.message);
+            return 0;
+        }
         Board board = ensureBoard(p, mode);
         if (board == null) {
             CommunityServer.say(p, ClaimOutcome.UNSUPPORTED_FORMAT.message);
@@ -703,7 +742,7 @@ final class BountyBoard {
         SimpleContainer chest = new SimpleContainer(MENU_SIZE);
         populateView(chest, mode, board, currentTick(p));
         p.openMenu(new SimpleMenuProvider(
-            (sync, inventory, who) -> new Handler(sync, inventory, chest, p),
+            (sync, inventory, who) -> new Handler(sync, inventory, chest, p, mode),
             Component.literal("Bounty Board")
         ));
         return p.containerMenu instanceof Handler ? 1 : 0;
@@ -719,7 +758,8 @@ final class BountyBoard {
             CommunityServer.say(p, ClaimOutcome.UNSUPPORTED_FORMAT.message);
             return 0;
         }
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode)) return 0;
         Board board = ensureBoard(p, mode);
         if (board == null) return 0;
         long remain = remainingRerollTicks(board, currentTick(p));
@@ -752,7 +792,8 @@ final class BountyBoard {
             CommunityServer.say(p, "Close your current screen and empty your cursor before claiming bounties.");
             return 0;
         }
-        GameModes.Mode mode = GameModes.current(p);
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode)) return 0;
         Board board = ensureBoard(p, mode);
         if (board == null) return 0;
 
@@ -769,6 +810,9 @@ final class BountyBoard {
                 totalEmeralds += before.emeralds;
                 totalXp += before.xp;
                 board = readBoard(p, mode);
+                if (board == null) break;
+            } else if (outcome == ClaimOutcome.NO_ROOM) {
+                if (blocking == null) blocking = outcome;
             } else {
                 blocking = outcome;
                 break;
@@ -813,7 +857,8 @@ final class BountyBoard {
             return 1;
         }
         if (outcome == RerollOutcome.COOLDOWN) {
-            Board board = readBoard(p, GameModes.current(p));
+            GameModes.Mode mode = safeMode(p);
+            Board board = mode != null ? readBoard(p, mode) : null;
             long remain = remainingRerollTicks(board, now);
             String msg = "Reroll cooling down — wait " + formatTicks(remain) + ".";
             CommunityServer.say(p, msg);
@@ -859,10 +904,15 @@ final class BountyBoard {
         }
 
         long remain = remainingRerollTicks(board, now);
-        setIcon(view, REROLL_SLOT, Items.CLOCK, remain == 0L,
-            remain == 0L ? "Reroll Contracts (Ready)" : "Reroll Contracts (" + formatTicks(remain) + ")",
-            remain == 0L ? "Click to roll 3 fresh contracts." : "Cooldown: " + formatTicks(remain) + " remaining.",
-            "Resets current contract progress (5m cooldown per mode).");
+        boolean allComplete = board.readyCount() == Category.values().length;
+        setIcon(view, REROLL_SLOT, Items.CLOCK, remain == 0L && !allComplete,
+            remain == 0L
+                ? (allComplete ? "Reroll Contracts (Claim First)" : "Reroll Contracts (Ready)")
+                : "Reroll Contracts (" + formatTicks(remain) + ")",
+            remain == 0L
+                ? (allComplete ? "Claim completed contracts before rerolling." : "Click to reroll uncompleted contracts.")
+                : "Cooldown: " + formatTicks(remain) + " remaining.",
+            "Completed contracts are kept; resets uncompleted progress (5m cooldown per mode).");
 
         setIcon(view, SUMMARY_SLOT, Items.EMERALD, board.completed > 0,
             "Completed Bounties: " + board.completed,
@@ -880,12 +930,12 @@ final class BountyBoard {
         final SimpleContainer chest;
         String notice = "";
 
-        Handler(int sync, Inventory inventory, SimpleContainer chest, ServerPlayer owner) {
+        Handler(int sync, Inventory inventory, SimpleContainer chest, ServerPlayer owner, GameModes.Mode mode) {
             super(MenuType.GENERIC_9x3, sync, inventory, chest, 3);
             this.owner = owner;
             this.connection = owner.connection;
             this.world = owner.level();
-            this.mode = GameModes.current(owner);
+            this.mode = mode;
             this.chest = chest;
         }
 
@@ -901,7 +951,7 @@ final class BountyBoard {
                 && usable(owner)
                 && writable(owner)
                 && owner.level() == world
-                && GameModes.current(owner) == mode;
+                && safeMode(owner) == mode;
         }
 
         @Override public ItemStack quickMoveStack(Player p, int slot) {

@@ -652,13 +652,35 @@ public class CropHarvesterHoeGameTests {
                 r.setGameMode(GameType.SURVIVAL);
 
                 GameModes.state(r).putString("active", GameModes.Mode.HARDCORE.name());
-                c.assertValueEqual(useMain(r, center), InteractionResult.PASS, "Wrong mode (HARDCORE in SURVIVAL world) refuses");
+                try {
+                    c.assertValueEqual(useMain(r, center), InteractionResult.PASS, "Wrong mode (HARDCORE in SURVIVAL world) refuses");
 
-                GameModes.state(r).putString("active", "UNKNOWN_FUTURE_MODE");
-                // Call CropHarvesterHoe.onUseBlock directly so unrelated listeners without safe catch don't throw first.
-                c.assertValueEqual(CropHarvesterHoe.onUseBlock(r, level, InteractionHand.MAIN_HAND, hitAt(center)),
-                    InteractionResult.PASS, "Unknown mode string is safely caught and refused");
-                GameModes.state(r).putString("active", GameModes.Mode.SURVIVAL.name());
+                    GameModes.state(r).putString("active", "UNKNOWN_FUTURE_MODE");
+                    // Call CropHarvesterHoe.onUseBlock directly so unrelated listeners without safe catch don't throw first.
+                    c.assertValueEqual(CropHarvesterHoe.onUseBlock(r, level, InteractionHand.MAIN_HAND, hitAt(center)),
+                        InteractionResult.PASS, "Unknown mode string is safely caught and refused");
+                } finally {
+                    GameModes.state(r).putString("active", GameModes.Mode.SURVIVAL.name());
+                }
+
+                // Open screen / carried cursor refuses cleanly to match CommonsEvents eligibility.
+                r.inventoryMenu.setCarried(new ItemStack(Items.DIRT));
+                try {
+                    c.assertValueEqual(useMain(r, center), InteractionResult.PASS, "Carried cursor refuses scythe harvest");
+                    c.assertValueEqual(r.getMainHandItem().getDamageValue(), 0, "Carried cursor spends zero hoe durability");
+                } finally {
+                    r.inventoryMenu.setCarried(ItemStack.EMPTY);
+                }
+                r.openMenu(new net.minecraft.world.SimpleMenuProvider(
+                    (sync, inv, who) -> net.minecraft.world.inventory.ChestMenu.threeRows(sync, inv,
+                        new net.minecraft.world.SimpleContainer(27)),
+                    Component.literal("Open Screen Test")));
+                try {
+                    c.assertValueEqual(useMain(r, center), InteractionResult.PASS, "Open screen refuses scythe harvest");
+                    c.assertValueEqual(r.getMainHandItem().getDamageValue(), 0, "Open screen spends zero hoe durability");
+                } finally {
+                    r.closeContainer();
+                }
 
                 // Unknown future format NBT compound must be preserved untouched.
                 CompoundTag future = new CompoundTag();

@@ -280,25 +280,17 @@ final class ItemMagnet {
     }
 
     static boolean allChunksLoaded(ServerLevel level, Vec3 from, Vec3 to) {
-        int cx0 = Mth.floor(from.x) >> 4;
-        int cz0 = Mth.floor(from.z) >> 4;
-        int cx1 = Mth.floor(to.x) >> 4;
-        int cz1 = Mth.floor(to.z) >> 4;
-        if (level.getChunkSource().getChunkNow(cx0, cz0) == null) return false;
-        if (cx0 == cx1 && cz0 == cz1) return true;
-        double dx = to.x - from.x;
-        double dz = to.z - from.z;
-        int steps = Math.max(1, (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) * 2.0));
-        for (int i = 1; i <= steps; i++) {
-            double t = (double) i / steps;
-            int cx = Mth.floor(from.x + dx * t) >> 4;
-            int cz = Mth.floor(from.z + dz * t) >> 4;
-            if (level.getChunkSource().getChunkNow(cx, cz) == null) return false;
-        }
-        if (cx0 != cx1 && cz0 != cz1) {
-            if (level.getChunkSource().getChunkNow(cx0, cz1) == null
-                || level.getChunkSource().getChunkNow(cx1, cz0) == null) {
-                return false;
+        double sx = Mth.lerp(-1.0E-7, from.x, to.x);
+        double sz = Mth.lerp(-1.0E-7, from.z, to.z);
+        double ex = Mth.lerp(-1.0E-7, to.x, from.x);
+        double ez = Mth.lerp(-1.0E-7, to.z, from.z);
+        int minCx = Math.min(Mth.floor(sx), Mth.floor(ex)) >> 4;
+        int maxCx = Math.max(Mth.floor(sx), Mth.floor(ex)) >> 4;
+        int minCz = Math.min(Mth.floor(sz), Mth.floor(ez)) >> 4;
+        int maxCz = Math.max(Mth.floor(sz), Mth.floor(ez)) >> 4;
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                if (level.getChunkSource().getChunkNow(cx, cz) == null) return false;
             }
         }
         return true;

@@ -25,7 +25,7 @@ When a reroll succeeds:
 | `/rerolltrade off` | Pauses TradeCycle so sneak-right-clicking villagers and `/rerolltrade` do nothing. |
 | `/rerolltrade status` | Shows whether TradeCycle is ON or OFF and any remaining cooldown ticks. |
 
-Preferences are stored per player under `villager_cycle_v1` (`format = 1`) in Infinity's per-player state (`GameModes.state(player)`) and persisted immediately via `PlayerPersistence.save(player)`. Unknown or newer saved formats are preserved untouched rather than overwritten.
+Preferences are stored per player under `villager_cycle_v1` (`format = 1`) in Infinity's per-player state (`GameModes.state(player)`) and persisted immediately via `PlayerPersistence.save(player)`. Unknown, newer, or malformed saved formats fail closed (disabled) and are preserved untouched rather than overwritten.
 
 ## Zero-Exploit Safety Rules
 

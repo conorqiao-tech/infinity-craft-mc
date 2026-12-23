@@ -590,20 +590,32 @@ public class TradeCycleGameTests {
                 s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "rerolltrade");
                 c.assertTrue(lib.getOffers() == before, "Disabled player cannot reroll trades");
 
-                // Unknown future format NBT compound MUST be preserved completely untouched
+                // Unknown future format and malformed v1 compounds MUST fail closed (OFF) and stay untouched.
                 CompoundTag future = new CompoundTag();
                 future.putInt(TradeCycle.NBT_FORMAT, 2);
-                future.putBoolean(TradeCycle.NBT_ENABLED, false);
+                future.putBoolean(TradeCycle.NBT_ENABLED, true);
                 future.putString("future_field", "preserve_me");
                 CompoundTag expectedFuture = future.copy();
                 GameModes.state(p).put(TradeCycle.NBT_KEY, future);
 
-                c.assertTrue(TradeCycle.isEnabled(p), "Unknown future format falls back safely to default ON");
+                c.assertFalse(TradeCycle.isEnabled(p), "Unknown future format fails closed to OFF");
+                c.assertValueEqual(sneakUse(p, lib), InteractionResult.PASS, "Future format refuses Sneak+Emerald");
+                c.assertValueEqual(TradeCycle.commandReroll(p), 0, "Future format refuses /rerolltrade");
                 s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "rerolltrade off");
                 s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "rerolltrade on");
                 s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "rerolltrade status");
                 c.assertValueEqual(GameModes.state(p).get(TradeCycle.NBT_KEY), expectedFuture,
                     "Unknown future format compound is preserved untouched");
+
+                CompoundTag badType = new CompoundTag();
+                badType.putInt(TradeCycle.NBT_FORMAT, 1);
+                badType.putString(TradeCycle.NBT_ENABLED, "yes");
+                CompoundTag expectedBad = badType.copy();
+                GameModes.state(p).put(TradeCycle.NBT_KEY, badType);
+                c.assertFalse(TradeCycle.isEnabled(p), "Malformed v1 enabled field fails closed to OFF");
+                c.assertValueEqual(TradeCycle.setEnabled(p, true), 0, "Malformed v1 compound is not overwritten");
+                c.assertValueEqual(GameModes.state(p).get(TradeCycle.NBT_KEY), expectedBad,
+                    "Malformed v1 compound is preserved untouched");
 
                 // Restore clean v1 ON state for mode / Adventure refusal checks
                 GameModes.state(p).remove(TradeCycle.NBT_KEY);

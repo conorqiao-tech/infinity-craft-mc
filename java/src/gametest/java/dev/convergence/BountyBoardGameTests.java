@@ -25,6 +25,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.ContainerInput;
@@ -56,6 +57,7 @@ public class BountyBoardGameTests {
         private final Map<BlockPos, BlockState> savedBlocks = new LinkedHashMap<>();
         private final List<Entity> spawnedEntities = new ArrayList<>();
         private final Set<UUID> preExistingDrops = new HashSet<>();
+        private final Set<UUID> preExistingOrbs = new HashSet<>();
         private final List<Runnable> undo = new ArrayList<>();
         private final TicketType chunkTicket = new TicketType(++ticketSequence,
             TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION | TicketType.FLAG_KEEP_DIMENSION_ACTIVE);
@@ -74,6 +76,9 @@ public class BountyBoardGameTests {
             ticketedChunks.add(chunk);
             for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, area())) {
                 preExistingDrops.add(drop.getUUID());
+            }
+            for (ExperienceOrb orb : level.getEntitiesOfClass(ExperienceOrb.class, area())) {
+                preExistingOrbs.add(orb.getUUID());
             }
             body.accept(this);
         }
@@ -148,6 +153,10 @@ public class BountyBoardGameTests {
             for (ItemEntity e : c.getLevel().getEntitiesOfClass(ItemEntity.class, area(),
                 e -> !preExistingDrops.contains(e.getUUID()))) {
                 e.discard();
+            }
+            for (ExperienceOrb orb : c.getLevel().getEntitiesOfClass(ExperienceOrb.class, area(),
+                e -> !preExistingOrbs.contains(e.getUUID()))) {
+                orb.discard();
             }
         }
 
@@ -578,6 +587,24 @@ public class BountyBoardGameTests {
             c.assertValueEqual(p.totalExperience - xpBefore, 60, "Exact XP awarded on claim");
             c.assertValueEqual(BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL).completed, 1, "Completed counter incremented");
 
+            // 6. Bedrock /bounty claim fallback skips NO_ROOM contract so a smaller completed reward still claims.
+            BountyBoard.Board fallbackBoard = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+            BountyBoard.Contract bigSlayer = new BountyBoard.Contract(
+                BountyBoard.ContractDef.ENDERMAN, 4, 4, 6, 60);
+            BountyBoard.Contract smallMiner = new BountyBoard.Contract(
+                BountyBoard.ContractDef.COAL_ORE, 12, 12, 3, 35);
+            fallbackBoard.set(BountyBoard.Category.SLAYER, bigSlayer);
+            fallbackBoard.set(BountyBoard.Category.MINER, smallMiner);
+            BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, fallbackBoard);
+            inv.clearContent();
+            inv.setItem(0, new ItemStack(Items.EMERALD, 61)); // Only 3 space left: Enderman (6) NO_ROOM, Coal (3) fits!
+            for (int i = 1; i < 36; i++) inv.setItem(i, new ItemStack(Items.DIRT, 64));
+            c.assertValueEqual(command(p, "bounty claim"), 1,
+                "/bounty claim skips 6-emerald NO_ROOM contract and claims smaller 3-emerald contract");
+            c.assertValueEqual(inv.getItem(0).getCount(), 64, "3-emerald Coal bounty merged cleanly to 64");
+            c.assertTrue(BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL).get(BountyBoard.Category.SLAYER).isComplete(),
+                "Skipped 6-emerald Enderman contract stays completed and claimable");
+
             s.succeed();
         });
     }
@@ -621,10 +648,43 @@ public class BountyBoardGameTests {
             c.assertFalse(BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL).get(BountyBoard.Category.SLAYER).def().id.equals(midSlayer),
                 "Second allowed reroll rolls fresh contract");
 
-            // 4. Chest Menu security guards: prepare a READY Slayer contract.
+            // 4. Reroll preserves completed unclaimed contracts and refuses when all 3 are complete (no cooldown spent).
+            BountyBoard.Board partialReady = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+            BountyBoard.Contract readySlayer = partialReady.get(BountyBoard.Category.SLAYER);
+            String keptSlayerId = readySlayer.def().id;
+            String oldMinerId2 = partialReady.get(BountyBoard.Category.MINER).def().id;
+            String oldHarvId2 = partialReady.get(BountyBoard.Category.HARVESTER).def().id;
+            partialReady.set(BountyBoard.Category.SLAYER, readySlayer.withProgress(readySlayer.target()));
+            BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, partialReady);
+            c.assertValueEqual(BountyBoard.reroll(p, lastTick + 2L * BountyBoard.REROLL_COOLDOWN_TICKS),
+                BountyBoard.RerollOutcome.REROLLED, "Reroll with 1 completed + 2 incomplete succeeds");
+            BountyBoard.Board afterKeepReady = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+            c.assertValueEqual(afterKeepReady.get(BountyBoard.Category.SLAYER).def().id, keptSlayerId,
+                "Reroll preserves completed unclaimed Slayer contract");
+            c.assertTrue(afterKeepReady.get(BountyBoard.Category.SLAYER).isComplete(),
+                "Preserved Slayer contract stays complete");
+            c.assertFalse(afterKeepReady.get(BountyBoard.Category.MINER).def().id.equals(oldMinerId2),
+                "Reroll still replaces incomplete Miner contract");
+            c.assertFalse(afterKeepReady.get(BountyBoard.Category.HARVESTER).def().id.equals(oldHarvId2),
+                "Reroll still replaces incomplete Harvester contract");
+
+            for (BountyBoard.Category cat : BountyBoard.Category.values()) {
+                BountyBoard.Contract cur = afterKeepReady.get(cat);
+                afterKeepReady.set(cat, cur.withProgress(cur.target()));
+            }
+            BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, afterKeepReady);
+            long beforeAllCompleteTick = afterKeepReady.lastRerollTick;
+            c.assertValueEqual(BountyBoard.reroll(p, beforeAllCompleteTick + BountyBoard.REROLL_COOLDOWN_TICKS),
+                BountyBoard.RerollOutcome.ALL_COMPLETE, "Reroll refuses when all 3 contracts are complete");
+            c.assertValueEqual(BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL).lastRerollTick, beforeAllCompleteTick,
+                "ALL_COMPLETE refusal does not consume cooldown");
+
+            // Restore only Slayer complete for Chest Menu security guard assertions below.
             BountyBoard.Board readyBoard = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
-            BountyBoard.Contract readySlayer = readyBoard.get(BountyBoard.Category.SLAYER);
-            readyBoard.set(BountyBoard.Category.SLAYER, readySlayer.withProgress(readySlayer.target()));
+            BountyBoard.Contract m = readyBoard.get(BountyBoard.Category.MINER);
+            BountyBoard.Contract h = readyBoard.get(BountyBoard.Category.HARVESTER);
+            readyBoard.set(BountyBoard.Category.MINER, m.withProgress(0));
+            readyBoard.set(BountyBoard.Category.HARVESTER, h.withProgress(0));
             BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, readyBoard);
 
             c.assertValueEqual(command(p, "bounty"), 1, "/bounty opens Chest Menu");
@@ -813,10 +873,41 @@ public class BountyBoardGameTests {
                     c.assertValueEqual(GameModes.state(futureReload).getCompoundOrEmpty(BountyBoard.STATE_KEY), future,
                         "Future-format compound stays preserved on disk");
 
-                    // Restore valid format=1 data.
+                    // Restore valid format=1 data, then verify malformed format=1 (unknown id / tampered reward) fails closed.
                     GameModes.state(p).put(BountyBoard.STATE_KEY, savedBackup);
                     PlayerPersistence.save(p);
                     c.assertTrue(BountyBoard.writable(p), "Restored format=1 data is writable again");
+
+                    CompoundTag badId = savedBackup.copy();
+                    badId.getCompoundOrEmpty("survival").getCompoundOrEmpty("slayer").putString("id", "dragon_boss");
+                    GameModes.state(p).put(BountyBoard.STATE_KEY, badId.copy());
+                    c.assertFalse(BountyBoard.writable(p), "Unknown contract id in format=1 fails closed");
+                    c.assertValueEqual(command(p, "bounty claim"), 0, "Unknown contract id refuses /bounty claim");
+                    c.assertValueEqual(GameModes.state(p).getCompoundOrEmpty(BountyBoard.STATE_KEY), badId,
+                        "Unknown contract id compound preserved untouched");
+
+                    CompoundTag tamperedReward = savedBackup.copy();
+                    tamperedReward.getCompoundOrEmpty("survival").getCompoundOrEmpty("slayer").putInt("emeralds", 999);
+                    GameModes.state(p).put(BountyBoard.STATE_KEY, tamperedReward.copy());
+                    c.assertFalse(BountyBoard.writable(p), "Tampered emerald reward in format=1 fails closed");
+                    c.assertValueEqual(command(p, "bounty claim"), 0, "Tampered reward refuses /bounty claim");
+                    c.assertValueEqual(GameModes.state(p).getCompoundOrEmpty(BountyBoard.STATE_KEY), tamperedReward,
+                        "Tampered reward compound preserved untouched");
+
+                    GameModes.state(p).put(BountyBoard.STATE_KEY, savedBackup);
+                    PlayerPersistence.save(p);
+
+                    // Corrupt saved mode string fails closed safely without throwing.
+                    GameModes.state(p).putString("active", "BOGUS_MODE");
+                    try {
+                        c.assertFalse(BountyBoard.usable(p), "Corrupt active mode fails usable() safely");
+                        c.assertValueEqual(BountyBoard.open(p), 0, "Corrupt active mode refused /bounty");
+                        c.assertValueEqual(BountyBoard.statusCommand(p), 0, "Corrupt active mode refused /bounty status");
+                        c.assertValueEqual(BountyBoard.claimCommand(p), 0, "Corrupt active mode refused /bounty claim");
+                        c.assertValueEqual(BountyBoard.rerollCommand(p), 0, "Corrupt active mode refused /bounty reroll");
+                    } finally {
+                        GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
+                    }
 
                     // 4. Creative, Adventure, Spectator, wrong-mode, transition, and stale-player refusals.
                     for (GameType blockedType : List.of(GameType.CREATIVE, GameType.ADVENTURE, GameType.SPECTATOR)) {

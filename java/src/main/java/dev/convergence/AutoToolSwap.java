@@ -26,6 +26,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.Tool;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -189,7 +190,9 @@ final class AutoToolSwap {
 
     static boolean isLowDurability(ItemStack stack) {
         if (stack.isEmpty() || !stack.isDamageableItem() || stack.has(DataComponents.UNBREAKABLE)) return false;
-        return (stack.getMaxDamage() - stack.getDamageValue()) <= DURABILITY_PROTECT_THRESHOLD;
+        Tool tool = stack.get(DataComponents.TOOL);
+        int cost = tool != null ? Math.max(1, tool.damagePerBlock()) : 1;
+        return (stack.getMaxDamage() - stack.getDamageValue()) <= DURABILITY_PROTECT_THRESHOLD * cost;
     }
 
     static int remainingDurability(ItemStack stack) {

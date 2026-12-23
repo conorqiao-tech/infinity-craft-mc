@@ -148,7 +148,8 @@ final class TradeCycle {
         if (raw == null) return StoredFormat.ABSENT;
         if (raw instanceof CompoundTag compound
             && compound.get(NBT_FORMAT) instanceof IntTag fmt
-            && fmt.value() == FORMAT) {
+            && fmt.value() == FORMAT
+            && (!compound.contains(NBT_ENABLED) || compound.get(NBT_ENABLED) instanceof ByteTag)) {
             return StoredFormat.V1;
         }
         return StoredFormat.UNKNOWN;
@@ -157,7 +158,9 @@ final class TradeCycle {
     static boolean isEnabled(ServerPlayer p) {
         if (p == null) return true;
         CompoundTag state = GameModes.state(p);
-        if (storedFormat(state) != StoredFormat.V1) return true;
+        StoredFormat fmt = storedFormat(state);
+        if (fmt == StoredFormat.ABSENT) return true;
+        if (fmt != StoredFormat.V1) return false;
         CompoundTag compound = (CompoundTag) state.get(NBT_KEY);
         Tag enabledTag = compound.get(NBT_ENABLED);
         if (enabledTag instanceof ByteTag b) {
@@ -195,7 +198,7 @@ final class TradeCycle {
         long until = PLAYER_COOLDOWNS.getOrDefault(p.getUUID(), 0L);
         long remaining = now < until ? until - now : 0L;
         String msg = fmt == StoredFormat.UNKNOWN
-            ? "TradeCycle: ON (default; unknown saved format preserved untouched)."
+            ? "TradeCycle: OFF (unknown saved format preserved untouched)."
             : "TradeCycle: " + (enabled ? "ON" : "OFF")
                 + (remaining > 0 ? " (cooldown " + remaining + " ticks)." : ".");
         p.sendSystemMessage(Component.literal(sanitizeText(msg)));

@@ -13,8 +13,8 @@ A server-side personal quest board for **Survival** and **Hardcore** worlds. Pla
 |---|---|
 | `/bounty` | Opens the guarded 27-slot **Bounty Board** chest screen (requires no other open screen and an empty cursor). |
 | `/bounty status` | Prints all 3 active contracts with progress, rewards, completed count, and reroll cooldown in chat + action bar. |
-| `/bounty claim` | Bedrock/iPad-friendly fallback that claims all completed contracts whose Emerald rewards fit cleanly into your inventory. |
-| `/bounty reroll` | Resets current uncompleted contract progress and rolls 3 fresh non-duplicate contracts (5-minute / `6000`-tick cooldown per mode). |
+| `/bounty claim` | Bedrock/iPad-friendly fallback that claims all completed contracts whose Emerald rewards fit cleanly into your inventory (skipping a contract with `NO_ROOM` so smaller completed rewards can still be claimed). |
+| `/bounty reroll` | Resets current uncompleted contract progress and rolls fresh non-duplicate contracts while preserving completed, unclaimed contracts (refused without consuming cooldown when all 3 are complete; 5-minute / `6000`-tick cooldown per mode). |
 
 ## Mode & Eligibility Rules
 
@@ -73,7 +73,7 @@ Before mutating any contract state, the server simulates inserting the exact Eme
 - **Oversized emerald stacks** (`count > maxStackSize` or `< 1`) block the claim until split.
 - **Full or insufficient space** refuses the claim cleanly (`NO_ROOM`); Emeralds never overflow onto the ground and your completed contract stays intact.
 - **Custom items protected:** reward Emeralds only merge into matching plain Emerald stacks (`ItemStack.isSameItemSameComponents`), never touching named/custom Emeralds, `convergence:*` items, or `ServerMenu` navigator compasses.
-- **Commit order (anti-dupe):** once space is verified, the server rolls the replacement contract, increments `completed`, saves to disk (`PlayerPersistence.save`), inserts the exact Emerald stack, awards XP (`giveExperiencePoints`), saves final inventory/XP state, plays `UI_TOAST_CHALLENGE_COMPLETE`, spawns `HAPPY_VILLAGER` particles, and sends a sanitized action-bar summary (`<= 120` Unicode code points).
+- **Commit order (single coherent save):** once space is verified, the server stages the replacement contract and incremented `completed` count in player state, inserts the exact Emerald stack, awards XP (`giveExperiencePoints`), and flushes a **single** `PlayerPersistence.save(player)` snapshot so contract state, emeralds, and XP are persisted together, then plays `UI_TOAST_CHALLENGE_COMPLETE`, spawns `HAPPY_VILLAGER` particles, and sends a sanitized action-bar summary (`<= 120` Unicode code points).
 
 ## Guarded 27-Slot Chest Menu
 
@@ -91,7 +91,7 @@ Opening `/bounty` shows a 3-row (`27`-slot) vanilla chest menu:
 
 - Saved in `GameModes.state(player)` under key `bounty_board_v1` with integer `format = 1`.
 - Partial progress, completed counts, and reroll timestamps are flushed immediately via `PlayerPersistence.save(player)` so restarts and reconnects retain exact progress.
-- **Future-format safety:** if a player save contains `bounty_board_v1` with an unknown or newer `format` version (or malformed schema), `BountyBoard` fails closed and preserves the compound untouched rather than overwriting it.
+- **Future-format and strict schema safety:** if a player save contains `bounty_board_v1` with an unknown or newer `format` version, negative counters, unknown contract IDs, or missing/mismatched `format = 1` contract fields (`target`, `emeralds`, `xp`, `progress`), `BountyBoard` fails closed and preserves the compound untouched rather than overwriting it.
 
 ## Verification
 

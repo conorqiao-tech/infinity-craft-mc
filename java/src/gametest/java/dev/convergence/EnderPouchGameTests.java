@@ -164,6 +164,7 @@ public class EnderPouchGameTests {
             p.closeContainer();
             c.assertTrue(p.containerMenu == p.inventoryMenu, "Closing returns player to inventory screen");
 
+            // Carried cursor item returns to inventory when space permits and persists immediately on close.
             ServerPlayer diskCopy = reloadFromDisk(p);
             c.assertTrue(diskCopy.getEnderChestInventory().getItem(0).is(Items.DIAMOND), "Deposited diamonds persisted to disk on close");
             c.assertValueEqual(diskCopy.getEnderChestInventory().getItem(0).getCount(), 12, "Persisted diamond count matches");
@@ -181,7 +182,22 @@ public class EnderPouchGameTests {
                     if (p.getInventory().getItem(i).is(Items.DIAMOND)) diamonds += p.getInventory().getItem(i).getCount();
                 }
                 c.assertValueEqual(diamonds, 12, "All 12 diamonds returned to player inventory");
+                cmdMenu.setCarried(new ItemStack(Items.EMERALD, 3));
                 p.closeContainer();
+                c.assertTrue(p.containerMenu.getCarried().isEmpty(), "Cursor item cleared on pouch close");
+                int emeralds = 0;
+                for (int i = 0; i < 36; i++) {
+                    if (p.getInventory().getItem(i).is(Items.EMERALD)) emeralds += p.getInventory().getItem(i).getCount();
+                }
+                c.assertValueEqual(emeralds, 3, "Carried cursor item returned to player inventory on close");
+                ServerPlayer diskAfterCursor = reloadFromDisk(p);
+                int diskEmeralds = 0;
+                for (int i = 0; i < 36; i++) {
+                    if (diskAfterCursor.getInventory().getItem(i).is(Items.EMERALD)) {
+                        diskEmeralds += diskAfterCursor.getInventory().getItem(i).getCount();
+                    }
+                }
+                c.assertValueEqual(diskEmeralds, 3, "Returned cursor item persisted to disk on close");
 
                 ServerPlayer diskAfterWithdraw = reloadFromDisk(p);
                 c.assertTrue(diskAfterWithdraw.getEnderChestInventory().getItem(0).isEmpty(), "Withdrawn empty Ender Chest persisted to disk");
@@ -540,13 +556,16 @@ public class EnderPouchGameTests {
             );
             p.setGameMode(GameType.SURVIVAL);
 
-            // Wrong mode and corrupted mode string refusals (caught safely).
+            // Wrong mode and corrupted mode string refusals (caught safely, restored even on failure).
             String prevActive = GameModes.state(p).getStringOr("active", "SURVIVAL");
-            GameModes.state(p).putString("active", "HUB");
-            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "HUB mode in Survival world refused");
-            GameModes.state(p).putString("active", "BOGUS_FUTURE_MODE");
-            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "Corrupted mode string caught safely");
-            GameModes.state(p).putString("active", prevActive);
+            try {
+                GameModes.state(p).putString("active", "HUB");
+                c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "HUB mode in Survival world refused");
+                GameModes.state(p).putString("active", "BOGUS_FUTURE_MODE");
+                c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.INELIGIBLE, "Corrupted mode string caught safely");
+            } finally {
+                GameModes.state(p).putString("active", prevActive);
+            }
 
             // Open screen refusal without clobbering existing screen.
             SimpleContainer otherBox = new SimpleContainer(27);
