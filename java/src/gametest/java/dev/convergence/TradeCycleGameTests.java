@@ -617,6 +617,25 @@ public class TradeCycleGameTests {
                 c.assertValueEqual(GameModes.state(p).get(TradeCycle.NBT_KEY), expectedBad,
                     "Malformed v1 compound is preserved untouched");
 
+                for (byte badByte : new byte[] { 2, -1 }) {
+                    CompoundTag badBool = new CompoundTag();
+                    badBool.putInt(TradeCycle.NBT_FORMAT, 1);
+                    badBool.putByte(TradeCycle.NBT_ENABLED, badByte);
+                    CompoundTag expectedBool = badBool.copy();
+                    GameModes.state(p).put(TradeCycle.NBT_KEY, badBool);
+                    c.assertFalse(TradeCycle.isEnabled(p), "Invalid boolean byte " + badByte + " fails closed to OFF");
+                    c.assertValueEqual(sneakUse(p, lib), InteractionResult.PASS,
+                        "Invalid boolean byte " + badByte + " refuses Sneak+Emerald");
+                    c.assertValueEqual(TradeCycle.commandReroll(p), 0,
+                        "Invalid boolean byte " + badByte + " refuses /rerolltrade");
+                    c.assertValueEqual(TradeCycle.setEnabled(p, true), 0,
+                        "Invalid boolean byte " + badByte + " blocks /rerolltrade on");
+                    c.assertValueEqual(TradeCycle.setEnabled(p, false), 0,
+                        "Invalid boolean byte " + badByte + " blocks /rerolltrade off");
+                    c.assertValueEqual(GameModes.state(p).get(TradeCycle.NBT_KEY), expectedBool,
+                        "Invalid boolean byte " + badByte + " compound preserved untouched");
+                }
+
                 // Restore clean v1 ON state for mode / Adventure refusal checks
                 GameModes.state(p).remove(TradeCycle.NBT_KEY);
                 s.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "rerolltrade on");

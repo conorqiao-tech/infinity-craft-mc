@@ -148,9 +148,11 @@ final class TradeCycle {
         if (raw == null) return StoredFormat.ABSENT;
         if (raw instanceof CompoundTag compound
             && compound.get(NBT_FORMAT) instanceof IntTag fmt
-            && fmt.value() == FORMAT
-            && (!compound.contains(NBT_ENABLED) || compound.get(NBT_ENABLED) instanceof ByteTag)) {
-            return StoredFormat.V1;
+            && fmt.value() == FORMAT) {
+            Tag enabledTag = compound.get(NBT_ENABLED);
+            if (enabledTag == null || (enabledTag instanceof ByteTag b && (b.value() == 0 || b.value() == 1))) {
+                return StoredFormat.V1;
+            }
         }
         return StoredFormat.UNKNOWN;
     }

@@ -596,15 +596,42 @@ final class EnderPouch {
             }
         }
 
+        private static ItemStack returnCarriedToInventory(ServerPlayer owner, ItemStack carried) {
+            if (carried.isEmpty()) return ItemStack.EMPTY;
+            ItemStack remaining = carried.copy();
+            Inventory inv = owner.getInventory();
+            boolean changed = false;
+            for (int pass = 0; pass < 2 && !remaining.isEmpty(); pass++) {
+                for (int i = 0; i < 36 && !remaining.isEmpty(); i++) {
+                    ItemStack slot = inv.getItem(i);
+                    if (pass == 0) {
+                        if (slot.isEmpty() || slot.getCount() >= slot.getMaxStackSize()
+                            || !ItemStack.isSameItemSameComponents(slot, remaining)) {
+                            continue;
+                        }
+                        int move = Math.min(remaining.getCount(), slot.getMaxStackSize() - slot.getCount());
+                        if (move <= 0) continue;
+                        slot.grow(move);
+                        remaining.shrink(move);
+                    } else {
+                        if (!slot.isEmpty()) continue;
+                        int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
+                        inv.setItem(i, remaining.split(move));
+                    }
+                    changed = true;
+                    if (!owner.hasDisconnected() && owner.connection != null) {
+                        owner.connection.send(inv.createInventoryUpdatePacket(i));
+                    }
+                }
+            }
+            if (changed) inv.setChanged();
+            return remaining;
+        }
+
         @Override
         public void removed(Player player) {
             if (!closed && player == owner && owner.isAlive() && !getCarried().isEmpty()) {
-                ItemStack carried = getCarried().copy();
-                if (owner.getInventory().add(carried) && carried.isEmpty()) {
-                    setCarried(ItemStack.EMPTY);
-                } else {
-                    setCarried(carried);
-                }
+                setCarried(returnCarriedToInventory(owner, getCarried()));
             }
             super.removed(player);
             if (closed) return;

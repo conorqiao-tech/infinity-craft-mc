@@ -686,14 +686,13 @@ final class BountyBoard {
         if (!eligibleMode(mode)) return RerollOutcome.REFUSED;
         Board board = ensureBoard(p, mode);
         if (board == null) return RerollOutcome.UNSUPPORTED_FORMAT;
-        if (remainingRerollTicks(board, now) > 0L) return RerollOutcome.COOLDOWN;
-
         int rerolled = 0;
         for (Category cat : Category.values()) {
             Contract prev = board.get(cat);
             if (prev == null || !prev.isComplete()) rerolled++;
         }
         if (rerolled == 0) return RerollOutcome.ALL_COMPLETE;
+        if (remainingRerollTicks(board, now) > 0L) return RerollOutcome.COOLDOWN;
 
         board.rollSeq = board.rollSeq == Integer.MAX_VALUE ? 1 : board.rollSeq + 1;
         for (Category cat : Category.values()) {
@@ -772,7 +771,8 @@ final class BountyBoard {
                 .append(c.isComplete() ? " [READY]" : "")
                 .append(" (").append(c.emeralds).append("E+").append(c.xp).append("XP)");
         }
-        sb.append(" | Reroll: ").append(remain > 0L ? formatTicks(remain) : "Ready");
+        boolean allComplete = board.readyCount() == Category.values().length;
+        sb.append(" | Reroll: ").append(allComplete ? "Claim First" : (remain > 0L ? formatTicks(remain) : "Ready"));
         CommunityServer.say(p, sanitizeText(sb.toString()));
         overlay(p, "Bounties [" + mode.name() + "]: " + board.readyCount() + "/3 ready • Completed: " + board.completed);
         return 1;
@@ -985,6 +985,7 @@ final class BountyBoard {
                     overlay(owner, notice);
                 } else {
                     notice = outcome.message;
+                    if (outcome != RerollOutcome.REROLLED) overlay(owner, notice);
                 }
                 refreshView();
                 sendAllDataToRemote();

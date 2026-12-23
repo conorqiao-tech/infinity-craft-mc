@@ -299,6 +299,11 @@ public class AutoToolSwapGameTests {
                 "Sword with 4 durability (<= 2 mining uses) is protected");
             c.assertFalse(AutoToolSwap.isLowDurability(damaged(Items.DIAMOND_SWORD, 5)),
                 "Sword with 5 durability (> 2 mining uses) remains eligible");
+            ItemStack hugeCostTool = new ItemStack(Items.DIAMOND_PICKAXE);
+            hugeCostTool.set(DataComponents.TOOL, new net.minecraft.world.item.component.Tool(
+                List.of(), 1.0F, 1_073_741_824, true));
+            c.assertTrue(AutoToolSwap.isLowDurability(hugeCostTool),
+                "Extreme damagePerBlock (1 << 30) uses long arithmetic and stays protected");
             s.succeed();
         });
     }

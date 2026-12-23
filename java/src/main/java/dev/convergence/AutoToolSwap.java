@@ -191,8 +191,9 @@ final class AutoToolSwap {
     static boolean isLowDurability(ItemStack stack) {
         if (stack.isEmpty() || !stack.isDamageableItem() || stack.has(DataComponents.UNBREAKABLE)) return false;
         Tool tool = stack.get(DataComponents.TOOL);
-        int cost = tool != null ? Math.max(1, tool.damagePerBlock()) : 1;
-        return (stack.getMaxDamage() - stack.getDamageValue()) <= DURABILITY_PROTECT_THRESHOLD * cost;
+        long cost = tool != null ? Math.max(1L, (long) tool.damagePerBlock()) : 1L;
+        long remaining = (long) stack.getMaxDamage() - (long) stack.getDamageValue();
+        return remaining <= (long) DURABILITY_PROTECT_THRESHOLD * cost;
     }
 
     static int remainingDurability(ItemStack stack) {

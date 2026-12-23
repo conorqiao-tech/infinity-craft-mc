@@ -674,6 +674,8 @@ public class BountyBoardGameTests {
             }
             BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, afterKeepReady);
             long beforeAllCompleteTick = afterKeepReady.lastRerollTick;
+            c.assertValueEqual(BountyBoard.reroll(p, beforeAllCompleteTick + 1L),
+                BountyBoard.RerollOutcome.ALL_COMPLETE, "ALL_COMPLETE takes precedence over active cooldown");
             c.assertValueEqual(BountyBoard.reroll(p, beforeAllCompleteTick + BountyBoard.REROLL_COOLDOWN_TICKS),
                 BountyBoard.RerollOutcome.ALL_COMPLETE, "Reroll refuses when all 3 contracts are complete");
             c.assertValueEqual(BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL).lastRerollTick, beforeAllCompleteTick,

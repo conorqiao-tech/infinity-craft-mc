@@ -164,7 +164,6 @@ public class EnderPouchGameTests {
             p.closeContainer();
             c.assertTrue(p.containerMenu == p.inventoryMenu, "Closing returns player to inventory screen");
 
-            // Carried cursor item returns to inventory when space permits and persists immediately on close.
             ServerPlayer diskCopy = reloadFromDisk(p);
             c.assertTrue(diskCopy.getEnderChestInventory().getItem(0).is(Items.DIAMOND), "Deposited diamonds persisted to disk on close");
             c.assertValueEqual(diskCopy.getEnderChestInventory().getItem(0).getCount(), 12, "Persisted diamond count matches");
@@ -182,6 +181,7 @@ public class EnderPouchGameTests {
                     if (p.getInventory().getItem(i).is(Items.DIAMOND)) diamonds += p.getInventory().getItem(i).getCount();
                 }
                 c.assertValueEqual(diamonds, 12, "All 12 diamonds returned to player inventory");
+                // Carried cursor item returns to inventory when space permits and persists immediately on close.
                 cmdMenu.setCarried(new ItemStack(Items.EMERALD, 3));
                 p.closeContainer();
                 c.assertTrue(p.containerMenu.getCarried().isEmpty(), "Cursor item cleared on pouch close");
@@ -289,8 +289,44 @@ public class EnderPouchGameTests {
                     c.assertValueEqual(EnderPouch.open(cr, false), EnderPouch.OpenResult.OPENED, "Creative opens without carrying an Ender Chest");
                     c.assertTrue(cr.containerMenu instanceof EnderPouch.Handler, "Creative opens EnderPouch handler");
                     c.assertTrue(cr.containerMenu.stillValid(cr), "Creative EnderPouch stays valid with 0 carried Ender Chests");
+                    // Creative full-inventory overflow must drop instead of being silently deleted by Inventory.add().
+                    for (int i = 0; i < 36; i++) cr.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+                    AABB crBox = cr.getBoundingBox().inflate(4.0);
+                    Set<UUID> beforeFull = new LinkedHashSet<>();
+                    cr.level().getEntitiesOfClass(ItemEntity.class, crBox).forEach(e -> beforeFull.add(e.getUUID()));
+                    cr.containerMenu.setCarried(new ItemStack(Items.DIAMOND, 5));
                     cr.closeContainer();
-                    s.succeed();
+                    c.assertTrue(cr.containerMenu.getCarried().isEmpty(), "Creative full-inventory cursor cleared on close");
+                    List<ItemEntity> fullDrops = cr.level().getEntitiesOfClass(ItemEntity.class, crBox,
+                        e -> !beforeFull.contains(e.getUUID()));
+                    int droppedFull = fullDrops.stream().filter(e -> e.getItem().is(Items.DIAMOND))
+                        .mapToInt(e -> e.getItem().getCount()).sum();
+                    fullDrops.forEach(ItemEntity::discard);
+                    c.assertValueEqual(droppedFull, 5, "Creative full-inventory close drops all 5 carried diamonds");
+                    for (int i = 0; i < 36; i++) {
+                        c.assertTrue(cr.getInventory().getItem(i).is(Items.COBBLESTONE)
+                            && cr.getInventory().getItem(i).getCount() == 64, "All 36 cobblestone stacks untouched");
+                    }
+
+                    // Wait for cooldown, then verify Creative partial-stack overflow merges 2 and drops exact 3.
+                    s.later(EnderPouch.COOLDOWN_TICKS, () -> {
+                        cr.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 62));
+                        c.assertValueEqual(EnderPouch.open(cr, false), EnderPouch.OpenResult.OPENED, "Creative reopen succeeds");
+                        AABB pBox = cr.getBoundingBox().inflate(4.0);
+                        Set<UUID> beforePartial = new LinkedHashSet<>();
+                        cr.level().getEntitiesOfClass(ItemEntity.class, pBox).forEach(e -> beforePartial.add(e.getUUID()));
+                        cr.containerMenu.setCarried(new ItemStack(Items.DIAMOND, 5));
+                        cr.closeContainer();
+                        c.assertTrue(cr.containerMenu.getCarried().isEmpty(), "Creative partial-stack cursor cleared on close");
+                        c.assertValueEqual(cr.getInventory().getItem(0).getCount(), 64, "Creative partial stack merged to 64");
+                        List<ItemEntity> partialDrops = cr.level().getEntitiesOfClass(ItemEntity.class, pBox,
+                            e -> !beforePartial.contains(e.getUUID()));
+                        int droppedPartial = partialDrops.stream().filter(e -> e.getItem().is(Items.DIAMOND))
+                            .mapToInt(e -> e.getItem().getCount()).sum();
+                        partialDrops.forEach(ItemEntity::discard);
+                        c.assertValueEqual(droppedPartial, 3, "Creative partial-stack close drops exact 3 overflow diamonds");
+                        s.succeed();
+                    });
                 })
             );
         });
