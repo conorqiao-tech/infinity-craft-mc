@@ -183,12 +183,20 @@ final class WorldInspect {
         return setEnabled(player, !isEnabled(player));
     }
 
+    private static GameModes.Mode safeMode(ServerPlayer player) {
+        try {
+            return GameModes.current(player);
+        } catch (IllegalStateException ignored) {
+            return null;
+        }
+    }
+
     static boolean inspectAllowed(ServerPlayer player) {
         if (!ServerMenu.allowed(player)
             || player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) {
             return false;
         }
-        GameModes.Mode mode = GameModes.current(player);
+        GameModes.Mode mode = safeMode(player);
         if (mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE && mode != GameModes.Mode.CREATIVE) {
             return false;
         }
@@ -359,7 +367,7 @@ final class WorldInspect {
         }
         BlockState state = level.getBlockState(pos);
         Block block = state.getBlock();
-        if (GameModes.current(player) != GameModes.Mode.CREATIVE
+        if (safeMode(player) != GameModes.Mode.CREATIVE
             && (block == Blocks.BARRIER || block == Blocks.STRUCTURE_VOID || block == Blocks.LIGHT)) {
             return null;
         }
