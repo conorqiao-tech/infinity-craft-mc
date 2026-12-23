@@ -180,6 +180,9 @@ public final class DisplayCraft {
                 }
                 return InteractionResult.FAIL;
             }
+            if (!(entity instanceof ItemFrame) && !(entity instanceof ArmorStand)) {
+                return InteractionResult.PASS;
+            }
             if (!(player instanceof ServerPlayer sp)
                 || hand != InteractionHand.MAIN_HAND
                 || !sp.isShiftKeyDown()
@@ -346,7 +349,12 @@ public final class DisplayCraft {
             || player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) {
             return false;
         }
-        GameModes.Mode mode = GameModes.current(player);
+        GameModes.Mode mode;
+        try {
+            mode = GameModes.current(player);
+        } catch (IllegalStateException ignored) {
+            return false;
+        }
         if (mode != GameModes.Mode.SURVIVAL
             && mode != GameModes.Mode.HARDCORE
             && mode != GameModes.Mode.CREATIVE) {

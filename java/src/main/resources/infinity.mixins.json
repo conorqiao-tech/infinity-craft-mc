@@ -41,7 +41,8 @@
     "AgentDimensionsMixin",
     "DisplayCraftArmorStandAccess",
     "DisplayCraftItemFrameAccess",
-    "DisplayCraftItemFrameMixin"
+    "DisplayCraftItemFrameMixin",
+    "ItemEntityAccess"
   ],
   "injectors": {
     "defaultRequire": 1

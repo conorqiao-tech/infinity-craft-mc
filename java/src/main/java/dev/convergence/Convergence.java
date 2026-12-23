@@ -332,6 +332,12 @@ public class Convergence implements ModInitializer {
       VanillaPlusCraft.register();
       WorldInspect.register();
       DisplayCraft.register();
+      BountyBoard.register();
+      CropHarvesterHoe.register();
+      AutoToolSwap.register();
+      TradeCycle.register();
+      EnderPouch.register();
+      ItemMagnet.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()
