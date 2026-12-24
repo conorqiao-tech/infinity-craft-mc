@@ -10,10 +10,12 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.commands.CommandResultCallback;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.ByteTag;
@@ -45,11 +47,17 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.item.equipment.trim.ArmorTrim;
+import net.minecraft.world.item.equipment.trim.TrimMaterial;
+import net.minecraft.world.item.equipment.trim.TrimMaterials;
+import net.minecraft.world.item.equipment.trim.TrimPattern;
+import net.minecraft.world.item.equipment.trim.TrimPatterns;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -110,8 +118,11 @@ public class GearTomeVaultGameTests {
             return joined;
         }
 
-        void runCmd(ServerPlayer p, String command) {
-            server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), command);
+        int runCmd(ServerPlayer p, String command) {
+            int[] res = {0};
+            CommandResultCallback cb = (ok, val) -> res[0] = val;
+            server.getCommands().performPrefixedCommand(p.createCommandSourceStack().withCallback(cb), command);
+            return res[0];
         }
 
         void onClose(Runnable action) {
@@ -148,6 +159,14 @@ public class GearTomeVaultGameTests {
                 }
                 for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, area())) {
                     drop.discard();
+                }
+                for (Joined j : players) {
+                    try {
+                        if (j.player != null) GameModes.state(j.player).remove(GearTomeVault.STATE_KEY);
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
+                    }
                 }
             } finally {
                 for (ChunkPos chunk : leasedChunks) {
@@ -231,6 +250,35 @@ public class GearTomeVaultGameTests {
         for (Component line : lore.lines()) {
             assertCleanText(c, line.getString(), label + " lore line");
         }
+    }
+
+    /** [Claude P2] Delivered inventory enchanted books must be pure vanilla (no CUSTOM_DATA, no static LORE). */
+    private static void assertPureVanillaExtractedBook(GameTestHelper c, ItemStack book, String label) {
+        c.assertTrue(book.is(Items.ENCHANTED_BOOK), label + " is minecraft:enchanted_book");
+        c.assertFalse(book.has(DataComponents.CUSTOM_DATA), label + " must not carry DataComponents.CUSTOM_DATA");
+        c.assertFalse(book.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY).isEmpty(),
+            label + " carries STORED_ENCHANTMENTS");
+        ItemLore lore = book.get(DataComponents.LORE);
+        c.assertTrue(lore == null || lore.lines().isEmpty(),
+            label + " must NOT carry static DataComponents.LORE");
+    }
+
+    private static void collectActionBars(Packet<?> packet, List<String> bars) {
+        if (packet instanceof ClientboundBundlePacket bundle) {
+            bundle.subPackets().forEach(sub -> collectActionBars(sub, bars));
+        } else if (packet instanceof ClientboundSetActionBarTextPacket bar) {
+            bars.add(bar.text().getString());
+        } else if (packet instanceof ClientboundSystemChatPacket sys && sys.overlay()) {
+            bars.add(sys.content().getString());
+        }
+    }
+
+    private static List<String> drainActionBars(NativeSessionFixture.Joined joined) {
+        List<String> out = new ArrayList<>();
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectActionBars(packet, out);
+        }
+        return out;
     }
 
     private static void collectMessages(Packet<?> packet, List<String> chatAndOverlay) {
@@ -319,8 +367,14 @@ public class GearTomeVaultGameTests {
             c.assertFalse(GearTomeVault.hasPendingPreview(p), "Info commands never stage a pending preview");
 
             // Step 1: /tome extract sharpness stages preview ONLY (no premature mutation).
-            s.runCmd(p, "tome extract sharpness");
+            NativeSessionFixture.Joined singleJoined = s.players.getLast();
+            c.assertValueEqual(s.runCmd(p, "tome extract sharpness"), 1, "/tome extract sharpness succeeds");
             c.assertTrue(GearTomeVault.hasPendingPreview(p), "/tome extract sharpness stages pending preview");
+            drainMessages(singleJoined);
+            c.assertValueEqual(s.runCmd(p, "tome status"), 1, "/tome status succeeds with preview pending");
+            List<String> pendingStatusMsgs = drainMessages(singleJoined);
+            c.assertTrue(pendingStatusMsgs.stream().anyMatch(m -> m.toLowerCase(java.util.Locale.ROOT).contains("preview pending")),
+                "[P3-05] /tome status reports 'preview pending' while preview is staged, got: " + pendingStatusMsgs);
             c.assertValueEqual(p.experienceLevel, 20, "Preview stage must not deduct XP");
             c.assertValueEqual(countPlainBooks(p), 2, "Preview stage must not consume blank book");
             c.assertValueEqual(p.getInventory().getItem(0).getEnchantments().getLevel(sharp), 5,
@@ -339,7 +393,7 @@ public class GearTomeVaultGameTests {
             ItemEnchantments storedSharp = sharpBook.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY);
             c.assertValueEqual(storedSharp.size(), 1, "Extracted book holds exactly 1 enchantment");
             c.assertValueEqual(storedSharp.getLevel(sharp), 5, "Extracted book holds Sharpness V");
-            assertCleanBookLore(c, sharpBook, "Sharpness V extracted book");
+            assertPureVanillaExtractedBook(c, sharpBook, "Sharpness V extracted book");
 
             ItemStack swordAfterFirst = p.getInventory().getItem(0);
             c.assertValueEqual(swordAfterFirst.getEnchantments().getLevel(sharp), 0, "Sharpness V removed from sword");
@@ -353,11 +407,9 @@ public class GearTomeVaultGameTests {
             c.assertValueEqual(p.experienceLevel, 13, "Exact 7 XP levels deducted (20 -> 13)");
             c.assertValueEqual(countPlainBooks(p), 1, "Exactly 1 blank book consumed (2 -> 1)");
 
-            // Immediate back-to-back extraction within COOLDOWN_TICKS is refused cleanly.
-            s.runCmd(p, "tome extract");
-            if (GearTomeVault.hasPendingPreview(p)) {
-                s.runCmd(p, "tome confirm");
-            }
+            // [P3-04/P3-07] Immediate back-to-back extraction within COOLDOWN_TICKS is refused UPFRONT (no preview staged!).
+            c.assertValueEqual(s.runCmd(p, "tome extract"), 0, "Cooldown refuses /tome extract upfront");
+            c.assertFalse(GearTomeVault.hasPendingPreview(p), "Cooldown must NOT stage a pending preview");
             c.assertValueEqual(p.experienceLevel, 13, "Cooldown blocks immediate second extraction XP deduction");
             c.assertValueEqual(countPlainBooks(p), 1, "Cooldown blocks immediate second blank book consumption");
             c.assertValueEqual(findEnchantedBooks(p).size(), 1, "Cooldown blocks second enchanted book");
@@ -452,7 +504,7 @@ public class GearTomeVaultGameTests {
             c.assertValueEqual(stored.getLevel(sharp), 4, "Stripped book contains Sharpness IV");
             c.assertValueEqual(stored.getLevel(mending), 1, "Stripped book contains Mending I");
             c.assertValueEqual(stored.getLevel(vanish), 0, "Stripped book NEVER contains Curse of Vanishing");
-            assertCleanBookLore(c, books.getFirst(), "Strip-all book");
+            assertPureVanillaExtractedBook(c, books.getFirst(), "Strip-all book");
 
             ItemStack swordAfter = p.getInventory().getItem(0);
             c.assertValueEqual(swordAfter.getEnchantments().getLevel(sharp), 0, "Sharpness IV removed");
@@ -515,8 +567,8 @@ public class GearTomeVaultGameTests {
             // Insufficient XP (cost for Sharpness III is 5, give 4).
             p.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
             p.setExperienceLevels(4);
-            s.runCmd(p, "tome extract");
-            if (GearTomeVault.hasPendingPreview(p)) s.runCmd(p, "tome confirm");
+            c.assertValueEqual(s.runCmd(p, "tome extract"), 0, "Insufficient XP refuses /tome extract deterministically");
+            c.assertFalse(GearTomeVault.hasPendingPreview(p), "Insufficient XP stages no preview");
             c.assertValueEqual(p.experienceLevel, 4, "Insufficient XP deducts nothing");
             c.assertValueEqual(countPlainBooks(p), 1, "Insufficient XP consumes no book");
             c.assertValueEqual(p.getInventory().getItem(0).getEnchantments().getLevel(sharp), 3,
@@ -525,13 +577,13 @@ public class GearTomeVaultGameTests {
             // Missing blank book.
             p.setExperienceLevels(20);
             p.getInventory().setItem(1, ItemStack.EMPTY);
-            s.runCmd(p, "tome extract");
-            if (GearTomeVault.hasPendingPreview(p)) s.runCmd(p, "tome confirm");
+            c.assertValueEqual(s.runCmd(p, "tome extract"), 0, "Missing book refuses /tome extract deterministically");
+            c.assertFalse(GearTomeVault.hasPendingPreview(p), "Missing book stages no preview");
             c.assertValueEqual(p.experienceLevel, 20, "Missing book deducts nothing");
             c.assertValueEqual(p.getInventory().getItem(0).getEnchantments().getLevel(sharp), 3,
                 "Missing book leaves gear intact");
 
-            // Invalid blank books (renamed, lore, CUSTOM_DATA, enchanted, oversized) must be rejected.
+            // Invalid blank books (renamed, lore, CUSTOM_DATA, enchanted, oversized, and [P1-02] component-patched books).
             ItemStack namedBook = new ItemStack(Items.BOOK, 1);
             namedBook.set(DataComponents.CUSTOM_NAME, Component.literal("Special Book"));
             ItemStack loreBook = new ItemStack(Items.BOOK, 1);
@@ -545,13 +597,25 @@ public class GearTomeVaultGameTests {
                 List.of(new EnchantEntry(Enchantments.UNBREAKING, 1)), 0
             );
             ItemStack oversizedBook = new ItemStack(Items.BOOK, 65);
+            ItemStack itemNameBook = new ItemStack(Items.BOOK, 1);
+            itemNameBook.set(DataComponents.ITEM_NAME, Component.literal("Patched Item Name"));
+            ItemStack glintBook = new ItemStack(Items.BOOK, 1);
+            glintBook.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            ItemStack repairCostBook = new ItemStack(Items.BOOK, 1);
+            repairCostBook.set(DataComponents.REPAIR_COST, 3);
+            ItemStack rarityBook = new ItemStack(Items.BOOK, 1);
+            rarityBook.set(DataComponents.RARITY, Rarity.EPIC);
 
-            for (ItemStack bad : List.of(namedBook, loreBook, customBook, enchantedBookItem, oversizedBook)) {
+            for (ItemStack bad : List.of(
+                namedBook, loreBook, customBook, enchantedBookItem, oversizedBook,
+                itemNameBook, glintBook, repairCostBook, rarityBook
+            )) {
                 c.assertFalse(GearTomeVault.isValidBlankBook(bad),
-                    "Invalid blank book rejected: " + bad.getHoverName().getString());
+                    "Invalid/component-patched blank book rejected: " + bad.getHoverName().getString());
                 p.getInventory().setItem(1, bad.copy());
-                s.runCmd(p, "tome extract");
-                if (GearTomeVault.hasPendingPreview(p)) s.runCmd(p, "tome confirm");
+                c.assertValueEqual(s.runCmd(p, "tome extract"), 0,
+                    "Rejected blank book refuses /tome extract deterministically");
+                c.assertFalse(GearTomeVault.hasPendingPreview(p), "Rejected blank book stages no preview");
                 c.assertValueEqual(p.getInventory().getItem(1).getCount(), bad.getCount(),
                     "Rejected blank book never consumed");
                 c.assertValueEqual(p.getInventory().getItem(0).getEnchantments().getLevel(sharp), 3,
@@ -565,8 +629,9 @@ public class GearTomeVaultGameTests {
             }
             p.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
             c.assertValueEqual(GearTomeVault.findEmptyMainSlot(p.getInventory()), -1, "All 36 slots full");
-            s.runCmd(p, "tome extract");
-            if (GearTomeVault.hasPendingPreview(p)) s.runCmd(p, "tome confirm");
+            c.assertValueEqual(s.runCmd(p, "tome extract"), 0,
+                "Full inventory count=2 blank book refuses /tome extract deterministically");
+            c.assertFalse(GearTomeVault.hasPendingPreview(p), "Full inventory count=2 stages no preview");
             c.assertValueEqual(p.getInventory().getItem(1).getCount(), 2,
                 "Full inventory with count=2 blank book refuses without consuming book");
             c.assertValueEqual(p.getInventory().getItem(0).getEnchantments().getLevel(sharp), 3,
@@ -626,6 +691,31 @@ public class GearTomeVaultGameTests {
                     "[P2-01] Cobblestone slot " + i + " untouched");
             }
 
+            // [Codex P1-03] Component-patched book (MAX_STACK_SIZE=16) placed BEFORE genuine blank book (slot 2):
+            // extraction MUST skip slot 1 and consume slot 2, leaving slot 1 completely untouched!
+            ServerPlayer p3 = s.survivorSession("tv-inv-p3", 5).player;
+            ItemStack patchedMaxStackBook = new ItemStack(Items.BOOK, 1);
+            patchedMaxStackBook.set(DataComponents.MAX_STACK_SIZE, 16);
+            c.assertFalse(GearTomeVault.isValidBlankBook(patchedMaxStackBook),
+                "[Codex P1-03] MAX_STACK_SIZE=16 patched book rejected as blank book");
+            p3.getInventory().setItem(0, makeGear(
+                c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
+                List.of(new EnchantEntry(Enchantments.SHARPNESS, 2)), 0
+            ));
+            p3.getInventory().setItem(1, patchedMaxStackBook.copy());
+            p3.getInventory().setItem(2, new ItemStack(Items.BOOK, 1));
+            p3.getInventory().setSelectedSlot(0);
+            p3.setExperienceLevels(20);
+            c.assertValueEqual(s.runCmd(p3, "tome extract"), 1, "[Codex P1-03] Preview staged skipping slot 1");
+            c.assertValueEqual(s.runCmd(p3, "tome confirm"), 1, "[Codex P1-03] Confirm consumes genuine slot 2");
+            c.assertTrue(ItemStack.isSameItemSameComponents(p3.getInventory().getItem(1), patchedMaxStackBook)
+                && p3.getInventory().getItem(1).getCount() == 1,
+                "[Codex P1-03] Component-patched book in slot 1 stayed 100% untouched");
+            c.assertTrue(p3.getInventory().getItem(2).isEmpty(),
+                "[Codex P1-03] Genuine blank book in slot 2 was consumed");
+            c.assertValueEqual(findEnchantedBooks(p3).size(), 1, "[Codex P1-03] One enchanted book delivered");
+            assertPureVanillaExtractedBook(c, findEnchantedBooks(p3).getFirst(), "[Codex P1-03] Delivered book");
+
             // Creative parity & Creative full-inventory safety (no Inventory.add() deletion!).
             ServerPlayer cr = s.survivorSession("tv-cr", 6).player;
             GameModes.switchNow(cr, GameModes.Mode.CREATIVE, null);
@@ -659,8 +749,10 @@ public class GearTomeVaultGameTests {
                     Set<UUID> dropsBefore = new LinkedHashSet<>();
                     cr.level().getEntitiesOfClass(ItemEntity.class, box).forEach(e -> dropsBefore.add(e.getUUID()));
 
-                    s.runCmd(cr, "tome extract");
-                    if (GearTomeVault.hasPendingPreview(cr)) s.runCmd(cr, "tome confirm");
+                    c.assertValueEqual(s.runCmd(cr, "tome extract"), 0,
+                        "Creative full inventory (36/36) refuses /tome extract deterministically");
+                    c.assertFalse(GearTomeVault.hasPendingPreview(cr),
+                        "Creative full inventory stages no preview");
                     c.assertValueEqual(cr.getInventory().getItem(0).getEnchantments().getLevel(sharp), 2,
                         "Creative full inventory (36/36) refuses BEFORE mutating gear");
                     c.assertTrue(findEnchantedBooks(cr).isEmpty(), "Creative full inventory creates no phantom book");
@@ -700,11 +792,14 @@ public class GearTomeVaultGameTests {
                 c.getLevel(), new ItemStack(Items.DIAMOND_SWORD, 2),
                 List.of(new EnchantEntry(Enchantments.SHARPNESS, 3)), 0
             );
-            // Non-vanilla convergence:sword
+            // [P2-02] Non-vanilla convergence:sword (non-vacuous check!)
             var convItem = Convergence.ITEMS.get("convergence:sword");
-            ItemStack convSword = convItem != null
-                ? makeGear(c.getLevel(), new ItemStack(convItem), List.of(new EnchantEntry(Enchantments.SHARPNESS, 3)), 0)
-                : ItemStack.EMPTY;
+            c.assertTrue(convItem != null, "[P2-02] convergence:sword must exist for non-vacuous non-vanilla check");
+            c.assertFalse("minecraft".equals(BuiltInRegistries.ITEM.getKey(convItem).getNamespace()),
+                "[P2-02] convergence:sword must have a non-minecraft namespace");
+            ItemStack convSword = makeGear(
+                c.getLevel(), new ItemStack(convItem), List.of(new EnchantEntry(Enchantments.SHARPNESS, 3)), 0
+            );
             // ServerMenu navigator (enchanted copy)
             ItemStack nav = makeGear(
                 c.getLevel(), ServerMenu.navigator(p),
@@ -788,10 +883,20 @@ public class GearTomeVaultGameTests {
                 "Slot 15 preview book carries STORED_ENCHANTMENTS");
             assertCleanBookLore(c, previewBook, "Menu preview book");
 
-            // Adversarial menu clicks (SWAP, THROW, QUICK_MOVE, QUICK_CRAFT, CLONE, PICKUP_ALL, invalid slots)
-            // MUST be rejected and never dupe or destroy items.
+            // [P2-06] Expanded virtual-menu refusal matrix (SWAP 0..8, invalid button 2, outside -999,
+            // player inventory slots 27..53, QUICK_CRAFT, CLONE, THROW, PICKUP_ALL, QUICK_MOVE on preview,
+            // canDragTo, canTakeItemForPickAll, quickMoveStack).
+            ContainerSnapshot menuAttackSnap = new ContainerSnapshot(p);
+            c.assertFalse(menu.canDragTo(menu.getSlot(0)), "[P2-06] canDragTo returns false");
+            c.assertFalse(menu.canTakeItemForPickAll(ItemStack.EMPTY, menu.getSlot(GearTomeVault.CONFIRM_SLOT)),
+                "[P2-06] canTakeItemForPickAll returns false");
+            c.assertTrue(menu.quickMoveStack(p, GearTomeVault.CONFIRM_SLOT).isEmpty(),
+                "[P2-06] quickMoveStack returns EMPTY");
             for (int targetSlot : new int[] { GearTomeVault.CONFIRM_SLOT, GearTomeVault.PREVIEW_BOOK_SLOT }) {
-                menu.clicked(targetSlot, 0, ContainerInput.SWAP, p);
+                for (int hotbarBtn = 0; hotbarBtn <= 8; hotbarBtn++) {
+                    menu.clicked(targetSlot, hotbarBtn, ContainerInput.SWAP, p);
+                }
+                menu.clicked(targetSlot, 2, ContainerInput.PICKUP, p);
                 menu.clicked(targetSlot, 0, ContainerInput.THROW, p);
                 menu.clicked(targetSlot, 0, ContainerInput.QUICK_CRAFT, p);
                 menu.clicked(targetSlot, 0, ContainerInput.CLONE, p);
@@ -799,11 +904,12 @@ public class GearTomeVaultGameTests {
             }
             menu.clicked(GearTomeVault.PREVIEW_BOOK_SLOT, 0, ContainerInput.QUICK_MOVE, p);
             menu.clicked(-1, 0, ContainerInput.PICKUP, p);
+            menu.clicked(-999, 0, ContainerInput.PICKUP, p);
             menu.clicked(99, 0, ContainerInput.PICKUP, p);
-            menu.clicked(30, 0, ContainerInput.PICKUP, p);
-            c.assertTrue(findEnchantedBooks(p).isEmpty(),
-                "SWAP/THROW/QUICK_MOVE/QUICK_CRAFT/CLONE/PICKUP_ALL/invalid slots create zero enchanted books");
-            c.assertValueEqual(p.experienceLevel, 25, "Blocked menu clicks deduct 0 XP");
+            for (int invSlot = 27; invSlot <= 53; invSlot++) {
+                menu.clicked(invSlot, 0, ContainerInput.PICKUP, p);
+            }
+            menuAttackSnap.assertCompletelyUnchanged(c, p, "[P2-06] Blocked virtual-menu clicks");
 
             // Non-empty cursor click on CONFIRM_SLOT must be rejected without losing cursor item.
             menu.setCarried(new ItemStack(Items.EMERALD, 3));
@@ -982,19 +1088,43 @@ public class GearTomeVaultGameTests {
             c.assertFalse(GameModes.state(p).contains(GearTomeVault.STATE_KEY),
                 "Idempotent setEnabled(true) skips no-op NBT write on fresh player");
 
-            // Open container screen blocks extraction without clobbering existing screen.
+            // [P1-03] Open container screen blocks extraction AND /tome on|off|toggle without clobbering existing screen or NBT.
             SimpleContainer box = new SimpleContainer(27);
             p.openMenu(new SimpleMenuProvider(
                 (sync, inv, who) -> ChestMenu.threeRows(sync, inv, box),
                 Component.literal("Other Chest")
             ));
             AbstractContainerMenu existing = p.containerMenu;
+            Tag stateBeforeScreen = GameModes.state(p).get(GearTomeVault.STATE_KEY);
+            Tag stateBeforeScreenCopy = stateBeforeScreen != null ? stateBeforeScreen.copy() : null;
             c.assertFalse(InfinityJourney.emptyScreen(p), "emptyScreen is false with container open");
             c.assertValueEqual(GearTomeVault.extractSingle(p, null), 0, "Open screen refuses extractSingle");
             c.assertValueEqual(GearTomeVault.stripAll(p), 0, "Open screen refuses stripAll");
             c.assertValueEqual(GearTomeVault.openMenu(p), 0, "Open screen refuses openMenu");
+            c.assertValueEqual(s.runCmd(p, "tome off"), 0, "[P1-03] Open unrelated screen refuses /tome off");
+            c.assertValueEqual(s.runCmd(p, "tome on"), 0, "[P1-03] Open unrelated screen refuses /tome on");
+            c.assertValueEqual(s.runCmd(p, "tome toggle"), 0, "[P1-03] Open unrelated screen refuses /tome toggle");
+            c.assertValueEqual(GearTomeVault.setEnabled(p, false), 0, "[P1-03] Open unrelated screen refuses setEnabled(false)");
+            c.assertValueEqual(GearTomeVault.toggleEnabled(p), 0, "[P1-03] Open unrelated screen refuses toggleEnabled");
+            c.assertTrue(java.util.Objects.equals(GameModes.state(p).get(GearTomeVault.STATE_KEY), stateBeforeScreenCopy),
+                "[P1-03] Open unrelated screen leaves vault NBT untouched");
             c.assertTrue(p.containerMenu == existing, "Existing container screen stays undisturbed");
             p.closeContainer();
+
+            // [P1-03] With player's OWN TomeMenu open and empty cursor, /tome off succeeds, refreshes icons to OFF, and clears preview.
+            c.assertValueEqual(GearTomeVault.openMenu(p), 1, "Own TomeMenu opens");
+            c.assertTrue(GearTomeVault.hasPendingPreview(p), "Own TomeMenu stages preview");
+            c.assertValueEqual(s.runCmd(p, "tome off"), 1, "[P1-03] /tome off succeeds with own TomeMenu open");
+            c.assertFalse(GearTomeVault.hasPendingPreview(p), "[P1-03] /tome off clears pending preview in TomeMenu");
+            c.assertFalse(GearTomeVault.state(p).enabled(), "[P1-03] /tome off disables vault");
+            c.assertTrue(p.containerMenu.getSlot(GearTomeVault.STATUS_SLOT).getItem().getHoverName().getString().contains("OFF"),
+                "[P1-03] TomeMenu STATUS_SLOT immediately refreshed to OFF");
+            c.assertTrue(p.containerMenu.getSlot(GearTomeVault.TOGGLE_SLOT).getItem().getHoverName().getString().contains("OFF"),
+                "[P1-03] TomeMenu TOGGLE_SLOT immediately refreshed to OFF");
+            c.assertFalse(p.containerMenu.getSlot(GearTomeVault.CONFIRM_SLOT).getItem().is(Items.EMERALD),
+                "[P1-03] TomeMenu CONFIRM_SLOT disarmed after /tome off");
+            p.closeContainer();
+            c.assertValueEqual(s.runCmd(p, "tome on"), 1, "Re-enable vault after own-menu /tome off check");
 
             // ADVENTURE game type refused.
             p.setGameMode(GameType.ADVENTURE);
@@ -1015,10 +1145,11 @@ public class GearTomeVaultGameTests {
                 c.assertValueEqual(GearTomeVault.showStatus(p), 0, "SPECTATOR showStatus returns 0");
                 c.assertValueEqual(GearTomeVault.extractSingle(p, null), 0, "SPECTATOR extractSingle returns 0");
                 c.assertValueEqual(GearTomeVault.confirmPending(p), 0, "SPECTATOR confirmPending returns 0");
-                s.runCmd(p, "tome");
-                s.runCmd(p, "tome status");
-                s.runCmd(p, "tome extract");
-                s.runCmd(p, "tome confirm");
+                c.assertValueEqual(s.runCmd(p, "tome"), 0, "[P2-04] SPECTATOR /tome returns 0");
+                c.assertValueEqual(s.runCmd(p, "tome status"), 0, "[P2-04] SPECTATOR /tome status returns 0");
+                c.assertValueEqual(s.runCmd(p, "tome extract"), 0, "[P2-04] SPECTATOR /tome extract returns 0");
+                c.assertValueEqual(s.runCmd(p, "tome confirm"), 0, "[P2-04] SPECTATOR /tome confirm returns 0");
+                c.assertValueEqual(s.runCmd(p, "tome off"), 0, "[P2-04] SPECTATOR /tome off returns 0");
                 List<String> spectatorMsgs = drainMessages(joined);
                 c.assertTrue(spectatorMsgs.isEmpty(),
                     "SPECTATOR must receive ZERO chat/overlay messages, got: " + spectatorMsgs);
@@ -1037,6 +1168,11 @@ public class GearTomeVaultGameTests {
                 c.assertTrue(GearTomeVault.safeMode(p) == null, "safeMode catches IllegalStateException cleanly");
                 c.assertFalse(GearTomeVault.canUseCommand(p), "Corrupted mode refused by canUseCommand");
                 c.assertValueEqual(GearTomeVault.extractSingle(p, null), 0, "Corrupted mode refuses extractSingle");
+                // Wrong-type "active" tag (IntTag instead of StringTag) must fail closed!
+                GameModes.state(p).putInt("active", 1);
+                c.assertTrue(GearTomeVault.safeMode(p) == null, "Wrong-type IntTag active fails safeMode closed");
+                c.assertFalse(GearTomeVault.canUseCommand(p), "Wrong-type IntTag active refused by canUseCommand");
+                c.assertValueEqual(GearTomeVault.extractSingle(p, null), 0, "Wrong-type IntTag active refuses extractSingle");
             } finally {
                 GameModes.state(p).putString("active", prevActive);
             }
@@ -1077,12 +1213,33 @@ public class GearTomeVaultGameTests {
             c.assertValueEqual(p.getInventory().getItem(0).getEnchantments().getLevel(sharp), 3,
                 "Paused vault leaves sword intact");
 
-            s.runCmd(p, "tome toggle on");
+            s.runCmd(p, "tome toggle");
             c.assertTrue(GearTomeVault.state(p).enabled(), "/tome toggle on re-enables vault");
             c.assertValueEqual(GearTomeVault.extractSingle(p, null), 1, "Re-enabled vault stages preview");
             c.assertValueEqual(GearTomeVault.cancelPending(p), 1, "Cancel clears staged preview");
             c.assertFalse(GearTomeVault.hasPendingPreview(p), "Preview cleared after cancel");
-            s.succeed();
+
+            // [P3-08] Real non-Survival dimension check (HUB world via GameModes.switchNow).
+            ServerPlayer hubP = s.survivorSession("tv-hub", 6).player;
+            GameModes.switchNow(hubP, GameModes.Mode.HUB, null);
+            s.onClose(() -> GameModes.cancelPending(hubP));
+            s.await("[P3-08] HUB world entry", 240, () ->
+                GameModes.current(hubP) == GameModes.Mode.HUB
+                    && GameModes.of(hubP.level()) == GameModes.Mode.HUB,
+                () -> {
+                    hubP.getInventory().setItem(0, makeGear(
+                        hubP.level(), new ItemStack(Items.DIAMOND_SWORD),
+                        List.of(new EnchantEntry(Enchantments.SHARPNESS, 2)), 0
+                    ));
+                    hubP.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+                    hubP.setExperienceLevels(10);
+                    c.assertFalse(GearTomeVault.canUseCommand(hubP), "[P3-08] HUB world refused by canUseCommand");
+                    c.assertFalse(GearTomeVault.canMutate(hubP), "[P3-08] HUB world refused by canMutate");
+                    c.assertValueEqual(GearTomeVault.extractSingle(hubP, null), 0, "[P3-08] HUB world refuses extractSingle");
+                    c.assertValueEqual(GearTomeVault.openMenu(hubP), 0, "[P3-08] HUB world refuses openMenu");
+                    s.succeed();
+                }
+            );
         });
     }
 
@@ -1117,10 +1274,21 @@ public class GearTomeVaultGameTests {
             p.setExperienceLevels(20);
 
             long timeBefore = GearTomeVault.overworldTime(p);
-            s.runCmd(p, "tome extract sharpness");
-            s.runCmd(p, "tome confirm");
-            s.runCmd(p, "tome off");
-            PlayerPersistence.save(p);
+            c.assertValueEqual(s.runCmd(p, "tome extract sharpness"), 1, "Preview succeeds before persist test");
+            c.assertValueEqual(s.runCmd(p, "tome confirm"), 1, "Confirm succeeds before persist test");
+            c.assertValueEqual(s.runCmd(p, "tome off"), 1, "/tome off succeeds before persist test");
+            // [P2-03] No manual PlayerPersistence.save(p): reload BEFORE disconnect to prove GearTomeVault itself flushed .dat!
+            ServerPlayer immediateDisk = reloadFromDisk(p);
+            CompoundTag immVault = GameModes.state(immediateDisk).getCompoundOrEmpty(GearTomeVault.STATE_KEY);
+            c.assertTrue(immVault.get("format") instanceof IntTag ifmt && ifmt.value() == GearTomeVault.FORMAT_VERSION,
+                "[P2-03] GearTomeVault flushed format=IntTag(1) directly to .dat before disconnect");
+            CompoundTag immSurv = immVault.getCompoundOrEmpty("modes").getCompoundOrEmpty(GameModes.Mode.SURVIVAL.name());
+            c.assertTrue(immSurv.get("enabled") instanceof ByteTag ien && ien.value() == 0,
+                "[P2-03] GearTomeVault flushed enabled=ByteTag(0) directly to .dat before disconnect");
+            c.assertTrue(immSurv.get("extractions") instanceof LongTag iext && iext.value() == 1L,
+                "[P2-03] GearTomeVault flushed extractions=LongTag(1) directly to .dat before disconnect");
+            c.assertTrue(immSurv.get("xp_levels_spent") instanceof LongTag ixp && ixp.value() == 7L,
+                "[P2-03] GearTomeVault flushed xp_levels_spent=LongTag(7) directly to .dat before disconnect");
 
             // Inspect raw NBT saved on disk before reconnect.
             CompoundTag survivalTag = extractModeTag(p, GameModes.Mode.SURVIVAL);
@@ -1171,6 +1339,7 @@ public class GearTomeVaultGameTests {
                     "On-disk SURVIVAL last_extract_time is LongTag >= overworld gameTime");
 
                 // Prepare gear for fail-closed mutation checks against future/malformed NBT.
+                rp.getInventory().clearContent();
                 rp.getInventory().setItem(0, makeGear(
                     c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
                     List.of(new EnchantEntry(Enchantments.SHARPNESS, 2)), 0
@@ -1237,24 +1406,69 @@ public class GearTomeVaultGameTests {
                 bm5.put("FUTURE_MODE", fm5);
                 badFutureMode.put("modes", bm5);
 
-                List<CompoundTag> untouchableTags = List.of(
+                // [P2-05/P3-06] Root StringTag("corrupt").
+                Tag badRootString = StringTag.valueOf("corrupt");
+
+                // [P2-05/P3-06] {format: 1, modes: "not_a_compound"}.
+                CompoundTag badModesType = new CompoundTag();
+                badModesType.putInt("format", 1);
+                badModesType.put("modes", StringTag.valueOf("not_a_compound"));
+
+                // [P2-05/P3-06] Unknown top-level sibling key: {format: 1, extra_future: 1, modes: {}}.
+                CompoundTag badTopLevelKey = new CompoundTag();
+                badTopLevelKey.putInt("format", 1);
+                badTopLevelKey.putInt("extra_future", 1);
+                badTopLevelKey.put("modes", new CompoundTag());
+
+                // [P2-05/P3-06] Unknown mode-level key: {format: 1, modes: {SURVIVAL: {enabled: 1b, future_stat: 7L}}}.
+                CompoundTag badModeKey = new CompoundTag();
+                badModeKey.putInt("format", 1);
+                CompoundTag bm6 = new CompoundTag();
+                CompoundTag bs6 = new CompoundTag();
+                bs6.putByte("enabled", (byte) 1);
+                bs6.putLong("future_stat", 7L);
+                bm6.put("SURVIVAL", bs6);
+                badModeKey.put("modes", bm6);
+
+                Holder<Enchantment> sharp2 = enchant(c.getLevel(), Enchantments.SHARPNESS);
+                List<Tag> untouchableTags = List.of(
                     future, badFormat, badEnabledByte, badNegative, badEnabledType,
-                    badUnknownModeType, badFutureMode
+                    badUnknownModeType, badFutureMode,
+                    badRootString, badModesType, badTopLevelKey, badModeKey
                 );
-                for (CompoundTag raw : untouchableTags) {
+                boolean checkedStatusMsg = false;
+                for (Tag raw : untouchableTags) {
                     Tag snapshot = raw.copy();
                     GameModes.state(rp).put(GearTomeVault.STATE_KEY, raw.copy());
                     c.assertFalse(GearTomeVault.writable(rp), "Unrecognized/malformed tag must be non-writable: " + raw);
+                    if (!checkedStatusMsg) {
+                        checkedStatusMsg = true;
+                        drainMessages(reconnected);
+                        c.assertValueEqual(s.runCmd(rp, "tome status"), 0,
+                            "[P2-05] /tome status refuses unrecognized format");
+                        List<String> statusMsgs = drainMessages(reconnected);
+                        c.assertTrue(statusMsgs.stream().anyMatch(m -> m.toLowerCase(java.util.Locale.ROOT).contains("unrecognized")
+                            || m.toLowerCase(java.util.Locale.ROOT).contains("preserved")),
+                            "[P2-05] /tome status reports unrecognized/preserved format (not OFF), got: " + statusMsgs);
+                        c.assertFalse(statusMsgs.stream().anyMatch(m -> m.contains("· OFF")),
+                            "[P2-05] /tome status must NOT misreport unrecognized format as OFF: " + statusMsgs);
+                    } else {
+                        c.assertValueEqual(s.runCmd(rp, "tome status"), 0,
+                            "[P2-05] /tome status refuses unrecognized format");
+                    }
                     c.assertValueEqual(GearTomeVault.extractSingle(rp, null), 0, "extractSingle fails closed");
                     c.assertValueEqual(GearTomeVault.stripAll(rp), 0, "stripAll fails closed");
                     c.assertValueEqual(GearTomeVault.toggleEnabled(rp), 0, "toggleEnabled fails closed");
                     c.assertValueEqual(GearTomeVault.setEnabled(rp, true), 0, "setEnabled(true) fails closed");
                     c.assertValueEqual(GearTomeVault.setEnabled(rp, false), 0, "setEnabled(false) fails closed");
-                    s.runCmd(rp, "tome extract");
-                    s.runCmd(rp, "tome strip");
-                    s.runCmd(rp, "tome toggle");
+                    c.assertValueEqual(s.runCmd(rp, "tome extract"), 0, "Command /tome extract fails closed");
+                    c.assertValueEqual(s.runCmd(rp, "tome strip"), 0, "Command /tome strip fails closed");
+                    c.assertValueEqual(s.runCmd(rp, "tome toggle"), 0, "Command /tome toggle fails closed");
                     c.assertValueEqual(GameModes.state(rp).get(GearTomeVault.STATE_KEY), snapshot,
-                        "Raw NBT compound MUST stay byte-for-byte identical after refused commands");
+                        "Raw NBT tag MUST stay byte-for-byte identical after refused commands");
+                    c.assertValueEqual(rp.getInventory().getItem(0).getEnchantments().getLevel(sharp2), 2,
+                        "Refused NBT leaves Sharpness II on sword");
+                    c.assertTrue(findEnchantedBooks(rp).isEmpty(), "Refused NBT creates zero enchanted books");
                     c.assertValueEqual(rp.experienceLevel, 15, "Refused NBT leaves XP untouched");
                     c.assertValueEqual(countPlainBooks(rp), 1, "Refused NBT leaves blank book untouched");
                 }
@@ -1292,6 +1506,7 @@ public class GearTomeVaultGameTests {
         final int xpLevel;
         final float xpProgress;
         final int xpTotal;
+        final Tag vaultState;
         final Set<UUID> existingDrops = new LinkedHashSet<>();
         final AABB dropBox;
 
@@ -1307,6 +1522,8 @@ public class GearTomeVaultGameTests {
             this.xpLevel = p.experienceLevel;
             this.xpProgress = p.experienceProgress;
             this.xpTotal = p.totalExperience;
+            Tag rawVault = GameModes.state(p).get(GearTomeVault.STATE_KEY);
+            this.vaultState = rawVault != null ? rawVault.copy() : null;
             this.dropBox = p.getBoundingBox().inflate(6.0);
             p.level().getEntitiesOfClass(ItemEntity.class, dropBox).forEach(e -> existingDrops.add(e.getUUID()));
         }
@@ -1343,6 +1560,12 @@ public class GearTomeVaultGameTests {
             c.assertValueEqual(p.experienceLevel, xpLevel, label + " XP level unchanged");
             c.assertTrue(Float.compare(p.experienceProgress, xpProgress) == 0, label + " XP progress unchanged");
             c.assertValueEqual(p.totalExperience, xpTotal, label + " total XP unchanged");
+            Tag nowVault = GameModes.state(p).get(GearTomeVault.STATE_KEY);
+            if (vaultState == null) {
+                c.assertTrue(nowVault == null, label + " vault NBT remained absent");
+            } else {
+                c.assertValueEqual(nowVault, vaultState, label + " vault NBT unchanged");
+            }
             assertZeroDrops(c, p, label);
         }
     }
@@ -1357,7 +1580,7 @@ public class GearTomeVaultGameTests {
 
     // ---- 9. Vanilla AnvilMenu reuse + damage, name, REPAIR_COST preservation ----
 
-    @GameTest(maxTicks = 600)
+    @GameTest(maxTicks = 1200)
     public void anvilReuseAndPreservationOfDamageNameAndRepairCost(GameTestHelper c) {
         run(c, s -> {
             ServerPlayer p = s.survivorSession("tv-anvil", 2).player;
@@ -1425,15 +1648,150 @@ public class GearTomeVaultGameTests {
                     "Anvil preserves CUSTOM_NAME == 'Test Blade'");
                 int anvilCost = anvil.getCost();
                 p.setExperienceLevels(Math.max(p.experienceLevel, anvilCost + 1));
+                p.getInventory().setItem(0, ItemStack.EMPTY);
+                p.getInventory().setItem(1, ItemStack.EMPTY);
                 anvil.clicked(AnvilMenu.RESULT_SLOT, 0, ContainerInput.QUICK_MOVE, p);
                 c.assertTrue(anvil.getSlot(AnvilMenu.INPUT_SLOT).getItem().isEmpty(),
                     "Taking Anvil result consumes input sword");
                 c.assertTrue(anvil.getSlot(AnvilMenu.ADDITIONAL_SLOT).getItem().isEmpty(),
                     "Taking Anvil result consumes extracted enchanted book");
+                // [P2-08] Verify player's inventory actually holds the re-enchanted sword with incremented REPAIR_COST.
+                ItemStack reenchanted = ItemStack.EMPTY;
+                for (int i = 0; i < GearTomeVault.MAIN_INVENTORY_SIZE; i++) {
+                    ItemStack st = p.getInventory().getItem(i);
+                    if (st.is(Items.DIAMOND_SWORD)) {
+                        reenchanted = st;
+                        break;
+                    }
+                }
+                c.assertFalse(reenchanted.isEmpty(), "[P2-08] Player inventory holds re-enchanted sword from AnvilMenu");
+                c.assertValueEqual(reenchanted.getEnchantments().getLevel(sharp), 5,
+                    "[P2-08] Inventory sword retains Sharpness V");
+                c.assertValueEqual(reenchanted.getOrDefault(DataComponents.DAMAGE, 0), 42,
+                    "[P2-08] Inventory sword retains DAMAGE == 42");
+                Component invName = reenchanted.get(DataComponents.CUSTOM_NAME);
+                c.assertTrue(invName != null && "Test Blade".equals(invName.getString()),
+                    "[P2-08] Inventory sword retains CUSTOM_NAME == 'Test Blade'");
+                c.assertTrue(reenchanted.getOrDefault(DataComponents.REPAIR_COST, 0) > 7,
+                    "[P2-08] Inventory sword has incremented REPAIR_COST > 7");
             } finally {
                 c.getLevel().setBlock(anvilPos, previousBlock, Block.UPDATE_CLIENTS);
             }
-            s.succeed();
+
+            // [P1-06] Armor DataComponents.TRIM & custom DataComponents.LORE preservation across extraction.
+            // Plus [Claude P2] real AnvilMenu 2-book combine test & [Claude P3] multi-enchant action bar cap check!
+            NativeSessionFixture.Joined anvilJoined = s.players.getFirst();
+            s.later(GearTomeVault.COOLDOWN_TICKS + 2, () -> {
+                Holder<Enchantment> prot = enchant(c.getLevel(), Enchantments.PROTECTION);
+                Holder<TrimMaterial> trimMat = c.getLevel().registryAccess()
+                    .lookupOrThrow(Registries.TRIM_MATERIAL).getOrThrow(TrimMaterials.GOLD);
+                Holder<TrimPattern> trimPat = c.getLevel().registryAccess()
+                    .lookupOrThrow(Registries.TRIM_PATTERN).getOrThrow(TrimPatterns.SENTRY);
+                ArmorTrim expectedTrim = new ArmorTrim(trimMat, trimPat);
+                ItemLore expectedLore = new ItemLore(List.of(Component.literal("Guild Armor")));
+
+                ItemStack chest = makeGear(
+                    c.getLevel(), new ItemStack(Items.DIAMOND_CHESTPLATE),
+                    List.of(new EnchantEntry(Enchantments.PROTECTION, 4)), 0
+                );
+                chest.set(DataComponents.TRIM, expectedTrim);
+                chest.set(DataComponents.LORE, expectedLore);
+                p.getInventory().clearContent();
+                p.getInventory().setItem(0, chest);
+                p.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+                p.getInventory().setSelectedSlot(0);
+                p.setExperienceLevels(20);
+                if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+                p.inventoryMenu.setCarried(ItemStack.EMPTY);
+                c.assertTrue(p.containerMenu == p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty(),
+                    "[P1-06] Player has empty screen and cursor before extraction");
+
+                drainMessages(anvilJoined);
+                int extRes = s.runCmd(p, "tome extract protection");
+                List<String> extMsgs = drainMessages(anvilJoined);
+                c.assertValueEqual(extRes, 1, "[P1-06] Preview staged for trimmed chestplate, msgs=" + extMsgs);
+                c.assertValueEqual(s.runCmd(p, "tome confirm"), 1, "[P1-06] Confirm succeeds for trimmed chestplate");
+
+                ItemStack strippedChest = p.getInventory().getItem(0);
+                c.assertValueEqual(strippedChest.getEnchantments().getLevel(prot), 0, "[P1-06] Protection IV removed");
+                c.assertValueEqual(strippedChest.get(DataComponents.TRIM), expectedTrim,
+                    "[P1-06] DataComponents.TRIM preserved verbatim");
+                c.assertValueEqual(strippedChest.get(DataComponents.LORE), expectedLore,
+                    "[P1-06] Custom DataComponents.LORE preserved verbatim");
+                c.assertTrue(strippedChest.has(DataComponents.ENCHANTMENTS),
+                    "[P1-06] ENCHANTMENTS component stays present on stripped chestplate");
+                c.assertTrue(strippedChest.isEnchantable(),
+                    "[P1-06] Stripped chestplate remains enchantable");
+
+                // [Claude P2] Real AnvilMenu 2-book combine: two extracted Sharpness IV books -> Sharpness V with NO stale LORE!
+                s.later(GearTomeVault.COOLDOWN_TICKS + 2, () -> {
+                    NativeSessionFixture.Joined combA = s.survivorSession("tv-comb-a", 4);
+                    NativeSessionFixture.Joined combB = s.survivorSession("tv-comb-b", 6);
+                    ItemStack s4a = makeGear(c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
+                        List.of(new EnchantEntry(Enchantments.SHARPNESS, 4)), 0);
+                    combA.player.getInventory().setItem(0, s4a.copy());
+                    combA.player.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+                    combA.player.setExperienceLevels(20);
+                    c.assertValueEqual(s.runCmd(combA.player, "tome extract sharpness"), 1, "combA preview");
+                    c.assertValueEqual(s.runCmd(combA.player, "tome confirm"), 1, "combA confirm");
+                    ItemStack bookA = findEnchantedBooks(combA.player).getFirst();
+                    assertPureVanillaExtractedBook(c, bookA, "[Claude P2] Extracted Sharpness IV book A");
+
+                    combB.player.getInventory().setItem(0, s4a.copy());
+                    combB.player.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+                    combB.player.setExperienceLevels(20);
+                    c.assertValueEqual(s.runCmd(combB.player, "tome extract sharpness"), 1, "combB preview");
+                    c.assertValueEqual(s.runCmd(combB.player, "tome confirm"), 1, "combB confirm");
+                    ItemStack bookB = findEnchantedBooks(combB.player).getFirst();
+                    assertPureVanillaExtractedBook(c, bookB, "[Claude P2] Extracted Sharpness IV book B");
+
+                    BlockState prevB = c.getLevel().getBlockState(anvilPos);
+                    c.getLevel().setBlock(anvilPos, Blocks.ANVIL.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    try {
+                        AnvilMenu combAnvil = new AnvilMenu(2, combA.player.getInventory(),
+                            ContainerLevelAccess.create(c.getLevel(), anvilPos));
+                        combAnvil.getSlot(AnvilMenu.INPUT_SLOT).set(bookA.copy());
+                        combAnvil.getSlot(AnvilMenu.ADDITIONAL_SLOT).set(bookB.copy());
+                        combAnvil.createResult();
+                        ItemStack combined = combAnvil.getSlot(AnvilMenu.RESULT_SLOT).getItem();
+                        c.assertTrue(combined.is(Items.ENCHANTED_BOOK), "[Claude P2] 2-book combine yields enchanted_book");
+                        c.assertValueEqual(combined.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY)
+                            .getLevel(sharp), 5, "[Claude P2] 2x Sharpness IV combines into Sharpness V");
+                        ItemLore combinedLore = combined.get(DataComponents.LORE);
+                        c.assertTrue(combinedLore == null || combinedLore.lines().isEmpty(),
+                            "[Claude P2] Combined Sharpness V book has NO stale LORE");
+                    } finally {
+                        c.getLevel().setBlock(anvilPos, prevB, Block.UPDATE_CLIENTS);
+                    }
+
+                    // [Claude P3] Multi-enchant /tome strip action bar keeps "/tome confirm" visible within <= 120 code points!
+                    NativeSessionFixture.Joined barJ = s.survivorSession("tv-bar", 8);
+                    ItemStack godSword = makeGear(
+                        c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
+                        List.of(
+                            new EnchantEntry(Enchantments.SHARPNESS, 5),
+                            new EnchantEntry(Enchantments.UNBREAKING, 3),
+                            new EnchantEntry(Enchantments.MENDING, 1),
+                            new EnchantEntry(Enchantments.FIRE_ASPECT, 2),
+                            new EnchantEntry(Enchantments.LOOTING, 3)
+                        ),
+                        0
+                    );
+                    barJ.player.getInventory().setItem(0, godSword);
+                    barJ.player.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+                    barJ.player.setExperienceLevels(50);
+                    drainActionBars(barJ);
+                    c.assertValueEqual(s.runCmd(barJ.player, "tome strip"), 1, "[Claude P3] 5-enchant /tome strip succeeds");
+                    List<String> bars = drainActionBars(barJ);
+                    c.assertFalse(bars.isEmpty(), "[Claude P3] /tome strip sends action bar packet");
+                    String previewBar = bars.getLast();
+                    assertCleanText(c, previewBar, "[Claude P3] 5-enchant preview action bar");
+                    c.assertTrue(previewBar.contains("/tome confirm"),
+                        "[Claude P3] Preview action bar must keep '/tome confirm' visible <= 120 cp, got: " + previewBar);
+                    c.assertValueEqual(s.runCmd(barJ.player, "tome cancel"), 1, "[Claude P3] Clean up preview");
+                    s.succeed();
+                });
+            });
         });
     }
 
@@ -1478,8 +1836,8 @@ public class GearTomeVaultGameTests {
             p.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
         }
         ContainerSnapshot zeroSnap = new ContainerSnapshot(p);
-        s.runCmd(p, "tome extract");
-        if (GearTomeVault.hasPendingPreview(p)) s.runCmd(p, "tome confirm");
+        c.assertValueEqual(s.runCmd(p, "tome extract"), 0, tag + " zero-capacity refuses upfront");
+        c.assertFalse(GearTomeVault.hasPendingPreview(p), tag + " zero-capacity stages no preview");
         zeroSnap.assertCompletelyUnchanged(c, p, tag + " zero-capacity");
 
         // 2) Exact capacity: 36/36 full with blank book count == 1 -> book slot freed and receives enchanted book.
@@ -1499,33 +1857,59 @@ public class GearTomeVaultGameTests {
         c.assertTrue(p.getInventory().getItem(0).isEnchantable(),
             tag + " exact-capacity stripped sword is enchantable");
 
-        // 3) Partial capacity: wait cooldown, then extract with multiple free slots and non-main gear equipped.
+        // 3) [P2-07] Partial-slot contention: 35 occupied slots + 1 empty slot with stacked blank books (count=2).
         s.later(GearTomeVault.COOLDOWN_TICKS + 1, () -> {
             p.getInventory().clearContent();
             equipNonMainContainers(p);
             p.getInventory().setItem(0, makeGear(p.level(), new ItemStack(Items.DIAMOND_SWORD),
-                List.of(new EnchantEntry(Enchantments.SHARPNESS, 3)), 0));
-            p.getInventory().setItem(1, new ItemStack(Items.BOOK, 3));
+                List.of(new EnchantEntry(Enchantments.SHARPNESS, 2)), 0));
+            p.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            for (int i = 2; i < GearTomeVault.MAIN_INVENTORY_SIZE - 1; i++) {
+                p.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+            }
             p.getInventory().setSelectedSlot(0);
             p.setExperienceLevels(20);
-            ContainerSnapshot partialSnap = new ContainerSnapshot(p);
+            ContainerSnapshot contendSnap = new ContainerSnapshot(p);
 
-            s.runCmd(p, "tome extract");
-            c.assertTrue(GearTomeVault.hasPendingPreview(p), tag + " partial-capacity preview staged");
-            s.runCmd(p, "tome confirm");
-            partialSnap.assertArmorOffhandCursorUnchanged(c, p, tag + " partial-capacity");
-            partialSnap.assertZeroDrops(c, p, tag + " partial-capacity");
-            c.assertValueEqual(p.experienceLevel, partialSnap.xpLevel - GearTomeVault.extractionLevelCost(3),
-                tag + " partial-capacity exact XP delta");
-            c.assertValueEqual(countPlainBooks(p), 2, tag + " partial-capacity exact blank book delta (-1)");
-            c.assertValueEqual(findEnchantedBooks(p).size(), 1, tag + " partial-capacity created 1 enchanted book");
-            c.assertValueEqual(findEnchantedBooks(p).getFirst()
-                .getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY).getLevel(sharp), 3,
-                tag + " partial-capacity book holds Sharpness III");
+            c.assertValueEqual(s.runCmd(p, "tome extract"), 1, tag + " contention preview succeeds");
+            c.assertTrue(GearTomeVault.hasPendingPreview(p), tag + " contention preview staged");
+            c.assertValueEqual(s.runCmd(p, "tome confirm"), 1, tag + " contention confirm succeeds");
+            contendSnap.assertArmorOffhandCursorUnchanged(c, p, tag + " contention");
+            contendSnap.assertZeroDrops(c, p, tag + " contention");
+            c.assertValueEqual(p.getInventory().getItem(1).getCount(), 1, tag + " contention keeps 1 blank book");
+            c.assertTrue(p.getInventory().getItem(GearTomeVault.MAIN_INVENTORY_SIZE - 1).is(Items.ENCHANTED_BOOK),
+                tag + " contention puts extracted book in the single empty slot 35");
+            c.assertValueEqual(p.experienceLevel, contendSnap.xpLevel - GearTomeVault.extractionLevelCost(2),
+                tag + " contention exact XP delta");
 
-            if (magnetRestore != null) GameModes.state(p).put(ItemMagnet.STATE_KEY, magnetRestore.copy());
-            else GameModes.state(p).remove(ItemMagnet.STATE_KEY);
-            next.run();
+            // 4) Partial capacity: wait cooldown, then extract with multiple free slots and non-main gear equipped.
+            s.later(GearTomeVault.COOLDOWN_TICKS + 1, () -> {
+                p.getInventory().clearContent();
+                equipNonMainContainers(p);
+                p.getInventory().setItem(0, makeGear(p.level(), new ItemStack(Items.DIAMOND_SWORD),
+                    List.of(new EnchantEntry(Enchantments.SHARPNESS, 3)), 0));
+                p.getInventory().setItem(1, new ItemStack(Items.BOOK, 3));
+                p.getInventory().setSelectedSlot(0);
+                p.setExperienceLevels(20);
+                ContainerSnapshot partialSnap = new ContainerSnapshot(p);
+
+                c.assertValueEqual(s.runCmd(p, "tome extract"), 1, tag + " partial-capacity preview succeeds");
+                c.assertTrue(GearTomeVault.hasPendingPreview(p), tag + " partial-capacity preview staged");
+                c.assertValueEqual(s.runCmd(p, "tome confirm"), 1, tag + " partial-capacity confirm succeeds");
+                partialSnap.assertArmorOffhandCursorUnchanged(c, p, tag + " partial-capacity");
+                partialSnap.assertZeroDrops(c, p, tag + " partial-capacity");
+                c.assertValueEqual(p.experienceLevel, partialSnap.xpLevel - GearTomeVault.extractionLevelCost(3),
+                    tag + " partial-capacity exact XP delta");
+                c.assertValueEqual(countPlainBooks(p), 2, tag + " partial-capacity exact blank book delta (-1)");
+                c.assertValueEqual(findEnchantedBooks(p).size(), 1, tag + " partial-capacity created 1 enchanted book");
+                c.assertValueEqual(findEnchantedBooks(p).getFirst()
+                    .getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY).getLevel(sharp), 3,
+                    tag + " partial-capacity book holds Sharpness III");
+
+                if (magnetRestore != null) GameModes.state(p).put(ItemMagnet.STATE_KEY, magnetRestore.copy());
+                else GameModes.state(p).remove(ItemMagnet.STATE_KEY);
+                next.run();
+            });
         });
     }
 
@@ -1579,8 +1963,10 @@ public class GearTomeVaultGameTests {
 
                                                 // Zero capacity (36/36 full) -> refused with full conservation.
                                                 ContainerSnapshot crZero = new ContainerSnapshot(cr);
-                                                s.runCmd(cr, "tome extract");
-                                                if (GearTomeVault.hasPendingPreview(cr)) s.runCmd(cr, "tome confirm");
+                                                c.assertValueEqual(s.runCmd(cr, "tome extract"), 0,
+                                                    tag + " zero-capacity refuses upfront");
+                                                c.assertFalse(GearTomeVault.hasPendingPreview(cr),
+                                                    tag + " zero-capacity stages no preview");
                                                 crZero.assertCompletelyUnchanged(c, cr, tag + " zero-capacity");
 
                                                 // Exact capacity (35/36, slot 35 free) -> succeeds, 0 XP, 0 books consumed, 0 drops.
@@ -1609,8 +1995,15 @@ public class GearTomeVaultGameTests {
                                                 crPartial.assertArmorOffhandCursorUnchanged(c, cr, tag + " partial-capacity");
                                                 crPartial.assertZeroDrops(c, cr, tag + " partial-capacity");
                                                 c.assertValueEqual(cr.experienceLevel, 0, tag + " partial-capacity 0 XP delta");
-                                                c.assertValueEqual(findEnchantedBooks(cr).size(), 1,
+                                                List<ItemStack> crPartialBooks = findEnchantedBooks(cr);
+                                                c.assertValueEqual(crPartialBooks.size(), 1,
                                                     tag + " partial-capacity created 1 book");
+                                                c.assertValueEqual(crPartialBooks.getFirst()
+                                                    .getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY)
+                                                    .getLevel(sharp), 4,
+                                                    "[P2-07] Creative partial-capacity book holds Sharpness IV");
+                                                c.assertTrue(cr.getInventory().getItem(0).isEnchantable(),
+                                                    "[P2-07] Creative partial-capacity stripped sword is enchantable");
                                             }
                                             if (crMagnetRestore != null) GameModes.state(cr).put(ItemMagnet.STATE_KEY, crMagnetRestore.copy());
                                             else GameModes.state(cr).remove(ItemMagnet.STATE_KEY);
@@ -1662,6 +2055,192 @@ public class GearTomeVaultGameTests {
                 c.assertFalse(GearTomeVault.hasPendingPreview(p), "No preview staged for " + label);
                 snap.assertCompletelyUnchanged(c, p, "Rejected " + label);
             }
+            s.succeed();
+        });
+    }
+
+    // ---- 12. [P1-01, P1-04, P1-05] Foreign player attack, failed TomeMenu confirm re-arm guard, full TOCTOU matrix ----
+
+    @GameTest(maxTicks = 600)
+    public void foreignPlayerToctouMatrixAndFailedMenuConfirmReArmGuard(GameTestHelper c) {
+        run(c, s -> {
+            ServerPlayer owner = s.survivorSession("tv-toctou", 2).player;
+            ServerPlayer foreign = s.survivorSession("tv-foreign", 6).player;
+            Holder<Enchantment> sharp = enchant(c.getLevel(), Enchantments.SHARPNESS);
+
+            ItemStack swordA = makeGear(
+                c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
+                List.of(new EnchantEntry(Enchantments.SHARPNESS, 5)), 0
+            );
+            ItemStack swordB = makeGear(
+                c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
+                List.of(new EnchantEntry(Enchantments.UNBREAKING, 3)), 0
+            );
+            ItemStack patchedBook = new ItemStack(Items.BOOK, 1);
+            patchedBook.set(DataComponents.ITEM_NAME, Component.literal("Renamed Book"));
+
+            owner.getInventory().setItem(0, swordA.copy());
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            owner.getInventory().setSelectedSlot(0);
+            owner.setExperienceLevels(25);
+
+            // [P1-04] Foreign second-player attack against open TomeMenu.
+            c.assertValueEqual(GearTomeVault.openMenu(owner), 1, "[P1-04] Owner opens TomeMenu");
+            AbstractContainerMenu menu = owner.containerMenu;
+            c.assertTrue(menu.getSlot(GearTomeVault.CONFIRM_SLOT).getItem().is(Items.EMERALD),
+                "CONFIRM_SLOT armed with emerald");
+            ContainerSnapshot ownerSnapForeign = new ContainerSnapshot(owner);
+            ContainerSnapshot foreignSnap = new ContainerSnapshot(foreign);
+            menu.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, foreign);
+            c.assertTrue(menu.quickMoveStack(foreign, GearTomeVault.CONFIRM_SLOT).isEmpty(),
+                "[P1-04] Foreign quickMoveStack returns EMPTY");
+            ownerSnapForeign.assertCompletelyUnchanged(c, owner, "[P1-04] Foreign attack owner");
+            foreignSnap.assertCompletelyUnchanged(c, foreign, "[P1-04] Foreign attack attacker");
+            c.assertTrue(owner.containerMenu == menu, "[P1-04] Owner TomeMenu stays open after foreign attack");
+
+            // [P1-01] Failed TomeMenu confirm NEVER re-arms CONFIRM_SLOT on unpreviewed sword B!
+            owner.getInventory().setItem(0, swordB.copy());
+            ContainerSnapshot swapB = new ContainerSnapshot(owner);
+            menu.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            c.assertFalse(GearTomeVault.hasPendingPreview(owner),
+                "[P1-01] Failed TomeMenu confirm clears pending preview");
+            c.assertFalse(menu.getSlot(GearTomeVault.CONFIRM_SLOT).getItem().is(Items.EMERALD),
+                "[P1-01] Failed TomeMenu confirm must NOT re-arm CONFIRM_SLOT with emerald");
+            // Immediate second click (double-tap simulation) must leave sword B completely untouched!
+            menu.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            swapB.assertCompletelyUnchanged(c, owner, "[P1-01] Double-tap after failed TomeMenu confirm");
+            owner.closeContainer();
+
+            // [P1-05] Command preview-to-confirm TOCTOU matrix:
+            // (a1) Blank book removed
+            owner.getInventory().setItem(0, swordA.copy());
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            owner.setExperienceLevels(25);
+            c.assertValueEqual(s.runCmd(owner, "tome preview sharpness"), 1, "[P1-05] Cmd (a1) preview staged");
+            owner.getInventory().setItem(1, ItemStack.EMPTY);
+            ContainerSnapshot cmdA1 = new ContainerSnapshot(owner);
+            c.assertValueEqual(s.runCmd(owner, "tome confirm"), 0, "[P1-05] Cmd (a1) confirm refuses missing book");
+            cmdA1.assertCompletelyUnchanged(c, owner, "[P1-05] Cmd (a1) missing book");
+
+            // (a2) Blank book swapped for component-patched book
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            c.assertValueEqual(s.runCmd(owner, "tome preview sharpness"), 1, "[P1-05] Cmd (a2) preview staged");
+            owner.getInventory().setItem(1, patchedBook.copy());
+            ContainerSnapshot cmdA2 = new ContainerSnapshot(owner);
+            c.assertValueEqual(s.runCmd(owner, "tome confirm"), 0, "[P1-05] Cmd (a2) confirm refuses patched book");
+            cmdA2.assertCompletelyUnchanged(c, owner, "[P1-05] Cmd (a2) patched book");
+
+            // (b) XP dropped below cost
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            owner.setExperienceLevels(25);
+            c.assertValueEqual(s.runCmd(owner, "tome preview sharpness"), 1, "[P1-05] Cmd (b) preview staged");
+            owner.setExperienceLevels(1);
+            ContainerSnapshot cmdB = new ContainerSnapshot(owner);
+            c.assertValueEqual(s.runCmd(owner, "tome confirm"), 0, "[P1-05] Cmd (b) confirm refuses low XP");
+            cmdB.assertCompletelyUnchanged(c, owner, "[P1-05] Cmd (b) low XP");
+
+            // (c) Last free inventory slot filled (with blank book count == 2)
+            owner.setExperienceLevels(25);
+            for (int i = 2; i < GearTomeVault.MAIN_INVENTORY_SIZE - 1; i++) {
+                owner.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+            }
+            owner.getInventory().setItem(GearTomeVault.MAIN_INVENTORY_SIZE - 1, ItemStack.EMPTY);
+            c.assertValueEqual(s.runCmd(owner, "tome preview sharpness"), 1, "[P1-05] Cmd (c) preview staged");
+            owner.getInventory().setItem(GearTomeVault.MAIN_INVENTORY_SIZE - 1, new ItemStack(Items.COBBLESTONE, 64));
+            ContainerSnapshot cmdC = new ContainerSnapshot(owner);
+            c.assertValueEqual(s.runCmd(owner, "tome confirm"), 0, "[P1-05] Cmd (c) confirm refuses full inventory");
+            cmdC.assertCompletelyUnchanged(c, owner, "[P1-05] Cmd (c) full inventory");
+
+            // [P1-05] TomeMenu preview-to-confirm TOCTOU matrix:
+            // (a1) Blank book removed
+            owner.getInventory().clearContent();
+            owner.getInventory().setItem(0, swordA.copy());
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            owner.getInventory().setSelectedSlot(0);
+            owner.setExperienceLevels(25);
+            c.assertValueEqual(GearTomeVault.openMenu(owner), 1, "[P1-05] Menu (a1) opens");
+            AbstractContainerMenu mA1 = owner.containerMenu;
+            owner.getInventory().setItem(1, ItemStack.EMPTY);
+            ContainerSnapshot menuA1 = new ContainerSnapshot(owner);
+            mA1.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            menuA1.assertCompletelyUnchanged(c, owner, "[P1-05] Menu (a1) missing book");
+            owner.closeContainer();
+
+            // (a2) Blank book swapped for component-patched book
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            c.assertValueEqual(GearTomeVault.openMenu(owner), 1, "[P1-05] Menu (a2) opens");
+            AbstractContainerMenu mA2 = owner.containerMenu;
+            owner.getInventory().setItem(1, patchedBook.copy());
+            ContainerSnapshot menuA2 = new ContainerSnapshot(owner);
+            mA2.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            menuA2.assertCompletelyUnchanged(c, owner, "[P1-05] Menu (a2) patched book");
+            owner.closeContainer();
+
+            // (b) XP dropped below cost
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 2));
+            owner.setExperienceLevels(25);
+            c.assertValueEqual(GearTomeVault.openMenu(owner), 1, "[P1-05] Menu (b) opens");
+            AbstractContainerMenu mB = owner.containerMenu;
+            owner.setExperienceLevels(1);
+            ContainerSnapshot menuB = new ContainerSnapshot(owner);
+            mB.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            menuB.assertCompletelyUnchanged(c, owner, "[P1-05] Menu (b) low XP");
+            owner.closeContainer();
+
+            // (c) Last free inventory slot filled (with blank book count == 2)
+            owner.setExperienceLevels(25);
+            for (int i = 2; i < GearTomeVault.MAIN_INVENTORY_SIZE - 1; i++) {
+                owner.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+            }
+            owner.getInventory().setItem(GearTomeVault.MAIN_INVENTORY_SIZE - 1, ItemStack.EMPTY);
+            c.assertValueEqual(GearTomeVault.openMenu(owner), 1, "[P1-05] Menu (c) opens");
+            AbstractContainerMenu mC = owner.containerMenu;
+            owner.getInventory().setItem(GearTomeVault.MAIN_INVENTORY_SIZE - 1, new ItemStack(Items.COBBLESTONE, 64));
+            ContainerSnapshot menuC = new ContainerSnapshot(owner);
+            mC.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            menuC.assertCompletelyUnchanged(c, owner, "[P1-05] Menu (c) full inventory");
+            c.assertValueEqual(owner.getInventory().getItem(0).getEnchantments().getLevel(sharp), 5,
+                "[P1-05] All TOCTOU attacks leave Sharpness V intact");
+            owner.closeContainer();
+
+            // [Codex P1-02] Failed menu confirm -> close -> restore XP -> /tome confirm MUST return 0!
+            owner.getInventory().clearContent();
+            owner.getInventory().setItem(0, swordA.copy());
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+            owner.getInventory().setSelectedSlot(0);
+            owner.setExperienceLevels(25);
+            c.assertValueEqual(GearTomeVault.openMenu(owner), 1, "[Codex P1-02] Menu opens with valid preview");
+            AbstractContainerMenu mClose = owner.containerMenu;
+            owner.setExperienceLevels(1);
+            mClose.clicked(GearTomeVault.CONFIRM_SLOT, 0, ContainerInput.PICKUP, owner);
+            owner.closeContainer();
+            owner.setExperienceLevels(25);
+            ContainerSnapshot p102Snap = new ContainerSnapshot(owner);
+            c.assertFalse(GearTomeVault.hasPendingPreview(owner),
+                "[Codex P1-02] Preview cleared after failed confirm + close");
+            c.assertValueEqual(s.runCmd(owner, "tome confirm"), 0,
+                "[Codex P1-02] /tome confirm returns 0 after failed menu confirm + close + restore");
+            p102Snap.assertCompletelyUnchanged(c, owner, "[Codex P1-02] Restored resource confirm");
+
+            // [Codex P2-01] Failed replacement command invalidates prior armed /tome strip!
+            ItemStack multiSword = makeGear(
+                c.getLevel(), new ItemStack(Items.DIAMOND_SWORD),
+                List.of(new EnchantEntry(Enchantments.SHARPNESS, 5), new EnchantEntry(Enchantments.UNBREAKING, 3)),
+                0
+            );
+            owner.getInventory().setItem(0, multiSword);
+            owner.getInventory().setItem(1, new ItemStack(Items.BOOK, 1));
+            owner.setExperienceLevels(25);
+            c.assertValueEqual(s.runCmd(owner, "tome strip"), 1, "[Codex P2-01] /tome strip armed");
+            c.assertTrue(GearTomeVault.hasPendingPreview(owner), "[Codex P2-01] Preview is armed");
+            ContainerSnapshot p201Snap = new ContainerSnapshot(owner);
+            c.assertValueEqual(s.runCmd(owner, "tome extract nonexistent_enchant"), 0,
+                "[Codex P2-01] Failed replacement command returns 0");
+            c.assertFalse(GearTomeVault.hasPendingPreview(owner),
+                "[Codex P2-01] Failed replacement command invalidates prior /tome strip preview");
+            c.assertValueEqual(s.runCmd(owner, "tome confirm"), 0,
+                "[Codex P2-01] Subsequent /tome confirm returns 0");
+            p201Snap.assertCompletelyUnchanged(c, owner, "[Codex P2-01] Invalidated strip preview");
             s.succeed();
         });
     }

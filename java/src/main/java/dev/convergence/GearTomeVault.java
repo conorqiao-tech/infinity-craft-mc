@@ -10,18 +10,21 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -103,6 +106,7 @@ final class GearTomeVault {
     ) {}
 
     private static final class PendingPreview {
+        final ServerPlayer owner;
         final UUID ownerId;
         final ServerGamePacketListenerImpl connection;
         final ServerLevel level;
@@ -114,6 +118,7 @@ final class GearTomeVault {
         final long totalCost;
         final long createdAtOverworldTime;
         final boolean fromMenu;
+        final TomeMenu sourceMenu;
         boolean consumed;
 
         PendingPreview(
@@ -125,8 +130,10 @@ final class GearTomeVault {
             List<String> targetEnchantIds,
             long totalCost,
             long createdAtOverworldTime,
-            boolean fromMenu
+            boolean fromMenu,
+            TomeMenu sourceMenu
         ) {
+            this.owner = owner;
             this.ownerId = owner.getUUID();
             this.connection = owner.connection;
             this.level = owner.level();
@@ -138,6 +145,7 @@ final class GearTomeVault {
             this.totalCost = totalCost;
             this.createdAtOverworldTime = createdAtOverworldTime;
             this.fromMenu = fromMenu;
+            this.sourceMenu = sourceMenu;
         }
     }
 
@@ -156,6 +164,8 @@ final class GearTomeVault {
             clearPending(player.getUUID());
             LAST_REFUSAL_TICK.remove(player.getUUID());
         });
+
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> clearPending(oldPlayer.getUUID()));
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             PENDING.clear();
@@ -213,6 +223,8 @@ final class GearTomeVault {
 
     static GameModes.Mode safeMode(ServerPlayer p) {
         if (p == null) return null;
+        CompoundTag st = GameModes.state(p);
+        if (st.contains("active") && !(st.get("active") instanceof StringTag)) return null;
         try {
             return GameModes.current(p);
         } catch (IllegalStateException badMode) {
@@ -244,7 +256,8 @@ final class GearTomeVault {
     }
 
     static boolean isCurrentPlayer(ServerPlayer p) {
-        if (p == null || p.isRemoved() || p.hasDisconnected() || p.connection == null) return false;
+        if (p == null || p.isRemoved() || p.hasDisconnected() || p.connection == null
+            || p.connection.player != p || !p.connection.isAcceptingMessages()) return false;
         ServerLevel level = p.level();
         if (level == null || level.getServer() == null) return false;
         return level.getServer().getPlayerList().getPlayer(p.getUUID()) == p;
@@ -339,6 +352,15 @@ final class GearTomeVault {
     // ---- Mode-Keyed Forward-Compatible NBT Persistence -----------------------------------------
 
     private static boolean validModeTag(CompoundTag tag) {
+        for (String field : tag.keySet()) {
+            if (!FIELD_ENABLED.equals(field)
+                && !FIELD_EXTRACTIONS.equals(field)
+                && !FIELD_ENCHANTS_EXTRACTED.equals(field)
+                && !FIELD_XP_LEVELS_SPENT.equals(field)
+                && !FIELD_LAST_EXTRACT_TIME.equals(field)) {
+                return false;
+            }
+        }
         if (tag.contains(FIELD_ENABLED)) {
             if (!(tag.get(FIELD_ENABLED) instanceof ByteTag)) return false;
             byte raw = tag.getByteOr(FIELD_ENABLED, (byte) -1);
@@ -377,6 +399,11 @@ final class GearTomeVault {
         if (!(root.get(STATE_KEY) instanceof CompoundTag saved)) return false;
         if (!(saved.get(FIELD_FORMAT) instanceof IntTag) || saved.getIntOr(FIELD_FORMAT, -1) != FORMAT_VERSION) {
             return false;
+        }
+        for (String rootKey : saved.keySet()) {
+            if (!FIELD_FORMAT.equals(rootKey) && !FIELD_MODES.equals(rootKey)) {
+                return false;
+            }
         }
         if (saved.contains(FIELD_MODES)) {
             if (!(saved.get(FIELD_MODES) instanceof CompoundTag modes)) return false;
@@ -524,6 +551,9 @@ final class GearTomeVault {
         if (stack.has(DataComponents.CUSTOM_DATA) || stack.has(DataComponents.CUSTOM_NAME)) {
             return false;
         }
+        if (!stack.getComponentsPatch().isEmpty()) {
+            return false;
+        }
         ItemLore lore = stack.get(DataComponents.LORE);
         if (lore != null && !lore.lines().isEmpty()) {
             return false;
@@ -575,12 +605,7 @@ final class GearTomeVault {
         for (var entry : enchants.entrySet()) {
             Holder<Enchantment> holder = entry.getKey();
             int levelVal = entry.getIntValue();
-            if (holder == null || holder.value() == null) {
-                hasInvalid = true;
-                invalidDetail = "Unknown enchantment on item.";
-                continue;
-            }
-            if (holder.kind() != Holder.Kind.REFERENCE) {
+            if (holder == null || holder.kind() != Holder.Kind.REFERENCE || !holder.isBound()) {
                 hasInvalid = true;
                 invalidDetail = "Unregistered enchantment on item.";
                 continue;
@@ -597,21 +622,29 @@ final class GearTomeVault {
                 invalidDetail = "Non-vanilla enchantment " + sanitize(key.identifier().toString()) + " is not supported.";
                 continue;
             }
-            if (enchantRegistry != null && enchantRegistry.get(key).isEmpty()) {
-                hasInvalid = true;
-                invalidDetail = "Enchantment " + sanitize(key.identifier().toString()) + " is not in the server registry.";
-                continue;
+            Holder<Enchantment> canonical = holder;
+            if (enchantRegistry != null) {
+                var canonicalOpt = enchantRegistry.get(key);
+                if (canonicalOpt.isEmpty() || !canonicalOpt.get().equals(holder)) {
+                    hasInvalid = true;
+                    invalidDetail = "Enchantment " + sanitize(key.identifier().toString()) + " is not in the server registry.";
+                    continue;
+                }
+                canonical = canonicalOpt.get();
             }
-            int max = holder.value().getMaxLevel();
-            String id = enchantId(holder);
-            if (levelVal <= 0 || levelVal > max) {
+            int max = canonical.value().getMaxLevel();
+            String id = enchantId(canonical);
+            if (levelVal <= 0) {
                 hasInvalid = true;
-                invalidDetail = enchantDisplay(holder, levelVal) + " exceeds vanilla max (" + max + ").";
-            } else if (!holder.value().canEnchant(gear)) {
+                invalidDetail = "Enchantment level must be at least 1.";
+            } else if (levelVal > max) {
                 hasInvalid = true;
-                invalidDetail = enchantDisplay(holder, levelVal) + " is not valid on this item.";
+                invalidDetail = enchantDisplay(canonical, levelVal) + " exceeds vanilla max (" + max + ").";
+            } else if (!canonical.value().canEnchant(gear)) {
+                hasInvalid = true;
+                invalidDetail = enchantDisplay(canonical, levelVal) + " is not valid on this item.";
             }
-            EnchantEntry rec = new EnchantEntry(holder, id, levelVal, isCurse(holder));
+            EnchantEntry rec = new EnchantEntry(canonical, id, levelVal, isCurse(canonical));
             allEntries.add(rec);
             if (rec.curse()) {
                 curses.add(rec);
@@ -656,16 +689,22 @@ final class GearTomeVault {
     private static ItemStack buildEnchantedBook(List<EnchantEntry> entries) {
         ItemStack book = new ItemStack(Items.ENCHANTED_BOOK);
         ItemEnchantments.Mutable stored = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
-        List<Component> loreLines = new ArrayList<>(entries.size());
         for (EnchantEntry e : entries) {
             stored.set(e.holder(), e.level());
-            loreLines.add(Component.literal(enchantDisplay(e.holder(), e.level())));
         }
         book.set(DataComponents.STORED_ENCHANTMENTS, stored.toImmutable());
-        if (!loreLines.isEmpty()) {
-            book.set(DataComponents.LORE, new ItemLore(loreLines));
-        }
         return book;
+    }
+
+    private static ItemStack buildPreviewBook(List<EnchantEntry> entries, String costText) {
+        ItemStack previewBook = buildEnchantedBook(entries);
+        List<Component> loreLines = new ArrayList<>(entries.size() + 1);
+        for (EnchantEntry e : entries) {
+            loreLines.add(Component.literal(enchantDisplay(e.holder(), e.level())));
+        }
+        loreLines.add(Component.literal("Cost: " + sanitize(costText)));
+        previewBook.set(DataComponents.LORE, new ItemLore(loreLines));
+        return previewBook;
     }
 
     private static String itemName(ItemStack stack) {
@@ -774,11 +813,13 @@ final class GearTomeVault {
         boolean creative = isCreativeExempt(p);
         int books = countBlankBooks(p.getInventory(), p.getInventory().getSelectedSlot());
         long cd = creative ? 0L : cooldownRemainingTicks(st, overworldTime(p));
+        String stateSuffix = !st.enabled() ? " · paused" : (cd > 0L ? " · cooldown " + cd + "t" : " · ready");
         String status = "Gear Tome Vault · " + (st.enabled() ? "ON" : "OFF")
             + " · " + mode.name()
             + " · XP lv " + p.experienceLevel
             + " · books " + (creative ? "Creative" : books)
-            + (cd > 0L ? " · cooldown " + cd + "t" : " · ready");
+            + stateSuffix
+            + (hasPendingPreview(p) ? " · preview pending" : "");
         sayInfo(p, status);
         return 1;
     }
@@ -798,8 +839,17 @@ final class GearTomeVault {
         return 1;
     }
 
+    static boolean isOwnTomeMenu(ServerPlayer p) {
+        return p != null && p.containerMenu instanceof TomeMenu tm
+            && tm.owner == p && tm.connection == p.connection && tm.stillValid(p);
+    }
+
     static int toggleEnabled(ServerPlayer p) {
-        if (!canUseCommand(p)) return refuse(p, "Gear Tome Vault works in Survival, Hardcore, or Creative.");
+        if (!canUseCommand(p)
+            || (!InfinityJourney.emptyScreen(p)
+                && !(isOwnTomeMenu(p) && p.containerMenu.getCarried().isEmpty()))) {
+            return refuse(p, "Close other screens before changing Gear Tome Vault settings.");
+        }
         if (!writable(p)) {
             return refuse(p, "Saved Gear Tome Vault data uses an unrecognized format (preserved untouched).");
         }
@@ -807,7 +857,11 @@ final class GearTomeVault {
     }
 
     static int setEnabled(ServerPlayer p, boolean enabled) {
-        if (!canUseCommand(p)) return refuse(p, "Gear Tome Vault works in Survival, Hardcore, or Creative.");
+        if (!canUseCommand(p)
+            || (!InfinityJourney.emptyScreen(p)
+                && !(isOwnTomeMenu(p) && p.containerMenu.getCarried().isEmpty()))) {
+            return refuse(p, "Close other screens before changing Gear Tome Vault settings.");
+        }
         if (!writable(p)) {
             return refuse(p, "Saved Gear Tome Vault data uses an unrecognized format (preserved untouched).");
         }
@@ -822,6 +876,9 @@ final class GearTomeVault {
             return refuse(p, "Saved Gear Tome Vault data could not be updated.");
         }
         if (!enabled) clearPending(p.getUUID());
+        if (isOwnTomeMenu(p) && p.containerMenu instanceof TomeMenu tm) {
+            tm.refreshFromExternalToggle(enabled);
+        }
         sayInfo(p, "Gear Tome Vault " + (enabled ? "ON" : "OFF") + " (" + mode.name() + ").");
         return 1;
     }
@@ -874,6 +931,7 @@ final class GearTomeVault {
         if (!writable(p)) {
             return refuse(p, "Saved Gear Tome Vault data uses an unrecognized format (preserved untouched).");
         }
+        clearPriorCommandPreview(p.getUUID());
         if (enchantQuery != null && STRIP_TOKEN.equalsIgnoreCase(sanitize(enchantQuery).trim())) {
             return previewStrip(p);
         }
@@ -931,6 +989,7 @@ final class GearTomeVault {
         if (!writable(p)) {
             return refuse(p, "Saved Gear Tome Vault data uses an unrecognized format (preserved untouched).");
         }
+        clearPriorCommandPreview(p.getUUID());
         GameModes.Mode mode = safeMode(p);
         VaultState st = state(p, mode);
         if (!st.enabled()) {
@@ -968,8 +1027,14 @@ final class GearTomeVault {
         boolean creative = isCreativeExempt(p);
         Inventory inv = p.getInventory();
         int slot = inv.getSelectedSlot();
-        if (!creative && p.experienceLevel < totalCost) {
-            return refuse(p, "Need " + totalCost + " XP levels (you have " + p.experienceLevel + ").");
+        if (!creative) {
+            long cd = cooldownRemainingTicks(state(p, mode), overworldTime(p));
+            if (cd > 0L) {
+                return refuse(p, "Vault recharging (" + cd + " ticks remaining).");
+            }
+            if (p.experienceLevel < totalCost) {
+                return refuse(p, "Need " + totalCost + " XP levels (you have " + p.experienceLevel + ").");
+            }
         }
         SlotPlan slotPlan = planSlots(inv, slot, creative);
         if (slotPlan.error() != null) {
@@ -977,13 +1042,23 @@ final class GearTomeVault {
         }
 
         List<String> ids = chosen.stream().map(EnchantEntry::id).toList();
-        PendingPreview preview = new PendingPreview(p, mode, slot, gear.copy(), stripAll, ids, totalCost, overworldTime(p), false);
+        PendingPreview preview = new PendingPreview(p, mode, slot, gear.copy(), stripAll, ids, totalCost, overworldTime(p), false, null);
         PENDING.put(p.getUUID(), preview);
         String costText = creative ? "Creative (0 lv, no book)" : (totalCost + " XP lv + 1 Book");
         String curseNote = scan.curses().isEmpty() ? "" : " · curses stay locked: " + joinEnchantNames(scan.curses());
-        sayInfo(p, "Preview · " + itemName(gear) + " -> " + joinEnchantNames(chosen)
+        String chatMsg = sanitize("Preview · " + itemName(gear) + " -> " + joinEnchantNames(chosen)
             + " · cost " + costText + curseNote + ". Run /tome confirm or /tome cancel.");
+        String overlayMsg = "Preview · " + chosen.size() + " enchant(s) · " + costText + " · /tome confirm";
+        CommunityServer.say(p, chatMsg);
+        p.sendOverlayMessage(Component.literal(capOverlay(overlayMsg)));
         return 1;
+    }
+
+    private static void clearPriorCommandPreview(UUID uuid) {
+        PendingPreview old = PENDING.get(uuid);
+        if (old != null && !old.fromMenu) {
+            clearPendingIfMatch(uuid, old);
+        }
     }
 
     static int cancelPending(ServerPlayer p) {
@@ -1014,58 +1089,69 @@ final class GearTomeVault {
         return 1;
     }
 
+    private static ExtractionOutcome failPreview(ServerPlayer p, PendingPreview preview, TomeMenu activeMenu, boolean alwaysClear, String message) {
+        if (p != null && preview != null && (alwaysClear || activeMenu != null)) {
+            clearPendingIfMatch(p.getUUID(), preview);
+        }
+        return new ExtractionOutcome(false, message);
+    }
+
     private static ExtractionOutcome executePreview(ServerPlayer p, PendingPreview preview, TomeMenu activeMenu) {
         if (preview == null || preview.consumed) {
             return new ExtractionOutcome(false, "No pending preview. Refresh or select a target first.");
         }
         if (activeMenu == null) {
+            if (preview.fromMenu || preview.sourceMenu != null) {
+                return new ExtractionOutcome(false, "Menu preview cannot be confirmed via command.");
+            }
             if (!canMutate(p)) {
                 return new ExtractionOutcome(false, "Close other screens before confirming.");
             }
         } else {
+            if (!preview.fromMenu || preview.sourceMenu != activeMenu) {
+                clearPendingIfMatch(p.getUUID(), preview);
+                return new ExtractionOutcome(false, "Preview does not belong to this menu.");
+            }
             if (!canUseCommand(p) || p.containerMenu != activeMenu || !activeMenu.stillValid(p) || !activeMenu.getCarried().isEmpty()) {
-                return new ExtractionOutcome(false, "Menu state changed; reopen /tome menu and try again.");
+                return failPreview(p, preview, activeMenu, false, "Menu state changed; reopen /tome menu and try again.");
             }
         }
         if (!writable(p)) {
-            return new ExtractionOutcome(false, "Saved Gear Tome Vault data uses an unrecognized format (preserved untouched).");
+            return failPreview(p, preview, activeMenu, false, "Saved Gear Tome Vault data uses an unrecognized format (preserved untouched).");
         }
         long now = overworldTime(p);
-        if (now >= preview.createdAtOverworldTime && now - preview.createdAtOverworldTime > PREVIEW_TTL_TICKS) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Preview expired. Run /tome preview again.");
+        if (now < preview.createdAtOverworldTime || now - preview.createdAtOverworldTime > PREVIEW_TTL_TICKS) {
+            return failPreview(p, preview, activeMenu, true, "Preview expired. Run /tome preview again.");
         }
         GameModes.Mode mode = safeMode(p);
         GameModes.Mode levelMode = recognizedMode(p.level());
-        if (!preview.ownerId.equals(p.getUUID())
+        if (preview.owner != p
+            || !preview.ownerId.equals(p.getUUID())
             || preview.connection != p.connection
+            || p.connection.player != p
             || preview.level != p.level()
             || levelMode == null
             || !isSupportedMode(mode)
             || mode != levelMode
             || mode != preview.mode
             || mode != GameModes.of(p.level())) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Session or mode changed; preview cleared.");
+            return failPreview(p, preview, activeMenu, true, "Session or mode changed; preview cleared.");
         }
 
         Inventory inv = p.getInventory();
         if (inv.getSelectedSlot() != preview.sourceSlot) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Held slot changed; preview cleared.");
+            return failPreview(p, preview, activeMenu, true, "Held slot changed; preview cleared.");
         }
         ItemStack gear = inv.getItem(preview.sourceSlot);
         if (!hasBasicGearShape(gear)
             || gear.getCount() != 1
             || !ItemStack.isSameItemSameComponents(gear, preview.expectedSourceSnapshot)) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Held gear changed; preview cleared.");
+            return failPreview(p, preview, activeMenu, true, "Held gear changed; preview cleared.");
         }
 
         GearScan scan = scanGear(p.level(), gear);
         if (scan.hasInvalidLevel()) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Refused: " + scan.invalidDetail());
+            return failPreview(p, preview, activeMenu, true, "Refused: " + scan.invalidDetail());
         }
 
         List<EnchantEntry> toExtract = new ArrayList<>();
@@ -1078,39 +1164,36 @@ final class GearTomeVault {
                 }
             }
             if (found == null) {
-                clearPendingIfMatch(p.getUUID(), preview);
-                return new ExtractionOutcome(false, "Target enchantment is no longer extractable; preview cleared.");
+                return failPreview(p, preview, activeMenu, true, "Target enchantment is no longer extractable; preview cleared.");
             }
             toExtract.add(found);
         }
         if (toExtract.isEmpty()) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Nothing extractable remains on that item.");
+            return failPreview(p, preview, activeMenu, true, "Nothing extractable remains on that item.");
         }
 
         long totalCost = sumCost(toExtract);
         if (totalCost <= 0L || totalCost > Integer.MAX_VALUE || totalCost != preview.totalCost) {
-            clearPendingIfMatch(p.getUUID(), preview);
-            return new ExtractionOutcome(false, "Extraction cost changed; preview cleared.");
+            return failPreview(p, preview, activeMenu, true, "Extraction cost changed; preview cleared.");
         }
 
         boolean creative = isCreativeExempt(p);
         VaultState st = state(p, mode);
         if (!st.enabled()) {
-            return new ExtractionOutcome(false, "Gear Tome Vault is OFF for " + mode.name() + ".");
+            return failPreview(p, preview, activeMenu, false, "Gear Tome Vault is OFF for " + mode.name() + ".");
         }
         if (!creative) {
             long cd = cooldownRemainingTicks(st, now);
             if (cd > 0L) {
-                return new ExtractionOutcome(false, "Vault recharging (" + cd + " ticks remaining).");
+                return failPreview(p, preview, activeMenu, false, "Vault recharging (" + cd + " ticks remaining).");
             }
             if (p.experienceLevel < totalCost) {
-                return new ExtractionOutcome(false, "Need " + totalCost + " XP levels (you have " + p.experienceLevel + ").");
+                return failPreview(p, preview, activeMenu, false, "Need " + totalCost + " XP levels (you have " + p.experienceLevel + ").");
             }
         }
         SlotPlan slotPlan = planSlots(inv, preview.sourceSlot, creative);
         if (slotPlan.error() != null) {
-            return new ExtractionOutcome(false, slotPlan.error());
+            return failPreview(p, preview, activeMenu, false, slotPlan.error());
         }
         int bookSlot = slotPlan.bookSlot();
         int targetSlot = slotPlan.targetSlot();
@@ -1129,16 +1212,16 @@ final class GearTomeVault {
         // NEVER call remove(DataComponents.ENCHANTMENTS); preserve all unrelated components (REPAIR_COST, DAMAGE, etc.).
         sim[preview.sourceSlot].set(DataComponents.ENCHANTMENTS, remaining);
         if (sim[preview.sourceSlot].getCount() != 1 || !sim[preview.sourceSlot].has(DataComponents.ENCHANTMENTS)) {
-            return new ExtractionOutcome(false, "Source gear simulation failed; nothing changed.");
+            return failPreview(p, preview, activeMenu, false, "Source gear simulation failed; nothing changed.");
         }
         if (remaining.isEmpty() && sim[preview.sourceSlot].has(DataComponents.ENCHANTABLE)
             && !sim[preview.sourceSlot].isEnchantable()) {
-            return new ExtractionOutcome(false, "Source gear enchantability check failed; nothing changed.");
+            return failPreview(p, preview, activeMenu, false, "Source gear enchantability check failed; nothing changed.");
         }
 
         if (!creative) {
             if (!isValidBlankBook(sim[bookSlot])) {
-                return new ExtractionOutcome(false, "Blank book validation failed; nothing changed.");
+                return failPreview(p, preview, activeMenu, false, "Blank book validation failed; nothing changed.");
             }
             sim[bookSlot].shrink(1);
             if (sim[bookSlot].isEmpty()) {
@@ -1150,7 +1233,7 @@ final class GearTomeVault {
         if (!sim[targetSlot].isEmpty()
             || outputBook.getCount() != 1
             || outputBook.getCount() > outputBook.getMaxStackSize()) {
-            return new ExtractionOutcome(false, "Target slot simulation failed; nothing changed.");
+            return failPreview(p, preview, activeMenu, false, "Target slot simulation failed; nothing changed.");
         }
         sim[targetSlot] = outputBook;
 
@@ -1163,12 +1246,14 @@ final class GearTomeVault {
         );
         CompoundTag nextRootTag = buildNextRootTag(p, mode, nextState);
         if (nextRootTag == null) {
-            return new ExtractionOutcome(false, "Failed to prepare Gear Tome Vault state; nothing changed.");
+            return failPreview(p, preview, activeMenu, false, "Failed to prepare Gear Tome Vault state; nothing changed.");
         }
 
-        // Atomic 1-tick commit
+        // Atomic single-claim guard before mutating any live state
+        if (!PENDING.remove(p.getUUID(), preview)) {
+            return new ExtractionOutcome(false, "Preview was already consumed or cleared.");
+        }
         preview.consumed = true;
-        PENDING.remove(p.getUUID(), preview);
 
         inv.setItem(preview.sourceSlot, sim[preview.sourceSlot]);
         if (!creative && bookSlot != targetSlot) {
@@ -1186,6 +1271,7 @@ final class GearTomeVault {
         }
         PlayerPersistence.save(p);
         p.level().playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.ENCHANTMENT_TABLE_USE, SoundSource.PLAYERS, 0.6F, 1.0F);
+        p.level().sendParticles(ParticleTypes.ENCHANT, p.getX(), p.getY() + 1.0, p.getZ(), 16, 0.45, 0.45, 0.45, 0.25);
         String costLabel = creative ? "Creative (0 lv)" : (totalCost + " XP lv");
         return new ExtractionOutcome(true, "Extracted " + joinEnchantNames(toExtract) + " -> Enchanted Book (" + costLabel + ").");
     }
@@ -1338,7 +1424,8 @@ final class GearTomeVault {
                     List<Component> srcLore = new ArrayList<>();
                     srcLore.add(Component.literal("Remaining on " + itemName(held) + ":"));
                     if (rem.isEmpty()) {
-                        srcLore.add(Component.literal("None (still enchantable)"));
+                        boolean enchantable = srcPreview.has(DataComponents.ENCHANTABLE) && srcPreview.isEnchantable();
+                        srcLore.add(Component.literal(enchantable ? "None (still enchantable)" : "None"));
                     } else {
                         for (EnchantEntry c : scan.curses()) {
                             srcLore.add(Component.literal(enchantDisplay(c.holder(), c.level()) + " [curse - locked]"));
@@ -1348,6 +1435,8 @@ final class GearTomeVault {
                             if (!extracted) srcLore.add(Component.literal(enchantDisplay(e.holder(), e.level())));
                         }
                     }
+                    String costText = creative ? "Creative (0 lv, no book)" : (totalCost + " XP lv + 1 Book");
+                    srcLore.add(Component.literal("Cost: " + costText));
                     srcPreview.set(DataComponents.LORE, new ItemLore(srcLore));
                     view.setItem(PREVIEW_SOURCE_SLOT, srcPreview);
 
@@ -1356,14 +1445,14 @@ final class GearTomeVault {
                         : "Target · " + enchantDisplay(chosen.getFirst().holder(), chosen.getFirst().level());
                     List<String> modeLore = new ArrayList<>();
                     modeLore.add("Click to cycle target.");
-                    modeLore.add("Cost: " + (creative ? "Creative (0 lv, no book)" : (totalCost + " XP lv + 1 Book")));
+                    modeLore.add("Cost: " + costText);
                     if (!scan.curses().isEmpty()) {
                         modeLore.add("Curses stay locked: " + joinEnchantNames(scan.curses()));
                     }
                     view.setItem(MODE_SLOT, namedItem(Items.COMPARATOR, modeTitle, modeLore));
 
-                    // Output Enchanted Book preview with STORED_ENCHANTMENTS + clean LORE (no CUSTOM_DATA)
-                    view.setItem(PREVIEW_BOOK_SLOT, buildEnchantedBook(chosen));
+                    // Output Enchanted Book preview icon (virtual menu only; delivered book carries pure STORED_ENCHANTMENTS)
+                    view.setItem(PREVIEW_BOOK_SLOT, buildPreviewBook(chosen, costText));
 
                     String readinessError = null;
                     if (totalCost <= 0L || totalCost > Integer.MAX_VALUE) {
@@ -1389,7 +1478,7 @@ final class GearTomeVault {
                         view.setItem(CONFIRM_SLOT, namedItem(Items.REDSTONE, "Cannot Extract", List.of(readinessError)));
                     } else {
                         List<String> ids = chosen.stream().map(EnchantEntry::id).toList();
-                        preview = new PendingPreview(owner, mode, heldSlot, held.copy(), stripAll, ids, totalCost, overworldTime(owner), true);
+                        preview = new PendingPreview(owner, mode, heldSlot, held.copy(), stripAll, ids, totalCost, overworldTime(owner), true, this);
                         PENDING.put(owner.getUUID(), preview);
                         view.setItem(CONFIRM_SLOT, namedItem(
                             Items.EMERALD,
@@ -1408,6 +1497,13 @@ final class GearTomeVault {
             view.setItem(REFRESH_SLOT, namedItem(Items.CLOCK, "Refresh Preview", List.of("Re-reads held gear, books, and XP.")));
         }
 
+        void refreshFromExternalToggle(boolean enabled) {
+            lastNote = "Vault turned " + (enabled ? "ON" : "OFF") + ".";
+            requireRefreshAfterConfirm = false;
+            rebuildView();
+            sendAllDataToRemote();
+        }
+
         private void syncRefusal(int slot, String reason) {
             lastNote = sanitize(reason);
             ItemStack icon = view.getItem(slot).copy();
@@ -1415,7 +1511,6 @@ final class GearTomeVault {
                 icon.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(lastNote))));
                 view.setItem(slot, icon);
             }
-            broadcastFullState();
             sendAllDataToRemote();
             refuse(owner, reason);
         }
@@ -1455,7 +1550,6 @@ final class GearTomeVault {
                 || (action != ContainerInput.PICKUP && action != ContainerInput.QUICK_MOVE)
                 || button < 0 || button > 1
                 || slot < 0 || slot >= MENU_SLOTS) {
-                broadcastFullState();
                 sendAllDataToRemote();
                 return;
             }
@@ -1478,7 +1572,6 @@ final class GearTomeVault {
                 lastNote = "Vault turned " + (next.enabled() ? "ON" : "OFF") + ".";
                 requireRefreshAfterConfirm = false;
                 rebuildView();
-                broadcastFullState();
                 sendAllDataToRemote();
                 return;
             }
@@ -1487,15 +1580,14 @@ final class GearTomeVault {
                 requireRefreshAfterConfirm = false;
                 lastNote = "Preview target updated.";
                 rebuildView();
-                broadcastFullState();
                 sendAllDataToRemote();
+                owner.level().playSound(null, owner.getX(), owner.getY(), owner.getZ(), SoundEvents.BOOK_PAGE_TURN, SoundSource.PLAYERS, 0.5F, 1.0F);
                 return;
             }
             if (slot == REFRESH_SLOT) {
                 requireRefreshAfterConfirm = false;
                 lastNote = "Preview refreshed.";
                 rebuildView();
-                broadcastFullState();
                 sendAllDataToRemote();
                 return;
             }
@@ -1509,18 +1601,17 @@ final class GearTomeVault {
                 ExtractionOutcome outcome = executePreview(owner, toCommit, this);
                 lastNote = sanitize(outcome.message());
                 if (!outcome.success()) {
+                    requireRefreshAfterConfirm = true;
                     rebuildView();
                     syncRefusal(CONFIRM_SLOT, outcome.message());
                     return;
                 }
                 requireRefreshAfterConfirm = true;
                 rebuildView();
-                broadcastFullState();
                 sendAllDataToRemote();
                 owner.sendOverlayMessage(Component.literal(capOverlay(outcome.message())));
                 return;
             }
-            broadcastFullState();
             sendAllDataToRemote();
         }
 
@@ -1529,6 +1620,10 @@ final class GearTomeVault {
             if (!closed && player == owner) {
                 closed = true;
                 clearMenuPreview();
+                PendingPreview active = PENDING.get(owner.getUUID());
+                if (active != null && active.sourceMenu == this) {
+                    clearPendingIfMatch(owner.getUUID(), active);
+                }
             }
             super.removed(player);
         }
