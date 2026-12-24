@@ -906,12 +906,12 @@ final class BountyBoard {
         long remain = remainingRerollTicks(board, now);
         boolean allComplete = board.readyCount() == Category.values().length;
         setIcon(view, REROLL_SLOT, Items.CLOCK, remain == 0L && !allComplete,
-            remain == 0L
-                ? (allComplete ? "Reroll Contracts (Claim First)" : "Reroll Contracts (Ready)")
-                : "Reroll Contracts (" + formatTicks(remain) + ")",
-            remain == 0L
-                ? (allComplete ? "Claim completed contracts before rerolling." : "Click to reroll uncompleted contracts.")
-                : "Cooldown: " + formatTicks(remain) + " remaining.",
+            allComplete
+                ? "Reroll Contracts (Claim First)"
+                : (remain == 0L ? "Reroll Contracts (Ready)" : "Reroll Contracts (" + formatTicks(remain) + ")"),
+            allComplete
+                ? "Claim completed contracts before rerolling."
+                : (remain == 0L ? "Click to reroll uncompleted contracts." : "Cooldown: " + formatTicks(remain) + " remaining."),
             "Completed contracts are kept; resets uncompleted progress (5m cooldown per mode).");
 
         setIcon(view, SUMMARY_SLOT, Items.EMERALD, board.completed > 0,
