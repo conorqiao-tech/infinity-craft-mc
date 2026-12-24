@@ -1,7 +1,9 @@
 package dev.convergence;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -18,21 +20,29 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityReference;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.feline.Cat;
@@ -68,8 +78,11 @@ final class PetRecallWhistle {
     static final String AGENT_TAG = AgentCompanions.TAG;
     static final long RECALL_COOLDOWN_TICKS = 100L;
     static final int MAX_RECALL_PER_USE = 16;
+    static final int MAX_LANDING_OCCUPANCY = 2;
+    static final double ALREADY_NEAR_DIST_SQR = 6.25;
     static final int MAX_LIST_ENTRIES = 12;
     static final int MAX_OVERLAY_CODE_POINTS = 120;
+    static long saveCount;
 
     static final int MENU_SIZE = 27;
     static final int MENU_SLOT_RECALL = 10;
@@ -80,15 +93,21 @@ final class PetRecallWhistle {
     static final int MENU_SLOT_CLOSE = 22;
 
     static final long REFUSAL_COOLDOWN_TICKS = 20L;
+    static final long MENU_TOGGLE_DEBOUNCE_TICKS = 10L;
     private static final int MAX_REFUSAL_TRACKED = 512;
     private static final int[] LANDING_DY_ORDER = {0, 1, -1, 2};
     private static final int MAX_LANDING_RADIUS = 3;
     private static final int MAX_PET_NAME_CODE_POINTS = 28;
 
     private static final Settings DEFAULT_SETTINGS = new Settings(false, -1L);
-    private static final Map<UUID, Long> LAST_REFUSAL_TICK = new LinkedHashMap<>();
+    private static final Map<UUID, RefusalStamp> LAST_REFUSAL = new LinkedHashMap<>();
+    private static final Map<UUID, RefusalStamp> LAST_MENU_TOGGLE = new LinkedHashMap<>();
 
     record Settings(boolean protect, long lastRecallTick) {}
+    private record RefusalStamp(MinecraftServer server, long tick) {}
+    private record PlannedMove(TamableAnimal pet, BlockPos landing) {}
+    private record LandingAttempt(BlockPos landing, boolean spawnProtected) {}
+    private record CompanionScan(List<TamableAnimal> loaded, int notLoaded) {}
 
     private PetRecallWhistle() {}
 
@@ -97,10 +116,22 @@ final class PetRecallWhistle {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayer active = server.getPlayerList().getPlayer(handler.player.getUUID());
             if (active == null || active == handler.player) {
-                LAST_REFUSAL_TICK.remove(handler.player.getUUID());
+                LAST_REFUSAL.remove(handler.player.getUUID());
+                LAST_MENU_TOGGLE.remove(handler.player.getUUID());
             }
         });
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> LAST_REFUSAL_TICK.clear());
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            LAST_REFUSAL.clear();
+            LAST_MENU_TOGGLE.clear();
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            LAST_REFUSAL.clear();
+            LAST_MENU_TOGGLE.clear();
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            LAST_REFUSAL.clear();
+            LAST_MENU_TOGGLE.clear();
+        });
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
             Commands.literal("pet")
                 .executes(ctx -> openMenu(ctx.getSource().getPlayerOrException()))
@@ -108,10 +139,17 @@ final class PetRecallWhistle {
                     .executes(ctx -> showHelp(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("menu")
                     .executes(ctx -> openMenu(ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("status")
+                    .executes(ctx -> showStatus(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("recall")
                     .executes(ctx -> recall(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("list")
-                    .executes(ctx -> listPets(ctx.getSource().getPlayerOrException())))
+                    .executes(ctx -> listPets(ctx.getSource().getPlayerOrException(), 1))
+                    .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                        .executes(ctx -> listPets(
+                            ctx.getSource().getPlayerOrException(),
+                            IntegerArgumentType.getInteger(ctx, "page")
+                        ))))
                 .then(Commands.literal("sit")
                     .executes(ctx -> setSitting(ctx.getSource().getPlayerOrException(), true)))
                 .then(Commands.literal("stand")
@@ -122,6 +160,8 @@ final class PetRecallWhistle {
                         .executes(ctx -> setProtect(ctx.getSource().getPlayerOrException(), true)))
                     .then(Commands.literal("off")
                         .executes(ctx -> setProtect(ctx.getSource().getPlayerOrException(), false)))
+                    .then(Commands.literal("toggle")
+                        .executes(ctx -> toggleProtect(ctx.getSource().getPlayerOrException())))
                     .then(Commands.literal("status")
                         .executes(ctx -> showProtectStatus(ctx.getSource().getPlayerOrException()))))));
     }
@@ -130,6 +170,7 @@ final class PetRecallWhistle {
 
     static boolean isCurrentPlayer(ServerPlayer p) {
         return p != null && !p.isRemoved() && !p.hasDisconnected() && p.connection != null
+            && p.connection.isAcceptingMessages()
             && p.level() != null
             && p.level().getServer() != null
             && p.level().getServer().getPlayerList().getPlayer(p.getUUID()) == p;
@@ -138,6 +179,10 @@ final class PetRecallWhistle {
     static GameModes.Mode safeMode(ServerPlayer p) {
         if (p == null) return null;
         try {
+            CompoundTag st = GameModes.state(p);
+            if (st.contains("active") && !(st.get("active") instanceof StringTag)) {
+                return null;
+            }
             return GameModes.current(p);
         } catch (IllegalStateException badMode) {
             return null;
@@ -247,40 +292,65 @@ final class PetRecallWhistle {
         if (!isCurrentPlayer(p) || p.isSpectator()) return;
         String clean = capOverlay(message);
         CommunityServer.say(p, clean);
-        p.sendOverlayMessage(Component.literal(clean));
+        if (!(p.containerMenu instanceof PetRecallMenu)) {
+            p.sendOverlayMessage(Component.literal(clean));
+        }
     }
 
     private static void notifyRefusal(ServerPlayer p, String message) {
         if (!isCurrentPlayer(p) || p.isSpectator()) return;
+        MinecraftServer server = p.level().getServer();
         long now = currentClock(p);
         UUID id = p.getUUID();
-        if (now >= 0L) {
-            Long last = LAST_REFUSAL_TICK.get(id);
-            if (last != null && last >= 0L && last <= now && (now - last) < REFUSAL_COOLDOWN_TICKS) {
+        if (server != null && now >= 0L) {
+            RefusalStamp last = LAST_REFUSAL.get(id);
+            if (last != null && last.server() == server && last.tick() >= 0L
+                && last.tick() <= now && (now - last.tick()) < REFUSAL_COOLDOWN_TICKS) {
                 return;
             }
-            pruneRefusalMap(now);
-            LAST_REFUSAL_TICK.put(id, now);
+            pruneStampMap(LAST_REFUSAL, server, now, REFUSAL_COOLDOWN_TICKS);
+            LAST_REFUSAL.put(id, new RefusalStamp(server, now));
         }
         notifyPlayer(p, message);
     }
 
-    private static void pruneRefusalMap(long now) {
-        if (LAST_REFUSAL_TICK.size() < MAX_REFUSAL_TRACKED) return;
-        Iterator<Map.Entry<UUID, Long>> it = LAST_REFUSAL_TICK.entrySet().iterator();
-        while (it.hasNext() && LAST_REFUSAL_TICK.size() >= MAX_REFUSAL_TRACKED) {
-            Map.Entry<UUID, Long> entry = it.next();
-            long ts = entry.getValue();
-            if (ts < 0L || ts > now || (now - ts) >= REFUSAL_COOLDOWN_TICKS) {
+    private static void pruneStampMap(
+        Map<UUID, RefusalStamp> map,
+        MinecraftServer server,
+        long now,
+        long windowTicks
+    ) {
+        if (map.size() < MAX_REFUSAL_TRACKED) return;
+        Iterator<Map.Entry<UUID, RefusalStamp>> it = map.entrySet().iterator();
+        while (it.hasNext() && map.size() >= MAX_REFUSAL_TRACKED) {
+            RefusalStamp stamp = it.next().getValue();
+            if (stamp == null || stamp.server() != server || stamp.tick() < 0L
+                || stamp.tick() > now || (now - stamp.tick()) >= windowTicks) {
                 it.remove();
             }
         }
-        while (LAST_REFUSAL_TICK.size() >= MAX_REFUSAL_TRACKED) {
-            Iterator<UUID> first = LAST_REFUSAL_TICK.keySet().iterator();
+        while (map.size() >= MAX_REFUSAL_TRACKED) {
+            Iterator<UUID> first = map.keySet().iterator();
             if (!first.hasNext()) break;
             first.next();
             first.remove();
         }
+    }
+
+    private static boolean canRunMenuToggle(ServerPlayer p) {
+        if (!isCurrentPlayer(p)) return false;
+        MinecraftServer server = p.level().getServer();
+        long now = currentClock(p);
+        if (server == null || now < 0L) return true;
+        UUID id = p.getUUID();
+        RefusalStamp last = LAST_MENU_TOGGLE.get(id);
+        if (last != null && last.server() == server && last.tick() >= 0L
+            && last.tick() <= now && (now - last.tick()) < MENU_TOGGLE_DEBOUNCE_TICKS) {
+            return false;
+        }
+        pruneStampMap(LAST_MENU_TOGGLE, server, now, MENU_TOGGLE_DEBOUNCE_TICKS);
+        LAST_MENU_TOGGLE.put(id, new RefusalStamp(server, now));
+        return true;
     }
 
     private static void refuseUse(ServerPlayer p, boolean requireScreenGuard) {
@@ -327,10 +397,10 @@ final class PetRecallWhistle {
         var root = GameModes.state(p);
         if (!root.contains(STATE_KEY)) return true;
         if (!(root.get(STATE_KEY) instanceof CompoundTag saved)) return false;
-        if (!(saved.get("format") instanceof IntTag) || saved.getIntOr("format", -1) != FORMAT_VERSION) {
-            return false;
+        for (String key : saved.keySet()) {
+            if (!"format".equals(key) && !"modes".equals(key)) return false;
         }
-        if (!validProtectTag(saved) || !validCooldownTag(saved)) {
+        if (!(saved.get("format") instanceof IntTag) || saved.getIntOr("format", -1) != FORMAT_VERSION) {
             return false;
         }
         if (saved.contains("modes")) {
@@ -338,6 +408,9 @@ final class PetRecallWhistle {
             for (String modeKey : modes.keySet()) {
                 if (!isAllowedModeName(modeKey)) return false;
                 if (!(modes.get(modeKey) instanceof CompoundTag modeTag)) return false;
+                for (String field : modeTag.keySet()) {
+                    if (!"protect".equals(field) && !"last_recall_tick".equals(field)) return false;
+                }
                 if (!validProtectTag(modeTag) || !validCooldownTag(modeTag)) return false;
             }
         }
@@ -392,6 +465,7 @@ final class PetRecallWhistle {
         modes.put(mode.name(), modeTag);
         saved.put("modes", modes);
         root.put(STATE_KEY, saved);
+        saveCount++;
         PlayerPersistence.save(p);
         return true;
     }
@@ -438,26 +512,62 @@ final class PetRecallWhistle {
         return isChunkAndEntitiesLoaded(level, pos.getX() >> 4, pos.getZ() >> 4);
     }
 
-    static boolean isOwnedCompanion(ServerPlayer owner, Entity e) {
+    private static boolean isOwnedCompanionEntity(ServerPlayer owner, Entity e) {
         if (owner == null || !isSupportedPetType(e)) return false;
         TamableAnimal pet = (TamableAnimal) e;
         if (!pet.isAlive() || pet.isRemoved() || pet.level() != owner.level()) return false;
         if (!pet.isTame() || isExcludedEntity(pet)) return false;
-        if (!owner.getUUID().equals(ownerUuid(pet))) return false;
-        return isChunkAndEntitiesLoadedAt(owner.level(), pet.blockPosition());
+        return owner.getUUID().equals(ownerUuid(pet));
+    }
+
+    static boolean isOwnedCompanion(ServerPlayer owner, Entity e) {
+        return isOwnedCompanionEntity(owner, e)
+            && isChunkAndEntitiesLoadedAt(owner.level(), e.blockPosition());
+    }
+
+    static boolean isInSafeBounds(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return false;
+        int x = pos.getX();
+        int y = pos.getY();
+        int z = pos.getZ();
+        return x >= -30_000_000 && x <= 29_999_999
+            && z >= -30_000_000 && z <= 29_999_999
+            && y >= -2048 && y <= 2047
+            && level.isInWorldBounds(pos)
+            && Level.isInSpawnableBounds(pos);
+    }
+
+    static boolean hasLeashRelationship(TamableAnimal pet) {
+        return pet != null
+            && (pet.isLeashed() || pet.getLeashData() != null || !Leashable.leashableLeashedTo(pet).isEmpty());
+    }
+
+    private static boolean isSpawnProtected(ServerPlayer owner, ServerLevel level, BlockPos pos) {
+        return !level.mayInteract(owner, pos) || !owner.mayInteract(level, pos);
+    }
+
+    private static boolean isPetSpawnProtected(ServerPlayer owner, TamableAnimal pet) {
+        if (owner == null || pet == null) return false;
+        ServerLevel level = owner.level();
+        BlockPos pos = pet.blockPosition();
+        return isInSafeBounds(level, pos)
+            && level.getWorldBorder().isWithinBounds(pos)
+            && isChunkAndEntitiesLoadedAt(level, pos)
+            && !isPortalBlock(level.getBlockState(pos))
+            && isSpawnProtected(owner, level, pos);
     }
 
     static boolean isSafeToMove(ServerPlayer owner, TamableAnimal pet) {
         if (owner == null || pet == null) return false;
-        if (pet.isLeashed() || pet.getLeashData() != null) return false;
+        if (hasLeashRelationship(pet)) return false;
         if (pet.isPassenger() || pet.isVehicle()) return false;
         ServerLevel level = owner.level();
         BlockPos pos = pet.blockPosition();
-        return level.isInWorldBounds(pos)
+        return isInSafeBounds(level, pos)
             && level.getWorldBorder().isWithinBounds(pos)
             && isChunkAndEntitiesLoadedAt(level, pos)
-            && level.mayInteract(owner, pos)
-            && owner.mayInteract(level, pos);
+            && !isPortalBlock(level.getBlockState(pos))
+            && !isSpawnProtected(owner, level, pos);
     }
 
     private static boolean isParrotShoulderTag(CompoundTag tag) {
@@ -493,22 +603,35 @@ final class PetRecallWhistle {
         return speciesName(pet);
     }
 
-    private static List<TamableAnimal> collectOwnedCompanions(ServerPlayer owner) {
-        List<TamableAnimal> found = new ArrayList<>();
+    private static CompanionScan scanOwnedCompanions(ServerPlayer owner) {
+        List<TamableAnimal> loaded = new ArrayList<>();
+        int notLoaded = 0;
         ServerLevel level = owner.level();
         for (Entity entity : level.getAllEntities()) {
-            if (isOwnedCompanion(owner, entity)) {
-                found.add((TamableAnimal) entity);
+            if (!isOwnedCompanionEntity(owner, entity)) continue;
+            TamableAnimal pet = (TamableAnimal) entity;
+            if (isChunkAndEntitiesLoadedAt(level, pet.blockPosition())) {
+                loaded.add(pet);
+            } else {
+                notLoaded++;
             }
         }
-        found.sort(Comparator.comparing(Entity::getUUID));
-        return found;
+        loaded.sort(Comparator.comparing(Entity::getUUID));
+        return new CompanionScan(loaded, notLoaded);
     }
 
     // ---- Safe floor search (zero chunk loading) -----------------------------------------------
 
+    private static boolean isPortalBlock(BlockState state) {
+        return state.is(BlockTags.PORTALS)
+            || state.is(Blocks.NETHER_PORTAL)
+            || state.is(Blocks.END_PORTAL)
+            || state.is(Blocks.END_GATEWAY);
+    }
+
     private static boolean isHazardousBlock(BlockState state) {
-        return state.is(Blocks.MAGMA_BLOCK)
+        return isPortalBlock(state)
+            || state.is(Blocks.MAGMA_BLOCK)
             || state.is(Blocks.CAMPFIRE)
             || state.is(Blocks.SOUL_CAMPFIRE)
             || state.is(Blocks.CACTUS)
@@ -523,21 +646,83 @@ final class PetRecallWhistle {
     }
 
     static boolean isSafeLandingSpot(ServerPlayer owner, ServerLevel level, TamableAnimal pet, BlockPos feet) {
+        return checkLandingSpot(owner, level, pet, feet, null);
+    }
+
+    private static boolean checkLandingSpot(
+        ServerPlayer owner,
+        ServerLevel level,
+        TamableAnimal pet,
+        BlockPos feet,
+        boolean[] sawSpawnProtected
+    ) {
+        if (owner == null || level == null || pet == null || feet == null) return false;
         if (feet.getY() <= level.getMinY()) return false;
         BlockPos below = feet.below();
         BlockPos head = feet.above();
-        if (!isChunkAndEntitiesLoadedAt(level, feet)) return false;
-        if (!level.isInWorldBounds(below) || !level.isInWorldBounds(feet) || !level.isInWorldBounds(head)) {
+        if (!isInSafeBounds(level, below) || !isInSafeBounds(level, feet) || !isInSafeBounds(level, head)) {
             return false;
         }
-        if (!level.getWorldBorder().isWithinBounds(feet)) return false;
-        if (!level.mayInteract(owner, feet) || !owner.mayInteract(level, feet)) return false;
 
-        BlockState belowState = level.getBlockState(below);
-        if (!belowState.isFaceSturdy(level, below, Direction.UP)
-            || !belowState.getFluidState().isEmpty()
-            || isHazardousBlock(belowState)) {
+        AABB destBox = pet.getDimensions(pet.getPose()).makeBoundingBox(
+            feet.getX() + 0.5,
+            feet.getY(),
+            feet.getZ() + 0.5
+        );
+        int minBx = Mth.floor(destBox.minX);
+        int maxBx = Math.max(minBx, Mth.floor(destBox.maxX - 1.0E-6));
+        int minBy = Mth.floor(destBox.minY);
+        int maxBy = Math.max(minBy, Mth.floor(destBox.maxY - 1.0E-6));
+        int minBz = Mth.floor(destBox.minZ);
+        int maxBz = Math.max(minBz, Mth.floor(destBox.maxZ - 1.0E-6));
+        int supportY = feet.getY() - 1;
+
+        if (!isInSafeBounds(level, new BlockPos(minBx, supportY, minBz))
+            || !isInSafeBounds(level, new BlockPos(maxBx, supportY, maxBz))
+            || !isInSafeBounds(level, new BlockPos(minBx, minBy, minBz))
+            || !isInSafeBounds(level, new BlockPos(maxBx, maxBy, maxBz))) {
             return false;
+        }
+        if (!level.getWorldBorder().isWithinBounds(feet) || !level.getWorldBorder().isWithinBounds(destBox)) {
+            return false;
+        }
+
+        // Preflight ALL chunks (with ±1 block halo for tall shapes) and entity storage before ANY state/collision lookup.
+        int minBlockCx = (Mth.floor(destBox.minX - 1.0E-7) - 1) >> 4;
+        int maxBlockCx = (Mth.floor(destBox.maxX + 1.0E-7) + 1) >> 4;
+        int minBlockCz = (Mth.floor(destBox.minZ - 1.0E-7) - 1) >> 4;
+        int maxBlockCz = (Mth.floor(destBox.maxZ + 1.0E-7) + 1) >> 4;
+        for (int cx = minBlockCx; cx <= maxBlockCx; cx++) {
+            for (int cz = minBlockCz; cz <= maxBlockCz; cz++) {
+                if (level.getChunkSource().getChunkNow(cx, cz) == null) return false;
+            }
+        }
+        int minEntCx = SectionPos.posToSectionCoord(destBox.minX - 2.0 - 1.0E-7);
+        int maxEntCx = SectionPos.posToSectionCoord(destBox.maxX + 2.0 + 1.0E-7);
+        int minEntCz = SectionPos.posToSectionCoord(destBox.minZ - 2.0 - 1.0E-7);
+        int maxEntCz = SectionPos.posToSectionCoord(destBox.maxZ + 2.0 + 1.0E-7);
+        for (int cx = minEntCx; cx <= maxEntCx; cx++) {
+            for (int cz = minEntCz; cz <= maxEntCz; cz++) {
+                if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) return false;
+            }
+        }
+
+        if (isSpawnProtected(owner, level, feet)) {
+            if (sawSpawnProtected != null) sawSpawnProtected[0] = true;
+            return false;
+        }
+
+        for (BlockPos supportPos : BlockPos.betweenClosed(minBx, supportY, minBz, maxBx, supportY, maxBz)) {
+            if (isSpawnProtected(owner, level, supportPos)) {
+                if (sawSpawnProtected != null) sawSpawnProtected[0] = true;
+                return false;
+            }
+            BlockState belowState = level.getBlockState(supportPos);
+            if (!belowState.isFaceSturdy(level, supportPos, Direction.UP)
+                || !belowState.getFluidState().isEmpty()
+                || isHazardousBlock(belowState)) {
+                return false;
+            }
         }
 
         BlockState feetState = level.getBlockState(feet);
@@ -554,59 +739,109 @@ final class PetRecallWhistle {
             return false;
         }
 
-        AABB spawnBox = pet.getType().getSpawnAABB(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
-        // Include ±1 block halo matching vanilla BlockCollisions lookup for tall shapes (fences/walls).
-        int minBlockCx = (Mth.floor(spawnBox.minX - 1.0E-7) - 1) >> 4;
-        int maxBlockCx = (Mth.floor(spawnBox.maxX + 1.0E-7) + 1) >> 4;
-        int minBlockCz = (Mth.floor(spawnBox.minZ - 1.0E-7) - 1) >> 4;
-        int maxBlockCz = (Mth.floor(spawnBox.maxZ + 1.0E-7) + 1) >> 4;
-        for (int cx = minBlockCx; cx <= maxBlockCx; cx++) {
-            for (int cz = minBlockCz; cz <= maxBlockCz; cz++) {
-                if (level.getChunkSource().getChunkNow(cx, cz) == null) return false;
-            }
-        }
-        int minEntCx = SectionPos.posToSectionCoord(spawnBox.minX - 2.0);
-        int maxEntCx = SectionPos.posToSectionCoord(spawnBox.maxX + 2.0);
-        int minEntCz = SectionPos.posToSectionCoord(spawnBox.minZ - 2.0);
-        int maxEntCz = SectionPos.posToSectionCoord(spawnBox.maxZ + 2.0);
-        for (int cx = minEntCx; cx <= maxEntCx; cx++) {
-            for (int cz = minEntCz; cz <= maxEntCz; cz++) {
-                if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) return false;
+        for (BlockPos bodyPos : BlockPos.betweenClosed(minBx, minBy, minBz, maxBx, maxBy, maxBz)) {
+            BlockState bodyState = level.getBlockState(bodyPos);
+            if (!bodyState.getFluidState().isEmpty()
+                || !bodyState.getCollisionShape(level, bodyPos).isEmpty()
+                || isHazardousBlock(bodyState)) {
+                return false;
             }
         }
 
-        return level.noCollision(pet, spawnBox);
+        if (!level.noCollision(pet, destBox)) return false;
+        int nearbyLiving = level.getEntitiesOfClass(
+            LivingEntity.class,
+            destBox.inflate(0.25),
+            e -> e != pet && e != owner && e.isAlive() && !e.isRemoved()
+        ).size();
+        return nearbyLiving < MAX_LANDING_OCCUPANCY;
+    }
+
+    private static boolean hasOverlap(List<AABB> boxes, AABB target) {
+        for (AABB box : boxes) {
+            if (box.intersects(target)) return true;
+        }
+        return false;
     }
 
     static BlockPos findSafeLanding(ServerPlayer owner, TamableAnimal pet, Set<BlockPos> reserved) {
+        return findSafeLandingAttempt(owner, pet, reserved, List.of()).landing();
+    }
+
+    private static LandingAttempt findSafeLandingAttempt(
+        ServerPlayer owner,
+        TamableAnimal pet,
+        Set<BlockPos> reserved,
+        List<AABB> reservedBoxes
+    ) {
         ServerLevel level = owner.level();
         BlockPos origin = owner.blockPosition();
-        BlockPos fallback = null;
+        EntityDimensions dims = pet.getDimensions(pet.getPose());
+        boolean[] sawSpawnProtected = new boolean[1];
         for (int dy : LANDING_DY_ORDER) {
             for (int r = 1; r <= MAX_LANDING_RADIUS; r++) {
                 for (int dx = -r; dx <= r; dx++) {
                     for (int dz = -r; dz <= r; dz++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                         BlockPos candidate = origin.offset(dx, dy, dz);
-                        if (!isSafeLandingSpot(owner, level, pet, candidate)) continue;
-                        if (reserved == null || !reserved.contains(candidate)) {
-                            return candidate;
-                        }
-                        if (fallback == null) {
-                            fallback = candidate;
+                        if (reserved != null && reserved.contains(candidate)) continue;
+                        AABB destBox = dims.makeBoundingBox(
+                            candidate.getX() + 0.5,
+                            candidate.getY(),
+                            candidate.getZ() + 0.5
+                        );
+                        if (reservedBoxes != null && hasOverlap(reservedBoxes, destBox)) continue;
+                        if (checkLandingSpot(owner, level, pet, candidate, sawSpawnProtected)) {
+                            return new LandingAttempt(candidate, false);
                         }
                     }
                 }
             }
         }
-        return fallback;
+        return new LandingAttempt(null, sawSpawnProtected[0]);
     }
 
     // ---- Commands & menu-backed actions -------------------------------------------------------
 
     static int showHelp(ServerPlayer p) {
         if (!isCurrentPlayer(p) || p.isSpectator()) return 0;
-        notifyPlayer(p, "/pet menu · recall · list · sit · stand · protect on/off/status");
+        notifyPlayer(p, "/pet menu · status · recall · list [page] · sit · stand · protect on/off/toggle/status");
+        return 1;
+    }
+
+    static int showStatus(ServerPlayer p) {
+        if (!isCurrentPlayer(p) || p.isSpectator()) return 0;
+        if (!canUse(p, false)) {
+            refuseUse(p, false);
+            return 0;
+        }
+        GameModes.Mode mode = safeMode(p);
+        String protectText = !writable(p) ? "LOCKED" : (settings(p, mode).protect() ? "ON" : "OFF");
+        CompanionScan scan = scanOwnedCompanions(p);
+        int sitting = 0;
+        int leashed = 0;
+        int riding = 0;
+        for (TamableAnimal pet : scan.loaded()) {
+            if (pet.isOrderedToSit()) sitting++;
+            if (hasLeashRelationship(pet)) leashed++;
+            if (pet.isPassenger() || pet.isVehicle()) riding++;
+        }
+        int shoulder = countShoulderParrots(p);
+        String summary = formatBreakdown(
+            "Pet status",
+            mode.name() + " · protect=" + protectText + " · " + scan.loaded().size() + " loaded",
+            sitting,
+            leashed,
+            riding,
+            0,
+            0,
+            0,
+            shoulder,
+            scan.notLoaded(),
+            0,
+            null
+        );
+        notifyPlayer(p, summary);
         return 1;
     }
 
@@ -633,6 +868,25 @@ final class PetRecallWhistle {
 
     static int setProtect(ServerPlayer p, boolean protect) {
         return setProtectInternal(p, protect, false);
+    }
+
+    static int toggleProtect(ServerPlayer p) {
+        return toggleProtectInternal(p, false);
+    }
+
+    private static int toggleProtectInternal(ServerPlayer p, boolean allowOwnMenu) {
+        if (!isCurrentPlayer(p) || p.isSpectator()) return 0;
+        if (!canUseWithMenu(p, true, allowOwnMenu)) {
+            refuseUse(p, !allowOwnMenu);
+            return 0;
+        }
+        if (!writable(p)) {
+            notifyRefusal(p, "Pet Whistle settings need host review; saved data was preserved.");
+            return 0;
+        }
+        GameModes.Mode mode = safeMode(p);
+        Settings current = settings(p, mode);
+        return setProtectInternal(p, !current.protect(), allowOwnMenu);
     }
 
     private static int setProtectInternal(ServerPlayer p, boolean protect, boolean allowOwnMenu) {
@@ -682,22 +936,41 @@ final class PetRecallWhistle {
         }
 
         ServerLevel level = p.level();
-        List<TamableAnimal> pets = collectOwnedCompanions(p);
+        CompanionScan scan = scanOwnedCompanions(p);
+        List<TamableAnimal> pets = scan.loaded();
+        int notLoaded = scan.notLoaded();
         int shoulder = countShoulderParrots(p);
-        int recalled = 0;
+        if (pets.isEmpty() && notLoaded == 0) {
+            String msg = shoulder > 0
+                ? "Pet recall: 0 recalled · " + shoulder + " on shoulder · Pets in unloaded areas can't be recalled"
+                : "Pet recall: 0 recalled · Pets in unloaded areas can't be recalled";
+            notifyPlayer(p, msg);
+            return 0;
+        }
+
+        pets.sort((a, b) -> {
+            int byDist = Double.compare(b.distanceToSqr(p), a.distanceToSqr(p));
+            return byDist != 0 ? byDist : a.getUUID().compareTo(b.getUUID());
+        });
+
         int sitting = 0;
         int leashed = 0;
         int riding = 0;
+        int alreadyNear = 0;
+        int spawnProtected = 0;
         int unsafe = 0;
         int capped = 0;
         Set<BlockPos> reserved = new HashSet<>();
+        List<AABB> reservedBoxes = new ArrayList<>();
+        Map<EntityDimensions, Boolean> failedDims = new HashMap<>();
+        List<PlannedMove> plan = new ArrayList<>();
 
         for (TamableAnimal pet : pets) {
             if (pet.isOrderedToSit()) {
                 sitting++;
                 continue;
             }
-            if (pet.isLeashed() || pet.getLeashData() != null) {
+            if (hasLeashRelationship(pet)) {
                 leashed++;
                 continue;
             }
@@ -706,47 +979,118 @@ final class PetRecallWhistle {
                 continue;
             }
             if (!isSafeToMove(p, pet)) {
-                unsafe++;
+                if (isPetSpawnProtected(p, pet)) {
+                    spawnProtected++;
+                } else {
+                    unsafe++;
+                }
                 continue;
             }
-            if (recalled >= MAX_RECALL_PER_USE) {
+            if (pet.distanceToSqr(p) <= ALREADY_NEAR_DIST_SQR && Math.abs(pet.getY() - p.getY()) <= 1.5) {
+                alreadyNear++;
+                continue;
+            }
+            if (plan.size() >= MAX_RECALL_PER_USE) {
                 capped++;
                 continue;
             }
-            BlockPos landing = findSafeLanding(p, pet, reserved);
-            if (landing == null) {
-                unsafe++;
+            EntityDimensions dims = pet.getDimensions(pet.getPose());
+            Boolean cachedSpawnProtected = failedDims.get(dims);
+            if (cachedSpawnProtected != null) {
+                if (cachedSpawnProtected) {
+                    spawnProtected++;
+                } else {
+                    unsafe++;
+                }
                 continue;
             }
-            boolean moved = pet.teleportTo(
-                level,
-                landing.getX() + 0.5,
-                landing.getY(),
-                landing.getZ() + 0.5,
-                Set.of(),
-                pet.getYRot(),
-                pet.getXRot(),
-                false
-            );
-            if (moved) {
-                pet.setOrderedToSit(false);
-                pet.setInSittingPose(false);
-                pet.getNavigation().stop();
-                pet.setTarget(null);
-                pet.resetFallDistance();
-                pet.setDeltaMovement(Vec3.ZERO);
-                reserved.add(landing);
-                recalled++;
-            } else {
-                unsafe++;
+            LandingAttempt attempt = findSafeLandingAttempt(p, pet, reserved, reservedBoxes);
+            if (attempt.landing() == null) {
+                failedDims.put(dims, attempt.spawnProtected());
+                if (attempt.spawnProtected()) {
+                    spawnProtected++;
+                } else {
+                    unsafe++;
+                }
+                continue;
+            }
+            BlockPos landing = attempt.landing();
+            reserved.add(landing);
+            reservedBoxes.add(dims.makeBoundingBox(landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5));
+            plan.add(new PlannedMove(pet, landing));
+        }
+
+        int recalled = 0;
+        if (!plan.isEmpty()) {
+            if (now < 0L || !saveSettings(p, mode, current.protect(), now, true)) {
+                if (now < 0L) {
+                    notifyRefusal(p, "Pet recall unavailable right now.");
+                }
+                return 0;
+            }
+
+            for (PlannedMove move : plan) {
+                TamableAnimal pet = move.pet();
+                BlockPos landing = move.landing();
+                if (level.getEntity(pet.getUUID()) != pet || !isOwnedCompanionEntity(p, pet)) {
+                    unsafe++;
+                    continue;
+                }
+                boolean moved = pet.teleportTo(
+                    level,
+                    landing.getX() + 0.5,
+                    landing.getY(),
+                    landing.getZ() + 0.5,
+                    Set.of(),
+                    pet.getYRot(),
+                    pet.getXRot(),
+                    false
+                );
+                if (moved) {
+                    pet.setOrderedToSit(false);
+                    pet.setInSittingPose(false);
+                    pet.getNavigation().stop();
+                    pet.setTarget(null);
+                    if (pet instanceof Wolf wolf) {
+                        wolf.stopBeingAngry();
+                    }
+                    pet.resetFallDistance();
+                    pet.setDeltaMovement(Vec3.ZERO);
+                    recalled++;
+                    level.sendParticles(
+                        ParticleTypes.HAPPY_VILLAGER,
+                        landing.getX() + 0.5,
+                        landing.getY() + 0.6,
+                        landing.getZ() + 0.5,
+                        3,
+                        0.25,
+                        0.25,
+                        0.25,
+                        0.02
+                    );
+                } else {
+                    unsafe++;
+                }
+            }
+
+            if (recalled > 0) {
+                level.playSound(
+                    null,
+                    p.getX(),
+                    p.getY(),
+                    p.getZ(),
+                    SoundEvents.AMETHYST_BLOCK_CHIME,
+                    SoundSource.PLAYERS,
+                    0.7f,
+                    1.2f
+                );
             }
         }
 
-        if (recalled > 0 && now >= 0L) {
-            saveSettings(p, mode, current.protect(), now, true);
+        String summary = formatBreakdown("Pet recall", recalled + " recalled", sitting, leashed, riding, spawnProtected, unsafe, capped, shoulder, notLoaded, alreadyNear, "already here");
+        if (recalled == 0 && notLoaded == 0) {
+            summary += " · Pets in unloaded areas can't be recalled";
         }
-
-        String summary = formatBreakdown("Pet recall", recalled + " recalled", sitting, leashed, riding, unsafe, capped, shoulder, 0, null);
         notifyPlayer(p, summary);
         return recalled > 0 ? 1 : 0;
     }
@@ -766,16 +1110,19 @@ final class PetRecallWhistle {
             return 0;
         }
 
-        List<TamableAnimal> pets = collectOwnedCompanions(p);
+        CompanionScan scan = scanOwnedCompanions(p);
+        List<TamableAnimal> pets = scan.loaded();
+        int notLoaded = scan.notLoaded();
         int shoulder = countShoulderParrots(p);
         int changed = 0;
         int already = 0;
         int leashed = 0;
         int riding = 0;
+        int spawnProtected = 0;
         int unsafe = 0;
 
         for (TamableAnimal pet : pets) {
-            if (pet.isLeashed() || pet.getLeashData() != null) {
+            if (hasLeashRelationship(pet)) {
                 leashed++;
                 continue;
             }
@@ -784,7 +1131,11 @@ final class PetRecallWhistle {
                 continue;
             }
             if (!isSafeToMove(p, pet)) {
-                unsafe++;
+                if (isPetSpawnProtected(p, pet)) {
+                    spawnProtected++;
+                } else {
+                    unsafe++;
+                }
                 continue;
             }
             if (pet.isOrderedToSit() == sit) {
@@ -803,25 +1154,31 @@ final class PetRecallWhistle {
         String verb = sit ? "Pet sit" : "Pet stand";
         String doneLabel = changed + (sit ? " seated" : " standing");
         String alreadyLabel = sit ? "already sitting" : "already standing";
-        String summary = formatBreakdown(verb, doneLabel, 0, leashed, riding, unsafe, 0, shoulder, already, alreadyLabel);
+        String summary = formatBreakdown(verb, doneLabel, 0, leashed, riding, spawnProtected, unsafe, 0, shoulder, notLoaded, already, alreadyLabel);
         notifyPlayer(p, summary);
         return changed > 0 ? 1 : 0;
     }
 
     static int listPets(ServerPlayer p) {
-        return listPetsInternal(p, false);
+        return listPets(p, 1);
     }
 
-    private static int listPetsInternal(ServerPlayer p, boolean allowOwnMenu) {
+    static int listPets(ServerPlayer p, int page) {
+        return listPetsInternal(p, page, false);
+    }
+
+    private static int listPetsInternal(ServerPlayer p, int requestedPage, boolean allowOwnMenu) {
         if (!isCurrentPlayer(p) || p.isSpectator()) return 0;
         if (!canUseWithMenu(p, false, allowOwnMenu)) {
             refuseUse(p, false);
             return 0;
         }
 
-        List<TamableAnimal> pets = collectOwnedCompanions(p);
+        CompanionScan scan = scanOwnedCompanions(p);
+        List<TamableAnimal> pets = scan.loaded();
+        int notLoaded = scan.notLoaded();
         int shoulder = countShoulderParrots(p);
-        if (pets.isEmpty() && shoulder == 0) {
+        if (pets.isEmpty() && shoulder == 0 && notLoaded == 0) {
             notifyPlayer(p, "Pets: none loaded in this world");
             return 1;
         }
@@ -831,25 +1188,32 @@ final class PetRecallWhistle {
         int riding = 0;
         for (TamableAnimal pet : pets) {
             if (pet.isOrderedToSit()) sitting++;
-            if (pet.isLeashed() || pet.getLeashData() != null) leashed++;
+            if (hasLeashRelationship(pet)) leashed++;
             if (pet.isPassenger() || pet.isVehicle()) riding++;
         }
 
-        String header = formatBreakdown("Pets", pets.size() + " loaded", sitting, leashed, riding, 0, 0, shoulder, 0, null);
+        String header = formatBreakdown("Pets", pets.size() + " loaded", sitting, leashed, riding, 0, 0, 0, shoulder, notLoaded, 0, null);
         notifyPlayer(p, header);
 
-        int shown = Math.min(pets.size(), MAX_LIST_ENTRIES);
-        for (int i = 0; i < shown; i++) {
-            TamableAnimal pet = pets.get(i);
-            String state = pet.isOrderedToSit() ? "sitting" : "standing";
-            if (pet.isLeashed() || pet.getLeashData() != null) state += ",leashed";
-            if (pet.isPassenger() || pet.isVehicle()) state += ",riding";
-            long dist = Math.round(Math.sqrt(pet.distanceToSqr(p)));
-            String line = safePetName(pet) + " · " + speciesName(pet) + " · " + state + " · " + dist + "m";
-            CommunityServer.say(p, capOverlay(line));
-        }
-        if (pets.size() > MAX_LIST_ENTRIES) {
-            CommunityServer.say(p, "Pets: +" + (pets.size() - MAX_LIST_ENTRIES) + " more loaded");
+        if (!pets.isEmpty()) {
+            int totalPages = Math.max(1, (pets.size() + MAX_LIST_ENTRIES - 1) / MAX_LIST_ENTRIES);
+            int page = Math.max(1, Math.min(requestedPage, totalPages));
+            int start = (page - 1) * MAX_LIST_ENTRIES;
+            int end = Math.min(pets.size(), start + MAX_LIST_ENTRIES);
+            for (int i = start; i < end; i++) {
+                TamableAnimal pet = pets.get(i);
+                String state = pet.isOrderedToSit() ? "sitting" : "standing";
+                if (hasLeashRelationship(pet)) state += ",leashed";
+                if (pet.isPassenger() || pet.isVehicle()) state += ",riding";
+                long dist = Math.round(Math.sqrt(pet.distanceToSqr(p)));
+                String line = safePetName(pet) + " · " + speciesName(pet) + " · " + state + " · " + dist + "m";
+                CommunityServer.say(p, capOverlay(line));
+            }
+            String pageLine = "Page " + page + "/" + totalPages;
+            if (page < totalPages) {
+                pageLine += " · /pet list " + (page + 1);
+            }
+            CommunityServer.say(p, "Pets: " + pageLine);
         }
         return 1;
     }
@@ -860,9 +1224,11 @@ final class PetRecallWhistle {
         int sitting,
         int leashed,
         int riding,
+        int spawnProtected,
         int unsafe,
         int capped,
         int shoulder,
+        int notLoaded,
         int already,
         String alreadyLabel
     ) {
@@ -873,9 +1239,11 @@ final class PetRecallWhistle {
         if (sitting > 0) sb.append(" · ").append(sitting).append(" sitting");
         if (leashed > 0) sb.append(" · ").append(leashed).append(" leashed");
         if (riding > 0) sb.append(" · ").append(riding).append(" riding");
+        if (spawnProtected > 0) sb.append(" · ").append(spawnProtected).append(" spawn protected");
         if (unsafe > 0) sb.append(" · ").append(unsafe).append(" unsafe");
         if (capped > 0) sb.append(" · ").append(capped).append(" capped");
         if (shoulder > 0) sb.append(" · ").append(shoulder).append(" on shoulder");
+        if (notLoaded > 0) sb.append(" · ").append(notLoaded).append(" not loaded");
         return sb.toString();
     }
 
@@ -889,6 +1257,9 @@ final class PetRecallWhistle {
 
     static boolean allowDamage(LivingEntity entity, DamageSource source, float amount) {
         if (source == null || source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            return true;
+        }
+        if (!source.is(DamageTypeTags.IS_PLAYER_ATTACK) && !source.is(DamageTypeTags.IS_PROJECTILE)) {
             return true;
         }
         if (!(entity instanceof TamableAnimal pet) || !isSupportedPetType(pet)
@@ -906,6 +1277,9 @@ final class PetRecallWhistle {
         GameModes.Mode mode = safeMode(attacker);
         if (mode == null || !isAllowedMode(mode) || !isRecognizedWorldForMode(attacker.level(), mode)
             || mode != GameModes.of(attacker.level())) {
+            return true;
+        }
+        if (!ServerMenu.allowed(attacker) || !hasExactGameType(attacker, mode)) {
             return true;
         }
         if (!writable(attacker)) {
@@ -939,39 +1313,67 @@ final class PetRecallWhistle {
         long now = currentClock(p);
         long cd = isWritable ? remainingCooldownTicks(now, cfg.lastRecallTick()) : 0L;
 
-        List<TamableAnimal> pets = collectOwnedCompanions(p);
+        CompanionScan scan = scanOwnedCompanions(p);
+        List<TamableAnimal> pets = scan.loaded();
+        int notLoaded = scan.notLoaded();
         int sitting = 0;
         int leashed = 0;
         int riding = 0;
         int recallable = 0;
         int sitEligible = 0;
         int standEligible = 0;
+        TamableAnimal firstRecallable = null;
         for (TamableAnimal pet : pets) {
             boolean isSit = pet.isOrderedToSit();
             if (isSit) sitting++;
-            if (pet.isLeashed() || pet.getLeashData() != null) leashed++;
+            if (hasLeashRelationship(pet)) leashed++;
             if (pet.isPassenger() || pet.isVehicle()) riding++;
             if (isSafeToMove(p, pet)) {
                 if (isSit) {
                     standEligible++;
                 } else {
-                    recallable++;
                     sitEligible++;
+                    if (!(pet.distanceToSqr(p) <= ALREADY_NEAR_DIST_SQR && Math.abs(pet.getY() - p.getY()) <= 1.5)) {
+                        recallable++;
+                        if (firstRecallable == null) {
+                            firstRecallable = pet;
+                        }
+                    }
                 }
             }
         }
         int shoulder = countShoulderParrots(p);
 
-        view.setItem(
-            MENU_SLOT_RECALL,
-            menuIcon(
-                Items.BONE,
-                "Recall Companions",
-                cd > 0L ? "Cooldown · " + formatSeconds(cd) : "Ready · max " + MAX_RECALL_PER_USE + " per whistle",
-                "Skips sitting, leashed, riding",
-                "Eligible · " + recallable
-            )
-        );
+        if (!isWritable) {
+            view.setItem(
+                MENU_SLOT_RECALL,
+                menuIcon(
+                    Items.BONE,
+                    "Recall Companions · LOCKED",
+                    "Saved settings preserved",
+                    "Host review required"
+                )
+            );
+        } else {
+            boolean noSafeSpace = cd == 0L && recallable > 0
+                && findSafeLanding(p, firstRecallable, Set.of()) == null;
+            String recallTitle = cd > 0L
+                ? "Recall Companions · COOLDOWN"
+                : (noSafeSpace ? "Recall Companions · NO SAFE SPACE" : "Recall Companions · READY");
+            String recallStatus = cd > 0L
+                ? "Cooldown · " + formatSeconds(cd)
+                : (noSafeSpace ? "No safe landing spot nearby" : "Ready · max " + MAX_RECALL_PER_USE + " per whistle");
+            view.setItem(
+                MENU_SLOT_RECALL,
+                menuIcon(
+                    Items.BONE,
+                    recallTitle,
+                    recallStatus,
+                    "Skips sitting, leashed, riding, nearby",
+                    "Eligible · " + recallable
+                )
+            );
+        }
 
         String protectState = !isWritable ? "LOCKED" : (cfg.protect() ? "ON" : "OFF");
         view.setItem(
@@ -986,22 +1388,36 @@ final class PetRecallWhistle {
 
         view.setItem(
             MENU_SLOT_SIT,
-            menuIcon(
-                Items.OAK_STAIRS,
-                "Sit Standing Companions",
-                "Orders standing pets to sit",
-                "Eligible · " + sitEligible
-            )
+            !isWritable
+                ? menuIcon(
+                    Items.OAK_STAIRS,
+                    "Sit Standing Companions · LOCKED",
+                    "Saved settings preserved",
+                    "Host review required"
+                )
+                : menuIcon(
+                    Items.OAK_STAIRS,
+                    "Sit Standing Companions",
+                    "Orders standing pets to sit",
+                    "Eligible · " + sitEligible
+                )
         );
 
         view.setItem(
             MENU_SLOT_STAND,
-            menuIcon(
-                Items.FEATHER,
-                "Stand Sitting Companions",
-                "Orders sitting pets to stand",
-                "Eligible · " + standEligible
-            )
+            !isWritable
+                ? menuIcon(
+                    Items.FEATHER,
+                    "Stand Sitting Companions · LOCKED",
+                    "Saved settings preserved",
+                    "Host review required"
+                )
+                : menuIcon(
+                    Items.FEATHER,
+                    "Stand Sitting Companions",
+                    "Orders sitting pets to stand",
+                    "Eligible · " + standEligible
+                )
         );
 
         view.setItem(
@@ -1009,7 +1425,7 @@ final class PetRecallWhistle {
             menuIcon(
                 Items.PAPER,
                 "Companion Status",
-                "Loaded · " + pets.size() + " · Shoulder · " + shoulder,
+                "Loaded · " + pets.size() + " · Shoulder · " + shoulder + " · Not loaded · " + notLoaded,
                 "Sitting · " + sitting + " · Leashed · " + leashed + " · Riding · " + riding,
                 "Click to print list"
             )
@@ -1029,10 +1445,11 @@ final class PetRecallWhistle {
         }
         GameModes.Mode mode = safeMode(p);
         ServerLevel world = p.level();
+        GameType openGameType = p.gameMode.getGameModeForPlayer();
         SimpleContainer view = new SimpleContainer(MENU_SIZE);
         populateMenu(p, view, mode);
         var opened = p.openMenu(new SimpleMenuProvider(
-            (sync, inv, player) -> new PetRecallMenu(sync, inv, view, p, mode, world),
+            (sync, inv, player) -> new PetRecallMenu(sync, inv, view, p, mode, world, openGameType),
             Component.literal("Pet Recall Whistle")
         ));
         return opened.isPresent() ? 1 : 0;
@@ -1044,6 +1461,7 @@ final class PetRecallWhistle {
         private final SimpleContainer view;
         private final GameModes.Mode mode;
         private final ServerLevel world;
+        private final GameType openGameType;
 
         PetRecallMenu(
             int sync,
@@ -1051,7 +1469,8 @@ final class PetRecallWhistle {
             SimpleContainer view,
             ServerPlayer owner,
             GameModes.Mode mode,
-            ServerLevel world
+            ServerLevel world,
+            GameType openGameType
         ) {
             super(MenuType.GENERIC_9x3, sync, inventory, view, 3);
             this.owner = owner;
@@ -1059,6 +1478,7 @@ final class PetRecallWhistle {
             this.view = view;
             this.mode = mode;
             this.world = world;
+            this.openGameType = openGameType;
         }
 
         boolean isOwnedBy(ServerPlayer player) {
@@ -1067,7 +1487,6 @@ final class PetRecallWhistle {
 
         private void refresh() {
             populateMenu(owner, view, mode);
-            broadcastChanges();
         }
 
         @Override
@@ -1077,7 +1496,8 @@ final class PetRecallWhistle {
                 && owner.containerMenu == this
                 && canUse(owner, false)
                 && safeMode(owner) == mode
-                && owner.level() == world;
+                && owner.level() == world
+                && owner.gameMode.getGameModeForPlayer() == openGameType;
         }
 
         @Override
@@ -1087,6 +1507,11 @@ final class PetRecallWhistle {
 
         @Override
         public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
+            return false;
+        }
+
+        @Override
+        public boolean canDragTo(Slot slot) {
             return false;
         }
 
@@ -1103,6 +1528,7 @@ final class PetRecallWhistle {
             if (!getCarried().isEmpty()
                 || (action != ContainerInput.PICKUP && action != ContainerInput.QUICK_MOVE)
                 || button < 0 || button > 1 || slot < 0 || slot >= MENU_SIZE) {
+                resetQuickCraft();
                 sendAllDataToRemote();
                 return;
             }
@@ -1116,11 +1542,8 @@ final class PetRecallWhistle {
                     }
                 }
                 case MENU_SLOT_PROTECT -> {
-                    if (!writable(owner)) {
-                        notifyRefusal(owner, "Pet Whistle settings need host review; saved data was preserved.");
-                    } else {
-                        Settings current = settings(owner, mode);
-                        setProtectInternal(owner, !current.protect(), true);
+                    if (canRunMenuToggle(owner)) {
+                        toggleProtectInternal(owner, true);
                     }
                     if (stillValid(owner)) {
                         refresh();
@@ -1142,7 +1565,7 @@ final class PetRecallWhistle {
                     }
                 }
                 case MENU_SLOT_LIST -> {
-                    listPetsInternal(owner, true);
+                    listPetsInternal(owner, 1, true);
                     if (stillValid(owner)) {
                         refresh();
                         sendAllDataToRemote();

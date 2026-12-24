@@ -31,13 +31,19 @@ import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.feline.Cat;
 import net.minecraft.world.entity.animal.parrot.Parrot;
 import net.minecraft.world.entity.animal.wolf.Wolf;
@@ -48,6 +54,7 @@ import net.minecraft.world.entity.vehicle.boat.Boat;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -132,6 +139,13 @@ public class PetRecallWhistleGameTests {
             BlockPos pos = c.absolutePos(new BlockPos(x, y, z));
             saved.computeIfAbsent(pos, level::getBlockState);
             level.setBlock(pos, state, Block.UPDATE_CLIENTS);
+            return pos;
+        }
+
+        BlockPos setQuiet(int x, int y, int z, BlockState state) {
+            BlockPos pos = c.absolutePos(new BlockPos(x, y, z));
+            saved.computeIfAbsent(pos, level::getBlockState);
+            level.setBlock(pos, state, QUIET);
             return pos;
         }
 
@@ -351,6 +365,53 @@ public class PetRecallWhistleGameTests {
             label + " expected '" + needle + "' in: " + text);
     }
 
+    private static ItemStack[] snapshotInventory(ServerPlayer p) {
+        var inv = p.getInventory();
+        ItemStack[] snap = new ItemStack[inv.getContainerSize()];
+        for (int i = 0; i < snap.length; i++) {
+            snap[i] = inv.getItem(i).copy();
+        }
+        return snap;
+    }
+
+    private static void assertInventoryConserved(
+            GameTestHelper c, ServerPlayer p, ItemStack[] invSnap, ItemStack offhandSnap, String label) {
+        var inv = p.getInventory();
+        c.assertValueEqual(inv.getContainerSize(), invSnap.length, label + ": inventory size unchanged");
+        for (int i = 0; i < invSnap.length; i++) {
+            c.assertTrue(ItemStack.matches(inv.getItem(i), invSnap[i]),
+                label + ": inventory slot " + i + " must remain byte-for-byte conserved");
+        }
+        c.assertTrue(ItemStack.matches(p.getItemBySlot(EquipmentSlot.OFFHAND), offhandSnap),
+            label + ": offhand must remain byte-for-byte conserved");
+    }
+
+    private static ItemStack[] snapshotMenu(AbstractContainerMenu menu) {
+        ItemStack[] snap = new ItemStack[PetRecallWhistle.MENU_SIZE];
+        for (int i = 0; i < snap.length; i++) {
+            snap[i] = menu.getSlot(i).getItem().copy();
+        }
+        return snap;
+    }
+
+    private static void assertMenuUnchanged(
+            GameTestHelper c, AbstractContainerMenu menu, ItemStack[] menuSnap, String label) {
+        for (int i = 0; i < menuSnap.length; i++) {
+            c.assertTrue(ItemStack.matches(menu.getSlot(i).getItem(), menuSnap[i]),
+                label + ": virtual menu slot " + i + " must stay unchanged");
+        }
+    }
+
+    private static CmdResult collectMenuPackets(Scenario s, Joined joined) {
+        List<String> chat = new ArrayList<>();
+        List<String> overlay = new ArrayList<>();
+        boolean[] openedScreen = {false};
+        for (Packet<?> packet : joined.wire.drain()) {
+            s.collectPackets(packet, chat, overlay, openedScreen);
+        }
+        return new CmdResult(0, chat, overlay, openedScreen[0]);
+    }
+
     @GameTest(maxTicks = 1200)
     public void recallSitPolicyExcludedEntitiesAndShoulderBreakdown(GameTestHelper c) {
         run(c, s -> {
@@ -366,6 +427,13 @@ public class PetRecallWhistleGameTests {
             standWolf.fallDistance = 6.0;
             standCat.fallDistance = 4.0;
             standParrot.fallDistance = 5.0;
+            // Make standing wolf angry at a nearby zombie to verify anger + target clear on recall ([P3-2]).
+            Zombie angerTarget = s.spawnZombie(12.5, 2.0, 0.5);
+            standWolf.setTarget(angerTarget);
+            standWolf.setPersistentAngerTarget(EntityReference.of(angerTarget));
+            standWolf.setTimeToRemainAngry(400L);
+            c.assertTrue(standWolf.getTarget() == angerTarget && standWolf.isAngry(),
+                "Precondition: standing wolf is angry and targeting zombie before recall");
             Vec3 standWolfStart = standWolf.position();
             Vec3 standCatStart = standCat.position();
             Vec3 standParrotStart = standParrot.position();
@@ -384,6 +452,15 @@ public class PetRecallWhistleGameTests {
             leashedWolf.setLeashedTo(knot, true);
             c.assertTrue(leashedWolf.isLeashed() && leashedWolf.getLeashHolder() == knot, "Setup leashed wolf");
             Vec3 leashedStart = leashedWolf.position();
+
+            // Bidirectional leash: owner wolf holding another mob's lead MUST be skipped, lead intact.
+            Wolf holderWolf = s.spawnWolf(owner, 10.5, 2.0, 4.0);
+            Wolf heldMob = s.spawnWolf(null, 10.5, 2.0, 4.8);
+            heldMob.setLeashedTo(holderWolf, true);
+            c.assertTrue(heldMob.isLeashed() && heldMob.getLeashHolder() == holderWolf
+                && !Leashable.leashableLeashedTo(holderWolf).isEmpty(),
+                "Setup wolf holding another mob's lead");
+            Vec3 holderStart = holderWolf.position();
 
             // Riding pet in a boat (MUST be skipped, mount intact).
             Boat boat = s.spawnBoat(12.5, 2.0, 6.0);
@@ -439,12 +516,19 @@ public class PetRecallWhistleGameTests {
             c.assertValueEqual(countEntitiesOfType(s.level, Parrot.class), preParrotCount, "Zero duplicate parrots spawned");
             c.assertTrue(!standWolf.isOrderedToSit() && !standCat.isOrderedToSit() && !standParrot.isOrderedToSit(),
                 "Recalled pets remain standing");
+            c.assertTrue(standWolf.getTarget() == null, "Recalled wolf target cleared");
+            c.assertTrue(!standWolf.isAngry() && standWolf.getPersistentAngerTarget() == null,
+                "Recalled wolf persistent anger cleared");
 
             assertUnchanged(c, sittingWolf, sittingStart, "sitting wolf");
             c.assertTrue(sittingWolf.isOrderedToSit(), "Sitting wolf stays sitting");
 
             assertUnchanged(c, leashedWolf, leashedStart, "leashed wolf");
             c.assertTrue(leashedWolf.isLeashed() && leashedWolf.getLeashHolder() == knot, "Leash remains intact");
+
+            assertUnchanged(c, holderWolf, holderStart, "lead-holding wolf");
+            c.assertTrue(heldMob.isLeashed() && heldMob.getLeashHolder() == holderWolf,
+                "Reverse lead remains attached to holder wolf");
 
             assertUnchanged(c, ridingWolf, ridingStart, "riding wolf");
             c.assertTrue(ridingWolf.isPassenger() && ridingWolf.getVehicle() == boat, "Boat mount remains intact");
@@ -457,7 +541,7 @@ public class PetRecallWhistleGameTests {
             String msg = recall.allText();
             assertContainsLower(c, msg, "3 recalled", "Recall breakdown recalled count");
             assertContainsLower(c, msg, "1 sitting", "Recall breakdown sitting count");
-            assertContainsLower(c, msg, "1 leashed", "Recall breakdown leashed count");
+            assertContainsLower(c, msg, "2 leashed", "Recall breakdown leashed count (fence + holder)");
             assertContainsLower(c, msg, "1 riding", "Recall breakdown riding count");
             assertContainsLower(c, msg, "1 on shoulder", "Recall breakdown shoulder count");
 
@@ -617,6 +701,203 @@ public class PetRecallWhistleGameTests {
     }
 
     @GameTest(maxTicks = 1200)
+    public void portalHazardStackingCapAndBorderSpawnBox(GameTestHelper c) {
+        run(c, s -> {
+            Joined joined = s.joinSurvivor("pet-r2", 4, 3);
+            ServerPlayer p = joined.player;
+
+            // [P1-1] Surround player with solid walls EXCEPT a single NETHER_PORTAL over obsidian.
+            // Use setQuiet + set AIR above before placing NETHER_PORTAL so updateShape does not pop it.
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (dx == 0 && dz == 0) continue;
+                    s.setQuiet(4 + dx, 1, 3 + dz, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(4 + dx, 2, 3 + dz, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(4 + dx, 3, 3 + dz, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(4 + dx, 4, 3 + dz, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(4 + dx, 5, 3 + dz, Blocks.STONE.defaultBlockState());
+                }
+            }
+            s.setQuiet(5, 1, 3, Blocks.OBSIDIAN.defaultBlockState());
+            s.setQuiet(5, 3, 3, Blocks.AIR.defaultBlockState());
+            s.setQuiet(5, 4, 3, Blocks.AIR.defaultBlockState());
+            BlockPos portalPos = s.setQuiet(5, 2, 3, Blocks.NETHER_PORTAL.defaultBlockState());
+            c.assertTrue(s.level.getBlockState(portalPos).is(Blocks.NETHER_PORTAL),
+                "Precondition: NETHER_PORTAL block placed intact next to player");
+
+            Wolf w0 = s.spawnWolf(p, 12.5, 2.0, 3.5);
+            Vec3 start0 = w0.position();
+            c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w0, portalPos),
+                "[P1-1] isSafeLandingSpot must reject NETHER_PORTAL with open headroom");
+            CompoundTag nbtBeforePortal = GameModes.state(p).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).copy();
+            long savesBeforePortal = PetRecallWhistle.saveCount;
+            CmdResult portalRecall = s.runCmd(joined, "pet recall");
+            c.assertTrue(portalRecall.code() == 0, "[P1-1] /pet recall refuses when only tile is NETHER_PORTAL");
+            assertUnchanged(c, w0, start0, "wolf during NETHER_PORTAL refusal");
+            c.assertValueEqual(PetRecallWhistle.saveCount, savesBeforePortal,
+                "[P1-1] NETHER_PORTAL refusal performs zero saves");
+            c.assertTrue(GameModes.state(p).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).equals(nbtBeforePortal),
+                "[P1-1] NETHER_PORTAL refusal must NOT consume cooldown");
+
+            // Individual hazards with OPEN AIR headroom above (prove isHazardousBlock rejects each one).
+            BlockState[] individualHazards = {
+                Blocks.LAVA.defaultBlockState(),
+                Blocks.MAGMA_BLOCK.defaultBlockState(),
+                Blocks.FIRE.defaultBlockState(),
+                Blocks.SWEET_BERRY_BUSH.defaultBlockState(),
+                Blocks.POWDER_SNOW.defaultBlockState(),
+                Blocks.NETHER_PORTAL.defaultBlockState()
+            };
+            for (BlockState haz : individualHazards) {
+                s.setQuiet(5, 3, 3, Blocks.AIR.defaultBlockState());
+                s.setQuiet(5, 4, 3, Blocks.AIR.defaultBlockState());
+                if (haz.is(Blocks.MAGMA_BLOCK)) {
+                    s.setQuiet(5, 1, 3, Blocks.MAGMA_BLOCK.defaultBlockState());
+                    s.setQuiet(5, 2, 3, Blocks.AIR.defaultBlockState());
+                } else {
+                    s.setQuiet(5, 1, 3, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(5, 2, 3, haz);
+                }
+                c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w0, portalPos),
+                    "Hazard with open AIR headroom must be rejected: " + haz.getBlock());
+            }
+
+            // [P1-2] Convert that single portal tile into the ONLY safe landing tile, spawn 4 standing wolves.
+            s.setQuiet(5, 1, 3, Blocks.STONE.defaultBlockState());
+            BlockPos singleSafe = s.setQuiet(5, 2, 3, Blocks.AIR.defaultBlockState());
+            s.setQuiet(5, 3, 3, Blocks.AIR.defaultBlockState());
+            c.assertTrue(PetRecallWhistle.isSafeLandingSpot(p, s.level, w0, singleSafe),
+                "Precondition: single safe landing tile is valid");
+
+            Wolf w1 = s.spawnWolf(p, 12.5, 2.0, 1.5);
+            Wolf w2 = s.spawnWolf(p, 13.5, 2.0, 2.5);
+            Wolf w3 = s.spawnWolf(p, 13.5, 2.0, 4.5);
+            List<Wolf> fourWolves = List.of(w0, w1, w2, w3);
+            List<Vec3> fourStarts = List.of(start0, w1.position(), w2.position(), w3.position());
+            List<UUID> fourIds = List.of(w0.getUUID(), w1.getUUID(), w2.getUUID(), w3.getUUID());
+            long preWolves = countEntitiesOfType(s.level, Wolf.class);
+
+            CmdResult capRecall = s.runCmd(joined, "pet recall");
+            c.assertTrue(capRecall.code() > 0, "[P1-2] /pet recall succeeds for the 1 available safe tile");
+            int moved = 0;
+            int stayed = 0;
+            for (int i = 0; i < fourWolves.size(); i++) {
+                Wolf w = fourWolves.get(i);
+                c.assertTrue(w.getUUID().equals(fourIds.get(i)) && s.level.getEntity(fourIds.get(i)) == w,
+                    "[P1-2] Original wolf UUID & instance preserved for index " + i);
+                double d = w.position().distanceTo(fourStarts.get(i));
+                if (d > 1.5) moved++;
+                else if (d < 0.05) stayed++;
+            }
+            c.assertValueEqual(moved, 1, "[P1-2] At most 1 wolf moved onto the single safe tile");
+            c.assertValueEqual(stayed, 3, "[P1-2] Remaining 3 wolves stayed safely at their starting positions");
+            c.assertValueEqual(countEntitiesOfType(s.level, Wolf.class), preWolves,
+                "[P1-2] Zero duplicate wolves spawned");
+            assertContainsLower(c, capRecall.allText(), "1 recalled", "[P1-2] Breakdown reports 1 recalled");
+            assertContainsLower(c, capRecall.allText(), "3 unsafe", "[P1-2] Breakdown reports 3 unsafe");
+
+            // [Codex P1-01] Scaled adult wolf (Attributes.SCALE = 3.0) live bounding box rejects 2-block-high alcove.
+            s.setQuiet(5, 4, 3, Blocks.STONE.defaultBlockState()); // 2-block-high headroom (y=2,3 AIR; y=4 STONE).
+            c.assertTrue(PetRecallWhistle.isSafeLandingSpot(p, s.level, w1, singleSafe),
+                "Normal 1.0-scale wolf fits under 2-block-high alcove");
+            Wolf scaledWolf = s.spawnWolf(p, 12.5, 2.0, 5.5);
+            var scaleAttr = scaledWolf.getAttribute(Attributes.SCALE);
+            c.assertTrue(scaleAttr != null, "Wolf has SCALE attribute");
+            scaleAttr.setBaseValue(3.0);
+            scaledWolf.refreshDimensions();
+            c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, scaledWolf, singleSafe),
+                "[Codex P1-01] 3x-scaled wolf live bounding box rejected under 2-block-high alcove");
+
+            // [P1-3] World-border spawnBox AABB check: BlockPos & center inside border, 0.6-wide wolf box outside.
+            s.clearArena();
+            BlockPos edgePos = c.absolutePos(new BlockPos(5, 2, 3));
+            WorldBorder border = s.level.getWorldBorder();
+            double oldCenterX = border.getCenterX();
+            double oldCenterZ = border.getCenterZ();
+            double oldSize = border.getSize();
+            s.onClose(() -> {
+                border.setCenter(oldCenterX, oldCenterZ);
+                border.setSize(oldSize);
+            });
+            try {
+                border.setCenter(edgePos.getX() + 0.5 - 0.85, edgePos.getZ() + 0.5);
+                border.setSize(2.0); // maxX = edgePos.getX() + 0.65; wolf maxX = edgePos.getX() + 0.80.
+                var wolfBox = w1.getType().getSpawnAABB(edgePos.getX() + 0.5, edgePos.getY(), edgePos.getZ() + 0.5);
+                c.assertTrue(border.isWithinBounds(edgePos),
+                    "Precondition: edgePos BlockPos is inside world border");
+                c.assertTrue(!border.isWithinBounds(wolfBox),
+                    "Precondition: wolf 0.6-wide spawnBox protrudes outside world border");
+                c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w1, edgePos),
+                    "[P1-3] isSafeLandingSpot must reject tile whose spawnBox protrudes outside world border");
+            } finally {
+                border.setCenter(oldCenterX, oldCenterZ);
+                border.setSize(oldSize);
+            }
+
+            // [Codex Warm/Cold Chunk Edge] Find a loaded chunk immediately adjacent to an unloaded neighbor.
+            int baseCx = p.chunkPosition().x();
+            int baseCz = p.chunkPosition().z();
+            BlockPos boundaryTile = null;
+            int coldCx = 0;
+            int coldCz = baseCz;
+            for (int dx = 0; dx <= 32 && boundaryTile == null; dx++) {
+                int cx = baseCx + dx;
+                if (PetRecallWhistle.isChunkAndEntitiesLoaded(s.level, cx, baseCz)
+                    && s.level.getChunkSource().getChunkNow(cx + 1, baseCz) == null) {
+                    boundaryTile = new BlockPos((cx << 4) + 15, edgePos.getY(), (baseCz << 4) + 8);
+                    coldCx = cx + 1;
+                }
+            }
+            c.assertTrue(boundaryTile != null, "Located warm/cold chunk edge adjacent to landing box");
+            c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w1, boundaryTile),
+                "[Codex] isSafeLandingSpot rejects loaded chunk edge touching unloaded neighbor");
+            c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, coldCz) == null,
+                "[Codex] Checking warm/cold chunk edge did NOT load cold neighbor");
+
+            // [Codex P1-02] Active NETHER_PORTAL adjacent + safe stone tile -> multi-tick same-level retention.
+            s.clearArena();
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (dx == 0 && dz == 0) continue;
+                    s.setQuiet(4 + dx, 1, 3 + dz, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(4 + dx, 2, 3 + dz, Blocks.STONE.defaultBlockState());
+                    s.setQuiet(4 + dx, 3, 3 + dz, Blocks.STONE.defaultBlockState());
+                }
+            }
+            s.setQuiet(5, 1, 3, Blocks.OBSIDIAN.defaultBlockState());
+            s.setQuiet(5, 3, 3, Blocks.AIR.defaultBlockState());
+            BlockPos adjPortal = s.setQuiet(5, 2, 3, Blocks.NETHER_PORTAL.defaultBlockState());
+            s.setQuiet(3, 1, 3, Blocks.STONE.defaultBlockState());
+            s.setQuiet(3, 2, 3, Blocks.AIR.defaultBlockState());
+            s.setQuiet(3, 3, 3, Blocks.AIR.defaultBlockState());
+            c.assertTrue(s.level.getBlockState(adjPortal).is(Blocks.NETHER_PORTAL), "Adjacent portal intact");
+            // Keep only w1 eligible near distance, sit the others.
+            for (Wolf otherW : List.of(w0, w2, w3, scaledWolf)) {
+                otherW.setOrderedToSit(true);
+                otherW.setInSittingPose(true);
+            }
+            w1.setPos(s.abs(12.5, 2.0, 1.5));
+            w1.setOrderedToSit(false);
+            w1.setInSittingPose(false);
+            UUID w1Id = w1.getUUID();
+            s.clearModeCooldown(p, GameModes.Mode.SURVIVAL);
+            CmdResult retRecall = s.runCmd(joined, "pet recall");
+            c.assertTrue(retRecall.code() > 0, "Recall with adjacent NETHER_PORTAL uses safe stone tile");
+            c.assertTrue(!w1.blockPosition().equals(adjPortal)
+                && !s.level.getBlockState(w1.blockPosition()).is(Blocks.NETHER_PORTAL),
+                "Recalled wolf did NOT land in NETHER_PORTAL");
+            s.later(5, () -> {
+                c.assertTrue(s.level.getEntity(w1Id) == w1 && w1.isAlive() && !w1.isRemoved()
+                    && w1.level() == s.level,
+                    "[Codex P1-02] Recalled wolf remains registered in same ServerLevel 5 ticks later");
+                c.assertTrue(!s.level.getBlockState(w1.blockPosition()).is(Blocks.NETHER_PORTAL),
+                    "[Codex P1-02] Recalled wolf is still outside NETHER_PORTAL 5 ticks later");
+                s.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
     public void friendlyFireProtectionNeverInvulnerableAndExemptions(GameTestHelper c) {
         run(c, s -> {
             Joined ownerJoined = s.joinSurvivor("pet-prot", 2, 2);
@@ -724,6 +1005,33 @@ public class PetRecallWhistleGameTests {
             c.assertTrue(!adminWolf.isAlive() || adminWolf.isRemoved(),
                 "Administrative genericKill removes protected wolf cleanly");
 
+            // [P2-1] With protect ON, Adventure mode disables ALLOW_DAMAGE interception (matches canUse).
+            Wolf advWolf = s.spawnWolf(owner, 3.5, 2.0, 5.5);
+            owner.setGameMode(GameType.ADVENTURE);
+            try {
+                c.assertTrue(ServerLivingEntityEvents.ALLOW_DAMAGE.invoker().allowDamage(advWolf, ownerMelee, 2.0f),
+                    "[P2-1] ALLOW_DAMAGE must not intercept when owner is in Adventure mode");
+            } finally {
+                owner.setGameMode(GameType.SURVIVAL);
+            }
+
+            // [Codex P2-04] Narrow damage scope: owner-attributed explosion is NOT blocked.
+            Wolf explWolf = s.spawnWolf(owner, 2.5, 2.0, 5.5);
+            DamageSource ownerExplosion = s.level.damageSources().explosion(null, owner);
+            c.assertTrue(ServerLivingEntityEvents.ALLOW_DAMAGE.invoker().allowDamage(explWolf, ownerExplosion, 2.0f),
+                "[Codex P2-04] Owner-attributed explosion must NOT be blocked by narrow friendly-fire scope");
+
+            // [Codex P2-06] Sitting protected wolf hit by owner melee keeps 100% HP and stays non-invulnerable.
+            Wolf sitProtWolf = s.spawnWolf(owner, 4.5, 2.0, 3.5);
+            sitProtWolf.setOrderedToSit(true);
+            sitProtWolf.setInSittingPose(true);
+            float sitHp = sitProtWolf.getHealth();
+            c.assertTrue(!ServerLivingEntityEvents.ALLOW_DAMAGE.invoker().allowDamage(sitProtWolf, ownerMelee, 4.0f),
+                "[Codex P2-06] Protected owner melee blocked on sitting wolf");
+            sitProtWolf.hurtServer(s.level, ownerMelee, 4.0f);
+            c.assertTrue(sitProtWolf.getHealth() == sitHp, "Sitting protected wolf HP unchanged");
+            c.assertTrue(!sitProtWolf.isInvulnerable(), "Sitting protected wolf remains non-invulnerable");
+
             // /pet protect off restores owner damage.
             CmdResult off = s.runCmd(ownerJoined, "pet protect off");
             c.assertTrue(off.code() > 0 && !PetRecallWhistle.settings(owner).protect(), "/pet protect off disables protection");
@@ -789,11 +1097,45 @@ public class PetRecallWhistleGameTests {
             CmdResult afterExpired = s.runCmd(joined, "pet recall");
             c.assertTrue(afterExpired.code() > 0, "Expired overworld gameTime cooldown allows recall");
 
-            // Idempotent /pet protect on twice.
+            // [P1-6d] Real no-op save elision proof via PetRecallWhistle.saveCount, /pet protect toggle, and /pet status.
+            long saves = PetRecallWhistle.saveCount;
+            CmdResult offNoop = s.runCmd(joined, "pet protect off");
+            c.assertTrue(offNoop.code() > 0 && !PetRecallWhistle.settings(p).protect(),
+                "/pet protect off when already OFF succeeds");
+            c.assertValueEqual(PetRecallWhistle.saveCount, saves,
+                "[P1-6d] /pet protect off (already OFF) performs zero saves");
+
             CmdResult on1 = s.runCmd(joined, "pet protect on");
+            c.assertTrue(on1.code() > 0 && PetRecallWhistle.settings(p).protect(),
+                "/pet protect on enables protection");
+            c.assertValueEqual(PetRecallWhistle.saveCount, saves + 1L,
+                "[P1-6d] First /pet protect on performs exactly 1 save");
+
             CmdResult on2 = s.runCmd(joined, "pet protect on");
-            c.assertTrue(on1.code() > 0 && on2.code() > 0 && PetRecallWhistle.settings(p).protect(),
+            c.assertTrue(on2.code() > 0 && PetRecallWhistle.settings(p).protect(),
                 "Idempotent /pet protect on twice succeeds");
+            c.assertValueEqual(PetRecallWhistle.saveCount, saves + 1L,
+                "[P1-6d] Repeated /pet protect on performs zero extra saves");
+
+            CmdResult togOff = s.runCmd(joined, "pet protect toggle");
+            c.assertTrue(togOff.code() > 0 && !PetRecallWhistle.settings(p).protect(),
+                "[P3-3b] /pet protect toggle flips ON -> OFF");
+            c.assertValueEqual(PetRecallWhistle.saveCount, saves + 2L,
+                "[P1-6d] /pet protect toggle (ON -> OFF) performs 1 save");
+
+            CmdResult togOn = s.runCmd(joined, "pet protect toggle");
+            c.assertTrue(togOn.code() > 0 && PetRecallWhistle.settings(p).protect(),
+                "[P3-3b] /pet protect toggle flips OFF -> ON");
+            c.assertValueEqual(PetRecallWhistle.saveCount, saves + 3L,
+                "[P1-6d] /pet protect toggle (OFF -> ON) performs 1 save");
+
+            CmdResult petStatus = s.runCmd(joined, "pet status");
+            c.assertTrue(petStatus.code() > 0, "[P3-3b] /pet status succeeds");
+            assertContainsLower(c, petStatus.allText(), "survival", "/pet status reports mode");
+            assertContainsLower(c, petStatus.allText(), "protect=on", "/pet status reports protect=ON");
+            assertContainsLower(c, petStatus.allText(), "loaded", "/pet status reports companion summary");
+            c.assertValueEqual(PetRecallWhistle.saveCount, saves + 3L,
+                "[P1-6d] /pet status performs zero saves");
 
             // Real disconnect -> PlayerPersistence disk reload -> reconnect persists protect=true
             // AND preserves exact original pet UUID without cloning/reconstruction.
@@ -879,6 +1221,20 @@ public class PetRecallWhistleGameTests {
                         GameModes.state(rp).put(PetRecallWhistle.STATE_KEY, badModes.copy());
                         assertFailClosedPreserved(c, s, reloaded, hcWolf, badModes, "modes as StringTag");
 
+                        // [Codex P3-01] Misplaced top-level "protect" key fails closed & preserved.
+                        CompoundTag misplacedProtect = new CompoundTag();
+                        misplacedProtect.putInt("format", 1);
+                        misplacedProtect.put("protect", ByteTag.valueOf((byte) 1));
+                        GameModes.state(rp).put(PetRecallWhistle.STATE_KEY, misplacedProtect.copy());
+                        assertFailClosedPreserved(c, s, reloaded, hcWolf, misplacedProtect, "misplaced top-level protect");
+
+                        // [Codex P3-01] Unknown top-level key fails closed & preserved.
+                        CompoundTag unknownKey = new CompoundTag();
+                        unknownKey.putInt("format", 1);
+                        unknownKey.put("extra", IntTag.valueOf(1));
+                        GameModes.state(rp).put(PetRecallWhistle.STATE_KEY, unknownKey.copy());
+                        assertFailClosedPreserved(c, s, reloaded, hcWolf, unknownKey, "unknown top-level extra key");
+
                         s.succeed();
                     });
             });
@@ -888,6 +1244,7 @@ public class PetRecallWhistleGameTests {
     private static void assertFailClosedPreserved(
             GameTestHelper c, Scenario s, NativeSessionFixture.Joined joined, Wolf ownWolf, CompoundTag expected, String label) {
         ServerPlayer p = joined.player;
+        long savesBefore = PetRecallWhistle.saveCount;
         c.assertTrue(!PetRecallWhistle.writable(p), label + ": writable must be false");
         c.assertTrue(!PetRecallWhistle.settings(p).protect(), label + ": protect must fail closed (false)");
         DamageSource melee = p.level().damageSources().playerAttack(p);
@@ -895,8 +1252,15 @@ public class PetRecallWhistleGameTests {
             label + ": ALLOW_DAMAGE must fail closed (not block damage)");
         CmdResult on = s.runCmd(joined, "pet protect on");
         c.assertTrue(on.code() == 0, label + ": /pet protect on must refuse");
+        CmdResult tog = s.runCmd(joined, "pet protect toggle");
+        c.assertTrue(tog.code() == 0, label + ": /pet protect toggle must refuse");
         CmdResult rec = s.runCmd(joined, "pet recall");
         c.assertTrue(rec.code() == 0, label + ": /pet recall must refuse");
+        CmdResult sit = s.runCmd(joined, "pet sit");
+        c.assertTrue(sit.code() == 0, label + ": /pet sit must refuse");
+        CmdResult stand = s.runCmd(joined, "pet stand");
+        c.assertTrue(stand.code() == 0, label + ": /pet stand must refuse");
+        c.assertValueEqual(PetRecallWhistle.saveCount, savesBefore, label + ": zero saves performed");
         c.assertTrue(GameModes.state(p).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).equals(expected),
             label + ": raw CompoundTag must stay byte-for-byte identical");
     }
@@ -911,6 +1275,16 @@ public class PetRecallWhistleGameTests {
 
             Wolf wolf = s.spawnWolf(owner, 12.5, 2.0, 2.5);
             Vec3 farStart = wolf.position();
+
+            // [P1-6a] Equip real valuable items in hotbar (0), main inventory (9), and offhand before opening menu.
+            // Also call ServerMenu.ensureNavigator so the server's tick-granted Infinity Menu compass in slot 8
+            // is already part of the baseline snapshot across multi-tick menu close/reopen phases.
+            owner.getInventory().setItem(0, new ItemStack(Items.DIAMOND_PICKAXE, 1));
+            owner.getInventory().setItem(9, new ItemStack(Items.GOLDEN_APPLE, 7));
+            owner.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TOTEM_OF_UNDYING, 1));
+            ServerMenu.ensureNavigator(owner);
+            ItemStack[] invSnap = snapshotInventory(owner);
+            ItemStack offhandSnap = owner.getItemBySlot(EquipmentSlot.OFFHAND).copy();
 
             // /pet opens the guarded 27-slot menu.
             CmdResult openBare = s.runCmd(ownerJoined, "pet");
@@ -927,60 +1301,290 @@ public class PetRecallWhistleGameTests {
             ItemStack protectIconBefore = menu.getSlot(PetRecallWhistle.MENU_SLOT_PROTECT).getItem().copy();
             c.assertTrue(!protectIconBefore.isEmpty(), "Protect slot has an icon item");
 
-            // Valid PICKUP click on MENU_SLOT_PROTECT toggles OFF -> ON -> OFF.
+            // [P2-2] canDragTo must return false on both menu and player slots.
+            for (int dragSlot : new int[]{0, PetRecallWhistle.MENU_SLOT_PROTECT, 27, 54}) {
+                Slot slotObj = menu.getSlot(dragSlot);
+                c.assertTrue(!menu.canDragTo(slotObj), "canDragTo must return false for slot " + dragSlot);
+            }
+
+            // Valid PICKUP click on MENU_SLOT_PROTECT toggles OFF -> ON; immediate double-tap is debounced ([Codex P2-07]).
+            long toggleSaves = PetRecallWhistle.saveCount;
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
             c.assertTrue(PetRecallWhistle.settings(owner).protect(), "Menu click toggled protect ON");
+            c.assertValueEqual(PetRecallWhistle.saveCount, toggleSaves + 1L, "First menu toggle saved once");
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "Menu click toggled protect OFF");
+            c.assertTrue(PetRecallWhistle.settings(owner).protect(),
+                "[Codex P2-07] Immediate double-tap on MENU_SLOT_PROTECT is debounced (stays ON)");
+            c.assertValueEqual(PetRecallWhistle.saveCount, toggleSaves + 1L,
+                "[Codex P2-07] Debounced double-tap performs zero extra saves");
 
-            // Invalid clicks MUST be refused without stealing menu items into inventory or mutating state.
+            // [P1-6a] Adversarial attacks with real items equipped — zero saves, zero theft, zero deposits.
+            ItemStack[] menuSnap = snapshotMenu(menu);
+            long savesBeforeAttacks = PetRecallWhistle.saveCount;
             ItemStack stick = new ItemStack(Items.STICK, 1);
             menu.setCarried(stick.copy());
-            menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "Non-empty cursor click refused");
-            c.assertTrue(menu.getCarried().is(Items.STICK), "Cursor stick preserved");
+            for (int attackSlot : new int[]{
+                0,
+                PetRecallWhistle.MENU_SLOT_RECALL,
+                PetRecallWhistle.MENU_SLOT_PROTECT,
+                PetRecallWhistle.MENU_SLOT_SIT,
+                PetRecallWhistle.MENU_SLOT_STAND,
+                PetRecallWhistle.MENU_SLOT_LIST,
+                PetRecallWhistle.MENU_SLOT_CLOSE
+            }) {
+                menu.clicked(attackSlot, 0, ContainerInput.PICKUP, owner);
+            }
+            c.assertTrue(PetRecallWhistle.settings(owner).protect(), "Non-empty cursor click refused");
+            c.assertTrue(owner.containerMenu == menu, "Non-empty cursor click on close refused");
+            c.assertTrue(ItemStack.matches(menu.getCarried(), stick), "Cursor stick preserved");
             menu.setCarried(ItemStack.EMPTY);
 
+            // SWAP with hotbar button 0 and offhand button 40 across menu slots.
+            for (int swapSlot : new int[]{
+                PetRecallWhistle.MENU_SLOT_PROTECT,
+                PetRecallWhistle.MENU_SLOT_RECALL,
+                PetRecallWhistle.MENU_SLOT_LIST
+            }) {
+                menu.clicked(swapSlot, 0, ContainerInput.SWAP, owner);
+                menu.clicked(swapSlot, 40, ContainerInput.SWAP, owner);
+            }
+            // QUICK_MOVE on player inventory slots (main 27, 36; hotbar 54, 62).
+            for (int pSlot : new int[]{27, 36, 54, 62}) {
+                menu.clicked(pSlot, 0, ContainerInput.QUICK_MOVE, owner);
+                c.assertTrue(menu.quickMoveStack(owner, pSlot).isEmpty(),
+                    "quickMoveStack on player slot " + pSlot + " returns EMPTY");
+            }
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.THROW, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "THROW click refused");
-            menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.SWAP, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "SWAP click refused");
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.CLONE, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "CLONE click refused");
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.QUICK_CRAFT, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "QUICK_CRAFT click refused");
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP_ALL, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "PICKUP_ALL click refused");
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 2, ContainerInput.PICKUP, owner);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "Invalid button 2 click refused");
             menu.clicked(-1, 0, ContainerInput.PICKUP, owner);
             menu.clicked(-999, 0, ContainerInput.PICKUP, owner);
             menu.clicked(999, 0, ContainerInput.PICKUP, owner);
-            c.assertTrue(!menu.getSlot(PetRecallWhistle.MENU_SLOT_PROTECT).getItem().isEmpty(), "Menu item not stolen");
-            c.assertTrue(menu.quickMoveStack(owner, PetRecallWhistle.MENU_SLOT_RECALL).isEmpty(),
-                "quickMoveStack returns EMPTY");
-            for (int invSlot = 0; invSlot < owner.getInventory().getContainerSize(); invSlot++) {
-                c.assertTrue(owner.getInventory().getItem(invSlot).isEmpty(),
-                    "Zero menu icons leaked into player inventory slot " + invSlot);
-            }
             menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, other);
-            c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "Foreign player click refused");
+            c.assertTrue(PetRecallWhistle.settings(owner).protect(), "All adversarial & foreign clicks refused");
+            c.assertTrue(menu.quickMoveStack(owner, PetRecallWhistle.MENU_SLOT_RECALL).isEmpty(),
+                "quickMoveStack on menu slot returns EMPTY");
+            c.assertValueEqual(PetRecallWhistle.saveCount, savesBeforeAttacks,
+                "All refused adversarial menu clicks perform zero saves");
+            assertInventoryConserved(c, owner, invSnap, offhandSnap, "After adversarial menu attacks");
+            assertMenuUnchanged(c, menu, menuSnap, "After adversarial menu attacks");
 
-            // Valid menu actions: recall, sit, stand, list, close.
+            // [P1-6b] Valid ContainerInput.QUICK_MOVE on menu buttons (Bedrock touch parity) + [P3-3c] no overlay spam.
+            ownerJoined.drain();
             menu.clicked(PetRecallWhistle.MENU_SLOT_RECALL, 0, ContainerInput.PICKUP, owner);
+            CmdResult recPkts = collectMenuPackets(s, ownerJoined);
             assertRecalled(c, wolf, owner, farStart, "menu recall wolf");
+            c.assertTrue(recPkts.overlay().isEmpty(), "[P3-3c] Menu recall emits zero action-bar overlay");
 
-            menu.clicked(PetRecallWhistle.MENU_SLOT_SIT, 0, ContainerInput.PICKUP, owner);
-            c.assertTrue(wolf.isOrderedToSit(), "Menu sit button sits wolf");
+            menu.clicked(PetRecallWhistle.MENU_SLOT_SIT, 0, ContainerInput.QUICK_MOVE, owner);
+            CmdResult sitPkts = collectMenuPackets(s, ownerJoined);
+            c.assertTrue(wolf.isOrderedToSit(), "Menu QUICK_MOVE sit button sits wolf");
+            c.assertTrue(sitPkts.overlay().isEmpty(), "[P3-3c] Menu QUICK_MOVE sit emits zero action-bar overlay");
 
-            menu.clicked(PetRecallWhistle.MENU_SLOT_STAND, 0, ContainerInput.PICKUP, owner);
-            c.assertTrue(!wolf.isOrderedToSit(), "Menu stand button stands wolf");
+            menu.clicked(PetRecallWhistle.MENU_SLOT_STAND, 0, ContainerInput.QUICK_MOVE, owner);
+            CmdResult standPkts = collectMenuPackets(s, ownerJoined);
+            c.assertTrue(!wolf.isOrderedToSit(), "Menu QUICK_MOVE stand button stands wolf");
+            c.assertTrue(standPkts.overlay().isEmpty(), "[P3-3c] Menu QUICK_MOVE stand emits zero action-bar overlay");
 
             menu.clicked(PetRecallWhistle.MENU_SLOT_LIST, 0, ContainerInput.PICKUP, owner);
             c.assertTrue(owner.containerMenu == menu, "Menu list button refreshes in place");
 
-            menu.clicked(PetRecallWhistle.MENU_SLOT_CLOSE, 0, ContainerInput.PICKUP, owner);
-            c.assertTrue(owner.containerMenu == owner.inventoryMenu, "Menu close button closes screen");
+            // Wait past the 10-tick protect debounce window before testing valid QUICK_MOVE toggle OFF.
+            s.later(12, () -> {
+                ownerJoined.drain();
+                menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.QUICK_MOVE, owner);
+                CmdResult qmProtOff = collectMenuPackets(s, ownerJoined);
+                c.assertTrue(!PetRecallWhistle.settings(owner).protect(), "QUICK_MOVE toggled protect OFF");
+                c.assertTrue(menu.getCarried().isEmpty(), "QUICK_MOVE on protect left cursor empty");
+                c.assertTrue(qmProtOff.overlay().isEmpty(), "[P3-3c] Menu QUICK_MOVE protect OFF emits zero action-bar overlay");
+                assertInventoryConserved(c, owner, invSnap, offhandSnap, "After valid QUICK_MOVE & PICKUP menu actions");
+
+                menu.clicked(PetRecallWhistle.MENU_SLOT_CLOSE, 0, ContainerInput.PICKUP, owner);
+                c.assertTrue(owner.containerMenu == owner.inventoryMenu, "Menu close button closes screen");
+
+                // Wait past debounce again so stale-session refusals are NOT masked by debounce.
+                s.later(12, () -> {
+                    // [P1-6c] Stale menu sessions: closed menu, Adventure, Spectator, replaced connection, mode change.
+                    long staleSaves = PetRecallWhistle.saveCount;
+                    boolean protBeforeStale = PetRecallWhistle.settings(owner).protect();
+                    menu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
+                    c.assertTrue(PetRecallWhistle.settings(owner).protect() == protBeforeStale,
+                        "Closed menu click does not mutate protect");
+                    c.assertValueEqual(PetRecallWhistle.saveCount, staleSaves, "Closed menu click performs zero saves");
+
+                    // Adventure mode invalidates open menu.
+                    c.assertTrue(s.runCmd(ownerJoined, "pet menu").code() > 0, "Reopen menu for Adventure test");
+                    AbstractContainerMenu advMenu = owner.containerMenu;
+                    owner.setGameMode(GameType.ADVENTURE);
+                    try {
+                        c.assertTrue(!advMenu.stillValid(owner), "stillValid is false in Adventure mode");
+                        advMenu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
+                        c.assertTrue(owner.containerMenu == owner.inventoryMenu, "Adventure click closes menu");
+                        c.assertTrue(PetRecallWhistle.settings(owner).protect() == protBeforeStale,
+                            "Adventure click does not mutate protect");
+                        c.assertValueEqual(PetRecallWhistle.saveCount, staleSaves, "Adventure click performs zero saves");
+                    } finally {
+                        owner.setGameMode(GameType.SURVIVAL);
+                    }
+
+                    // Spectator mode invalidates & closes open menu silently.
+                    c.assertTrue(s.runCmd(ownerJoined, "pet menu").code() > 0, "Reopen menu for Spectator test");
+                    AbstractContainerMenu specMenu = owner.containerMenu;
+                    owner.setGameMode(GameType.SPECTATOR);
+                    try {
+                        ownerJoined.drain();
+                        c.assertTrue(!specMenu.stillValid(owner), "stillValid is false in Spectator mode");
+                        specMenu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
+                        CmdResult specPkts = collectMenuPackets(s, ownerJoined);
+                        c.assertTrue(owner.containerMenu == owner.inventoryMenu, "Spectator click closes menu");
+                        c.assertTrue(specPkts.empty(), "Spectator menu click refuses silently");
+                        c.assertTrue(PetRecallWhistle.settings(owner).protect() == protBeforeStale,
+                            "Spectator click does not mutate protect");
+                        c.assertValueEqual(PetRecallWhistle.saveCount, staleSaves, "Spectator click performs zero saves");
+                    } finally {
+                        owner.setGameMode(GameType.SURVIVAL);
+                    }
+
+                    // Replaced owner.connection invalidates open menu.
+                    c.assertTrue(s.runCmd(ownerJoined, "pet menu").code() > 0, "Reopen menu for replaced connection test");
+                    AbstractContainerMenu connMenu = owner.containerMenu;
+                    ServerGamePacketListenerImpl oldConn = owner.connection;
+                    NativePlayConnection dummyWire = new NativePlayConnection(s.level.registryAccess());
+                    try {
+                        owner.connection = new ServerGamePacketListenerImpl(
+                            s.server, dummyWire.connection, owner,
+                            CommonListenerCookie.createInitial(owner.getGameProfile(), false));
+                        c.assertTrue(!connMenu.stillValid(owner), "stillValid is false after connection replaced");
+                        connMenu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
+                        c.assertTrue(PetRecallWhistle.settings(owner).protect() == protBeforeStale,
+                            "Replaced connection click does not mutate protect");
+                        c.assertValueEqual(PetRecallWhistle.saveCount, staleSaves,
+                            "Replaced connection click performs zero saves");
+                    } finally {
+                        owner.connection = oldConn;
+                        dummyWire.channel.finishAndReleaseAll();
+                        owner.closeContainer();
+                    }
+
+                    // Mode switch invalidates open menu.
+                    c.assertTrue(s.runCmd(ownerJoined, "pet menu").code() > 0, "Reopen menu for mode-change test");
+                    AbstractContainerMenu modeMenu = owner.containerMenu;
+                    String origMode = GameModes.state(owner).getStringOr("active", "SURVIVAL");
+                    GameModes.state(owner).putString("active", GameModes.Mode.CREATIVE.name());
+                    try {
+                        c.assertTrue(!modeMenu.stillValid(owner), "stillValid is false after mode change");
+                        modeMenu.clicked(PetRecallWhistle.MENU_SLOT_PROTECT, 0, ContainerInput.PICKUP, owner);
+                        c.assertTrue(owner.containerMenu == owner.inventoryMenu, "Mode change click closes menu");
+                        c.assertTrue(PetRecallWhistle.settings(owner).protect() == protBeforeStale,
+                            "Mode change click does not mutate protect");
+                        c.assertValueEqual(PetRecallWhistle.saveCount, staleSaves, "Mode change click performs zero saves");
+                    } finally {
+                        GameModes.state(owner).putString("active", origMode);
+                    }
+
+                    // Unwritable NBT (format = 99) while menu is open & when opening menu.
+                    s.clearModeCooldown(owner, GameModes.Mode.SURVIVAL);
+                    wolf.setPos(farStart.x, farStart.y, farStart.z);
+                    c.assertTrue(s.runCmd(ownerJoined, "pet menu").code() > 0, "Reopen menu for unwritable NBT test");
+                    AbstractContainerMenu badNbtMenu = owner.containerMenu;
+                    CompoundTag origState = GameModes.state(owner).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).copy();
+                    CompoundTag future = new CompoundTag();
+                    future.putInt("format", 99);
+                    future.putString("future_field", "preserve-me");
+                    GameModes.state(owner).put(PetRecallWhistle.STATE_KEY, future.copy());
+                    try {
+                        long badSaves = PetRecallWhistle.saveCount;
+                        for (int mutSlot : new int[]{
+                            PetRecallWhistle.MENU_SLOT_PROTECT,
+                            PetRecallWhistle.MENU_SLOT_RECALL,
+                            PetRecallWhistle.MENU_SLOT_SIT,
+                            PetRecallWhistle.MENU_SLOT_STAND
+                        }) {
+                            badNbtMenu.clicked(mutSlot, 0, ContainerInput.PICKUP, owner);
+                        }
+                        c.assertValueEqual(PetRecallWhistle.saveCount, badSaves,
+                            "Unwritable NBT clicks while menu open perform zero saves");
+                        c.assertTrue(GameModes.state(owner).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).equals(future),
+                            "Unwritable NBT preserved byte-for-byte after menu clicks");
+                        assertUnchanged(c, wolf, farStart, "wolf during unwritable NBT menu clicks");
+                        c.assertTrue(!wolf.isOrderedToSit(), "Unwritable NBT menu sit click refused");
+                        owner.closeContainer();
+
+                        // Also test opening menu while !writable.
+                        CmdResult reopenBad = s.runCmd(ownerJoined, "pet menu");
+                        if (reopenBad.code() > 0 && owner.containerMenu != owner.inventoryMenu) {
+                            AbstractContainerMenu openedBad = owner.containerMenu;
+                            for (int mutSlot : new int[]{
+                                PetRecallWhistle.MENU_SLOT_PROTECT,
+                                PetRecallWhistle.MENU_SLOT_RECALL,
+                                PetRecallWhistle.MENU_SLOT_SIT,
+                                PetRecallWhistle.MENU_SLOT_STAND
+                            }) {
+                                openedBad.clicked(mutSlot, 0, ContainerInput.PICKUP, owner);
+                            }
+                            owner.closeContainer();
+                        }
+                        c.assertValueEqual(PetRecallWhistle.saveCount, badSaves,
+                            "Unwritable NBT clicks on newly opened menu perform zero saves");
+                        c.assertTrue(GameModes.state(owner).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).equals(future),
+                            "Unwritable NBT preserved byte-for-byte after reopen clicks");
+                        assertUnchanged(c, wolf, farStart, "wolf after unwritable NBT reopen clicks");
+                    } finally {
+                        owner.closeContainer();
+                        GameModes.state(owner).put(PetRecallWhistle.STATE_KEY, origState);
+                    }
+
+                    assertInventoryConserved(c, owner, invSnap, offhandSnap, "End of menuHardeningAndClickValidation");
+                    s.succeed();
+                });
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void alreadyNearSkipAndListPagination(GameTestHelper c) {
+        run(c, s -> {
+            Joined joined = s.joinSurvivor("pet-page", 4, 3);
+            ServerPlayer p = joined.player;
+
+            // [Codex P2-03] Standing wolf already beside owner -> skipped, zero cooldown, zero saves.
+            Wolf nearWolf = s.spawnWolf(p, 4.5, 2.0, 3.5);
+            Vec3 nearStart = nearWolf.position();
+            long savesBefore = PetRecallWhistle.saveCount;
+            CompoundTag nbtBefore = GameModes.state(p).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).copy();
+            CmdResult onlyNear = s.runCmd(joined, "pet recall");
+            c.assertTrue(onlyNear.code() == 0, "[Codex P2-03] Only already-nearby wolf returns 0");
+            assertContainsLower(c, onlyNear.allText(), "1 already here", "[Codex P2-03] Reports 1 already here");
+            assertUnchanged(c, nearWolf, nearStart, "already-nearby wolf");
+            c.assertValueEqual(PetRecallWhistle.saveCount, savesBefore,
+                "[Codex P2-03] Already-nearby no-op performs zero saves");
+            c.assertTrue(GameModes.state(p).getCompoundOrEmpty(PetRecallWhistle.STATE_KEY).equals(nbtBefore),
+                "[Codex P2-03] Already-nearby no-op does not consume cooldown");
+
+            // Add a distant wolf -> recalls distant wolf and skips already-nearby wolf.
+            Wolf farWolf = s.spawnWolf(p, 12.5, 2.0, 3.5);
+            Vec3 farStart = farWolf.position();
+            CmdResult mixed = s.runCmd(joined, "pet recall");
+            c.assertTrue(mixed.code() > 0, "[Codex P2-03] Recall succeeds for distant wolf");
+            assertContainsLower(c, mixed.allText(), "1 recalled", "Mixed recall reports 1 recalled");
+            assertContainsLower(c, mixed.allText(), "1 already here", "Mixed recall reports 1 already here");
+            assertUnchanged(c, nearWolf, nearStart, "already-nearby wolf during mixed recall");
+            assertRecalled(c, farWolf, p, farStart, "distant wolf during mixed recall");
+
+            // [Codex P3-03] Spawn 12 more wolves (14 total) and verify /pet list and /pet list 2 pagination.
+            for (int i = 0; i < 12; i++) {
+                s.spawnWolf(p, 10.5 + (i % 4), 2.0, 1.5 + (i / 4) * 1.2);
+            }
+            CmdResult page1 = s.runCmd(joined, "pet list");
+            c.assertTrue(page1.code() > 0, "/pet list page 1 succeeds");
+            assertContainsLower(c, page1.allText(), "page 1/2", "/pet list reports Page 1/2");
+            assertContainsLower(c, page1.allText(), "/pet list 2", "/pet list hints /pet list 2");
+
+            CmdResult page2 = s.runCmd(joined, "pet list 2");
+            c.assertTrue(page2.code() > 0, "/pet list 2 succeeds");
+            assertContainsLower(c, page2.allText(), "page 2/2", "/pet list 2 reports Page 2/2");
 
             s.succeed();
         });
@@ -1042,7 +1646,23 @@ public class PetRecallWhistleGameTests {
             GameModes.state(p).putString("active", "INVALID_MODE");
             c.assertTrue(s.runCmd(joined, "pet recall").code() == 0, "Invalid mode refuses /pet recall safely");
             c.assertTrue(s.runCmd(joined, "pet protect on").code() == 0, "Invalid mode refuses /pet protect on safely");
-            GameModes.state(p).putString("active", originalMode);
+            // Systemic Codex checks: wrong-type "active" tag fails closed & packed/spawnable bounds rejected.
+            GameModes.state(p).putInt("active", 1);
+            try {
+                c.assertTrue(PetRecallWhistle.safeMode(p) == null,
+                    "Wrong-type active IntTag makes safeMode fail closed (null)");
+                c.assertTrue(!PetRecallWhistle.canUse(p, false),
+                    "Wrong-type active IntTag makes canUse return false");
+                c.assertTrue(s.runCmd(joined, "pet recall").code() == 0, "Wrong-type active tag refuses /pet recall");
+                c.assertTrue(s.runCmd(joined, "pet protect on").code() == 0, "Wrong-type active tag refuses /pet protect on");
+                c.assertTrue(s.runCmd(joined, "pet status").code() == 0, "Wrong-type active tag refuses /pet status");
+            } finally {
+                GameModes.state(p).putString("active", originalMode);
+            }
+            c.assertTrue(!PetRecallWhistle.isInSafeBounds(s.level, new BlockPos(0, 2048, 0)),
+                "isInSafeBounds rejects Y=2048");
+            c.assertTrue(!PetRecallWhistle.isInSafeBounds(s.level, new BlockPos(30_000_000, 64, 0)),
+                "isInSafeBounds rejects X=30_000_000");
 
             // 4. Open container screen & non-empty inventory cursor refused.
             p.openMenu(new SimpleMenuProvider(
