@@ -1,11 +1,14 @@
 package dev.convergence;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -23,6 +26,8 @@ import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -36,6 +41,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.decoration.ArmorStand;
@@ -50,10 +56,10 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Campfire Hearth resting comfort: standing near a lit, unobstructed vanilla campfire or soul
- * campfire in recognized Survival or Hardcore dimensions grants a bounded Regeneration I buff with
- * distinct subtle particles/sound and strict mode-isolated anti-exploit cooldowns persisted across
- * relog.
+ * Campfire Hearth resting comfort: injured players standing near a lit, unobstructed vanilla
+ * campfire or soul campfire in recognized Survival or Hardcore dimensions receive a bounded
+ * Regeneration I buff with distinct subtle particles/sound and strict mode-isolated anti-exploit
+ * cooldowns verified on disk before applying the effect.
  *
  * <p>Distinct from the musical HearthWindow / HearthPostcard features. Purely server-side vanilla+
  * with zero orphan entities and full Java and Bedrock (Geyser) command compatibility.
@@ -80,10 +86,13 @@ final class CampfireHearth {
     static final long COOLDOWN_TICKS = 1200L;
     static final long COMBAT_LOCK_TICKS = 200L;
     static final long REFUSAL_RATE_LIMIT_TICKS = 20L;
+    static final long SAVE_RETRY_BACKOFF_TICKS = 60L;
     static final int MAX_OVERLAY_CODE_POINTS = 120;
 
     private static final String FRIEND_TAG = "convergence_friend";
     private static final String AGENT_TAG = "infinity_agent";
+    private static final String PROTECTED_AREA_MSG = "Campfire Hearth: nearby campfire is in a protected area.";
+    private static final String SAVE_FAILED_MSG = "Campfire Hearth · save failed; please try again.";
 
     private static final Set<String> SURVIVAL_DIMENSIONS = Set.of(
         "minecraft:overworld",
@@ -91,8 +100,6 @@ final class CampfireHearth {
         "minecraft:the_end",
         "convergence:survival");
     private static final String HARDCORE_DIMENSION = "convergence:hardcore";
-
-    private static final String PROTECTED_AREA_MSG = "Campfire Hearth: nearby campfire is in a protected area.";
 
     @FunctionalInterface
     interface EffectApplier {
@@ -104,10 +111,18 @@ final class CampfireHearth {
         boolean mayInteract(ServerPlayer player, ServerLevel level, BlockPos pos);
     }
 
-    record NearbyCampfire(BlockPos pos, boolean protectedArea) {}
+    interface PlayerStore {
+        void save(ServerPlayer p) throws IOException;
+        CompoundTag read(ServerPlayer p) throws IOException;
+    }
 
-    private static final InteractionChecker DEFAULT_INTERACTION_CHECKER =
-        (p, level, pos) -> level.mayInteract(p, pos) && p.mayInteract(level, pos);
+    static final PlayerStore VANILLA_STORE = new PlayerStore() {
+        @Override public void save(ServerPlayer p) { PlayerPersistence.save(p); }
+        @Override public CompoundTag read(ServerPlayer p) throws IOException {
+            Path file = GameModes.savedPlayerFile(p.level().getServer(), p.getUUID());
+            return NbtIo.readCompressed(file, NbtAccounter.create(64L * 1024L * 1024L));
+        }
+    };
 
     record Settings(boolean enabled, Map<String, Long> cooldowns) {
         Settings {
@@ -119,12 +134,20 @@ final class CampfireHearth {
 
     record CombatKey(UUID playerId, GameModes.Mode mode) {}
 
+    record NearbyCampfire(BlockPos pos, boolean protectedArea) {}
+
+    record Eligibility(String statusLabel, String refusalMessage, boolean eligible) {}
+
+    private static final InteractionChecker DEFAULT_INTERACTION_CHECKER =
+        (p, level, pos) -> level.mayInteract(p, pos) && p.mayInteract(level, pos);
+
     private static final Settings DEFAULT_SETTINGS = new Settings(true, Map.of());
     private static final Settings FAIL_CLOSED_SETTINGS = new Settings(false, Map.of());
 
     // Retained across disconnect/reconnect to prevent combat-relog bypass; cleared on SERVER_STOPPED.
     private static final Map<CombatKey, Long> COMBAT_UNTIL = new HashMap<>();
     private static final Map<CombatKey, Long> LAST_REFUSAL_TICK = new HashMap<>();
+    private static final Map<CombatKey, Long> SAVE_BACKOFF_UNTIL = new HashMap<>();
 
     private CampfireHearth() {}
 
@@ -135,34 +158,20 @@ final class CampfireHearth {
             // Keep real combat detection on blocked shield hits (baseDamageTaken > 0), ignore zero-base hits.
             boolean realDamage = damageTaken > 0.0F || baseDamageTaken > 0.0F;
             if (!realDamage) return;
-            if (living instanceof ServerPlayer victim && isCurrentPlayer(victim) && ServerMenu.allowed(victim)
+            if (living instanceof ServerPlayer victim
                 && (source.getEntity() != null || source.getDirectEntity() != null)) {
                 recordCombat(victim);
             }
-            if (source.getEntity() instanceof ServerPlayer attacker && isCurrentPlayer(attacker)
-                && ServerMenu.allowed(attacker)
-                && living != attacker && !(living instanceof ArmorStand)
-                && !living.entityTags().contains(FRIEND_TAG)
-                && !living.entityTags().contains(AGENT_TAG)
-                && !attacker.isCreative() && !attacker.isSpectator()) {
-                recordCombat(attacker);
-            }
+            recordOutgoingCombat(source.getEntity(), living);
         });
+
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) ->
+            recordOutgoingCombat(source.getEntity(), entity));
 
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hit) -> {
             if (hand == InteractionHand.MAIN_HAND
-                && player instanceof ServerPlayer sp && isCurrentPlayer(sp) && ServerMenu.allowed(sp)
-                && !sp.isSpectator() && !sp.isCreative()
-                && sp.gameMode.getGameModeForPlayer() == GameType.SURVIVAL
-                && entity instanceof LivingEntity target && target != sp && target.isAlive()
-                && !target.isInvulnerable() && target.level() == sp.level()
-                && !(target instanceof ArmorStand)
-                && !target.entityTags().contains(FRIEND_TAG)
-                && !target.entityTags().contains(AGENT_TAG)
-                && !(target instanceof TamableAnimal pet && pet.isTame())
-                && !(target instanceof ServerPlayer other
-                    && (other.isCreative() || other.isSpectator() || !sp.canHarmPlayer(other)))) {
-                recordCombat(sp);
+                && entity instanceof LivingEntity target && target.isAlive() && !target.isInvulnerable()) {
+                recordOutgoingCombat(player, target);
             }
             return InteractionResult.PASS;
         });
@@ -214,11 +223,13 @@ final class CampfireHearth {
             long now = Math.max(0L, server.overworld().getGameTime());
             COMBAT_UNTIL.values().removeIf(until -> until <= now);
             LAST_REFUSAL_TICK.values().removeIf(tick -> tick > now || now - tick >= REFUSAL_RATE_LIMIT_TICKS);
+            SAVE_BACKOFF_UNTIL.values().removeIf(until -> until <= now);
         });
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             COMBAT_UNTIL.clear();
             LAST_REFUSAL_TICK.clear();
+            SAVE_BACKOFF_UNTIL.clear();
         });
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
@@ -360,7 +371,7 @@ final class CampfireHearth {
         return sum;
     }
 
-    // ---- Mode-Keyed Forward-Compatible Persistence --------------------------------------------
+    // ---- Mode-Keyed Forward-Compatible Persistence & Verification -----------------------------
 
     /**
      * Strictly validates {@code format = 1} ({@link IntTag}), top-level key allowlist, optional
@@ -452,26 +463,51 @@ final class CampfireHearth {
         return settings(p, mode).cooldowns().getOrDefault(mode.name(), 0L);
     }
 
-    private static boolean writeState(ServerPlayer p, GameModes.Mode mode,
-                                      Boolean modeEnabled, Map<String, Long> cooldowns) {
+    static boolean isSaveBackedOff(ServerPlayer p, GameModes.Mode mode) {
+        if (p == null || mode == null) return false;
+        Long until = SAVE_BACKOFF_UNTIL.get(new CombatKey(p.getUUID(), mode));
+        return until != null && monotonicTick(p) < until;
+    }
+
+    private static void recordSaveBackoff(ServerPlayer p, GameModes.Mode mode) {
+        if (p == null || mode == null) return;
+        SAVE_BACKOFF_UNTIL.put(
+            new CombatKey(p.getUUID(), mode),
+            saturatingAdd(monotonicTick(p), SAVE_RETRY_BACKOFF_TICKS));
+    }
+
+    private static void restoreTag(CompoundTag root, Tag prevTag) {
+        if (prevTag == null) {
+            root.remove(STATE_KEY);
+        } else {
+            root.put(STATE_KEY, prevTag);
+        }
+    }
+
+    private static boolean writeStateVerified(ServerPlayer p, GameModes.Mode mode,
+                                              Boolean modeEnabled, Map<String, Long> cooldowns,
+                                              PlayerStore store) {
         if (!isCurrentPlayer(p) || !ServerMenu.allowed(p) || !writable(p) || mode == null) {
             return false;
         }
+        PlayerStore activeStore = store != null ? store : VANILLA_STORE;
         CompoundTag root = GameModes.state(p);
-        CompoundTag next = root.contains(STATE_KEY)
+        Tag prevTag = root.contains(STATE_KEY) ? root.get(STATE_KEY).copy() : null;
+
+        CompoundTag expected = root.contains(STATE_KEY)
             ? root.getCompoundOrEmpty(STATE_KEY).copy()
             : new CompoundTag();
-        next.putInt(FIELD_FORMAT, FORMAT_VERSION);
+        expected.putInt(FIELD_FORMAT, FORMAT_VERSION);
         if (modeEnabled != null) {
-            CompoundTag emTag = next.contains(FIELD_ENABLED_MODES)
-                ? next.getCompoundOrEmpty(FIELD_ENABLED_MODES).copy()
+            CompoundTag emTag = expected.contains(FIELD_ENABLED_MODES)
+                ? expected.getCompoundOrEmpty(FIELD_ENABLED_MODES).copy()
                 : new CompoundTag();
             emTag.putByte(mode.name(), (byte) (modeEnabled ? 1 : 0));
-            next.put(FIELD_ENABLED_MODES, emTag);
+            expected.put(FIELD_ENABLED_MODES, emTag);
         }
         if (cooldowns != null) {
-            CompoundTag cdTag = next.contains(FIELD_COOLDOWNS)
-                ? next.getCompoundOrEmpty(FIELD_COOLDOWNS).copy()
+            CompoundTag cdTag = expected.contains(FIELD_COOLDOWNS)
+                ? expected.getCompoundOrEmpty(FIELD_COOLDOWNS).copy()
                 : new CompoundTag();
             for (Map.Entry<String, Long> entry : cooldowns.entrySet()) {
                 String key = entry.getKey();
@@ -480,11 +516,26 @@ final class CampfireHearth {
                     cdTag.putLong(key, value);
                 }
             }
-            next.put(FIELD_COOLDOWNS, cdTag);
+            expected.put(FIELD_COOLDOWNS, cdTag);
         }
-        root.put(STATE_KEY, next);
-        PlayerPersistence.save(p);
-        return true;
+
+        root.put(STATE_KEY, expected.copy());
+        try {
+            activeStore.save(p);
+            CompoundTag disk = activeStore.read(p);
+            Tag diskState = disk != null ? disk.getCompoundOrEmpty("InfinityModes").get(STATE_KEY) : null;
+            if (!Objects.equals(expected, diskState)) {
+                restoreTag(root, prevTag);
+                recordSaveBackoff(p, mode);
+                return false;
+            }
+            SAVE_BACKOFF_UNTIL.remove(new CombatKey(p.getUUID(), mode));
+            return true;
+        } catch (IOException | RuntimeException failure) {
+            restoreTag(root, prevTag);
+            recordSaveBackoff(p, mode);
+            return false;
+        }
     }
 
     static long remainingCooldownTicks(ServerPlayer p) {
@@ -500,8 +551,36 @@ final class CampfireHearth {
 
     // ---- Mode-Keyed Combat Lock ---------------------------------------------------------------
 
+    static boolean isCombatTargetExcluded(ServerPlayer attacker, LivingEntity target) {
+        return target == null
+            || target == attacker
+            || target.level() != attacker.level()
+            || target instanceof ArmorStand
+            || target.entityTags().contains(FRIEND_TAG)
+            || target.entityTags().contains(AGENT_TAG)
+            || (target instanceof TamableAnimal pet && pet.isTame())
+            || (target instanceof ServerPlayer other
+                && (other.isCreative() || other.isSpectator() || !attacker.canHarmPlayer(other)));
+    }
+
+    private static void recordOutgoingCombat(Entity rawAttacker, LivingEntity target) {
+        if (!(rawAttacker instanceof ServerPlayer attacker)
+            || !isCurrentPlayer(attacker)
+            || !attacker.isAlive()
+            || attacker.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
+            || isCombatTargetExcluded(attacker, target)) {
+            return;
+        }
+        recordCombat(attacker);
+    }
+
     static void recordCombat(ServerPlayer p) {
-        if (!isCurrentPlayer(p) || !ServerMenu.allowed(p)) return;
+        // Deliberately excludes ServerMenu.allowed(p) so combat during a mode-switch countdown still locks.
+        if (!isCurrentPlayer(p)
+            || !p.isAlive()
+            || p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) {
+            return;
+        }
         GameModes.Mode mode = safeMode(p);
         if ((mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE)
             || mode != GameModes.of(p.level())
@@ -536,6 +615,7 @@ final class CampfireHearth {
         if (id == null) return;
         COMBAT_UNTIL.keySet().removeIf(key -> key.playerId().equals(id));
         LAST_REFUSAL_TICK.keySet().removeIf(key -> key.playerId().equals(id));
+        SAVE_BACKOFF_UNTIL.keySet().removeIf(key -> key.playerId().equals(id));
     }
 
     // ---- Mode, Spatial & Eligibility Guards ---------------------------------------------------
@@ -553,54 +633,71 @@ final class CampfireHearth {
         }
     }
 
-    private static String refusalReason(ServerPlayer p) {
+    static Eligibility assessEligibility(ServerPlayer p) {
         if (!isCurrentPlayer(p) || !ServerMenu.allowed(p)) {
-            return "Hearth unavailable right now.";
+            return new Eligibility("unavailable", "Hearth unavailable right now.", false);
         }
         if (!p.isAlive() || p.isSpectator()) {
-            return "Hearth requires being alive in Survival.";
+            return new Eligibility("unavailable", "Hearth requires being alive in Survival.", false);
         }
         if (p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) {
-            return "Hearth works in Survival only.";
+            return new Eligibility("Survival only", "Hearth works in Survival only.", false);
         }
         GameModes.Mode mode = safeMode(p);
         if (mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE) {
-            return "Hearth works in Survival/Hardcore only.";
+            return new Eligibility("Survival/Hardcore only", "Hearth works in Survival/Hardcore only.", false);
         }
         if (mode != GameModes.of(p.level()) || !isAllowedDimension(p.level(), mode)) {
-            return "Hearth · unsupported dimension.";
+            return new Eligibility("unsupported dimension", "Hearth · unsupported dimension.", false);
         }
         if (p.level().getDifficulty() == Difficulty.PEACEFUL) {
-            return "Hearth disabled on Peaceful.";
+            return new Eligibility("Peaceful", "Hearth disabled on Peaceful.", false);
         }
         if (!InfinityJourney.emptyScreen(p)) {
-            return "Hearth · close open menus first.";
+            return new Eligibility("open menu", "Hearth · close open menus first.", false);
         }
-        if (p.isSleeping() || p.isPassenger() || p.isUnderWater() || p.isOnFire() || p.isInLava()) {
-            return "Hearth · step out of water, fire, lava, bed, or ride.";
+        if (p.isSleeping()) {
+            return new Eligibility("sleeping", "Hearth · wake up before resting.", false);
+        }
+        if (p.isPassenger()) {
+            return new Eligibility("riding", "Hearth · dismount before resting.", false);
+        }
+        if (p.isUnderWater()) {
+            return new Eligibility("underwater", "Hearth · step out of water.", false);
+        }
+        if (p.isOnFire()) {
+            return new Eligibility("burning", "Hearth · put out the fire first.", false);
+        }
+        if (p.isInLava()) {
+            return new Eligibility("in lava", "Hearth · step out of lava.", false);
         }
         if (!writable(p)) {
-            return "Campfire Hearth OFF · saved data invalid (preserved).";
+            return new Eligibility("saved data invalid", "Campfire Hearth OFF · saved data invalid (preserved).", false);
         }
         if (!isEnabled(p, mode)) {
-            return "Hearth OFF · use /hearth on.";
+            return new Eligibility("paused", "Hearth OFF · use /hearth on.", false);
         }
         long combat = remainingCombatLockTicks(p, mode);
         if (combat > 0L) {
-            return "Hearth · combat lock " + formatDuration(combat) + ".";
+            String dur = formatDuration(combat);
+            return new Eligibility("combat " + dur, "Hearth · combat lock " + dur + ".", false);
         }
         long cooldown = remainingCooldownTicks(p, mode);
         if (cooldown > 0L) {
-            return "Hearth · cd " + formatDuration(cooldown) + ".";
+            String dur = formatDuration(cooldown);
+            return new Eligibility("cooldown " + dur, "Hearth · cooldown " + dur + ".", false);
         }
         if (p.getHealth() >= p.getMaxHealth()) {
-            return "Hearth · health already full.";
+            return new Eligibility("full health", "Hearth · health already full.", false);
         }
-        return null;
+        if (hasStrongerOrLongerRegen(p)) {
+            return new Eligibility("stronger Regen", "Hearth · stronger Regen already active.", false);
+        }
+        return new Eligibility("ready", null, true);
     }
 
     static boolean canReceiveComfort(ServerPlayer p) {
-        return refusalReason(p) == null;
+        return assessEligibility(p).eligible();
     }
 
     static boolean hasStrongerOrLongerRegen(ServerPlayer p) {
@@ -609,6 +706,13 @@ final class CampfireHearth {
         return existing != null && (existing.getAmplifier() > BUFF_AMPLIFIER
             || existing.isInfiniteDuration()
             || (existing.getAmplifier() == BUFF_AMPLIFIER && existing.getDuration() >= BUFF_DURATION_TICKS));
+    }
+
+    private static boolean isComfortEffectInstalled(ServerPlayer p) {
+        MobEffectInstance cur = p.getEffect(MobEffects.REGENERATION);
+        return cur != null
+            && cur.getAmplifier() == BUFF_AMPLIFIER
+            && cur.getDuration() >= BUFF_DURATION_TICKS - 1;
     }
 
     static boolean isWithinPackedBounds(BlockPos pos) {
@@ -626,12 +730,17 @@ final class CampfireHearth {
     static boolean isWithinHearthRange(ServerPlayer p, BlockPos pos) {
         if (p == null || pos == null) return false;
         BlockPos origin = p.blockPosition();
-        if (Math.abs(pos.getX() - origin.getX()) > HEARTH_RADIUS
-            || Math.abs(pos.getY() - origin.getY()) > HEARTH_VERTICAL_RADIUS
-            || Math.abs(pos.getZ() - origin.getZ()) > HEARTH_RADIUS) {
+        if (Math.abs(pos.getY() - origin.getY()) > HEARTH_VERTICAL_RADIUS) {
             return false;
         }
-        return p.position().distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) <= MAX_DISTANCE_SQR;
+        double dx = (pos.getX() + 0.5) - p.getX();
+        double dy = (pos.getY() + 0.5) - p.getY();
+        double dz = (pos.getZ() + 0.5) - p.getZ();
+        double horizSqr = dx * dx + dz * dz;
+        if (horizSqr > (double) HEARTH_RADIUS * HEARTH_RADIUS) {
+            return false;
+        }
+        return horizSqr + dy * dy <= MAX_DISTANCE_SQR;
     }
 
     static boolean isCandidateAllowed(ServerPlayer p, ServerLevel level, BlockPos pos) {
@@ -733,7 +842,10 @@ final class CampfireHearth {
     }
 
     static boolean tickPlayer(ServerPlayer p) {
-        if (!canReceiveComfort(p) || hasStrongerOrLongerRegen(p)) return false;
+        if (!isCurrentPlayer(p) || !p.connection.hasClientLoaded() || isSaveBackedOff(p, safeMode(p))) {
+            return false;
+        }
+        if (!canReceiveComfort(p)) return false;
         BlockPos campfirePos = findNearbyLitCampfire(p);
         if (campfirePos == null) return false;
         return applyComfort(p, campfirePos, true);
@@ -741,13 +853,9 @@ final class CampfireHearth {
 
     private static boolean attemptRestAt(ServerPlayer p, BlockPos pos) {
         GameModes.Mode mode = safeMode(p);
-        String reason = refusalReason(p);
-        if (reason != null) {
-            notifyRefusal(p, mode, reason);
-            return false;
-        }
-        if (hasStrongerOrLongerRegen(p)) {
-            notifyRefusal(p, mode, "Hearth · stronger Regen already active.");
+        Eligibility elig = assessEligibility(p);
+        if (!elig.eligible()) {
+            notifyRefusal(p, mode, elig.refusalMessage());
             return false;
         }
         ServerLevel level = p.level();
@@ -761,12 +869,55 @@ final class CampfireHearth {
         return applyComfort(p, pos, false);
     }
 
+    private static void rollbackStagedCooldown(ServerPlayer p, GameModes.Mode mode,
+                                               long stagedUntil, Long prevModeCooldown,
+                                               boolean hadStateBefore, PlayerStore activeStore) {
+        if (!isCurrentPlayer(p) || mode == null) return;
+        CompoundTag root = GameModes.state(p);
+        if (!(root.get(STATE_KEY) instanceof CompoundTag liveTag)) return;
+        if (!(liveTag.get(FIELD_COOLDOWNS) instanceof CompoundTag liveCd)) return;
+        if (!(liveCd.get(mode.name()) instanceof LongTag lt) || lt.value() != stagedUntil) return;
+
+        CompoundTag reverted = liveTag.copy();
+        CompoundTag revertedCd = liveCd.copy();
+        if (prevModeCooldown != null) {
+            revertedCd.putLong(mode.name(), Math.max(0L, prevModeCooldown));
+        } else {
+            revertedCd.remove(mode.name());
+        }
+        if (revertedCd.keySet().isEmpty()) {
+            reverted.remove(FIELD_COOLDOWNS);
+        } else {
+            reverted.put(FIELD_COOLDOWNS, revertedCd);
+        }
+
+        if (!hadStateBefore && !reverted.contains(FIELD_ENABLED)
+            && !reverted.contains(FIELD_ENABLED_MODES) && revertedCd.keySet().isEmpty()) {
+            root.remove(STATE_KEY);
+        } else {
+            root.put(STATE_KEY, reverted);
+        }
+
+        try {
+            activeStore.save(p);
+            activeStore.read(p);
+        } catch (IOException | RuntimeException ignored) {
+            // Keep reverted live state without clobbering unrelated changes; backoff prevents save spam.
+        }
+        recordSaveBackoff(p, mode);
+    }
+
     static boolean applyComfort(ServerPlayer p, BlockPos campfirePos, boolean passive) {
-        return applyComfort(p, campfirePos, passive, ServerPlayer::addEffect);
+        return applyComfort(p, campfirePos, passive, ServerPlayer::addEffect, VANILLA_STORE);
     }
 
     static boolean applyComfort(ServerPlayer p, BlockPos campfirePos, boolean passive, EffectApplier applier) {
-        if (campfirePos == null || !canReceiveComfort(p) || hasStrongerOrLongerRegen(p)) return false;
+        return applyComfort(p, campfirePos, passive, applier, VANILLA_STORE);
+    }
+
+    static boolean applyComfort(ServerPlayer p, BlockPos campfirePos, boolean passive,
+                                EffectApplier applier, PlayerStore store) {
+        if (campfirePos == null || !canReceiveComfort(p)) return false;
         GameModes.Mode mode = safeMode(p);
         if (mode == null) return false;
         ServerLevel level = p.level();
@@ -785,26 +936,39 @@ final class CampfireHearth {
             return false;
         }
 
+        PlayerStore activeStore = store != null ? store : VANILLA_STORE;
         CompoundTag root = GameModes.state(p);
-        Tag prevTag = root.contains(STATE_KEY) ? root.get(STATE_KEY).copy() : null;
-
-        // Save-before-buff: persist mode-keyed cooldown BEFORE applying the effect.
-        long until = saturatingAdd(monotonicTick(p), COOLDOWN_TICKS);
+        boolean hadStateBefore = root.contains(STATE_KEY);
         Settings current = settings(p, mode);
+        Long prevModeCooldown = current.cooldowns().get(mode.name());
+        long stagedUntil = saturatingAdd(monotonicTick(p), COOLDOWN_TICKS);
+
+        // Save-before-buff: persist and verify mode-keyed cooldown BEFORE applying the effect.
         Map<String, Long> nextCooldowns = new HashMap<>(current.cooldowns());
-        nextCooldowns.put(mode.name(), until);
-        if (!writeState(p, mode, null, nextCooldowns)) {
+        nextCooldowns.put(mode.name(), stagedUntil);
+        if (!writeStateVerified(p, mode, null, nextCooldowns, activeStore)) {
+            if (!passive) {
+                notifyRefusal(p, mode, SAVE_FAILED_MSG);
+            }
             return false;
         }
 
-        boolean applied = applier != null ? applier.apply(p, effect) : p.addEffect(effect);
-        if (!applied) {
-            if (prevTag == null) {
-                root.remove(STATE_KEY);
-            } else {
-                root.put(STATE_KEY, prevTag);
+        boolean applied;
+        try {
+            applied = applier != null ? applier.apply(p, effect) : p.addEffect(effect);
+        } catch (RuntimeException ex) {
+            if (!isComfortEffectInstalled(p)) {
+                rollbackStagedCooldown(p, mode, stagedUntil, prevModeCooldown, hadStateBefore, activeStore);
             }
-            PlayerPersistence.save(p);
+            throw ex;
+        }
+        if (!applied) {
+            if (!isComfortEffectInstalled(p)) {
+                rollbackStagedCooldown(p, mode, stagedUntil, prevModeCooldown, hadStateBefore, activeStore);
+            }
+            if (!passive) {
+                notifyRefusal(p, mode, "Hearth · Regeneration could not be applied.");
+            }
             return false;
         }
 
@@ -844,13 +1008,9 @@ final class CampfireHearth {
     static int restCommand(ServerPlayer p, InteractionChecker checker) {
         if (!isCurrentPlayer(p) || p.isSpectator() || !ServerMenu.allowed(p)) return 0;
         GameModes.Mode mode = safeMode(p);
-        String reason = refusalReason(p);
-        if (reason != null) {
-            notifyRefusal(p, mode, reason);
-            return 0;
-        }
-        if (hasStrongerOrLongerRegen(p)) {
-            notifyRefusal(p, mode, "Hearth · stronger Regen already active.");
+        Eligibility elig = assessEligibility(p);
+        if (!elig.eligible()) {
+            notifyRefusal(p, mode, elig.refusalMessage());
             return 0;
         }
         NearbyCampfire found = scanNearbyLitCampfire(p, checker);
@@ -866,6 +1026,10 @@ final class CampfireHearth {
     }
 
     static int setEnabled(ServerPlayer p, boolean enabled) {
+        return setEnabled(p, enabled, VANILLA_STORE);
+    }
+
+    static int setEnabled(ServerPlayer p, boolean enabled, PlayerStore store) {
         if (!isCurrentPlayer(p) || p.isSpectator() || !ServerMenu.allowed(p)) return 0;
         GameModes.Mode mode = safeMode(p);
         if (!p.isAlive()) {
@@ -888,7 +1052,10 @@ final class CampfireHearth {
             notifyPlayer(p, "Hearth already " + (enabled ? "ON" : "OFF") + " · " + mode.name());
             return 1;
         }
-        if (!writeState(p, mode, enabled, null)) return 0;
+        if (!writeStateVerified(p, mode, enabled, null, store)) {
+            notifyRefusal(p, mode, SAVE_FAILED_MSG);
+            return 0;
+        }
         notifyPlayer(p, "Hearth " + (enabled ? "ON" : "OFF") + " · " + mode.name());
         return 1;
     }
@@ -912,7 +1079,7 @@ final class CampfireHearth {
             notifyRefusal(p, mode, "Campfire Hearth OFF · saved data invalid (preserved).");
             return 0;
         }
-        return setEnabled(p, !isEnabled(p, mode));
+        return setEnabled(p, !isEnabled(p, mode), VANILLA_STORE);
     }
 
     static int showStatus(ServerPlayer p) {
@@ -931,47 +1098,30 @@ final class CampfireHearth {
             return 1;
         }
         boolean enabled = isEnabled(p, mode);
-        String stateLabel = enabled ? "ON" : "OFF";
-        ServerLevel level = p.level();
-        String detail;
-        String nearText = null;
         if (!enabled) {
-            detail = "paused";
-        } else if (mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE) {
-            detail = "Survival/Hardcore only";
-        } else if (mode != GameModes.of(level) || !isAllowedDimension(level, mode)) {
-            detail = "unsupported dimension";
-        } else if (level.getDifficulty() == Difficulty.PEACEFUL) {
-            detail = "Peaceful";
-        } else if (p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) {
-            detail = "Survival only";
-        } else {
-            long combat = remainingCombatLockTicks(p, mode);
-            long cooldown = remainingCooldownTicks(p, mode);
-            if (combat > 0L) {
-                detail = "combat " + formatDuration(combat);
-            } else if (cooldown > 0L) {
-                detail = "cd " + formatDuration(cooldown);
-            } else if (p.getHealth() >= p.getMaxHealth()) {
-                detail = "full health";
-            } else {
-                detail = "ready";
-            }
-            NearbyCampfire found = scanNearbyLitCampfire(p, checker);
-            if (found != null && !found.protectedArea() && isChunkLoaded(level, found.pos())) {
-                BlockPos near = found.pos();
-                boolean soul = level.getBlockState(near).is(Blocks.SOUL_CAMPFIRE);
-                double dist = Math.sqrt(p.position().distanceToSqr(
-                    near.getX() + 0.5, near.getY() + 0.5, near.getZ() + 0.5));
-                nearText = (soul ? "soul " : "campfire ") + String.format(Locale.ROOT, "%.1f", dist) + "m";
-            } else if (found != null && found.protectedArea()) {
-                nearText = "protected campfire";
-            } else {
-                nearText = "no campfire";
-            }
+            notifyPlayer(p, "Hearth OFF · " + mode.name() + " · paused");
+            return 1;
         }
-        String msg = "Hearth " + stateLabel + " · " + mode.name() + " · " + detail
-            + (nearText != null ? " · " + nearText : "");
+        Eligibility elig = assessEligibility(p);
+        if (!elig.eligible()) {
+            notifyPlayer(p, "Hearth ON · " + mode.name() + " · " + elig.statusLabel());
+            return 1;
+        }
+        ServerLevel level = p.level();
+        NearbyCampfire found = scanNearbyLitCampfire(p, checker);
+        String msg;
+        if (found != null && !found.protectedArea() && isChunkLoaded(level, found.pos())) {
+            BlockPos near = found.pos();
+            boolean soul = level.getBlockState(near).is(Blocks.SOUL_CAMPFIRE);
+            double dist = Math.sqrt(p.position().distanceToSqr(
+                near.getX() + 0.5, near.getY() + 0.5, near.getZ() + 0.5));
+            String nearText = (soul ? "soul " : "campfire ") + String.format(Locale.ROOT, "%.1f", dist) + "m";
+            msg = "Hearth ON · " + mode.name() + " · ready · " + nearText;
+        } else if (found != null && found.protectedArea()) {
+            msg = "Hearth ON · " + mode.name() + " · protected area · protected campfire";
+        } else {
+            msg = "Hearth ON · " + mode.name() + " · ready · no campfire";
+        }
         notifyPlayer(p, msg);
         return 1;
     }
@@ -980,8 +1130,9 @@ final class CampfireHearth {
         if (!isCurrentPlayer(p) || p.isSpectator() || !ServerMenu.allowed(p)) return 0;
         String clean = sanitize(
             "Campfire Hearth resting comfort (distinct from musical HearthWindow/HearthPostcard): "
-                + "stand within 4m of a lit campfire (or sneak + empty hands click) in Survival/Hardcore "
-                + "for Regen I (6s, 60s cd/mode). "
+                + "injured-only in Survival/Hardcore, outside 10s combat lock. "
+                + "Stand within 4m of a lit campfire (or sneak + empty hands click) "
+                + "for Regen I (6s, 60s cooldown/mode). "
                 + "Commands: /hearth · status · rest · on · off · toggle · help.");
         CommunityServer.say(p, clean);
         p.sendOverlayMessage(Component.literal(capOverlay(
