@@ -44,6 +44,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.inventory.ChestMenu;
@@ -66,6 +67,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public class CampfireHearthGameTests {
     private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
+    private static final int RESTORE = QUIET | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
     private static long ticketSequence = 4100L;
 
     private record CmdOutcome(int result, List<String> chat, List<String> overlay) {}
@@ -213,6 +215,18 @@ public class CampfireHearthGameTests {
             return pig;
         }
 
+        Wolf spawnWolf(double x, double y, double z) {
+            BlockPos origin = c.absolutePos(BlockPos.ZERO);
+            Wolf wolf = EntityTypes.WOLF.create(level, EntitySpawnReason.COMMAND);
+            c.assertTrue(wolf != null, "Wolf created for owned-pet combat-lock exclusion test");
+            wolf.setNoAi(true);
+            wolf.setNoGravity(true);
+            wolf.setPos(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+            c.assertTrue(level.addFreshEntity(wolf), "Wolf added to test level");
+            spawned.add(wolf);
+            return wolf;
+        }
+
         AABB arenaBox() {
             return new AABB(
                 Vec3.atCenterOf(c.absolutePos(new BlockPos(-2, -1, -2))),
@@ -280,7 +294,7 @@ public class CampfireHearthGameTests {
                 clearSpawned();
                 var entries = new ArrayList<>(savedBlocks.entrySet());
                 for (int i = entries.size() - 1; i >= 0; i--) {
-                    level.setBlock(entries.get(i).getKey(), entries.get(i).getValue(), QUIET);
+                    level.setBlock(entries.get(i).getKey(), entries.get(i).getValue(), RESTORE);
                 }
             } finally {
                 for (ChunkPos chunk : leasedChunks) {
@@ -486,8 +500,8 @@ public class CampfireHearthGameTests {
                     CompoundTag saved = GameModes.state(disk).getCompoundOrEmpty(CampfireHearth.STATE_KEY);
                     c.assertTrue(saved.get(CampfireHearth.FIELD_FORMAT) instanceof IntTag fmt
                         && fmt.value() == CampfireHearth.FORMAT_VERSION, "Persisted format is IntTag(1)");
-                    c.assertTrue(saved.get(CampfireHearth.FIELD_ENABLED) instanceof ByteTag en
-                        && en.value() == 1, "Persisted enabled is ByteTag(1)");
+                    c.assertTrue(CampfireHearth.isEnabled(disk, GameModes.Mode.SURVIVAL),
+                        "Default-enabled SURVIVAL remains enabled on disk");
                     c.assertTrue(saved.get(CampfireHearth.FIELD_COOLDOWNS) instanceof CompoundTag,
                         "Persisted cooldowns is CompoundTag");
                     CompoundTag cdMap = (CompoundTag) saved.get(CampfireHearth.FIELD_COOLDOWNS);
@@ -568,7 +582,7 @@ public class CampfireHearthGameTests {
                                 "HARDCORE cooldown preserved untouched after SURVIVAL comfort"
                             );
 
-                            // Overflow-safe saturatingAdd and clamped far-future remainingCooldownTicks.
+                            // Overflow-safe saturatingAdd, exact unclamped remainingCooldownTicks, and formatDuration.
                             c.assertValueEqual(
                                 CampfireHearth.saturatingAdd(Long.MAX_VALUE - 5L, CampfireHearth.COOLDOWN_TICKS),
                                 Long.MAX_VALUE,
@@ -582,11 +596,19 @@ public class CampfireHearthGameTests {
                             GameModes.state(p2).getCompoundOrEmpty(CampfireHearth.STATE_KEY)
                                 .getCompoundOrEmpty(CampfireHearth.FIELD_COOLDOWNS)
                                 .putLong(GameModes.Mode.SURVIVAL.name(), Long.MAX_VALUE);
-                            c.assertValueEqual(
-                                CampfireHearth.remainingCooldownTicks(p2, GameModes.Mode.SURVIVAL),
-                                CampfireHearth.COOLDOWN_TICKS,
-                                "Far-future cooldown clamps safely to COOLDOWN_TICKS"
-                            );
+                            long expectedUnclamped = Long.MAX_VALUE - CampfireHearth.monotonicTick(p2);
+                            long observedUnclamped = CampfireHearth.remainingCooldownTicks(p2, GameModes.Mode.SURVIVAL);
+                            c.assertValueEqual(observedUnclamped, expectedUnclamped,
+                                "Far-future cooldown reports exact remaining ticks (not silently masked as 1200)");
+                            c.assertTrue(observedUnclamped > CampfireHearth.COOLDOWN_TICKS,
+                                "Far-future cooldown exceeds normal 1200-tick cooldown");
+                            c.assertValueEqual(CampfireHearth.formatDuration(1200L), "60s", "1200t formats as 60s");
+                            c.assertValueEqual(CampfireHearth.formatDuration(2400L), "2m", "2400t formats as 2m");
+                            c.assertValueEqual(CampfireHearth.formatDuration(2500L), "2m 5s", "2500t formats as 2m 5s");
+                            c.assertValueEqual(CampfireHearth.formatDuration(72600L), "1h", "72600t formats as 1h");
+                            c.assertValueEqual(CampfireHearth.formatDuration(73200L), "1h 1m", "73200t formats as 1h 1m");
+                            c.assertValueEqual(CampfireHearth.formatDuration(Long.MAX_VALUE), ">99h",
+                                "Long.MAX_VALUE formats overflow-safely as >99h");
                             s.succeed();
                         });
                     });
@@ -712,6 +734,19 @@ public class CampfireHearthGameTests {
                 GameModes.state(p).putString("active", "UNKNOWN_MODE");
                 c.assertTrue(CampfireHearth.safeMode(p) == null, "safeMode catches invalid mode safely");
                 c.assertFalse(CampfireHearth.canReceiveComfort(p), "Invalid mode string fails closed");
+                // Wrong-type "active" NBT tag (IntTag instead of StringTag) must fail closed with zero mutations.
+                GameModes.state(p).putInt("active", 42);
+                c.assertTrue(CampfireHearth.safeMode(p) == null, "safeMode rejects wrong-type active IntTag");
+                c.assertFalse(CampfireHearth.canReceiveComfort(p), "Wrong-type active IntTag blocks comfort");
+                c.assertValueEqual(s.runPlayerCmd(joined, "hearth rest").result(), 0,
+                    "/hearth rest refuses cleanly on wrong-type active IntTag");
+                c.assertValueEqual(s.runPlayerCmd(joined, "hearth off").result(), 0,
+                    "/hearth off refuses cleanly on wrong-type active IntTag");
+                c.assertFalse(GameModes.state(p).contains(CampfireHearth.STATE_KEY),
+                    "Wrong-type active IntTag caused zero STATE_KEY mutations");
+                c.assertTrue(GameModes.state(p).get("active") instanceof IntTag activeInt
+                    && activeInt.value() == 42,
+                    "Wrong-type active IntTag preserved untouched on refusal");
             } finally {
                 GameModes.state(p).putString("active", prevActive);
             }
@@ -843,6 +878,28 @@ public class CampfireHearthGameTests {
             CampfireHearth.findNearbyLitCampfire(p);
             c.assertTrue(s.level.getChunkSource().getChunkNow(farCx, farCz) == null,
                 "Far chunk remained unloaded (zero sync chunk load)");
+
+            // Negative-direction integer-boundary cold-chunk ray (BlockGetter.traverseBlocks t=1.0 trap).
+            double boundaryX = (farCx + 1) * 16.0;
+            double boundaryZ = farCz * 16.0 + 8.0;
+            Vec3 negFrom = new Vec3(boundaryX + 2.0, 64.0, boundaryZ);
+            Vec3 negTo = new Vec3(boundaryX, 64.0, boundaryZ);
+            c.assertFalse(CampfireHearth.allChunksLoaded(s.level, negFrom, negTo),
+                "Negative-direction ray ending on unloaded chunk integer boundary returns false");
+            c.assertTrue(s.level.getChunkSource().getChunkNow(farCx, farCz) == null,
+                "Unloaded chunk stayed unloaded after negative-direction boundary ray");
+
+            // Native packed BlockPos bounds checks.
+            c.assertFalse(CampfireHearth.isWithinPackedBounds(new BlockPos(30_000_000, 0, 0)),
+                "x = 30_000_000 rejected by isWithinPackedBounds");
+            c.assertFalse(CampfireHearth.isWithinPackedBounds(new BlockPos(-30_000_001, 0, 0)),
+                "x = -30_000_001 rejected by isWithinPackedBounds");
+            c.assertFalse(CampfireHearth.isWithinPackedBounds(new BlockPos(0, 2048, 0)),
+                "y = 2048 rejected by isWithinPackedBounds");
+            c.assertFalse(CampfireHearth.isWithinPackedBounds(new BlockPos(0, -2049, 0)),
+                "y = -2049 rejected by isWithinPackedBounds");
+            c.assertFalse(CampfireHearth.isCandidateAllowed(p, s.level, new BlockPos(30_000_000, 64, 0)),
+                "isCandidateAllowed rejects out-of-packed-bounds position");
             s.succeed();
         });
     }
@@ -952,14 +1009,62 @@ public class CampfireHearthGameTests {
             c.assertFalse(GameModes.state(p).contains(CampfireHearth.STATE_KEY),
                 "No-op /hearth on skips writing NBT");
 
-            // Idempotent /hearth off and /hearth on.
+            // Idempotent /hearth off and mode-keyed enabled_modes isolation ([P1-02]).
             c.assertValueEqual(s.runPlayerCmd(j1, "hearth off").result(), 1, "/hearth off succeeds");
-            c.assertFalse(CampfireHearth.settings(p).enabled(), "/hearth off disables comfort");
+            c.assertFalse(CampfireHearth.isEnabled(p, GameModes.Mode.SURVIVAL),
+                "/hearth off disables SURVIVAL");
+            c.assertTrue(CampfireHearth.isEnabled(p, GameModes.Mode.HARDCORE),
+                "/hearth off in SURVIVAL leaves HARDCORE enabled");
+            c.assertFalse(CampfireHearth.settings(p).enabled(), "/hearth off disables current mode comfort");
+            CompoundTag savedOff = GameModes.state(p).getCompoundOrEmpty(CampfireHearth.STATE_KEY);
+            c.assertTrue(savedOff.get(CampfireHearth.FIELD_ENABLED_MODES) instanceof CompoundTag emOff
+                && emOff.getByteOr(GameModes.Mode.SURVIVAL.name(), (byte) 1) == 0,
+                "enabled_modes.SURVIVAL persisted as ByteTag(0)");
             CmdOutcome secondOff = s.runPlayerCmd(j1, "hearth off");
             c.assertValueEqual(secondOff.result(), 1, "Repeated /hearth off is idempotent");
             c.assertFalse(CampfireHearth.settings(p).enabled(), "Still OFF after repeated /hearth off");
 
-            // /hearth toggle flips OFF -> ON -> OFF.
+            // Legacy Round 1 backward compatibility: {format:1, enabled:0b, cooldowns:{}} -> override per mode.
+            CompoundTag legacy = new CompoundTag();
+            legacy.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            legacy.putByte(CampfireHearth.FIELD_ENABLED, (byte) 0);
+            legacy.put(CampfireHearth.FIELD_COOLDOWNS, new CompoundTag());
+            GameModes.state(p).put(CampfireHearth.STATE_KEY, legacy);
+            c.assertTrue(CampfireHearth.writable(p), "Legacy Round 1 format remains writable");
+            c.assertFalse(CampfireHearth.isEnabled(p, GameModes.Mode.SURVIVAL),
+                "Legacy enabled=0b disables SURVIVAL");
+            c.assertFalse(CampfireHearth.isEnabled(p, GameModes.Mode.HARDCORE),
+                "Legacy enabled=0b disables HARDCORE before override");
+            c.assertValueEqual(s.runPlayerCmd(j1, "hearth on").result(), 1,
+                "/hearth on overrides legacy save via enabled_modes.SURVIVAL");
+            c.assertTrue(CampfireHearth.isEnabled(p, GameModes.Mode.SURVIVAL),
+                "SURVIVAL enabled after override");
+            c.assertFalse(CampfireHearth.isEnabled(p, GameModes.Mode.HARDCORE),
+                "HARDCORE retains legacy OFF until toggled in HARDCORE");
+            c.assertValueEqual(GameModes.state(p).getCompoundOrEmpty(CampfireHearth.STATE_KEY)
+                .getIntOr(CampfireHearth.FIELD_FORMAT, -1), 1, "format stays 1 after legacy override");
+            GameModes.state(p).remove(CampfireHearth.STATE_KEY);
+
+            // Open-screen mutation guard ([P1-03]): /hearth on, /hearth off, /hearth toggle refuse while menu open.
+            SimpleContainer menuBox = new SimpleContainer(27);
+            p.openMenu(new SimpleMenuProvider(
+                (sync, inv, who) -> ChestMenu.threeRows(sync, inv, menuBox),
+                Component.literal("Mutation Guard Box")
+            ));
+            CampfireHearth.clearTransientState(p.getUUID());
+            c.assertValueEqual(s.runPlayerCmd(j1, "hearth off").result(), 0,
+                "/hearth off refused while menu is open");
+            c.assertValueEqual(s.runPlayerCmd(j1, "hearth on").result(), 0,
+                "/hearth on refused while menu is open");
+            c.assertValueEqual(s.runPlayerCmd(j1, "hearth toggle").result(), 0,
+                "/hearth toggle refused while menu is open");
+            c.assertFalse(GameModes.state(p).contains(CampfireHearth.STATE_KEY),
+                "Open-screen mutation refusals wrote zero NBT");
+            p.closeContainer();
+
+            // /hearth toggle flips ON -> OFF -> ON.
+            c.assertValueEqual(s.runPlayerCmd(j1, "hearth toggle").result(), 1, "/hearth toggle ON->OFF succeeds");
+            c.assertFalse(CampfireHearth.settings(p).enabled(), "Toggle turned Campfire Hearth OFF");
             c.assertValueEqual(s.runPlayerCmd(j1, "hearth toggle").result(), 1, "/hearth toggle OFF->ON succeeds");
             c.assertTrue(CampfireHearth.settings(p).enabled(), "Toggle turned Campfire Hearth ON");
             CmdOutcome secondOn = s.runPlayerCmd(j1, "hearth on");
@@ -1037,6 +1142,38 @@ public class CampfireHearthGameTests {
             nestedEmpty.putLong("", 10L);
             emptyKeyCooldown.put(CampfireHearth.FIELD_COOLDOWNS, nestedEmpty);
 
+            CompoundTag unknownTopKey = new CompoundTag();
+            unknownTopKey.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            unknownTopKey.putString("unexpected_key", "keep");
+
+            CompoundTag unknownCooldownMode = new CompoundTag();
+            unknownCooldownMode.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            CompoundTag nestedFutureCd = new CompoundTag();
+            nestedFutureCd.putLong("FUTURE_MODE", 100L);
+            unknownCooldownMode.put(CampfireHearth.FIELD_COOLDOWNS, nestedFutureCd);
+
+            CompoundTag badEnabledModesType = new CompoundTag();
+            badEnabledModesType.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            badEnabledModesType.putString(CampfireHearth.FIELD_ENABLED_MODES, "bad");
+
+            CompoundTag unknownEnabledMode = new CompoundTag();
+            unknownEnabledMode.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            CompoundTag nestedFutureEm = new CompoundTag();
+            nestedFutureEm.putByte("FUTURE_MODE", (byte) 1);
+            unknownEnabledMode.put(CampfireHearth.FIELD_ENABLED_MODES, nestedFutureEm);
+
+            CompoundTag badEnabledModeByte = new CompoundTag();
+            badEnabledModeByte.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            CompoundTag nestedBadEmByte = new CompoundTag();
+            nestedBadEmByte.putByte("SURVIVAL", (byte) 2);
+            badEnabledModeByte.put(CampfireHearth.FIELD_ENABLED_MODES, nestedBadEmByte);
+
+            CompoundTag badEnabledModeStr = new CompoundTag();
+            badEnabledModeStr.putInt(CampfireHearth.FIELD_FORMAT, 1);
+            CompoundTag nestedBadEmStr = new CompoundTag();
+            nestedBadEmStr.putString("SURVIVAL", "yes");
+            badEnabledModeStr.put(CampfireHearth.FIELD_ENABLED_MODES, nestedBadEmStr);
+
             List<Map.Entry<String, Tag>> corruptCases = List.of(
                 Map.entry("future format=99", future),
                 Map.entry("non-compound StringTag", StringTag.valueOf("legacy")),
@@ -1045,7 +1182,13 @@ public class CampfireHearthGameTests {
                 Map.entry("cooldowns StringTag", badCooldownsType),
                 Map.entry("cooldowns value StringTag", badCooldownValue),
                 Map.entry("cooldowns negative LongTag", negCooldown),
-                Map.entry("cooldowns empty key", emptyKeyCooldown)
+                Map.entry("cooldowns empty key", emptyKeyCooldown),
+                Map.entry("unknown top-level key", unknownTopKey),
+                Map.entry("cooldowns unknown mode key", unknownCooldownMode),
+                Map.entry("enabled_modes StringTag", badEnabledModesType),
+                Map.entry("enabled_modes unknown mode key", unknownEnabledMode),
+                Map.entry("enabled_modes ByteTag(2)", badEnabledModeByte),
+                Map.entry("enabled_modes value StringTag", badEnabledModeStr)
             );
             for (var entry : corruptCases) {
                 Tag snapshot = entry.getValue().copy();
@@ -1060,6 +1203,18 @@ public class CampfireHearthGameTests {
                 c.assertValueEqual(GameModes.state(p).get(CampfireHearth.STATE_KEY), snapshot,
                     entry.getKey() + " NBT preserved byte-for-byte");
             }
+
+            // Corrupt-NBT refusal throttling ([P1-03]): rapid /hearth on calls emit max 1 refusal.
+            CampfireHearth.clearTransientState(p.getUUID());
+            GameModes.state(p).put(CampfireHearth.STATE_KEY, future.copy());
+            CmdOutcome corrupt1 = s.runPlayerCmd(j1, "hearth on");
+            CmdOutcome corrupt2 = s.runPlayerCmd(j1, "hearth on");
+            c.assertValueEqual(corrupt1.result(), 0, "First corrupt-NBT /hearth on refused");
+            c.assertValueEqual(corrupt2.result(), 0, "Second corrupt-NBT /hearth on refused");
+            c.assertValueEqual(corrupt1.chat().size(), 1, "First corrupt refusal emits 1 chat message");
+            c.assertValueEqual(corrupt1.overlay().size(), 1, "First corrupt refusal emits 1 overlay message");
+            c.assertValueEqual(corrupt2.chat().size() + corrupt2.overlay().size(), 0,
+                "Second rapid corrupt refusal suppressed by 20-tick rate limit");
             GameModes.state(p).remove(CampfireHearth.STATE_KEY);
 
             // Sanitizer & overlay cap checks (including PUA U+E000..U+F8FF and emoji surrogate pairs).
@@ -1116,6 +1271,311 @@ public class CampfireHearthGameTests {
                     s.succeed();
                 });
             });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void dimensionAllowlistRollbackAndAttackExclusions(GameTestHelper c) {
+        run(c, s -> {
+            s.ensureNormalDifficulty();
+            // [P1-01] Dimension allowlist checks.
+            c.assertTrue(CampfireHearth.isAllowedDimensionId("minecraft:overworld", GameModes.Mode.SURVIVAL),
+                "Overworld allowed for SURVIVAL");
+            c.assertTrue(CampfireHearth.isAllowedDimensionId("minecraft:the_nether", GameModes.Mode.SURVIVAL),
+                "Nether allowed for SURVIVAL");
+            c.assertTrue(CampfireHearth.isAllowedDimensionId("minecraft:the_end", GameModes.Mode.SURVIVAL),
+                "End allowed for SURVIVAL");
+            c.assertTrue(CampfireHearth.isAllowedDimensionId("convergence:survival", GameModes.Mode.SURVIVAL),
+                "convergence:survival allowed for SURVIVAL");
+            c.assertTrue(CampfireHearth.isAllowedDimensionId("convergence:hardcore", GameModes.Mode.HARDCORE),
+                "convergence:hardcore allowed for HARDCORE");
+            c.assertFalse(CampfireHearth.isAllowedDimensionId("custom:unknown_realm", GameModes.Mode.SURVIVAL),
+                "Unknown custom dimension rejected for SURVIVAL");
+            c.assertFalse(CampfireHearth.isAllowedDimensionId("custom:unknown_realm", GameModes.Mode.HARDCORE),
+                "Unknown custom dimension rejected for HARDCORE");
+            c.assertFalse(CampfireHearth.isAllowedDimensionId("minecraft:overworld", GameModes.Mode.HARDCORE),
+                "Overworld rejected for HARDCORE");
+            c.assertFalse(CampfireHearth.isAllowedDimensionId("convergence:creative", GameModes.Mode.SURVIVAL),
+                "Creative dimension rejected for SURVIVAL");
+            c.assertTrue(CampfireHearth.isKnownModeDimensionId("convergence:creative", GameModes.Mode.CREATIVE),
+                "convergence:creative recognized as CREATIVE mode dimension");
+            c.assertFalse(CampfireHearth.isKnownModeDimensionId("custom:unknown_realm", GameModes.Mode.CREATIVE),
+                "Unknown custom dimension rejected by isKnownModeDimensionId");
+
+            // [P1-04] applyComfort rollback when EffectApplier returns false (no prior STATE_KEY).
+            BlockPos campfire = s.setCampfire(4, 2, 2, Blocks.CAMPFIRE, true, false);
+            var j1 = s.joinSurvivor("hr-r2rb", 2);
+            ServerPlayer p = j1.player;
+            j1.drain();
+            boolean failedNew = CampfireHearth.applyComfort(p, campfire, false, (player, eff) -> false);
+            c.assertFalse(failedNew, "applyComfort returns false when EffectApplier refuses");
+            c.assertValueEqual(CampfireHearth.remainingCooldownTicks(p), 0L,
+                "Refused EffectApplier rolled back cooldown to 0");
+            c.assertFalse(GameModes.state(p).contains(CampfireHearth.STATE_KEY),
+                "Refused EffectApplier removed newly created STATE_KEY");
+            c.assertFalse(p.hasEffect(MobEffects.REGENERATION),
+                "Refused EffectApplier applied zero Regeneration");
+            List<String> rbChat = new ArrayList<>();
+            List<String> rbOverlay = new ArrayList<>();
+            for (Packet<?> pkt : j1.wire.drain()) {
+                collectSystemMessages(pkt, rbChat, rbOverlay);
+            }
+            c.assertValueEqual(rbChat.size() + rbOverlay.size(), 0,
+                "Refused EffectApplier emitted zero success messages");
+            ServerPlayer diskNew = reloadFromDisk(p);
+            c.assertFalse(GameModes.state(diskNew).contains(CampfireHearth.STATE_KEY),
+                "Rollback persisted cleanly to disk (STATE_KEY absent)");
+
+            // [P1-04] Rollback with pre-existing STATE_KEY restores exact prior compound.
+            CompoundTag prior = new CompoundTag();
+            prior.putInt(CampfireHearth.FIELD_FORMAT, CampfireHearth.FORMAT_VERSION);
+            CompoundTag priorEm = new CompoundTag();
+            priorEm.putByte(GameModes.Mode.HARDCORE.name(), (byte) 0);
+            prior.put(CampfireHearth.FIELD_ENABLED_MODES, priorEm);
+            GameModes.state(p).put(CampfireHearth.STATE_KEY, prior.copy());
+            boolean failedPrior = CampfireHearth.applyComfort(p, campfire, false, (player, eff) -> false);
+            c.assertFalse(failedPrior, "applyComfort returns false with prior STATE_KEY");
+            c.assertValueEqual(GameModes.state(p).get(CampfireHearth.STATE_KEY), prior,
+                "Prior STATE_KEY restored byte-for-byte after rollback");
+            ServerPlayer diskPrior = reloadFromDisk(p);
+            c.assertValueEqual(GameModes.state(diskPrior).get(CampfireHearth.STATE_KEY), prior,
+                "Restored prior STATE_KEY persisted cleanly to disk");
+
+            // [P2-01] AttackEntityCallback exclusions: invulnerable Zombie, Creative player, non-Survival attacker.
+            CampfireHearth.clearTransientState(p.getUUID());
+            Zombie invuln = s.spawnZombie(6.5, 2.0, 2.5);
+            invuln.setPermanentlyInvulnerable(true);
+            AttackEntityCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, invuln, null);
+            c.assertFalse(CampfireHearth.isCombatLocked(p),
+                "Attacking invulnerable Zombie does not trigger combat lock");
+
+            ServerPlayer creativeTarget = s.joinSurvivor("hr-crtgt", 6).player;
+            creativeTarget.setGameMode(GameType.CREATIVE);
+            AttackEntityCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, creativeTarget, null);
+            c.assertFalse(CampfireHearth.isCombatLocked(p),
+                "Attacking Creative player does not trigger combat lock");
+
+            // [P1-X02] Attacking owned tamed Wolf must not trigger a false combat lock.
+            Wolf ownedWolf = s.spawnWolf(5.5, 2.0, 2.5);
+            ownedWolf.tame(p);
+            AttackEntityCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, ownedWolf, null);
+            c.assertFalse(CampfireHearth.isCombatLocked(p),
+                "Attacking owned tamed Wolf does not trigger combat lock");
+
+            Zombie ordinary = s.spawnZombie(7.5, 2.0, 2.5);
+            for (GameType nonSurvival : List.of(GameType.CREATIVE, GameType.SPECTATOR, GameType.ADVENTURE)) {
+                p.setGameMode(nonSurvival);
+                AttackEntityCallback.EVENT.invoker().interact(
+                    p, s.level, InteractionHand.MAIN_HAND, ordinary, null);
+                c.assertFalse(CampfireHearth.isCombatLocked(p),
+                    nonSurvival + " attacker does not trigger combat lock");
+            }
+            p.setGameMode(GameType.SURVIVAL);
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void silentUseBlockPassiveOverlayStatusDistanceAndLava(GameTestHelper c) {
+        run(c, s -> {
+            s.ensureNormalDifficulty();
+            BlockPos campfire = s.setCampfire(4, 2, 2, Blocks.CAMPFIRE, true, false);
+            var j1 = s.joinSurvivor("hr-r2ux", 2);
+            ServerPlayer p = j1.player;
+
+            // [P2-03] Silent UseBlockCallback (InteractionResult.PASS, 0 chat & 0 overlay messages).
+            p.setShiftKeyDown(true);
+            p.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            p.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+
+            p.setGameMode(GameType.SPECTATOR);
+            j1.drain();
+            InteractionResult specClick = UseBlockCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, hitAt(campfire));
+            c.assertValueEqual(specClick, InteractionResult.PASS, "Spectator click returns PASS");
+            List<String> sc = new ArrayList<>(), so = new ArrayList<>();
+            j1.wire.drain().forEach(pkt -> collectSystemMessages(pkt, sc, so));
+            c.assertValueEqual(sc.size() + so.size(), 0, "Spectator click is completely silent");
+
+            p.setGameMode(GameType.CREATIVE);
+            j1.drain();
+            InteractionResult crClick = UseBlockCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, hitAt(campfire));
+            c.assertValueEqual(crClick, InteractionResult.PASS, "Creative click returns PASS");
+            sc.clear(); so.clear();
+            j1.wire.drain().forEach(pkt -> collectSystemMessages(pkt, sc, so));
+            c.assertValueEqual(sc.size() + so.size(), 0, "Creative click is completely silent");
+
+            p.setGameMode(GameType.SURVIVAL);
+            s.server.setDifficulty(Difficulty.PEACEFUL, true);
+            try {
+                j1.drain();
+                InteractionResult pfClick = UseBlockCallback.EVENT.invoker().interact(
+                    p, s.level, InteractionHand.MAIN_HAND, hitAt(campfire));
+                c.assertValueEqual(pfClick, InteractionResult.PASS, "Peaceful click returns PASS");
+                sc.clear(); so.clear();
+                j1.wire.drain().forEach(pkt -> collectSystemMessages(pkt, sc, so));
+                c.assertValueEqual(sc.size() + so.size(), 0, "Peaceful click is completely silent");
+            } finally {
+                s.server.setDifficulty(Difficulty.NORMAL, true);
+            }
+
+            s.runPlayerCmd(j1, "hearth off");
+            j1.drain();
+            InteractionResult offClick = UseBlockCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, hitAt(campfire));
+            c.assertValueEqual(offClick, InteractionResult.PASS, "Hearth-OFF click returns PASS");
+            sc.clear(); so.clear();
+            j1.wire.drain().forEach(pkt -> collectSystemMessages(pkt, sc, so));
+            c.assertValueEqual(sc.size() + so.size(), 0, "Hearth-OFF click is completely silent");
+            s.runPlayerCmd(j1, "hearth on");
+            GameModes.state(p).remove(CampfireHearth.STATE_KEY);
+
+            // UX Polish: /hearth status reports campfire type & distance, and passive tick is overlay-only.
+            CmdOutcome stCamp = s.runPlayerCmd(j1, "hearth status");
+            String stCampText = String.join(" ", stCamp.chat());
+            c.assertTrue(stCampText.contains("SURVIVAL") && stCampText.contains("campfire") && stCampText.contains("m"),
+                "Status near regular campfire includes mode and distance, got: " + stCampText);
+
+            j1.drain();
+            c.assertTrue(CampfireHearth.tickPlayer(p), "Passive tickPlayer triggers regular campfire comfort");
+            sc.clear(); so.clear();
+            j1.wire.drain().forEach(pkt -> collectSystemMessages(pkt, sc, so));
+            c.assertValueEqual(sc.size(), 0, "Passive regular campfire comfort sends ZERO chat messages");
+            c.assertValueEqual(so.size(), 1, "Passive regular campfire comfort sends 1 overlay message");
+            c.assertTrue(so.get(0).contains("Campfire Hearth"),
+                "Regular campfire overlay says Campfire Hearth, got: " + so.get(0));
+
+            // Soul campfire status & passive overlay.
+            p.removeEffect(MobEffects.REGENERATION);
+            GameModes.state(p).remove(CampfireHearth.STATE_KEY);
+            s.setCampfire(4, 2, 2, Blocks.SOUL_CAMPFIRE, true, false);
+            CmdOutcome stSoul = s.runPlayerCmd(j1, "hearth status");
+            String stSoulText = String.join(" ", stSoul.chat());
+            c.assertTrue(stSoulText.contains("SURVIVAL") && stSoulText.contains("soul") && stSoulText.contains("m"),
+                "Status near soul campfire includes soul and distance, got: " + stSoulText);
+
+            j1.drain();
+            c.assertTrue(CampfireHearth.tickPlayer(p), "Passive tickPlayer triggers soul campfire comfort");
+            sc.clear(); so.clear();
+            j1.wire.drain().forEach(pkt -> collectSystemMessages(pkt, sc, so));
+            c.assertValueEqual(sc.size(), 0, "Passive soul campfire comfort sends ZERO chat messages");
+            c.assertValueEqual(so.size(), 1, "Passive soul campfire comfort sends 1 overlay message");
+            c.assertTrue(so.get(0).contains("Soul Hearth"),
+                "Soul campfire overlay says Soul Hearth, got: " + so.get(0));
+
+            // Mid-session extinguish: clearing cooldown + extinguishing prevents subsequent tick & /hearth rest.
+            p.removeEffect(MobEffects.REGENERATION);
+            GameModes.state(p).remove(CampfireHearth.STATE_KEY);
+            s.setCampfire(4, 2, 2, Blocks.SOUL_CAMPFIRE, false, false);
+            CmdOutcome stNone = s.runPlayerCmd(j1, "hearth status");
+            c.assertTrue(String.join(" ", stNone.chat()).contains("no campfire"),
+                "Status away from lit campfires reports no campfire");
+            c.assertFalse(CampfireHearth.tickPlayer(p), "Extinguished campfire blocks tickPlayer");
+            c.assertValueEqual(s.runPlayerCmd(j1, "hearth rest").result(), 0,
+                "Extinguished campfire blocks /hearth rest");
+            c.assertFalse(GameModes.state(p).contains(CampfireHearth.STATE_KEY),
+                "Extinguished refusals wrote zero NBT");
+            c.assertFalse(p.hasEffect(MobEffects.REGENERATION),
+                "Extinguished refusals granted zero Regeneration");
+
+            // [P2-06] Lava guard (remove campfire while lava state settles to prevent tick-0 race).
+            s.set(4, 2, 2, Blocks.AIR.defaultBlockState());
+            s.set(2, 2, 2, Blocks.LAVA.defaultBlockState());
+            s.set(2, 3, 2, Blocks.LAVA.defaultBlockState());
+            s.later(3, () -> {
+                s.setCampfire(4, 2, 2, Blocks.CAMPFIRE, true, false);
+                c.assertTrue(p.isInLava(), "Player is in lava for guard check");
+                c.assertFalse(CampfireHearth.canReceiveComfort(p), "In-lava player blocked");
+                c.assertFalse(CampfireHearth.tickPlayer(p), "In-lava tickPlayer returns false");
+                c.assertFalse(GameModes.state(p).contains(CampfireHearth.STATE_KEY),
+                    "In-lava refusal wrote zero NBT");
+                c.assertFalse(p.hasEffect(MobEffects.REGENERATION),
+                    "In-lava refusal granted zero Regeneration");
+                p.clearFire();
+                s.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void hardcoreModeComfortAndCombatLockIsolation(GameTestHelper c) {
+        run(c, s -> {
+            s.ensureNormalDifficulty();
+            // [P2-06] Combat-lock mode isolation: locking SURVIVAL does NOT lock HARDCORE.
+            ServerPlayer pSurv = s.joinSurvivor("hr-hc-iso", 2).player;
+            CampfireHearth.recordCombat(pSurv);
+            c.assertTrue(CampfireHearth.isCombatLocked(pSurv, GameModes.Mode.SURVIVAL),
+                "SURVIVAL combat lock recorded");
+            c.assertFalse(CampfireHearth.isCombatLocked(pSurv, GameModes.Mode.HARDCORE),
+                "SURVIVAL combat lock does not leak to HARDCORE");
+
+            // Real HARDCORE world comfort & cooldown isolation.
+            var jHc = s.joinSurvivor("hr-hc", 6);
+            ServerPlayer hc = jHc.player;
+            GameModes.switchNow(hc, GameModes.Mode.HARDCORE, null);
+            s.onClose(() -> GameModes.cancelPending(hc));
+
+            s.await("Hardcore mode entry", 240, () ->
+                GameModes.current(hc) == GameModes.Mode.HARDCORE
+                    && GameModes.of(hc.level()) == GameModes.Mode.HARDCORE,
+                () -> s.later(2, () -> {
+                    ServerLevel hcLevel = hc.level();
+                    c.assertTrue(CampfireHearth.isAllowedDimension(hcLevel, GameModes.Mode.HARDCORE),
+                        "Hardcore dimension recognized by isAllowedDimension");
+                    BlockPos base = hc.blockPosition();
+                    BlockPos hcFire = base.offset(2, 0, 0);
+                    BlockPos hcFloor = hcFire.below();
+                    BlockPos hcMid = base.offset(1, 0, 0);
+                    BlockPos hcMidTop = hcMid.above();
+                    BlockPos hcFireTop = hcFire.above();
+                    Map<BlockPos, BlockState> hcSaved = new LinkedHashMap<>();
+                    for (BlockPos bp : List.of(hcFloor, hcMid, hcMidTop, hcFire, hcFireTop)) {
+                        hcSaved.put(bp, hcLevel.getBlockState(bp));
+                    }
+                    s.onClose(() -> {
+                        var entries = new ArrayList<>(hcSaved.entrySet());
+                        for (int i = entries.size() - 1; i >= 0; i--) {
+                            hcLevel.setBlock(entries.get(i).getKey(), entries.get(i).getValue(), RESTORE);
+                        }
+                    });
+                    hcLevel.setBlock(hcFloor, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    hcLevel.setBlock(hcMid, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    hcLevel.setBlock(hcMidTop, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    hcLevel.setBlock(hcFireTop, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    hcLevel.setBlock(hcFire, Blocks.CAMPFIRE.defaultBlockState()
+                        .setValue(CampfireBlock.LIT, true)
+                        .setValue(CampfireBlock.WATERLOGGED, false), Block.UPDATE_CLIENTS);
+
+                    hc.setGameMode(GameType.SURVIVAL);
+                    hc.removeEffect(MobEffects.REGENERATION);
+                    hc.setHealth(12.0F);
+                    GameModes.state(hc).remove(CampfireHearth.STATE_KEY);
+                    CampfireHearth.clearTransientState(hc.getUUID());
+
+                    c.assertValueEqual(CampfireHearth.findNearbyLitCampfire(hc), hcFire,
+                        "Hardcore lit campfire discovered");
+                    c.assertTrue(CampfireHearth.tickPlayer(hc),
+                        "Hardcore player receives campfire comfort");
+                    assertRegenComfort(c, hc, "Hardcore campfire comfort");
+                    c.assertTrue(CampfireHearth.remainingCooldownTicks(hc, GameModes.Mode.HARDCORE) > 0L,
+                        "HARDCORE cooldown recorded");
+                    c.assertValueEqual(CampfireHearth.remainingCooldownTicks(hc, GameModes.Mode.SURVIVAL), 0L,
+                        "HARDCORE comfort leaves SURVIVAL cooldown empty");
+                    c.assertFalse(CampfireHearth.tickPlayer(hc),
+                        "HARDCORE cooldown blocks immediate re-trigger");
+
+                    // Combat lock in HARDCORE does not lock SURVIVAL.
+                    CampfireHearth.recordCombat(hc);
+                    c.assertTrue(CampfireHearth.isCombatLocked(hc, GameModes.Mode.HARDCORE),
+                        "HARDCORE combat lock recorded");
+                    c.assertFalse(CampfireHearth.isCombatLocked(hc, GameModes.Mode.SURVIVAL),
+                        "HARDCORE combat lock does not leak to SURVIVAL");
+                    s.succeed();
+                }));
         });
     }
 }
