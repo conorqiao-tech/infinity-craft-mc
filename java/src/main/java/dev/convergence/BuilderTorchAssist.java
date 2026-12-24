@@ -1,5 +1,7 @@
 package dev.convergence;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,6 +23,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
@@ -34,20 +37,26 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.HoneycombItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CopperBulbBlock;
 import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.WeatheringCopper;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * Opt-in server-side Vanilla+ smart torch placement helper and light-level checker.
@@ -68,6 +77,8 @@ final class BuilderTorchAssist {
     static final long REFUSAL_COOLDOWN_TICKS = 20L;
     static final int TICK_INTERVAL = 4;
     static final double MAX_RAYCAST_DISTANCE = 6.0;
+    static final double MAX_PLACE_REACH = MAX_RAYCAST_DISTANCE + 1.5;
+    static final double MAX_PLACE_REACH_SQR = MAX_PLACE_REACH * MAX_PLACE_REACH;
     static final int MAX_OVERLAY_CODE_POINTS = 120;
     static final int MAIN_INVENTORY_SIZE = 36;
 
@@ -102,7 +113,8 @@ final class BuilderTorchAssist {
         BLOCKED,
         GUARD_DENIED,
         CORRUPT_STATE,
-        ROLLBACK_FAILED
+        ROLLBACK_FAILED,
+        ROLLBACK_INCOMPLETE
     }
 
     @FunctionalInterface
@@ -115,6 +127,7 @@ final class BuilderTorchAssist {
         boolean consume(ServerPlayer player, int slot);
     }
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("BuilderTorchAssist");
     private static final Settings DEFAULT_SETTINGS = new Settings(false, false, false, DEFAULT_THRESHOLD);
     private static final Set<String> ALLOWED_TOP_KEYS = Set.of("format", "modes");
     private static final Set<String> ALLOWED_MODE_ENTRY_KEYS = Set.of(
@@ -123,6 +136,7 @@ final class BuilderTorchAssist {
     private static final Set<String> VALID_MODE_KEYS = buildValidModeKeys();
     private static final Map<PlayerModeKey, Long> LAST_PLACE_TICK = new HashMap<>();
     private static final Map<PlayerModeKey, Long> LAST_REFUSAL_TICK = new HashMap<>();
+    private static final Set<PlayerModeKey> OUT_OF_TORCHES_NOTIFIED = new HashSet<>();
 
     private static Set<String> buildValidModeKeys() {
         Set<String> keys = new HashSet<>();
@@ -141,7 +155,9 @@ final class BuilderTorchAssist {
             UUID id = handler.player.getUUID();
             var joined = server.getPlayerList().getPlayer(id);
             if (joined == null || joined == handler.player) {
-                removePlayerRuntimeState(id);
+                long now = server.overworld() != null ? Math.max(0L, server.overworld().getGameTime()) : 0L;
+                pruneExpiredRuntimeState(now);
+                OUT_OF_TORCHES_NOTIFIED.removeIf(k -> id.equals(k.playerId()));
             }
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearRuntimeState());
@@ -150,6 +166,8 @@ final class BuilderTorchAssist {
                 .executes(ctx -> showStatus(ctx.getSource().getPlayerOrException()))
                 .then(Commands.literal("status")
                     .executes(ctx -> showStatus(ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("help")
+                    .executes(ctx -> showHelp(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("toggle")
                     .executes(ctx -> toggleEnabled(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("on")
@@ -187,10 +205,16 @@ final class BuilderTorchAssist {
 
     // ---- Runtime state cleanup ---------------------------------------------------------------
 
+    private static void pruneExpiredRuntimeState(long now) {
+        LAST_PLACE_TICK.values().removeIf(tick -> tick == null || now < tick || now - tick >= PLACE_COOLDOWN_TICKS);
+        LAST_REFUSAL_TICK.values().removeIf(tick -> tick == null || now < tick || now - tick >= REFUSAL_COOLDOWN_TICKS);
+    }
+
     private static void removePlayerRuntimeState(UUID playerId) {
         if (playerId == null) return;
         LAST_PLACE_TICK.keySet().removeIf(k -> playerId.equals(k.playerId()));
         LAST_REFUSAL_TICK.keySet().removeIf(k -> playerId.equals(k.playerId()));
+        OUT_OF_TORCHES_NOTIFIED.removeIf(k -> playerId.equals(k.playerId()));
     }
 
     static void resetCooldown(UUID playerId) {
@@ -200,6 +224,21 @@ final class BuilderTorchAssist {
     static void clearRuntimeState() {
         LAST_PLACE_TICK.clear();
         LAST_REFUSAL_TICK.clear();
+        OUT_OF_TORCHES_NOTIFIED.clear();
+    }
+
+    static long monotonicTick(ServerPlayer p) {
+        if (p == null) return 0L;
+        ServerLevel level = p.level();
+        MinecraftServer server = level.getServer();
+        if (server != null && server.overworld() != null) {
+            return Math.max(0L, server.overworld().getGameTime());
+        }
+        return Math.max(0L, level.getGameTime());
+    }
+
+    private static boolean isCooldownActive(Long lastTick, long now, long cooldownTicks) {
+        return lastTick != null && now >= lastTick && now - lastTick < cooldownTicks;
     }
 
     // ---- Identity, mode, & text safety -------------------------------------------------------
@@ -207,6 +246,10 @@ final class BuilderTorchAssist {
     static GameModes.Mode safeMode(ServerPlayer p) {
         if (p == null) return null;
         try {
+            CompoundTag root = GameModes.state(p);
+            if (root == null || (root.contains("active") && !(root.get("active") instanceof StringTag))) {
+                return null;
+            }
             return GameModes.current(p);
         } catch (IllegalStateException badMode) {
             return null;
@@ -320,6 +363,12 @@ final class BuilderTorchAssist {
         p.sendOverlayMessage(Component.literal(clean));
     }
 
+    private static void notifyPlayerSplit(ServerPlayer p, String chatMessage, String overlayMessage) {
+        if (isSpectatorSilent(p)) return;
+        CommunityServer.say(p, capOverlay(chatMessage));
+        p.sendOverlayMessage(Component.literal(capOverlay(overlayMessage)));
+    }
+
     private static void notifyOverlay(ServerPlayer p, String message) {
         if (isSpectatorSilent(p)) return;
         p.sendOverlayMessage(Component.literal(capOverlay(message)));
@@ -329,9 +378,9 @@ final class BuilderTorchAssist {
         if (!isCurrentPlayer(p) || isSpectatorSilent(p)) return;
         GameModes.Mode keyMode = mode != null ? mode : GameModes.of(p.level());
         PlayerModeKey key = new PlayerModeKey(p.getUUID(), keyMode);
-        long now = p.level().getGameTime();
+        long now = monotonicTick(p);
         Long last = LAST_REFUSAL_TICK.get(key);
-        if (last != null && now - last >= 0L && now - last < REFUSAL_COOLDOWN_TICKS) {
+        if (isCooldownActive(last, now, REFUSAL_COOLDOWN_TICKS)) {
             return;
         }
         LAST_REFUSAL_TICK.put(key, now);
@@ -458,10 +507,42 @@ final class BuilderTorchAssist {
             + " · " + modeKey(mode);
     }
 
+    private static String formatSettingsOverlay(Settings cfg) {
+        return "TorchAssist " + onOff(cfg.enabled())
+            + " · auto=" + onOff(cfg.autoPlace())
+            + " · sky=" + onOff(cfg.skipOpenSky())
+            + " · thr=" + cfg.threshold();
+    }
+
+    static int showHelp(ServerPlayer p) {
+        if (!isCurrentPlayer(p) || isSpectatorSilent(p)) return 0;
+        CommunityServer.say(p, "TorchAssist · /torchassist [status|help|on|off|toggle]");
+        CommunityServer.say(p, "Modes · auto [on|off] · skipsky [on|off] · threshold <0..13>");
+        CommunityServer.say(p, "Tools · check · scan [1..8] · place (works while OFF)");
+        notifyOverlay(p, "TorchAssist · on|off|place|check|scan");
+        return 1;
+    }
+
+    private static boolean checkMutateSettings(ServerPlayer p, GameModes.Mode mode) {
+        if (!isCurrentPlayer(p)
+            || isSpectatorSilent(p)
+            || !ServerMenu.allowed(p)
+            || mode == null
+            || !isKnownAnyModeDimension(p.level())
+            || mode != GameModes.of(p.level())) {
+            return false;
+        }
+        if (!InfinityJourney.emptyScreen(p)) {
+            notifyRefusal(p, mode, "Close open menu before changing TorchAssist settings.");
+            return false;
+        }
+        return true;
+    }
+
     static int toggleEnabled(ServerPlayer p) {
         GameModes.Mode mode = safeMode(p);
         if (isSpectatorSilent(p)) return 0;
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         if (hasCorruptState(p)) {
             notifyRefusal(p, mode, "TorchAssist disabled: saved state invalid (data preserved).");
             return 0;
@@ -473,18 +554,18 @@ final class BuilderTorchAssist {
     static int setEnabled(ServerPlayer p, boolean enabled) {
         if (isSpectatorSilent(p)) return 0;
         GameModes.Mode mode = safeMode(p);
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         Settings cur = settings(p, mode);
         Settings next = new Settings(enabled, cur.autoPlace(), cur.skipOpenSky(), cur.threshold());
         if (!saveSettings(p, mode, next)) return 0;
-        notifyPlayer(p, formatSettings(mode, next));
+        notifyPlayerSplit(p, formatSettings(mode, next), formatSettingsOverlay(next));
         return 1;
     }
 
     static int toggleAutoPlace(ServerPlayer p) {
         if (isSpectatorSilent(p)) return 0;
         GameModes.Mode mode = safeMode(p);
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         if (hasCorruptState(p)) {
             notifyRefusal(p, mode, "TorchAssist disabled: saved state invalid (data preserved).");
             return 0;
@@ -496,19 +577,19 @@ final class BuilderTorchAssist {
     static int setAutoPlace(ServerPlayer p, boolean autoPlace) {
         if (isSpectatorSilent(p)) return 0;
         GameModes.Mode mode = safeMode(p);
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         Settings cur = settings(p, mode);
         boolean nextEnabled = autoPlace || cur.enabled();
         Settings next = new Settings(nextEnabled, autoPlace, cur.skipOpenSky(), cur.threshold());
         if (!saveSettings(p, mode, next)) return 0;
-        notifyPlayer(p, formatSettings(mode, next));
+        notifyPlayerSplit(p, formatSettings(mode, next), formatSettingsOverlay(next));
         return 1;
     }
 
     static int toggleSkipOpenSky(ServerPlayer p) {
         if (isSpectatorSilent(p)) return 0;
         GameModes.Mode mode = safeMode(p);
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         if (hasCorruptState(p)) {
             notifyRefusal(p, mode, "TorchAssist disabled: saved state invalid (data preserved).");
             return 0;
@@ -520,11 +601,11 @@ final class BuilderTorchAssist {
     static int setSkipOpenSky(ServerPlayer p, boolean skipOpenSky) {
         if (isSpectatorSilent(p)) return 0;
         GameModes.Mode mode = safeMode(p);
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         Settings cur = settings(p, mode);
         Settings next = new Settings(cur.enabled(), cur.autoPlace(), skipOpenSky, cur.threshold());
         if (!saveSettings(p, mode, next)) return 0;
-        notifyPlayer(p, formatSettings(mode, next));
+        notifyPlayerSplit(p, formatSettings(mode, next), formatSettingsOverlay(next));
         return 1;
     }
 
@@ -535,11 +616,11 @@ final class BuilderTorchAssist {
             return 0;
         }
         GameModes.Mode mode = safeMode(p);
-        if (!canMutateSettings(p, mode)) return 0;
+        if (!checkMutateSettings(p, mode)) return 0;
         Settings cur = settings(p, mode);
         Settings next = new Settings(cur.enabled(), cur.autoPlace(), cur.skipOpenSky(), threshold);
         if (!saveSettings(p, mode, next)) return 0;
-        notifyPlayer(p, formatSettings(mode, next));
+        notifyPlayerSplit(p, formatSettings(mode, next), formatSettingsOverlay(next));
         return 1;
     }
 
@@ -555,19 +636,32 @@ final class BuilderTorchAssist {
             return 1;
         }
         Settings cfg = settings(p, mode);
-        String stock = isCreativePlayer(p) ? "Creative" : ("torches=" + countVanillaTorches(p));
+        boolean creative = isCreativePlayer(p);
+        int torches = creative ? 0 : countVanillaTorches(p);
+        String stock = creative ? "Creative" : ("torches=" + torches);
+        String compactStock = creative ? "CR" : ("t=" + torches);
         ServerLevel level = p.level();
         BlockPos feet = p.blockPosition();
-        String lightPart = isLoadedPos(level, feet)
+        boolean loaded = isLoadedPos(level, feet);
+        String lightPart = loaded
             ? (" · block=" + level.getBrightness(LightLayer.BLOCK, feet)
                 + " sky=" + level.getBrightness(LightLayer.SKY, feet))
             : " · light=unloaded";
-        notifyPlayer(p, "TorchAssist " + onOff(cfg.enabled())
+        String compactLight = loaded
+            ? (" · b=" + level.getBrightness(LightLayer.BLOCK, feet)
+                + " s=" + level.getBrightness(LightLayer.SKY, feet))
+            : " · unloaded";
+        String chat = "TorchAssist " + onOff(cfg.enabled())
             + " · auto=" + onOff(cfg.autoPlace())
             + " · skipsky=" + onOff(cfg.skipOpenSky())
             + " · thr=" + cfg.threshold()
             + " · " + stock
-            + lightPart);
+            + lightPart;
+        String overlay = "TorchAssist " + onOff(cfg.enabled())
+            + " · auto=" + onOff(cfg.autoPlace())
+            + " · " + compactStock
+            + compactLight;
+        notifyPlayerSplit(p, chat, overlay);
         return 1;
     }
 
@@ -637,22 +731,34 @@ final class BuilderTorchAssist {
             return 0;
         }
 
-        // Try raycasted face first (floor or horizontal wall).
+        // Try raycasted face first (direct replaceable grass, or floor/horizontal wall face).
         BlockHitResult hit = raycastLoaded(p, level, MAX_RAYCAST_DISTANCE);
         PlaceResult firstResult = null;
         BlockPos attemptedPos = null;
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-            BlockState torchState = torchStateForHit(hit);
-            BlockPos targetPos = hit.getBlockPos().relative(hit.getDirection());
+            BlockPos hitPos = hit.getBlockPos();
+            BlockState hitState = isLoadedPos(level, hitPos) ? level.getBlockState(hitPos) : null;
+            BlockState torchState;
+            BlockPos targetPos;
+            BlockHitResult effectiveHit;
+            if (isDryGroundCover(hitState)) {
+                torchState = Blocks.TORCH.defaultBlockState();
+                targetPos = hitPos;
+                effectiveHit = buildSyntheticHit(hitPos, torchState);
+            } else {
+                torchState = torchStateForHit(hit);
+                targetPos = hitPos.relative(hit.getDirection());
+                effectiveHit = hit;
+            }
             if (torchState != null) {
                 attemptedPos = targetPos;
-                firstResult = placeTorchInternalWithHit(p, level, targetPos, torchState, hit, null, null, null);
+                firstResult = placeTorchInternalWithHit(p, level, targetPos, torchState, effectiveHit, null, null, null);
                 if (firstResult == PlaceResult.PLACED) {
                     notifyPlaced(p, level, targetPos);
                     return 1;
                 }
                 if (firstResult != PlaceResult.INVALID_TARGET) {
-                    notifyRefusal(p, mode, describeResult(firstResult));
+                    notifyRefusal(p, mode, describeResult(firstResult, targetPos));
                     return 0;
                 }
             }
@@ -668,7 +774,8 @@ final class BuilderTorchAssist {
             return 1;
         }
         PlaceResult report = firstResult != null && firstResult != PlaceResult.INVALID_TARGET ? firstResult : feetResult;
-        notifyRefusal(p, mode, describeResult(report));
+        BlockPos reportPos = firstResult != null && firstResult != PlaceResult.INVALID_TARGET ? attemptedPos : feet;
+        notifyRefusal(p, mode, describeResult(report, reportPos));
         if (attemptedPos != null && isLoadedPos(level, attemptedPos)) {
             clearGhostTorch(p, level, attemptedPos, -1);
         }
@@ -678,13 +785,17 @@ final class BuilderTorchAssist {
     private static void notifyPlaced(ServerPlayer p, ServerLevel level, BlockPos pos) {
         if (isSpectatorSilent(p)) return;
         String lightPart = isLoadedPos(level, pos)
-            ? (" · block=" + level.getBrightness(LightLayer.BLOCK, pos)
-                + " sky=" + level.getBrightness(LightLayer.SKY, pos))
+            ? (" · b=" + level.getBrightness(LightLayer.BLOCK, pos)
+                + " s=" + level.getBrightness(LightLayer.SKY, pos))
             : "";
-        notifyOverlay(p, "Torch placed " + pos.getX() + "," + pos.getY() + "," + pos.getZ() + lightPart);
+        notifyOverlay(p, "Torch " + pos.getX() + "," + pos.getY() + "," + pos.getZ() + lightPart);
     }
 
     private static String describeResult(PlaceResult result) {
+        return describeResult(result, null);
+    }
+
+    private static String describeResult(PlaceResult result, BlockPos pos) {
         return switch (result) {
             case PLACED -> "Torch placed.";
             case ALREADY_LIT -> "Already lit (above threshold).";
@@ -696,15 +807,39 @@ final class BuilderTorchAssist {
             case GUARD_DENIED -> "TorchAssist denied here.";
             case CORRUPT_STATE -> "Saved state invalid (data preserved).";
             case ROLLBACK_FAILED -> "Placement rolled back (stock error).";
+            case ROLLBACK_INCOMPLETE -> pos != null
+                ? "TorchAssist rollback incomplete at " + pos.getX() + "," + pos.getY() + "," + pos.getZ() + " — check block."
+                : "TorchAssist rollback incomplete — check block.";
         };
     }
 
     // ---- Light sampling, raycasting, & bounded area scan -------------------------------------
 
+    static boolean isPackablePos(BlockPos pos) {
+        return pos != null
+            && pos.getX() >= -30_000_000 && pos.getX() <= 29_999_999
+            && pos.getZ() >= -30_000_000 && pos.getZ() <= 29_999_999
+            && pos.getY() >= -2048 && pos.getY() <= 2047;
+    }
+
     static boolean isLoadedPos(ServerLevel level, BlockPos pos) {
-        return level != null && pos != null
+        return level != null && isPackablePos(pos)
             && level.isInWorldBounds(pos)
             && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+    }
+
+    private static boolean isWithinReach(ServerPlayer p, BlockPos pos) {
+        return p != null && pos != null
+            && p.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) <= MAX_PLACE_REACH_SQR;
+    }
+
+    private static boolean isSupportSpatiallyAllowed(ServerPlayer p, ServerLevel level, BlockPos supportPos) {
+        return supportPos != null
+            && isLoadedPos(level, supportPos)
+            && level.areEntitiesLoaded(ChunkPos.pack(supportPos))
+            && level.getWorldBorder().isWithinBounds(supportPos)
+            && level.mayInteract(p, supportPos)
+            && p.mayInteract(level, supportPos);
     }
 
     static boolean hasHorizontalNeighborChunksLoaded(ServerLevel level, BlockPos pos) {
@@ -716,17 +851,29 @@ final class BuilderTorchAssist {
     }
 
     static boolean allChunksLoaded(ServerLevel level, Vec3 from, Vec3 to) {
+        if (level == null || from == null || to == null) return false;
+        if (!Double.isFinite(from.x) || !Double.isFinite(from.y) || !Double.isFinite(from.z)
+            || !Double.isFinite(to.x) || !Double.isFinite(to.y) || !Double.isFinite(to.z)) {
+            return false;
+        }
+        Boolean ok = BlockGetter.traverseBlocks(from, to, level, (lvl, pos) -> {
+            if (!isPackablePos(pos)) return Boolean.FALSE;
+            if (lvl.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+                return Boolean.FALSE;
+            }
+            return null;
+        }, lvl -> Boolean.TRUE);
+        if (!Boolean.TRUE.equals(ok)) return false;
+
         double sx = Mth.lerp(-1.0E-7, from.x, to.x);
         double sz = Mth.lerp(-1.0E-7, from.z, to.z);
         double ex = Mth.lerp(-1.0E-7, to.x, from.x);
         double ez = Mth.lerp(-1.0E-7, to.z, from.z);
-        int minCx = Math.min(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int maxCx = Math.max(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int minCz = Math.min(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        int maxCz = Math.max(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        for (int cx = minCx; cx <= maxCx; cx++) {
-            for (int cz = minCz; cz <= maxCz; cz++) {
-                if (level.getChunkSource().getChunkNow(cx, cz) == null) return false;
+        int[] xs = {Mth.floor(from.x), Mth.floor(to.x), Mth.floor(sx), Mth.floor(ex)};
+        int[] zs = {Mth.floor(from.z), Mth.floor(to.z), Mth.floor(sz), Mth.floor(ez)};
+        for (int i = 0; i < xs.length; i++) {
+            if (level.getChunkSource().getChunkNow(xs[i] >> 4, zs[i] >> 4) == null) {
+                return false;
             }
         }
         return true;
@@ -866,14 +1013,20 @@ final class BuilderTorchAssist {
         return total;
     }
 
+    private static boolean isDryGroundCover(BlockState state) {
+        return state != null
+            && state.getFluidState().isEmpty()
+            && !state.isSignalSource()
+            && (state.is(Blocks.SHORT_GRASS)
+                || state.is(Blocks.FERN)
+                || state.is(Blocks.DEAD_BUSH));
+    }
+
     static boolean isReplaceableForTorch(BlockState state) {
         if (state == null) return false;
         if (!state.getFluidState().isEmpty()) return false;
         if (state.isSignalSource()) return false;
-        return state.isAir()
-            || state.is(Blocks.SHORT_GRASS)
-            || state.is(Blocks.FERN)
-            || state.is(Blocks.DEAD_BUSH);
+        return state.isAir() || isDryGroundCover(state);
     }
 
     static BlockState torchStateForHit(BlockHitResult hit) {
@@ -964,6 +1117,171 @@ final class BuilderTorchAssist {
         return result.consumesAction();
     }
 
+    /**
+     * Predicts the exact BlockState MC 26.4-snapshot-5 StandingAndWallBlockItem.getPlacementState
+     * will choose for Items.TORCH given the player's current yaw/pitch and hit context.
+     */
+    static BlockState predictPlacedTorchState(
+        ServerLevel level,
+        ServerPlayer p,
+        BlockPos pos,
+        BlockHitResult hit,
+        InteractionHand hand,
+        ItemStack useStack
+    ) {
+        if (level == null || p == null || pos == null || hit == null || hand == null || useStack == null) {
+            return null;
+        }
+        UseOnContext useCtx = new UseOnContext(level, p, hand, useStack, hit) {};
+        BlockPlaceContext placeCtx = new BlockPlaceContext(useCtx);
+        if (!placeCtx.getClickedPos().equals(pos)) {
+            return null;
+        }
+        Direction[] looking = placeCtx.getNearestLookingDirections();
+        BlockState wallCandidate = predictWallTorchState(level, pos, looking);
+        BlockState chosen = null;
+        for (Direction dir : looking) {
+            if (dir == Direction.UP) continue; // attachmentDirection (DOWN).getOpposite()
+            BlockState candidate = (dir == Direction.DOWN)
+                ? Blocks.TORCH.defaultBlockState()
+                : wallCandidate;
+            if (candidate == null) continue;
+            BlockPos candidateSupport = torchSupportPos(pos, candidate);
+            if (candidateSupport == null || !isLoadedPos(level, candidateSupport)) continue;
+            if (candidate.canSurvive(level, pos)) {
+                chosen = candidate;
+                break;
+            }
+        }
+        if (chosen == null) return null;
+        return level.isUnobstructed(chosen, pos, CollisionContext.empty()) ? chosen : null;
+    }
+
+    private static BlockState predictWallTorchState(
+        ServerLevel level,
+        BlockPos pos,
+        Direction[] lookingDirections
+    ) {
+        BlockState base = Blocks.WALL_TORCH.defaultBlockState();
+        for (Direction dir : lookingDirections) {
+            if (!dir.getAxis().isHorizontal()) continue;
+            Direction facing = dir.getOpposite();
+            BlockPos support = pos.relative(facing.getOpposite());
+            if (!isLoadedPos(level, support)) continue;
+            BlockState candidate = base.setValue(WallTorchBlock.FACING, facing);
+            if (candidate.canSurvive(level, pos)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    static boolean isProtectedSupportBlock(ServerLevel level, BlockPos supportPos, BlockState state) {
+        if (state == null || state.isSignalSource()) return true;
+        if (level != null && supportPos != null && isLoadedPos(level, supportPos)
+            && level.getBlockEntity(supportPos) != null) {
+            return true;
+        }
+        if (state.is(BlockTags.DOORS)
+            || state.is(BlockTags.TRAPDOORS)
+            || state.is(BlockTags.FENCE_GATES)
+            || state.is(BlockTags.BUTTONS)
+            || state.is(BlockTags.PRESSURE_PLATES)
+            || state.is(BlockTags.ANVIL)
+            || state.is(BlockTags.CAULDRONS)
+            || state.is(BlockTags.BEDS)
+            || state.is(BlockTags.CANDLES)
+            || state.is(BlockTags.FLOWER_POTS)
+            || state.is(BlockTags.RAILS)) {
+            return true;
+        }
+        Block block = state.getBlock();
+        if (block instanceof CopperBulbBlock) return true;
+        return state.is(Blocks.STONECUTTER)
+            || state.is(Blocks.GRINDSTONE)
+            || state.is(Blocks.LOOM)
+            || state.is(Blocks.CARTOGRAPHY_TABLE)
+            || state.is(Blocks.SMITHING_TABLE)
+            || state.is(Blocks.FLETCHING_TABLE)
+            || state.is(Blocks.CRAFTING_TABLE)
+            || state.is(Blocks.ENCHANTING_TABLE)
+            || state.is(Blocks.BREWING_STAND)
+            || state.is(Blocks.BEACON)
+            || state.is(Blocks.LECTERN)
+            || state.is(Blocks.JUKEBOX)
+            || state.is(Blocks.BELL)
+            || state.is(Blocks.COMPOSTER)
+            || state.is(Blocks.RESPAWN_ANCHOR)
+            || state.is(Blocks.CAKE)
+            || state.is(Blocks.DRAGON_EGG)
+            || state.is(Blocks.END_PORTAL_FRAME)
+            || state.is(Blocks.CAMPFIRE)
+            || state.is(Blocks.SOUL_CAMPFIRE)
+            || state.is(Blocks.NOTE_BLOCK)
+            || state.is(Blocks.LEVER)
+            || state.is(Blocks.PISTON)
+            || state.is(Blocks.STICKY_PISTON)
+            || state.is(Blocks.PISTON_HEAD)
+            || state.is(Blocks.MOVING_PISTON)
+            || state.is(Blocks.REDSTONE_LAMP)
+            || state.is(Blocks.TNT)
+            || state.is(Blocks.OBSERVER)
+            || state.is(Blocks.REDSTONE_WIRE)
+            || state.is(Blocks.REPEATER)
+            || state.is(Blocks.COMPARATOR)
+            || state.is(Blocks.TRIPWIRE_HOOK)
+            || state.is(Blocks.TRIPWIRE)
+            || state.is(Blocks.TARGET)
+            || state.is(Blocks.DAYLIGHT_DETECTOR)
+            || state.is(Blocks.SCULK_SENSOR)
+            || state.is(Blocks.CALIBRATED_SCULK_SENSOR);
+    }
+
+    private static boolean isAxeVanillaActionBlock(BlockState state) {
+        if (state == null) return false;
+        Block block = state.getBlock();
+        return state.is(BlockTags.LOGS)
+            || state.is(BlockTags.BAMBOO_BLOCKS)
+            || state.is(BlockTags.COPPER)
+            || state.is(BlockTags.COPPER_CHESTS)
+            || state.is(BlockTags.COPPER_GOLEM_STATUES)
+            || block instanceof WeatheringCopper
+            || WeatheringCopper.getPrevious(block).isPresent()
+            || HoneycombItem.WAX_OFF_BY_BLOCK.get().containsKey(block);
+    }
+
+    private static boolean isShovelVanillaActionBlock(BlockState state) {
+        if (state == null) return false;
+        return state.is(Blocks.GRASS_BLOCK)
+            || state.is(Blocks.DIRT)
+            || state.is(Blocks.COARSE_DIRT)
+            || state.is(Blocks.PODZOL)
+            || state.is(Blocks.MYCELIUM)
+            || state.is(Blocks.ROOTED_DIRT)
+            || state.is(Blocks.DIRT_PATH)
+            || state.is(Blocks.CAMPFIRE)
+            || state.is(Blocks.SOUL_CAMPFIRE);
+    }
+
+    static boolean restoreBlockState(
+        ServerLevel level,
+        BlockPos pos,
+        BlockState previousState,
+        BlockPlacer restorer
+    ) {
+        if (level == null || pos == null || previousState == null) return false;
+        BlockPlacer effectiveRestorer = restorer != null
+            ? restorer
+            : (lvl, target, state) -> lvl.setBlock(target, state, Block.UPDATE_ALL);
+        try {
+            boolean restored = effectiveRestorer.place(level, pos, previousState);
+            return restored && level.getBlockState(pos).equals(previousState);
+        } catch (RuntimeException rollbackEx) {
+            LOGGER.warn("TorchAssist rollback threw at {},{},{}", pos.getX(), pos.getY(), pos.getZ(), rollbackEx);
+            return false;
+        }
+    }
+
     static PlaceResult placeTorchInternal(
         ServerPlayer p,
         ServerLevel level,
@@ -986,6 +1304,20 @@ final class BuilderTorchAssist {
         BlockPlacer placer,
         TorchConsumer consumer
     ) {
+        return placeTorchInternalWithRollback(p, level, pos, torchState, hit, hand, placer, consumer, null);
+    }
+
+    static PlaceResult placeTorchInternalWithRollback(
+        ServerPlayer p,
+        ServerLevel level,
+        BlockPos pos,
+        BlockState torchState,
+        BlockHitResult hit,
+        InteractionHand hand,
+        BlockPlacer placer,
+        TorchConsumer consumer,
+        BlockPlacer restorer
+    ) {
         if (p == null || level == null) return PlaceResult.GUARD_DENIED;
         if (hasCorruptState(p)) {
             clearGhostTorch(p, level, pos, -1);
@@ -1004,27 +1336,31 @@ final class BuilderTorchAssist {
             clearGhostTorch(p, level, pos, -1);
             return PlaceResult.INVALID_TARGET;
         }
-        if (!level.isInWorldBounds(pos)
+        if (!isPackablePos(pos)
+            || !level.isInWorldBounds(pos)
             || !level.getWorldBorder().isWithinBounds(pos)
             || !hasHorizontalNeighborChunksLoaded(level, pos)
-            || !isLoadedPos(level, supportPos)
+            || !isWithinReach(p, pos)
             || !level.areEntitiesLoaded(ChunkPos.pack(pos))
             || !level.mayInteract(p, pos)
-            || !p.mayInteract(level, pos)) {
+            || !p.mayInteract(level, pos)
+            || !isSupportSpatiallyAllowed(p, level, supportPos)) {
             clearGhostTorch(p, level, pos, -1);
             return PlaceResult.GUARD_DENIED;
         }
 
         PlayerModeKey cooldownKey = new PlayerModeKey(p.getUUID(), mode);
-        long now = level.getGameTime();
+        long now = monotonicTick(p);
         Long lastPlace = LAST_PLACE_TICK.get(cooldownKey);
-        if (lastPlace != null && now - lastPlace >= 0L && now - lastPlace < PLACE_COOLDOWN_TICKS) {
+        if (isCooldownActive(lastPlace, now, PLACE_COOLDOWN_TICKS)) {
             clearGhostTorch(p, level, pos, -1);
             return PlaceResult.COOLDOWN;
         }
 
         BlockState supportState = level.getBlockState(supportPos);
-        if (supportState.isAir() || supportState.canBeReplaced()) {
+        if (supportState.isAir()
+            || supportState.canBeReplaced()
+            || isProtectedSupportBlock(level, supportPos, supportState)) {
             clearGhostTorch(p, level, pos, -1);
             return PlaceResult.INVALID_TARGET;
         }
@@ -1059,6 +1395,7 @@ final class BuilderTorchAssist {
                 clearGhostTorch(p, level, pos, -1);
                 return PlaceResult.NO_TORCH_STOCK;
             }
+            OUT_OF_TORCHES_NOTIFIED.remove(cooldownKey);
             // Operate on a copy so stock is only deducted after placement succeeds via consumer.
             useStack = p.getInventory().getItem(slot).copy();
         }
@@ -1067,6 +1404,28 @@ final class BuilderTorchAssist {
             ? hand
             : (slot == Inventory.SLOT_OFFHAND ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
         BlockHitResult effectiveHit = hit != null ? hit : buildSyntheticHit(pos, torchState);
+
+        // Predict the exact block StandingAndWallBlockItem will attach to BEFORE calling useOn
+        // so yaw/pitch orientation divergence cannot touch protected/out-of-border/unloaded neighbors.
+        if (placer == null) {
+            BlockState predictedState = predictPlacedTorchState(level, p, pos, effectiveHit, effectiveHand, useStack);
+            BlockPos predictedSupport = torchSupportPos(pos, predictedState);
+            if (predictedState == null || predictedSupport == null) {
+                clearGhostTorch(p, level, pos, slot);
+                return PlaceResult.INVALID_TARGET;
+            }
+            if (!isSupportSpatiallyAllowed(p, level, predictedSupport)) {
+                clearGhostTorch(p, level, pos, slot);
+                return PlaceResult.GUARD_DENIED;
+            }
+            BlockState predictedSupportState = level.getBlockState(predictedSupport);
+            if (predictedSupportState.isAir()
+                || predictedSupportState.canBeReplaced()
+                || isProtectedSupportBlock(level, predictedSupport, predictedSupportState)) {
+                clearGhostTorch(p, level, pos, slot);
+                return PlaceResult.INVALID_TARGET;
+            }
+        }
 
         boolean placed = placer != null
             ? placer.place(level, pos, torchState)
@@ -1077,9 +1436,14 @@ final class BuilderTorchAssist {
         }
         if (placer == null) {
             BlockState afterState = level.getBlockState(pos);
-            if (!afterState.is(Blocks.TORCH) && !afterState.is(Blocks.WALL_TORCH)) {
+            BlockPos actualSupport = torchSupportPos(pos, afterState);
+            if ((!afterState.is(Blocks.TORCH) && !afterState.is(Blocks.WALL_TORCH))
+                || actualSupport == null
+                || !isSupportSpatiallyAllowed(p, level, actualSupport)
+                || isProtectedSupportBlock(level, actualSupport, level.getBlockState(actualSupport))) {
+                boolean restored = restoreBlockState(level, pos, previousState, restorer);
                 clearGhostTorch(p, level, pos, slot);
-                return PlaceResult.BLOCKED;
+                return restored ? PlaceResult.BLOCKED : PlaceResult.ROLLBACK_INCOMPLETE;
             }
         }
 
@@ -1087,16 +1451,17 @@ final class BuilderTorchAssist {
             TorchConsumer effectiveConsumer = consumer != null ? consumer : BuilderTorchAssist::defaultConsumeTorch;
             boolean consumed = effectiveConsumer.consume(p, slot);
             if (!consumed) {
-                level.setBlock(pos, previousState, Block.UPDATE_ALL);
+                boolean restored = restoreBlockState(level, pos, previousState, restorer);
                 clearGhostTorch(p, level, pos, slot);
-                return PlaceResult.ROLLBACK_FAILED;
+                return restored ? PlaceResult.ROLLBACK_FAILED : PlaceResult.ROLLBACK_INCOMPLETE;
             }
         }
 
         LAST_PLACE_TICK.put(cooldownKey, now);
-        p.getInventory().setChanged();
-        p.inventoryMenu.broadcastChanges();
-        PlayerPersistence.save(p);
+        if (!creative) {
+            p.getInventory().setChanged();
+            p.inventoryMenu.broadcastChanges();
+        }
         return PlaceResult.PLACED;
     }
 
@@ -1113,7 +1478,8 @@ final class BuilderTorchAssist {
         if (!(player instanceof ServerPlayer p) || !(world instanceof ServerLevel level)) return InteractionResult.PASS;
         if (!p.isShiftKeyDown() || isSpectatorSilent(p)) return InteractionResult.PASS;
         if (hitResult == null || hitResult.getType() != HitResult.Type.BLOCK) return InteractionResult.PASS;
-        if (!isMiningTool(p.getMainHandItem())) return InteractionResult.PASS;
+        ItemStack mainHand = p.getMainHandItem();
+        if (!isMiningTool(mainHand)) return InteractionResult.PASS;
 
         GameModes.Mode mode = safeMode(p);
         if (mode == null || mode != GameModes.of(level)) return InteractionResult.PASS;
@@ -1125,38 +1491,49 @@ final class BuilderTorchAssist {
         BlockPos hitPos = hitResult.getBlockPos();
         if (!isLoadedPos(level, hitPos)) return InteractionResult.PASS;
         BlockState hitState = level.getBlockState(hitPos);
-        if (hitState.isSignalSource()
-            || level.getBlockEntity(hitPos) != null
-            || isInteractiveBlock(hitState)) {
+
+        // Preserve vanilla Axe stripping/scraping/unwaxing and Shovel path flattening/campfire actions.
+        if (mainHand.is(ItemTags.AXES) && isAxeVanillaActionBlock(hitState)) {
+            return InteractionResult.PASS;
+        }
+        if (mainHand.is(ItemTags.SHOVELS) && isShovelVanillaActionBlock(hitState)) {
             return InteractionResult.PASS;
         }
 
-        BlockState torchState = torchStateForHit(hitResult);
-        if (torchState == null) return InteractionResult.PASS;
-        BlockPos targetPos = hitPos.relative(hitResult.getDirection());
+        BlockState torchState;
+        BlockPos targetPos;
+        BlockHitResult effectiveHit;
+        if (isDryGroundCover(hitState)) {
+            BlockPos below = hitPos.below();
+            if (!isLoadedPos(level, below)) return InteractionResult.PASS;
+            if (isProtectedSupportBlock(level, below, level.getBlockState(below))) {
+                return InteractionResult.PASS;
+            }
+            torchState = Blocks.TORCH.defaultBlockState();
+            targetPos = hitPos;
+            effectiveHit = buildSyntheticHit(hitPos, torchState);
+        } else {
+            if (isProtectedSupportBlock(level, hitPos, hitState)) {
+                return InteractionResult.PASS;
+            }
+            torchState = torchStateForHit(hitResult);
+            targetPos = hitPos.relative(hitResult.getDirection());
+            effectiveHit = hitResult;
+        }
+        if (torchState == null || !isWithinReach(p, targetPos)) return InteractionResult.PASS;
 
-        PlaceResult result = placeTorchInternalWithHit(p, level, targetPos, torchState, hitResult, hand, null, null);
+        PlaceResult result = placeTorchInternalWithHit(p, level, targetPos, torchState, effectiveHit, hand, null, null);
         if (result == PlaceResult.PLACED) {
             notifyPlaced(p, level, targetPos);
             return InteractionResult.SUCCESS;
         }
-        if (result == PlaceResult.NO_TORCH_STOCK || result == PlaceResult.BLOCKED || result == PlaceResult.ROLLBACK_FAILED) {
-            notifyRefusal(p, mode, describeResult(result));
+        if (result == PlaceResult.NO_TORCH_STOCK
+            || result == PlaceResult.BLOCKED
+            || result == PlaceResult.ROLLBACK_FAILED
+            || result == PlaceResult.ROLLBACK_INCOMPLETE) {
+            notifyRefusal(p, mode, describeResult(result, targetPos));
         }
         return InteractionResult.PASS;
-    }
-
-    private static boolean isInteractiveBlock(BlockState state) {
-        return state.is(BlockTags.DOORS)
-            || state.is(BlockTags.TRAPDOORS)
-            || state.is(BlockTags.FENCE_GATES)
-            || state.is(BlockTags.BUTTONS)
-            || state.is(BlockTags.PRESSURE_PLATES)
-            || state.is(Blocks.FLETCHING_TABLE)
-            || state.is(Blocks.CRAFTING_TABLE)
-            || state.is(Blocks.CAMPFIRE)
-            || state.is(Blocks.SOUL_CAMPFIRE)
-            || state.is(Blocks.NOTE_BLOCK);
     }
 
     // ---- Auto-place server tick --------------------------------------------------------------
@@ -1179,25 +1556,33 @@ final class BuilderTorchAssist {
         if (p.isFallFlying() || p.isSwimming()) return PlaceResult.GUARD_DENIED;
 
         BlockPos feet = p.blockPosition();
-        if (!level.isInWorldBounds(feet)
+        BlockPos below = feet.below();
+        if (!isPackablePos(feet)
+            || !level.isInWorldBounds(feet)
             || !level.getWorldBorder().isWithinBounds(feet)
             || !hasHorizontalNeighborChunksLoaded(level, feet)
-            || !isLoadedPos(level, feet.below())
+            || !isWithinReach(p, feet)
             || !level.areEntitiesLoaded(ChunkPos.pack(feet))
             || !level.mayInteract(p, feet)
-            || !p.mayInteract(level, feet)) {
+            || !p.mayInteract(level, feet)
+            || !isSupportSpatiallyAllowed(p, level, below)) {
             return PlaceResult.GUARD_DENIED;
         }
         PlayerModeKey key = new PlayerModeKey(p.getUUID(), mode);
-        long now = level.getGameTime();
+        long now = monotonicTick(p);
         Long last = LAST_PLACE_TICK.get(key);
-        if (last != null && now - last >= 0L && now - last < AUTO_COOLDOWN_TICKS) {
+        if (isCooldownActive(last, now, AUTO_COOLDOWN_TICKS)) {
             return PlaceResult.COOLDOWN;
         }
 
-        // Preflight silently so auto-place never spams ghost-torch sync packets while standing on lit ground.
+        // Preflight silently so auto-place never spams ghost-torch sync packets on lit/protected ground.
         BlockState floorTorch = Blocks.TORCH.defaultBlockState();
-        if (!isReplaceableForTorch(level.getBlockState(feet)) || !floorTorch.canSurvive(level, feet)) {
+        BlockState belowState = level.getBlockState(below);
+        if (belowState.isAir()
+            || belowState.canBeReplaced()
+            || isProtectedSupportBlock(level, below, belowState)
+            || !isReplaceableForTorch(level.getBlockState(feet))
+            || !floorTorch.canSurvive(level, feet)) {
             return PlaceResult.INVALID_TARGET;
         }
         int blockLight = level.getBrightness(LightLayer.BLOCK, feet);
@@ -1208,16 +1593,42 @@ final class BuilderTorchAssist {
         if (cfg.skipOpenSky() && skyLight > 0) {
             return PlaceResult.SKY_LIT_SKIPPED;
         }
-        if (!isCreativePlayer(p) && findVanillaTorchSlot(p) < 0) {
-            notifyRefusal(p, mode, describeResult(PlaceResult.NO_TORCH_STOCK));
+        boolean creative = isCreativePlayer(p);
+        int stockSlot = creative ? -1 : findVanillaTorchSlot(p);
+        if (creative || stockSlot >= 0) {
+            OUT_OF_TORCHES_NOTIFIED.remove(key);
+        } else {
+            if (OUT_OF_TORCHES_NOTIFIED.add(key)) {
+                notifyRefusal(p, mode, describeResult(PlaceResult.NO_TORCH_STOCK));
+            }
             return PlaceResult.NO_TORCH_STOCK;
         }
+        BlockHitResult feetHit = buildSyntheticHit(feet, floorTorch);
+        InteractionHand effectiveHand = stockSlot == Inventory.SLOT_OFFHAND
+            ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        ItemStack previewStack = creative ? new ItemStack(Items.TORCH) : p.getInventory().getItem(stockSlot);
+        BlockState predicted = predictPlacedTorchState(level, p, feet, feetHit, effectiveHand, previewStack);
+        BlockPos predictedSupport = torchSupportPos(feet, predicted);
+        if (predicted == null || predictedSupport == null) {
+            return PlaceResult.INVALID_TARGET;
+        }
+        if (!isSupportSpatiallyAllowed(p, level, predictedSupport)) {
+            return PlaceResult.GUARD_DENIED;
+        }
+        BlockState predictedSupportState = level.getBlockState(predictedSupport);
+        if (predictedSupportState.isAir()
+            || predictedSupportState.canBeReplaced()
+            || isProtectedSupportBlock(level, predictedSupport, predictedSupportState)) {
+            return PlaceResult.INVALID_TARGET;
+        }
 
-        PlaceResult result = placeTorchInternalWithHit(p, level, feet, floorTorch, buildSyntheticHit(feet, floorTorch), null, null, null);
+        PlaceResult result = placeTorchInternalWithHit(p, level, feet, floorTorch, feetHit, effectiveHand, null, null);
         if (result == PlaceResult.PLACED) {
             notifyPlaced(p, level, feet);
         } else if (result == PlaceResult.NO_TORCH_STOCK) {
-            notifyRefusal(p, mode, describeResult(result));
+            if (OUT_OF_TORCHES_NOTIFIED.add(key)) {
+                notifyRefusal(p, mode, describeResult(result));
+            }
         }
         return result;
     }
