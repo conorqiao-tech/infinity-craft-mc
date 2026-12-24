@@ -627,4 +627,175 @@ public class EnderPouchGameTests {
             s.succeed();
         });
     }
+
+    @GameTest(maxTicks = 1200)
+    public void returnCarriedPrioritizesSelectedHotbarAndOffhandWithoutDeletingCreativeOverflow(GameTestHelper c) {
+        run(c, s -> {
+            // Case A: Matching partial stacks in slot 0, selected slot 4, and offhand.
+            // Expected merge priority on close: selected slot (4) -> offhand -> slot 0.
+            ServerPlayer p = s.survivorSession("ep-prio", 2).player;
+            p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 60)); // room 4
+            p.getInventory().setItem(1, new ItemStack(Items.ENDER_CHEST, 1));
+            p.getInventory().setItem(4, new ItemStack(Items.DIAMOND, 60)); // room 4 (selected)
+            p.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.DIAMOND, 60)); // room 4
+            p.getInventory().setSelectedSlot(4);
+
+            c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.OPENED, "Open pouch for Case A");
+            p.containerMenu.setCarried(new ItemStack(Items.DIAMOND, 6));
+            p.closeContainer();
+            c.assertTrue(p.containerMenu.getCarried().isEmpty(), "Case A cursor cleared on close");
+            c.assertValueEqual(p.getInventory().getItem(4).getCount(), 64,
+                "Case A merges into selected hotbar slot 4 first (+4 -> 64)");
+            c.assertValueEqual(p.getItemInHand(InteractionHand.OFF_HAND).getCount(), 62,
+                "Case A merges remainder into offhand second (+2 -> 62)");
+            c.assertValueEqual(p.getInventory().getItem(0).getCount(), 60,
+                "Case A leaves slot 0 untouched when selected + offhand absorb all 6");
+            int totalA = p.getInventory().getItem(0).getCount()
+                + p.getInventory().getItem(4).getCount()
+                + p.getItemInHand(InteractionHand.OFF_HAND).getCount();
+            c.assertValueEqual(totalA, 186, "Case A conserves exact total diamond count (no dupes, no loss)");
+
+            // Case B: Empty slot 0, empty selected slot 5, empty offhand.
+            // Pass 1 scans ONLY 0..35 starting at 0 (matching vanilla Inventory.getFreeSlot()):
+            // carried non-matching stack lands in slot 0 and NEVER auto-fills empty offhand.
+            s.later(EnderPouch.COOLDOWN_TICKS, () -> {
+                p.getInventory().clearContent();
+                p.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                p.getInventory().setItem(1, new ItemStack(Items.ENDER_CHEST, 1));
+                p.getInventory().setSelectedSlot(5);
+
+                c.assertValueEqual(EnderPouch.open(p, false), EnderPouch.OpenResult.OPENED, "Open pouch for Case B");
+                p.containerMenu.setCarried(new ItemStack(Items.EMERALD, 7));
+                p.closeContainer();
+                c.assertTrue(p.containerMenu.getCarried().isEmpty(), "Case B cursor cleared on close");
+                c.assertTrue(p.getInventory().getItem(0).is(Items.EMERALD)
+                    && p.getInventory().getItem(0).getCount() == 7,
+                    "Case B places carried non-matching stack into first free slot 0 (0..35 order)");
+                c.assertTrue(p.getInventory().getItem(5).isEmpty(),
+                    "Case B does not skip empty slot 0 to place non-matching stack into selected slot 5");
+                c.assertTrue(p.getItemInHand(InteractionHand.OFF_HAND).isEmpty(),
+                    "Case B never places a new stack into an empty offhand slot");
+
+                // Case B2: When all 0..35 slots are full and offhand is empty, pass 1 MUST NOT place a new stack in offhand.
+                // Test conservation across inventory + cursor + offhand + drops with BOTH ItemMagnet OFF and ItemMagnet ON.
+                ServerPlayer fullP = s.survivorSession("ep-prio-full", 4).player;
+                for (int i = 0; i < 36; i++) {
+                    fullP.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+                }
+                fullP.getInventory().setItem(1, new ItemStack(Items.ENDER_CHEST, 1));
+                fullP.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                c.assertFalse(ItemMagnet.settings(fullP).enabled(), "Case B2 starts with ItemMagnet OFF");
+                c.assertValueEqual(EnderPouch.open(fullP, false), EnderPouch.OpenResult.OPENED, "Open pouch for Case B2");
+                AABB fullBox = fullP.getBoundingBox().inflate(4.0);
+                Set<UUID> beforeFullDrops = new LinkedHashSet<>();
+                fullP.level().getEntitiesOfClass(ItemEntity.class, fullBox).forEach(e -> beforeFullDrops.add(e.getUUID()));
+                fullP.containerMenu.setCarried(new ItemStack(Items.EMERALD, 3));
+                fullP.closeContainer();
+                c.assertTrue(fullP.containerMenu.getCarried().isEmpty(), "Case B2 cursor cleared on close");
+                c.assertTrue(fullP.getItemInHand(InteractionHand.OFF_HAND).isEmpty(),
+                    "Case B2 never auto-fills empty offhand when 0..35 are completely full");
+                List<ItemEntity> fullDrops = fullP.level().getEntitiesOfClass(ItemEntity.class, fullBox,
+                    e -> !beforeFullDrops.contains(e.getUUID()));
+                int droppedEmeralds = fullDrops.stream().filter(e -> e.getItem().is(Items.EMERALD))
+                    .mapToInt(e -> e.getItem().getCount()).sum();
+                fullDrops.forEach(ItemEntity::discard);
+                int invEmeraldsOff = 0;
+                for (int i = 0; i < 36; i++) {
+                    if (fullP.getInventory().getItem(i).is(Items.EMERALD)) {
+                        invEmeraldsOff += fullP.getInventory().getItem(i).getCount();
+                    }
+                }
+                int totalB2Off = invEmeraldsOff + fullP.containerMenu.getCarried().getCount()
+                    + (fullP.getItemInHand(InteractionHand.OFF_HAND).is(Items.EMERALD)
+                        ? fullP.getItemInHand(InteractionHand.OFF_HAND).getCount() : 0)
+                    + droppedEmeralds;
+                c.assertValueEqual(droppedEmeralds, 3, "Case B2 (magnet OFF) drops exact 3 overflow emeralds cleanly");
+                c.assertValueEqual(totalB2Off, 3, "Case B2 (magnet OFF) conserves exact 3 emeralds across all containers");
+
+                // Case B3: Same full 0..35 + empty offhand overflow with ItemMagnet ON.
+                ServerPlayer magP = s.survivorSession("ep-prio-mag", 8).player;
+                for (int i = 0; i < 36; i++) {
+                    magP.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+                }
+                magP.getInventory().setItem(1, new ItemStack(Items.ENDER_CHEST, 1));
+                magP.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                c.assertValueEqual(ItemMagnet.setEnabled(magP, true), 1, "Enable ItemMagnet for Case B3");
+                c.assertValueEqual(EnderPouch.open(magP, false), EnderPouch.OpenResult.OPENED, "Open pouch for Case B3");
+                AABB magBox = magP.getBoundingBox().inflate(6.0);
+                Set<UUID> beforeMagDrops = new LinkedHashSet<>();
+                magP.level().getEntitiesOfClass(ItemEntity.class, magBox).forEach(e -> beforeMagDrops.add(e.getUUID()));
+                magP.containerMenu.setCarried(new ItemStack(Items.EMERALD, 3));
+                magP.closeContainer();
+                c.assertTrue(magP.containerMenu.getCarried().isEmpty(), "Case B3 cursor cleared on close");
+                c.assertTrue(magP.getItemInHand(InteractionHand.OFF_HAND).isEmpty(),
+                    "Case B3 (magnet ON) never auto-fills empty offhand");
+                List<ItemEntity> magDrops = magP.level().getEntitiesOfClass(ItemEntity.class, magBox,
+                    e -> !beforeMagDrops.contains(e.getUUID()));
+                int magDroppedEmeralds = magDrops.stream().filter(e -> e.getItem().is(Items.EMERALD))
+                    .mapToInt(e -> e.getItem().getCount()).sum();
+                magDrops.forEach(ItemEntity::discard);
+                int invEmeraldsOn = 0;
+                for (int i = 0; i < 36; i++) {
+                    if (magP.getInventory().getItem(i).is(Items.EMERALD)) {
+                        invEmeraldsOn += magP.getInventory().getItem(i).getCount();
+                    }
+                }
+                int totalB3On = invEmeraldsOn + magP.containerMenu.getCarried().getCount()
+                    + (magP.getItemInHand(InteractionHand.OFF_HAND).is(Items.EMERALD)
+                        ? magP.getItemInHand(InteractionHand.OFF_HAND).getCount() : 0)
+                    + magDroppedEmeralds;
+                c.assertValueEqual(magDroppedEmeralds, 3, "Case B3 (magnet ON) drops exact 3 overflow emeralds cleanly");
+                c.assertValueEqual(totalB3On, 3, "Case B3 (magnet ON) conserves exact 3 emeralds across all containers");
+
+                // Case C: Creative mode overflow safety with selected/offhand merge priority + exact conservation.
+                ServerPlayer cr = s.survivorSession("ep-prio-cr", 6).player;
+                GameModes.switchNow(cr, GameModes.Mode.CREATIVE, null);
+                s.onClose(() -> GameModes.cancelPending(cr));
+
+                s.await("Creative mode entry for Case C", 240, () ->
+                    GameModes.current(cr) == GameModes.Mode.CREATIVE
+                        && GameModes.of(cr.level()) == GameModes.Mode.CREATIVE
+                        && cr.isCreative(),
+                    () -> s.later(5, () -> {
+                        if (cr.containerMenu != cr.inventoryMenu) cr.closeContainer();
+                        cr.getInventory().clearContent();
+                        for (int i = 0; i < 36; i++) {
+                            cr.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+                        }
+                        cr.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 63)); // room 1
+                        cr.getInventory().setItem(4, new ItemStack(Items.DIAMOND, 62)); // room 2 (selected)
+                        cr.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.DIAMOND, 61)); // room 3
+                        cr.getInventory().setSelectedSlot(4);
+                        // Total diamond room = 2 + 3 + 1 = 6; carried = 10 -> 4 must drop safely!
+
+                        c.assertValueEqual(EnderPouch.open(cr, false), EnderPouch.OpenResult.OPENED, "Open Creative pouch for Case C");
+                        AABB box = cr.getBoundingBox().inflate(4.0);
+                        Set<UUID> beforeDrops = new LinkedHashSet<>();
+                        cr.level().getEntitiesOfClass(ItemEntity.class, box).forEach(e -> beforeDrops.add(e.getUUID()));
+
+                        cr.containerMenu.setCarried(new ItemStack(Items.DIAMOND, 10));
+                        cr.closeContainer();
+                        c.assertTrue(cr.containerMenu.getCarried().isEmpty(), "Case C cursor cleared on close");
+                        c.assertValueEqual(cr.getInventory().getItem(4).getCount(), 64, "Case C merges selected slot 4 to 64");
+                        c.assertValueEqual(cr.getItemInHand(InteractionHand.OFF_HAND).getCount(), 64, "Case C merges offhand to 64");
+                        c.assertValueEqual(cr.getInventory().getItem(0).getCount(), 64, "Case C merges slot 0 to 64");
+
+                        List<ItemEntity> drops = cr.level().getEntitiesOfClass(ItemEntity.class, box,
+                            e -> !beforeDrops.contains(e.getUUID()));
+                        int droppedDiamonds = drops.stream().filter(e -> e.getItem().is(Items.DIAMOND))
+                            .mapToInt(e -> e.getItem().getCount()).sum();
+                        drops.forEach(ItemEntity::discard);
+                        c.assertValueEqual(droppedDiamonds, 4,
+                            "Case C drops exact 4 overflow diamonds instead of deleting via Inventory.add()");
+                        int totalC = cr.getInventory().getItem(0).getCount()
+                            + cr.getInventory().getItem(4).getCount()
+                            + cr.getItemInHand(InteractionHand.OFF_HAND).getCount()
+                            + droppedDiamonds;
+                        c.assertValueEqual(totalC, 196, "Case C conserves exact total diamond count (62+61+63+10=196)");
+
+                        s.succeed();
+                    }));
+            });
+        });
+    }
 }

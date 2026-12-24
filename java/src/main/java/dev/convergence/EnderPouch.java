@@ -596,32 +596,55 @@ final class EnderPouch {
             }
         }
 
+        private static boolean mergeIntoSlot(ServerPlayer owner, Inventory inv, int index, ItemStack remaining) {
+            ItemStack slot = inv.getItem(index);
+            if (slot.isEmpty() || !slot.isStackable() || slot.getCount() >= slot.getMaxStackSize()
+                || !ItemStack.isSameItemSameComponents(slot, remaining)) {
+                return false;
+            }
+            int move = Math.min(remaining.getCount(), slot.getMaxStackSize() - slot.getCount());
+            if (move <= 0) return false;
+            slot.grow(move);
+            remaining.shrink(move);
+            if (!owner.hasDisconnected() && owner.connection != null) {
+                owner.connection.send(inv.createInventoryUpdatePacket(index));
+            }
+            return true;
+        }
+
         private static ItemStack returnCarriedToInventory(ServerPlayer owner, ItemStack carried) {
             if (carried.isEmpty()) return ItemStack.EMPTY;
             ItemStack remaining = carried.copy();
             Inventory inv = owner.getInventory();
             boolean changed = false;
-            for (int pass = 0; pass < 2 && !remaining.isEmpty(); pass++) {
-                for (int i = 0; i < 36 && !remaining.isEmpty(); i++) {
-                    ItemStack slot = inv.getItem(i);
-                    if (pass == 0) {
-                        if (slot.isEmpty() || slot.getCount() >= slot.getMaxStackSize()
-                            || !ItemStack.isSameItemSameComponents(slot, remaining)) {
-                            continue;
-                        }
-                        int move = Math.min(remaining.getCount(), slot.getMaxStackSize() - slot.getCount());
-                        if (move <= 0) continue;
-                        slot.grow(move);
-                        remaining.shrink(move);
-                    } else {
-                        if (!slot.isEmpty()) continue;
-                        int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
-                        inv.setItem(i, remaining.split(move));
-                    }
+            int selected = inv.getSelectedSlot();
+            boolean validSelected = selected >= 0 && selected < Inventory.SELECTION_SIZE;
+
+            // Pass 0: merge into existing compatible partial stacks in vanilla priority order
+            // (selected hotbar slot -> offhand slot 40 -> remaining main inventory 0..35).
+            if (remaining.isStackable()) {
+                if (validSelected && !remaining.isEmpty() && mergeIntoSlot(owner, inv, selected, remaining)) {
                     changed = true;
-                    if (!owner.hasDisconnected() && owner.connection != null) {
-                        owner.connection.send(inv.createInventoryUpdatePacket(i));
+                }
+                if (!remaining.isEmpty() && mergeIntoSlot(owner, inv, Inventory.SLOT_OFFHAND, remaining)) {
+                    changed = true;
+                }
+                for (int i = 0; i < Inventory.INVENTORY_SIZE && !remaining.isEmpty(); i++) {
+                    if (validSelected && i == selected) continue;
+                    if (mergeIntoSlot(owner, inv, i, remaining)) {
+                        changed = true;
                     }
+                }
+            }
+
+            // Pass 1: place into empty main inventory slots only (0..35), never auto-filling empty offhand.
+            for (int i = 0; i < Inventory.INVENTORY_SIZE && !remaining.isEmpty(); i++) {
+                if (!inv.getItem(i).isEmpty()) continue;
+                int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
+                inv.setItem(i, remaining.split(move));
+                changed = true;
+                if (!owner.hasDisconnected() && owner.connection != null) {
+                    owner.connection.send(inv.createInventoryUpdatePacket(i));
                 }
             }
             if (changed) inv.setChanged();
