@@ -129,7 +129,8 @@
       "dev.convergence.AutoToolSwapGameTests",
       "dev.convergence.TradeCycleGameTests",
       "dev.convergence.EnderPouchGameTests",
-      "dev.convergence.ItemMagnetGameTests"
+      "dev.convergence.ItemMagnetGameTests",
+      "dev.convergence.QuickHudPanelGameTests"
     ]
   },
   "mixins": [
@@ -235,7 +236,8 @@
       "dev.convergence.AutoToolSwapGameTests",
       "dev.convergence.TradeCycleGameTests",
       "dev.convergence.EnderPouchGameTests",
-      "dev.convergence.ItemMagnetGameTests"
+      "dev.convergence.ItemMagnetGameTests",
+      "dev.convergence.QuickHudPanelGameTests"
     ]
   },
   "depends": {
