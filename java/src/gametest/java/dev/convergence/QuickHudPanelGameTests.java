@@ -10,6 +10,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.ByteTag;
@@ -20,12 +21,15 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -37,9 +41,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -62,7 +68,7 @@ public class QuickHudPanelGameTests {
         QuickHudPanel.CLOSE_SLOT
     };
 
-    private record CommandResult(int code, List<String> chat, List<String> overlay) {
+    private record CommandResult(int code, List<String> chat, List<String> overlay, List<ClientboundSoundPacket> sounds) {
         String chatJoined() {
             return String.join(" | ", chat);
         }
@@ -72,31 +78,57 @@ public class QuickHudPanelGameTests {
         }
     }
 
-    private static void collectPackets(Packet<?> packet, List<String> chat, List<String> overlay) {
+    private static void collectPackets(
+        Packet<?> packet, List<String> chat, List<String> overlay, List<ClientboundSoundPacket> sounds
+    ) {
         if (packet instanceof ClientboundBundlePacket bundle) {
-            bundle.subPackets().forEach(p -> collectPackets(p, chat, overlay));
+            bundle.subPackets().forEach(p -> collectPackets(p, chat, overlay, sounds));
         } else if (packet instanceof ClientboundSystemChatPacket system) {
             if (system.overlay()) {
                 overlay.add(system.content().getString());
             } else {
                 chat.add(system.content().getString());
             }
+        } else if (packet instanceof ClientboundSoundPacket sound) {
+            sounds.add(sound);
         }
     }
 
     private static List<String> drainOverlay(NativeSessionFixture.Joined joined) {
         List<String> chat = new ArrayList<>();
         List<String> overlay = new ArrayList<>();
+        List<ClientboundSoundPacket> sounds = new ArrayList<>();
         for (Packet<?> packet : joined.wire.drain()) {
-            collectPackets(packet, chat, overlay);
+            collectPackets(packet, chat, overlay, sounds);
         }
         return overlay;
+    }
+
+    private static List<ClientboundSoundPacket> drainSounds(NativeSessionFixture.Joined joined) {
+        List<String> chat = new ArrayList<>();
+        List<String> overlay = new ArrayList<>();
+        List<ClientboundSoundPacket> sounds = new ArrayList<>();
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectPackets(packet, chat, overlay, sounds);
+        }
+        return sounds;
+    }
+
+    private static CommandResult drainPackets(NativeSessionFixture.Joined joined) {
+        List<String> chat = new ArrayList<>();
+        List<String> overlay = new ArrayList<>();
+        List<ClientboundSoundPacket> sounds = new ArrayList<>();
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectPackets(packet, chat, overlay, sounds);
+        }
+        return new CommandResult(0, chat, overlay, sounds);
     }
 
     private static CommandResult exec(NativeSessionFixture.Joined joined, String command) {
         joined.drain();
         List<String> chat = new ArrayList<>();
         List<String> overlay = new ArrayList<>();
+        List<ClientboundSoundPacket> sounds = new ArrayList<>();
         int code;
         try {
             code = joined.player.level().getServer().getCommands().getDispatcher()
@@ -106,9 +138,9 @@ public class QuickHudPanelGameTests {
             code = 0;
         }
         for (Packet<?> packet : joined.wire.drain()) {
-            collectPackets(packet, chat, overlay);
+            collectPackets(packet, chat, overlay, sounds);
         }
-        return new CommandResult(code, chat, overlay);
+        return new CommandResult(code, chat, overlay, sounds);
     }
 
     private static List<ItemStack> snapshotInventory(ServerPlayer p) {
@@ -250,6 +282,15 @@ public class QuickHudPanelGameTests {
             later(1, () -> await(label, remaining - 1, ready, next));
         }
 
+        void awaitRaw(String label, int remaining, BooleanSupplier ready, Runnable next) {
+            if (ready.getAsBoolean()) {
+                next.run();
+                return;
+            }
+            c.assertTrue(remaining > 0, label + " did not complete in time");
+            afterRaw(1, () -> awaitRaw(label, remaining - 1, ready, next));
+        }
+
         void afterRaw(int ticks, Runnable action) {
             c.runAfterDelay(ticks, () -> {
                 if (scenarioClosed) return;
@@ -312,7 +353,7 @@ public class QuickHudPanelGameTests {
             c.assertTrue(QuickHudPanel.renderHudLine(p, QuickHudPanel.settings(p)).isEmpty(),
                 "Disabled HUD renders empty string");
 
-            int savesBefore = QuickHudPanel.saveCount;
+            long savesBefore = QuickHudPanel.saveCount;
             var status = exec(joined, "hud status");
             c.assertValueEqual(status.code(), 1, "/hud status succeeds on fresh player");
             c.assertTrue(status.chatJoined().contains("OFF"), "Status reports OFF: " + status.chatJoined());
@@ -382,7 +423,7 @@ public class QuickHudPanelGameTests {
                 "All 5 modules disabled cleanly");
 
             QuickHudPanel.Settings beforeInvalid = QuickHudPanel.settings(p);
-            int savesBeforeInvalid = QuickHudPanel.saveCount;
+            long savesBeforeInvalid = QuickHudPanel.saveCount;
             c.assertValueEqual(exec(joined, "hud set bogus off").code(), 0, "Invalid module rejected");
             c.assertValueEqual(exec(joined, "hud set biome maybe").code(), 0, "Invalid module state rejected");
             c.assertValueEqual(exec(joined, "hud compact maybe").code(), 0, "Invalid compact state rejected");
@@ -491,7 +532,7 @@ public class QuickHudPanelGameTests {
             c.assertValueEqual(exec(ownerJoin, "hud menu").code(), 1, "Owner opens menu");
             QuickHudPanel.Handler menu = (QuickHudPanel.Handler) p.containerMenu;
             QuickHudPanel.Settings before = QuickHudPanel.settings(p);
-            int savesBefore = QuickHudPanel.saveCount;
+            long savesBefore = QuickHudPanel.saveCount;
 
             // Block player-inventory QUICK_MOVE (>= 27) and negative/out-of-range slots (-999, -1, 999).
             for (int slot : new int[] {27, 36, 54, 62, 999, -999, -1}) {
@@ -622,7 +663,7 @@ public class QuickHudPanelGameTests {
             c.assertValueEqual(exec(joined, "hud menu").code(), 1, "Menu reopened before Adventure check");
             QuickHudPanel.Handler advMenu = (QuickHudPanel.Handler) p.containerMenu;
             QuickHudPanel.Settings beforeAdv = QuickHudPanel.settings(p);
-            int savesBeforeAdv = QuickHudPanel.saveCount;
+            long savesBeforeAdv = QuickHudPanel.saveCount;
             try {
                 p.setGameMode(GameType.ADVENTURE);
                 c.assertFalse(QuickHudPanel.eligiblePlayer(p), "Adventure mode is ineligible");
@@ -1002,6 +1043,7 @@ public class QuickHudPanelGameTests {
 
             // 1. First tick sends immediately.
             s.afterRaw(1, () -> {
+                long firstSentTick = QuickHudPanel.currentClock(s.server) - 1L;
                 List<String> first = drainOverlay(joined);
                 c.assertValueEqual(first.size(), 1, "First active tick sends exactly 1 overlay: " + first);
                 c.assertTrue(first.get(0).contains("\u00B7")
@@ -1015,40 +1057,85 @@ public class QuickHudPanelGameTests {
                     List<String> dedup = drainOverlay(joined);
                     c.assertTrue(dedup.isEmpty(), "Unchanged line deduplicated next tick: " + dedup);
 
-                    // 3. Changing text triggers early send BEFORE 25 ticks elapse.
+                    // 3. Claude Web P1: changed text within < MIN_SEND_INTERVAL_TICKS (10) sends 0 premature overlays,
+                    //    then sends cleanly at tick +10 (earlier than the 25-tick steady refresh).
                     p.setYRot(90f);
-                    s.afterRaw(1, () -> {
-                        List<String> early = drainOverlay(joined);
-                        c.assertValueEqual(early.size(), 1, "Text change triggers early send: " + early);
-                        c.assertTrue(early.get(0).contains("W"), "Early send reflects new facing W: " + early.get(0));
+                    int ticksUntilMinSend = (int) (firstSentTick + QuickHudPanel.MIN_SEND_INTERVAL_TICKS
+                        - QuickHudPanel.currentClock(s.server));
+                    c.assertTrue(ticksUntilMinSend > 0,
+                        "Still strictly inside MIN_SEND_INTERVAL_TICKS window: remaining=" + ticksUntilMinSend);
+                    s.afterRaw(ticksUntilMinSend, () -> {
+                        c.assertValueEqual(QuickHudPanel.currentClock(s.server) - firstSentTick,
+                            (long) QuickHudPanel.MIN_SEND_INTERVAL_TICKS,
+                            "Clock reached firstSentTick+10 before END_SERVER_TICK");
+                        List<String> throttled = drainOverlay(joined);
+                        c.assertTrue(throttled.isEmpty(),
+                            "Changed HUD text throttled through tick +9 (< MIN_SEND_INTERVAL_TICKS=10): " + throttled);
 
-                        // 4. Stays silent through tick 24, refreshes once at tick 25.
-                        s.afterRaw(QuickHudPanel.REFRESH_INTERVAL_TICKS - 1, () -> {
-                            List<String> silent = drainOverlay(joined);
-                            c.assertTrue(silent.isEmpty(),
-                                "Unchanged HUD stays silent through tick 24: " + silent);
+                        s.afterRaw(1, () -> {
+                            List<String> early = drainOverlay(joined);
+                            c.assertValueEqual(early.size(), 1,
+                                "Changed HUD text sends cleanly at tick +10: " + early);
+                            c.assertTrue(early.get(0).contains("W"),
+                                "Early send reflects new facing W: " + early.get(0));
 
-                            s.afterRaw(1, () -> {
-                                List<String> refresh = drainOverlay(joined);
-                                c.assertValueEqual(refresh.size(), 1,
-                                    "Unchanged HUD refreshes once at tick 25: " + refresh);
+                            // 4. Stays silent through tick 24, refreshes once at tick 25.
+                            s.afterRaw(QuickHudPanel.REFRESH_INTERVAL_TICKS - 1, () -> {
+                                List<String> silent = drainOverlay(joined);
+                                c.assertTrue(silent.isEmpty(),
+                                    "Unchanged HUD stays silent through tick 24: " + silent);
 
-                                // 5. yieldHud suppresses overlays for 40 ticks, then resumes afterward.
-                                QuickHudPanel.yieldHud(p, QuickHudPanel.YIELD_TICKS);
-                                p.setYRot(180f);
                                 s.afterRaw(1, () -> {
-                                    c.assertTrue(drainOverlay(joined).isEmpty(),
-                                        "yieldHud suppresses early-send change at tick +1");
-                                    s.afterRaw(QuickHudPanel.YIELD_TICKS - 2, () -> {
+                                    List<String> refresh = drainOverlay(joined);
+                                    c.assertValueEqual(refresh.size(), 1,
+                                        "Unchanged HUD refreshes once at tick 25: " + refresh);
+
+                                    // 5a. yieldHud(p, 40) suppresses overlays for the full 40 ticks even while moving/rotating.
+                                    double origX = p.getX();
+                                    double origY = p.getY();
+                                    double origZ = p.getZ();
+                                    long yieldMoveStart = QuickHudPanel.currentClock(s.server);
+                                    QuickHudPanel.yieldHud(p, QuickHudPanel.YIELD_TICKS);
+                                    p.setPosRaw(origX + 1.0, origY, origZ);
+                                    p.setYRot(180f);
+                                    s.afterRaw(1, () -> {
                                         c.assertTrue(drainOverlay(joined).isEmpty(),
-                                            "yieldHud still suppresses at tick +39");
-                                        s.afterRaw(2, () -> {
-                                            List<String> resumed = drainOverlay(joined);
-                                            c.assertValueEqual(resumed.size(), 1,
-                                                "HUD resumes cleanly after 40-tick yield: " + resumed);
-                                            c.assertTrue(resumed.get(0).contains("N"),
-                                                "Resumed overlay shows updated facing N: " + resumed.get(0));
-                                            s.succeed();
+                                            "yieldHud suppresses coord/facing change at tick +1");
+                                        s.afterRaw(QuickHudPanel.YIELD_TICKS - 1, () -> {
+                                            long elapsedBefore = QuickHudPanel.currentClock(s.server) - yieldMoveStart;
+                                            c.assertValueEqual(elapsedBefore, (long) QuickHudPanel.YIELD_TICKS,
+                                                "Clock reached yieldMoveStart+40 before END_SERVER_TICK");
+                                            c.assertTrue(drainOverlay(joined).isEmpty(),
+                                                "yieldHud still suppresses coord/facing change through tick +39");
+                                            s.afterRaw(1, () -> {
+                                                List<String> resumed = drainOverlay(joined);
+                                                c.assertValueEqual(resumed.size(), 1,
+                                                    "HUD resumes cleanly on tick +40 after move/rotate yield: " + resumed);
+                                                c.assertTrue(resumed.get(0).contains("N"),
+                                                    "Resumed overlay shows updated facing N: " + resumed.get(0));
+                                                String settledLine = resumed.get(0);
+
+                                                // 5b. ChatGPT Web P2-08: standing still with identical text (ADVANCE_TIME=false),
+                                                //     yieldHud(p, 40) immediately re-sends on tick +40 (dedup invalidated).
+                                                long yieldSameStart = QuickHudPanel.currentClock(s.server);
+                                                QuickHudPanel.yieldHud(p, QuickHudPanel.YIELD_TICKS);
+                                                s.afterRaw(QuickHudPanel.YIELD_TICKS, () -> {
+                                                    long elapsedSame = QuickHudPanel.currentClock(s.server) - yieldSameStart;
+                                                    c.assertValueEqual(elapsedSame, (long) QuickHudPanel.YIELD_TICKS,
+                                                        "Clock reached yieldSameStart+40 before END_SERVER_TICK");
+                                                    c.assertTrue(drainOverlay(joined).isEmpty(),
+                                                        "yieldHud(40) suppresses identical-text HUD through tick +39");
+                                                    s.afterRaw(1, () -> {
+                                                        List<String> resumedSame = drainOverlay(joined);
+                                                        c.assertValueEqual(resumedSame.size(), 1,
+                                                            "HUD immediately re-sends identical text on tick +40: " + resumedSame);
+                                                        c.assertValueEqual(resumedSame.get(0), settledLine,
+                                                            "Re-sent overlay matches prior identical HUD text");
+                                                        p.setPosRaw(origX, origY, origZ);
+                                                        s.succeed();
+                                                    });
+                                                });
+                                            });
                                         });
                                     });
                                 });
@@ -1067,7 +1154,7 @@ public class QuickHudPanelGameTests {
             ServerPlayer p = joined.player;
 
             // 1. No-op commands skip PlayerPersistence.save completely.
-            int saves = QuickHudPanel.saveCount;
+            long saves = QuickHudPanel.saveCount;
             c.assertValueEqual(exec(joined, "hud off").code(), 1, "Idempotent /hud off succeeds");
             c.assertValueEqual(exec(joined, "hud set coords on").code(), 1, "Idempotent module on succeeds");
             c.assertValueEqual(exec(joined, "hud compact off").code(), 1, "Idempotent compact off succeeds");
@@ -1094,11 +1181,12 @@ public class QuickHudPanelGameTests {
             // 3. Silent spectators receive zero chat and zero overlay on every /hud command.
             try {
                 p.setGameMode(GameType.SPECTATOR);
-                for (String cmd : List.of("hud", "hud on", "hud off", "hud set coords off",
+                for (String cmd : List.of("hud", "hud on", "hud off", "hud all",
+                    "hud preset compact", "hud preset bogus", "hud set coords off",
                     "hud compact on", "hud status", "hud help", "hud reset")) {
                     var res = exec(joined, cmd);
                     c.assertValueEqual(res.code(), 0, "Spectator refused for: " + cmd);
-                    c.assertTrue(res.chat().isEmpty() && res.overlay().isEmpty(),
+                    c.assertTrue(res.chat().isEmpty() && res.overlay().isEmpty() && res.sounds().isEmpty(),
                         "Spectator refusal is completely silent for: " + cmd);
                 }
             } finally {
@@ -1143,7 +1231,7 @@ public class QuickHudPanelGameTests {
                     "Exact custom settings survived vanilla disk reload: " + loaded);
 
                 // Stale disconnected ServerPlayer handle fails all identity/eligibility guards & mutators.
-                int savesBeforeStale = QuickHudPanel.saveCount;
+                long savesBeforeStale = QuickHudPanel.saveCount;
                 c.assertFalse(QuickHudPanel.isCurrentPlayer(stale), "Stale player is not current");
                 c.assertFalse(QuickHudPanel.eligiblePlayer(stale), "Stale player is not eligible");
                 c.assertValueEqual(QuickHudPanel.setEnabled(stale, false), 0, "setEnabled rejects stale");
@@ -1173,7 +1261,7 @@ public class QuickHudPanelGameTests {
             future.put("survival", sub);
 
             GameModes.state(p).put(QuickHudPanel.STATE_KEY, future.copy());
-            int savesBefore = QuickHudPanel.saveCount;
+            long savesBefore = QuickHudPanel.saveCount;
 
             c.assertFalse(QuickHudPanel.writable(p), "format=2 is not writable");
             c.assertFalse(QuickHudPanel.settings(p).enabled(), "format=2 fails closed (disabled)");
@@ -1249,7 +1337,7 @@ public class QuickHudPanelGameTests {
             for (int i = 0; i < cases.size(); i++) {
                 Tag payload = cases.get(i);
                 GameModes.state(p).put(QuickHudPanel.STATE_KEY, payload.copy());
-                int savesBefore = QuickHudPanel.saveCount;
+                long savesBefore = QuickHudPanel.saveCount;
 
                 c.assertFalse(QuickHudPanel.writable(p), "Case " + i + " not writable");
                 c.assertFalse(QuickHudPanel.settings(p).enabled(), "Case " + i + " fails closed");
@@ -1330,6 +1418,873 @@ public class QuickHudPanelGameTests {
                             c.assertTrue(yielded.stream().noneMatch(m -> m.contains("XYZ ")),
                                 "QuickHudPanel yields cleanly to active WorldInspect target: " + yielded);
                             s.succeed();
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void recognizedDimensionAllowedModeAndGameTypeAgreement(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p101", 2);
+            ServerPlayer p = joined.player;
+
+            // 1. isAllowedMode whitelist.
+            c.assertTrue(QuickHudPanel.isAllowedMode(GameModes.Mode.SURVIVAL), "SURVIVAL allowed");
+            c.assertTrue(QuickHudPanel.isAllowedMode(GameModes.Mode.HARDCORE), "HARDCORE allowed");
+            c.assertTrue(QuickHudPanel.isAllowedMode(GameModes.Mode.CREATIVE), "CREATIVE allowed");
+            c.assertFalse(QuickHudPanel.isAllowedMode(GameModes.Mode.HUB), "HUB disallowed");
+            c.assertFalse(QuickHudPanel.isAllowedMode(GameModes.Mode.MINIGAMES), "MINIGAMES disallowed");
+            c.assertFalse(QuickHudPanel.isAllowedMode(GameModes.Mode.ADVENTURE), "ADVENTURE disallowed");
+            c.assertFalse(QuickHudPanel.isAllowedMode(null), "null mode disallowed");
+
+            // 2. isRecognizedWorldForMode checks exact dimension binding.
+            c.assertTrue(QuickHudPanel.isRecognizedWorldForMode(s.level, GameModes.Mode.SURVIVAL),
+                "OVERWORLD recognized for SURVIVAL");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(s.level, GameModes.Mode.HARDCORE),
+                "OVERWORLD rejected for HARDCORE");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(s.level, GameModes.Mode.CREATIVE),
+                "OVERWORLD rejected for CREATIVE");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(s.level, GameModes.Mode.HUB),
+                "OVERWORLD rejected for HUB");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(s.level, GameModes.Mode.MINIGAMES),
+                "OVERWORLD rejected for MINIGAMES");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(s.level, GameModes.Mode.ADVENTURE),
+                "OVERWORLD rejected for ADVENTURE");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(s.level, null), "null mode rejected");
+            c.assertFalse(QuickHudPanel.isRecognizedWorldForMode(null, GameModes.Mode.SURVIVAL), "null level rejected");
+
+            // 3. hasExactGameType enforces strict mode <-> GameType pairing.
+            c.assertTrue(QuickHudPanel.hasExactGameType(p, GameModes.Mode.SURVIVAL), "SURVIVAL gt matches SURVIVAL");
+            c.assertTrue(QuickHudPanel.hasExactGameType(p, GameModes.Mode.HARDCORE), "SURVIVAL gt matches HARDCORE");
+            c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.CREATIVE), "SURVIVAL gt rejects CREATIVE");
+            c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.HUB), "SURVIVAL gt rejects HUB");
+            c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.MINIGAMES), "SURVIVAL gt rejects MINIGAMES");
+            c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.ADVENTURE), "SURVIVAL gt rejects ADVENTURE");
+            c.assertFalse(QuickHudPanel.hasExactGameType(p, null), "null mode rejected");
+            c.assertFalse(QuickHudPanel.hasExactGameType(null, GameModes.Mode.SURVIVAL), "null player rejected");
+
+            try {
+                p.setGameMode(GameType.CREATIVE);
+                c.assertTrue(QuickHudPanel.hasExactGameType(p, GameModes.Mode.CREATIVE),
+                    "CREATIVE gt matches CREATIVE");
+                c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.SURVIVAL),
+                    "CREATIVE gt rejects SURVIVAL");
+                c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.HARDCORE),
+                    "CREATIVE gt rejects HARDCORE");
+
+                p.setGameMode(GameType.ADVENTURE);
+                c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.SURVIVAL),
+                    "ADVENTURE gt rejects SURVIVAL");
+                c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.HARDCORE),
+                    "ADVENTURE gt rejects HARDCORE");
+                c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.CREATIVE),
+                    "ADVENTURE gt rejects CREATIVE");
+
+                p.setGameMode(GameType.SPECTATOR);
+                c.assertFalse(QuickHudPanel.hasExactGameType(p, GameModes.Mode.SURVIVAL),
+                    "SPECTATOR gt rejects SURVIVAL");
+            } finally {
+                p.setGameMode(GameType.SURVIVAL);
+            }
+
+            // 4. HUB mode + GameType.SURVIVAL refused with zero NBT written and zero saves.
+            String prevActive = GameModes.state(p).getStringOr("active", GameModes.Mode.SURVIVAL.name());
+            long savesBefore = QuickHudPanel.saveCount;
+            try {
+                GameModes.state(p).putString("active", GameModes.Mode.HUB.name());
+                c.assertFalse(QuickHudPanel.eligiblePlayer(p), "HUB mode + SURVIVAL gt is ineligible");
+                c.assertTrue(QuickHudPanel.renderHudLine(p, new QuickHudPanel.Settings(
+                    true, false, true, true, true, true, true)).isEmpty(), "HUB mode suppresses renderHudLine");
+                c.assertValueEqual(exec(joined, "hud on").code(), 0, "HUB rejects /hud on");
+                c.assertValueEqual(exec(joined, "hud all").code(), 0, "HUB rejects /hud all");
+                c.assertValueEqual(exec(joined, "hud preset compact").code(), 0, "HUB rejects /hud preset compact");
+                c.assertValueEqual(exec(joined, "hud menu").code(), 0, "HUB rejects /hud menu");
+                c.assertFalse(GameModes.state(p).contains(QuickHudPanel.STATE_KEY),
+                    "HUB refusal writes zero NBT");
+                c.assertValueEqual(QuickHudPanel.saveCount, savesBefore, "HUB refusal triggers zero saves");
+            } finally {
+                GameModes.state(p).putString("active", prevActive);
+            }
+
+            // 5. SURVIVAL mode + GameType.CREATIVE refused with zero NBT written and zero saves.
+            try {
+                p.setGameMode(GameType.CREATIVE);
+                c.assertFalse(QuickHudPanel.eligiblePlayer(p), "SURVIVAL mode + CREATIVE gt is ineligible");
+                c.assertTrue(QuickHudPanel.renderHudLine(p, new QuickHudPanel.Settings(
+                    true, false, true, true, true, true, true)).isEmpty(), "Mismatched CREATIVE suppresses render");
+                c.assertValueEqual(exec(joined, "hud on").code(), 0, "SURVIVAL+CREATIVE rejects /hud on");
+                c.assertValueEqual(exec(joined, "hud all").code(), 0, "SURVIVAL+CREATIVE rejects /hud all");
+                c.assertValueEqual(exec(joined, "hud preset full").code(), 0, "SURVIVAL+CREATIVE rejects /hud preset");
+                c.assertValueEqual(exec(joined, "hud menu").code(), 0, "SURVIVAL+CREATIVE rejects /hud menu");
+                c.assertFalse(GameModes.state(p).contains(QuickHudPanel.STATE_KEY),
+                    "SURVIVAL+CREATIVE refusal writes zero NBT");
+                c.assertValueEqual(QuickHudPanel.saveCount, savesBefore,
+                    "SURVIVAL+CREATIVE refusal triggers zero saves");
+            } finally {
+                p.setGameMode(GameType.SURVIVAL);
+            }
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void overflowSafeLongTimerWindows(GameTestHelper c) {
+        run(c, s -> {
+            // isWithinWindow: normal & exact boundary.
+            c.assertTrue(QuickHudPanel.isWithinWindow(10L, 5L, 10L), "10 in [5, 15)");
+            c.assertTrue(QuickHudPanel.isWithinWindow(14L, 5L, 10L), "14 in [5, 15)");
+            c.assertFalse(QuickHudPanel.isWithinWindow(15L, 5L, 10L), "Exact boundary now-start==duration is outside");
+            c.assertTrue(QuickHudPanel.isWithinWindow(5L, 5L, 1L), "Start tick itself is inside duration=1");
+
+            // isWithinWindow: Long.MAX_VALUE edge cases (no signed overflow).
+            c.assertTrue(QuickHudPanel.isWithinWindow(Long.MAX_VALUE, Long.MAX_VALUE - 5L, 10L),
+                "Long.MAX_VALUE within window of duration 10");
+            c.assertFalse(QuickHudPanel.isWithinWindow(Long.MAX_VALUE, Long.MAX_VALUE - 5L, 5L),
+                "Long.MAX_VALUE exact boundary now-start==5");
+            c.assertTrue(QuickHudPanel.isWithinWindow(Long.MAX_VALUE, Long.MAX_VALUE, 1L),
+                "Long.MAX_VALUE start==now inside duration 1");
+            c.assertTrue(QuickHudPanel.isWithinWindow(Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE),
+                "Long.MAX_VALUE start==now inside Long.MAX_VALUE duration");
+
+            // isWithinWindow: wrapped/future start > now.
+            c.assertFalse(QuickHudPanel.isWithinWindow(10L, 15L, 10L), "Future start rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(Long.MAX_VALUE - 5L, Long.MAX_VALUE, 10L),
+                "Future Long.MAX_VALUE start rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(0L, Long.MAX_VALUE, 10L), "Wrapped clock rejected");
+
+            // isWithinWindow: negative now/start.
+            c.assertFalse(QuickHudPanel.isWithinWindow(-1L, 0L, 10L), "Negative now rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(10L, -1L, 20L), "Negative start rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(-5L, -10L, 10L), "Both negative rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(Long.MIN_VALUE, 0L, 10L), "Long.MIN_VALUE now rejected");
+
+            // isWithinWindow: duration <= 0.
+            c.assertFalse(QuickHudPanel.isWithinWindow(10L, 5L, 0L), "duration 0 rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(10L, 5L, -5L), "Negative duration rejected");
+            c.assertFalse(QuickHudPanel.isWithinWindow(Long.MAX_VALUE, Long.MAX_VALUE - 1L, Long.MIN_VALUE),
+                "Long.MIN_VALUE duration rejected");
+
+            // shouldRefreshSteady: normal & exact boundary.
+            c.assertFalse(QuickHudPanel.shouldRefreshSteady(24L, 0L, 25L), "24 ticks elapsed does not refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(25L, 0L, 25L), "Exact boundary 25 ticks refreshes");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(100L, 0L, 25L), "100 ticks elapsed refreshes");
+
+            // shouldRefreshSteady: Long.MAX_VALUE edge cases.
+            c.assertFalse(QuickHudPanel.shouldRefreshSteady(Long.MAX_VALUE, Long.MAX_VALUE - 5L, 10L),
+                "Long.MAX_VALUE elapsed 5 < 10 does not refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(Long.MAX_VALUE, Long.MAX_VALUE - 5L, 5L),
+                "Long.MAX_VALUE elapsed 5 == 5 refreshes");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(Long.MAX_VALUE, 0L, Long.MAX_VALUE),
+                "Long.MAX_VALUE elapsed == interval refreshes");
+
+            // shouldRefreshSteady: wrapped/future, negative, and interval <= 0 force refresh safely.
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(5L, 10L, 25L), "Future lastSentTick forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(Long.MAX_VALUE - 5L, Long.MAX_VALUE, 25L),
+                "Wrapped Long.MAX_VALUE lastSentTick forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(-1L, 0L, 25L), "Negative now forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(10L, -1L, 25L), "Negative lastSentTick forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(-5L, -10L, 25L), "Both negative forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(10L, 10L, 0L), "interval 0 forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(10L, 10L, -1L), "Negative interval forces refresh");
+            c.assertTrue(QuickHudPanel.shouldRefreshSteady(Long.MAX_VALUE, Long.MAX_VALUE - 1L, Long.MIN_VALUE),
+                "Long.MIN_VALUE interval forces refresh");
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void staleActionBarClearingOnIneligibilityDisableAndSpectator(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p201", 2);
+            ServerPlayer p = joined.player;
+
+            // A. Switching to ADVENTURE clears stale action-bar overlay with empty string.
+            c.assertValueEqual(exec(joined, "hud on").code(), 1, "HUD ON");
+            joined.drain();
+            QuickHudPanel.tick(s.server);
+            List<String> sent = drainOverlay(joined);
+            c.assertValueEqual(sent.size(), 1, "Initial HUD line sent");
+            c.assertTrue(!sent.get(0).isEmpty(), "Initial HUD line non-empty");
+            c.assertValueEqual(QuickHudPanel.runtimeStateCount(), 1, "Runtime state active");
+            try {
+                p.setGameMode(GameType.ADVENTURE);
+                joined.drain();
+                QuickHudPanel.tick(s.server);
+                List<String> cleared = drainOverlay(joined);
+                c.assertValueEqual(cleared.size(), 1, "ADVENTURE transition sends clearing overlay: " + cleared);
+                c.assertValueEqual(cleared.get(0), "", "ADVENTURE clearing overlay is empty string");
+                c.assertValueEqual(QuickHudPanel.runtimeStateCount(), 0, "Runtime state cleared on ADVENTURE");
+            } finally {
+                p.setGameMode(GameType.SURVIVAL);
+            }
+
+            // B. Externally corrupted (!writable) NBT clears stale overlay on tick.
+            joined.drain();
+            QuickHudPanel.tick(s.server);
+            c.assertValueEqual(drainOverlay(joined).size(), 1, "HUD line sent again in SURVIVAL");
+            Tag validBackup = GameModes.state(p).get(QuickHudPanel.STATE_KEY).copy();
+            try {
+                CompoundTag future = new CompoundTag();
+                future.putInt("format", 2);
+                GameModes.state(p).put(QuickHudPanel.STATE_KEY, future);
+                joined.drain();
+                QuickHudPanel.tick(s.server);
+                List<String> cleared = drainOverlay(joined);
+                c.assertValueEqual(cleared.size(), 1, "Unwritable NBT sends clearing overlay: " + cleared);
+                c.assertValueEqual(cleared.get(0), "", "Unwritable clearing overlay is empty string");
+                c.assertValueEqual(QuickHudPanel.runtimeStateCount(), 0, "Runtime state cleared on unwritable NBT");
+            } finally {
+                GameModes.state(p).put(QuickHudPanel.STATE_KEY, validBackup);
+            }
+
+            // C. Flipping enabled=0b directly in NBT clears stale overlay on tick.
+            joined.drain();
+            QuickHudPanel.tick(s.server);
+            c.assertValueEqual(drainOverlay(joined).size(), 1, "HUD line sent before external disable");
+            CompoundTag copy = GameModes.state(p).getCompoundOrEmpty(QuickHudPanel.STATE_KEY).copy();
+            CompoundTag sub = copy.getCompoundOrEmpty("survival").copy();
+            sub.putBoolean("enabled", false);
+            copy.put("survival", sub);
+            GameModes.state(p).put(QuickHudPanel.STATE_KEY, copy);
+            joined.drain();
+            QuickHudPanel.tick(s.server);
+            List<String> disabledClear = drainOverlay(joined);
+            c.assertValueEqual(disabledClear.size(), 1, "External enabled=0b sends clearing overlay");
+            c.assertValueEqual(disabledClear.get(0), "", "External disable clearing overlay is empty string");
+            c.assertValueEqual(QuickHudPanel.runtimeStateCount(), 0, "Runtime state cleared on external disable");
+
+            // D. Switching to SPECTATOR clears runtime state while sending ZERO packets.
+            c.assertValueEqual(exec(joined, "hud on").code(), 1, "Re-enable HUD before spectator check");
+            joined.drain();
+            QuickHudPanel.tick(s.server);
+            c.assertValueEqual(drainOverlay(joined).size(), 1, "HUD line sent before spectator");
+            c.assertValueEqual(QuickHudPanel.runtimeStateCount(), 1, "Runtime state active before spectator");
+            try {
+                p.setGameMode(GameType.SPECTATOR);
+                joined.drain();
+                QuickHudPanel.tick(s.server);
+                CommandResult specPackets = drainPackets(joined);
+                c.assertTrue(specPackets.chat().isEmpty()
+                    && specPackets.overlay().isEmpty()
+                    && specPackets.sounds().isEmpty(),
+                    "SPECTATOR receives ZERO packets on tick cleanup");
+                c.assertValueEqual(QuickHudPanel.runtimeStateCount(), 0,
+                    "SPECTATOR runtime state cleared on tick");
+            } finally {
+                p.setGameMode(GameType.SURVIVAL);
+            }
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void tightenedWritableRejectsDeadTopLevelDisallowedAndWrongCaseModes(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p203", 2);
+            ServerPlayer p = joined.player;
+
+            List<CompoundTag> rejected = new ArrayList<>();
+
+            // 1. Dead top-level valid ByteTag {format: 1, enabled: 1b}.
+            CompoundTag deadTop = new CompoundTag();
+            deadTop.putInt("format", 1);
+            deadTop.put("enabled", ByteTag.valueOf((byte) 1));
+            rejected.add(deadTop);
+
+            // 2. Disallowed mode keys (hub, minigames, adventure).
+            for (String disallowed : List.of("hub", "minigames", "adventure")) {
+                CompoundTag bad = new CompoundTag();
+                bad.putInt("format", 1);
+                CompoundTag sub = new CompoundTag();
+                sub.put("enabled", ByteTag.valueOf((byte) 1));
+                bad.put(disallowed, sub);
+                rejected.add(bad);
+            }
+
+            // 3. Wrong-case mode keys (SURVIVAL, Hardcore, CREATIVE).
+            for (String wrongCase : List.of("SURVIVAL", "Hardcore", "CREATIVE")) {
+                CompoundTag bad = new CompoundTag();
+                bad.putInt("format", 1);
+                CompoundTag sub = new CompoundTag();
+                sub.put("enabled", ByteTag.valueOf((byte) 1));
+                bad.put(wrongCase, sub);
+                rejected.add(bad);
+            }
+
+            for (int i = 0; i < rejected.size(); i++) {
+                CompoundTag payload = rejected.get(i);
+                GameModes.state(p).put(QuickHudPanel.STATE_KEY, payload.copy());
+                long savesBefore = QuickHudPanel.saveCount;
+
+                c.assertFalse(QuickHudPanel.writable(p), "Case " + i + " must be unwritable: " + payload);
+                c.assertFalse(QuickHudPanel.settings(p).enabled(), "Case " + i + " fails closed");
+                c.assertValueEqual(exec(joined, "hud on").code(), 0, "Case " + i + " /hud on refused");
+                c.assertValueEqual(exec(joined, "hud all").code(), 0, "Case " + i + " /hud all refused");
+                c.assertValueEqual(exec(joined, "hud preset compact").code(), 0, "Case " + i + " /hud preset refused");
+                c.assertValueEqual(exec(joined, "hud menu").code(), 0, "Case " + i + " /hud menu refused");
+                c.assertTrue(p.containerMenu == p.inventoryMenu, "Case " + i + " menu not opened");
+                c.assertValueEqual(QuickHudPanel.saveCount, savesBefore, "Case " + i + " never saved");
+                c.assertTrue(payload.equals(GameModes.state(p).get(QuickHudPanel.STATE_KEY)),
+                    "Case " + i + " NBT preserved byte-for-byte");
+            }
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void sleepingPlayerGuardBlocksCommandsAndInvalidatesOpenMenu(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p204", 2);
+            ServerPlayer p = joined.player;
+
+            BlockPos headPos = c.absolutePos(new BlockPos(4, 2, 5)).immutable();
+            BlockPos footPos = c.absolutePos(new BlockPos(4, 2, 6)).immutable();
+            BlockState prevHead = s.level.getBlockState(headPos);
+            BlockState prevFoot = s.level.getBlockState(footPos);
+            int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
+
+            try {
+                s.level.setBlock(headPos, Blocks.BED.red().defaultBlockState()
+                    .setValue(BedBlock.FACING, Direction.NORTH)
+                    .setValue(BedBlock.PART, BedPart.HEAD), flags);
+                s.level.setBlock(footPos, Blocks.BED.red().defaultBlockState()
+                    .setValue(BedBlock.FACING, Direction.NORTH)
+                    .setValue(BedBlock.PART, BedPart.FOOT), flags);
+
+                // A. /hud and /hud menu refused while sleeping.
+                c.assertTrue(p.startSleeping(footPos) && p.isSleeping(), "Player starts sleeping in real bed");
+                long savesBefore = QuickHudPanel.saveCount;
+                var r1 = exec(joined, "hud");
+                var r2 = exec(joined, "hud menu");
+                c.assertValueEqual(r1.code(), 0, "/hud refused while sleeping");
+                c.assertValueEqual(r2.code(), 0, "/hud menu refused while sleeping");
+                c.assertTrue(r1.chatJoined().toLowerCase(java.util.Locale.ROOT).contains("sleeping"),
+                    "Refusal explains sleeping guard: " + r1.chatJoined());
+                c.assertTrue(p.containerMenu == p.inventoryMenu, "No menu opened while sleeping");
+                c.assertValueEqual(QuickHudPanel.saveCount, savesBefore, "Sleeping refusal triggers zero saves");
+                p.stopSleeping();
+                c.assertFalse(p.isSleeping(), "Player stopped sleeping");
+
+                // B. Open menu first, then start sleeping -> stillValid is false and clicked closes menu.
+                c.assertValueEqual(exec(joined, "hud menu").code(), 1, "Menu opens while awake");
+                c.assertTrue(p.containerMenu instanceof QuickHudPanel.Handler, "Handler open");
+                QuickHudPanel.Handler menu = (QuickHudPanel.Handler) p.containerMenu;
+                QuickHudPanel.Settings before = QuickHudPanel.settings(p);
+
+                c.assertTrue(p.startSleeping(footPos) && p.isSleeping(), "Player falls asleep with menu open");
+                c.assertFalse(menu.stillValid(p), "Handler.stillValid returns false while sleeping");
+                menu.clicked(QuickHudPanel.TOGGLE_SLOT, 0, ContainerInput.PICKUP, p);
+                c.assertTrue(p.containerMenu == p.inventoryMenu, "clicked closes menu when owner is sleeping");
+                c.assertValueEqual(QuickHudPanel.settings(p), before, "Sleeping click never mutates settings");
+                c.assertValueEqual(QuickHudPanel.saveCount, savesBefore, "Sleeping click never saves");
+            } finally {
+                if (p.isSleeping()) {
+                    p.stopSleeping();
+                }
+                if (p.containerMenu != p.inventoryMenu) {
+                    p.closeContainer();
+                }
+                s.level.setBlock(footPos, prevFoot, flags);
+                s.level.setBlock(headPos, prevHead, flags);
+            }
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void enableAllCommandParityAndIdempotence(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p205", 2);
+            ServerPlayer p = joined.player;
+
+            c.assertValueEqual(exec(joined, "hud set biome off").code(), 1, "biome off");
+            c.assertValueEqual(exec(joined, "hud set compass off").code(), 1, "compass off");
+            c.assertValueEqual(exec(joined, "hud set armor off").code(), 1, "armor off");
+            c.assertValueEqual(exec(joined, "hud compact on").code(), 1, "compact on");
+            c.assertFalse(QuickHudPanel.settings(p).enabled(), "HUD still OFF before /hud all");
+
+            long savesBefore = QuickHudPanel.saveCount;
+            var all1 = exec(joined, "hud all");
+            c.assertValueEqual(all1.code(), 1, "/hud all succeeds");
+            var cfg = QuickHudPanel.settings(p);
+            c.assertTrue(cfg.enabled() && cfg.compact()
+                && cfg.coords() && cfg.biome() && cfg.clock() && cfg.compass() && cfg.armor(),
+                "/hud all enables HUD + all 5 modules while preserving compact: " + cfg);
+            c.assertValueEqual(QuickHudPanel.saveCount, savesBefore + 1L, "/hud all saves exactly once");
+            c.assertValueEqual(all1.sounds().size(), 1, "/hud all plays 1 private toggle sound");
+            c.assertTrue(all1.sounds().get(0).getSound().equals(SoundEvents.UI_BUTTON_CLICK),
+                "/hud all uses UI_BUTTON_CLICK");
+
+            // Idempotent repeat skips save and sound.
+            var all2 = exec(joined, "hud all");
+            c.assertValueEqual(all2.code(), 1, "Repeated /hud all succeeds");
+            c.assertValueEqual(QuickHudPanel.saveCount, savesBefore + 1L, "Repeated /hud all skips save");
+            c.assertTrue(all2.sounds().isEmpty(), "Repeated /hud all plays zero sound");
+            c.assertValueEqual(QuickHudPanel.settings(p), cfg, "Repeated /hud all preserves exact settings");
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void immediateShortYieldReclaimWorldInspectResumeAndConcertStageYield(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p206", 2);
+            ServerPlayer p = joined.player;
+
+            boolean prevAdvance = s.level.getGameRules().get(GameRules.ADVANCE_TIME);
+            s.onClose(() -> s.level.getGameRules().set(GameRules.ADVANCE_TIME, prevAdvance, s.server));
+            s.level.getGameRules().set(GameRules.ADVANCE_TIME, false, s.server);
+
+            BlockPos targetPos = c.absolutePos(new BlockPos(2, 3, 4)).immutable();
+            BlockState prevBlock = s.level.getBlockState(targetPos);
+            s.onClose(() -> s.level.setBlock(targetPos, prevBlock,
+                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS));
+            s.onClose(() -> GameModes.state(p).remove(WorldInspect.STATE_KEY));
+            s.onClose(() -> ConcertStage.leave(p));
+
+            c.assertValueEqual(exec(joined, "hud on").code(), 1, "HUD ON");
+            drainOverlay(joined);
+
+            // 1. Short yield (10 < REFRESH_INTERVAL_TICKS=25): suppressed through +9, resumes IMMEDIATELY at +10.
+            s.afterRaw(1, () -> {
+                c.assertValueEqual(drainOverlay(joined).size(), 1, "Initial HUD overlay sent");
+                long yieldStart = QuickHudPanel.currentClock(s.server);
+                QuickHudPanel.yieldHud(p, 10);
+                p.setYRot(90f);
+
+                // afterRaw(10) runs before END_SERVER_TICK of yieldStart+10, so drain sees through yieldStart+9.
+                s.afterRaw(10, () -> {
+                    long elapsedBefore = QuickHudPanel.currentClock(s.server) - yieldStart;
+                    c.assertValueEqual(elapsedBefore, 10L, "Clock reached yieldStart+10 before END_SERVER_TICK");
+                    c.assertTrue(drainOverlay(joined).isEmpty(),
+                        "Short yield suppresses HUD through tick +9");
+
+                    // afterRaw(1) sees END_SERVER_TICK of yieldStart+10 (immediate reclaim!).
+                    s.afterRaw(1, () -> {
+                        List<String> resumed = drainOverlay(joined);
+                        c.assertValueEqual(resumed.size(), 1,
+                            "HUD immediately resumes on tick +10 (no 15-tick wait): " + resumed);
+                        c.assertTrue(resumed.get(0).contains("W"),
+                            "Resumed line reflects updated facing W: " + resumed.get(0));
+
+                        // 2. WorldInspect yield + /inspect off + wait YIELD_TICKS -> HUD resumes cleanly.
+                        s.level.setBlock(targetPos, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                        Vec3 eye = p.getEyePosition();
+                        Vec3 center = Vec3.atCenterOf(targetPos);
+                        double dx = center.x - eye.x;
+                        double dy = center.y - eye.y;
+                        double dz = center.z - eye.z;
+                        double horiz = Math.sqrt(dx * dx + dz * dz);
+                        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                        float pitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
+                        p.setYRot(yaw);
+                        p.setXRot(pitch);
+                        p.yHeadRot = yaw;
+                        p.setYBodyRot(yaw);
+                        c.assertValueEqual(exec(joined, "inspect on").code(), 1, "WorldInspect ON");
+                        c.assertTrue(WorldInspect.isEnabled(p) && WorldInspect.inspectTarget(p) != null,
+                            "WorldInspect actively targets stone block");
+                        drainOverlay(joined);
+
+                        // Wait a full WorldInspect poll cycle (5 ticks) so at least one % 5 poll tick fires while active.
+                        s.afterRaw(WorldInspect.HUD_INTERVAL_TICKS, () -> {
+                            List<String> inspectYielded = drainOverlay(joined);
+                            c.assertTrue(inspectYielded.stream().noneMatch(m -> m.contains("XYZ ")),
+                                "HUD suppressed while WorldInspect is active: " + inspectYielded);
+                            c.assertValueEqual(exec(joined, "inspect off").code(), 1, "WorldInspect OFF");
+                            drainOverlay(joined);
+                            long inspectOffTick = QuickHudPanel.currentClock(s.server);
+
+                            s.awaitRaw("HUD resume after WorldInspect off", QuickHudPanel.YIELD_TICKS + 10, () -> {
+                                List<String> overlays = drainOverlay(joined);
+                                boolean hasHud = overlays.stream().anyMatch(m -> m.contains("XYZ "));
+                                if (hasHud) {
+                                    long waited = QuickHudPanel.currentClock(s.server) - inspectOffTick;
+                                    c.assertTrue(waited >= QuickHudPanel.YIELD_TICKS - WorldInspect.HUD_INTERVAL_TICKS,
+                                        "HUD waited for inspect yield before resuming: waited=" + waited);
+                                }
+                                return hasHud;
+                            }, () -> {
+                                // 3. ConcertStage yield: suppressed while active, resumes after leave + YIELD_TICKS.
+                                c.assertTrue(BannerConcert.read(p) != null
+                                    && BannerConcert.read(p).song() == BannerConcert.Song.FREE,
+                                    "BannerConcert is FREE for ConcertStage.start");
+                                ConcertStage stage = new ConcertStage(p, List.of(StarLoom.Chart.KITE)) {
+                                    @Override void linked(ServerPlayer who) {}
+                                    @Override boolean playback(ServerPlayer who, int now) { return true; }
+                                };
+                                ConcertStage.start(p, stage, "QuickHUD Yield Test");
+                                c.assertTrue(ConcertStage.current(p) == stage, "ConcertStage became active");
+                                p.setYRot(-90f);
+                                drainOverlay(joined);
+
+                                s.afterRaw(3, () -> {
+                                    List<String> concertYielded = drainOverlay(joined);
+                                    c.assertTrue(concertYielded.stream().noneMatch(m -> m.contains("XYZ ")),
+                                        "HUD suppressed while ConcertStage is active: " + concertYielded);
+
+                                    ConcertStage.leave(p);
+                                    c.assertTrue(ConcertStage.current(p) == null, "ConcertStage left cleanly");
+                                    drainOverlay(joined);
+
+                                    s.awaitRaw("HUD resume after ConcertStage leave",
+                                        QuickHudPanel.YIELD_TICKS + 10,
+                                        () -> drainOverlay(joined).stream()
+                                            .anyMatch(m -> m.contains("XYZ ") && m.contains("E")),
+                                        s::succeed);
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void saveCountResetAndCleanCompactTruncation(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-p302", 2);
+
+            // [P3-02] saveCount tracks saves as long and resets cleanly to 0L.
+            c.assertValueEqual(QuickHudPanel.saveCount, 0L, "saveCount starts at 0L");
+            c.assertValueEqual(exec(joined, "hud on").code(), 1, "HUD ON increments saveCount");
+            c.assertValueEqual(QuickHudPanel.saveCount, 1L, "saveCount incremented to 1L");
+            QuickHudPanel.resetRuntimeState();
+            c.assertValueEqual(QuickHudPanel.saveCount, 0L, "resetRuntimeState resets saveCount to 0L");
+
+            // [P3-03] capCompactLine trims trailing separators/whitespace without splitting surrogate pairs.
+            String sample = "12345,64,-12345 \u00B7 Cherry Grove \u00B7 12:30 \u00B7 SW \u00B7 A100%";
+            String capped = QuickHudPanel.capCompactLine(sample, 45);
+            c.assertTrue(capped.codePointCount(0, capped.length()) <= 45,
+                "capCompactLine <= 45 code points: " + capped);
+            c.assertFalse(capped.isEmpty(), "capCompactLine non-empty");
+            int lastCp = capped.codePointBefore(capped.length());
+            c.assertTrue(lastCp != '\u00B7' && !Character.isWhitespace(lastCp),
+                "capCompactLine does not end with · or whitespace: '" + capped + "'");
+            c.assertTrue(validUtf16(capped) && !hasForbiddenChars(capped),
+                "capCompactLine is valid UTF-16 and sanitized");
+
+            // Cut directly inside trailing separator / whitespace / surrogate pairs.
+            String withEmoji = "12345,64,-12345 \u00B7 Cherry \u00B7 \uD83D\uDEE1\uD83D\uDEE1\uD83D\uDEE1";
+            for (int limit : new int[] {16, 17, 18, 25, 26, 27, 28, 29, 30}) {
+                String cut = QuickHudPanel.capCompactLine(withEmoji, limit);
+                c.assertTrue(cut.codePointCount(0, cut.length()) <= limit, "limit=" + limit);
+                c.assertTrue(validUtf16(cut), "valid UTF-16 at limit=" + limit);
+                if (!cut.isEmpty()) {
+                    int endCp = cut.codePointBefore(cut.length());
+                    c.assertTrue(endCp != '\u00B7' && !Character.isWhitespace(endCp),
+                        "No trailing ·/space at limit=" + limit + ": '" + cut + "'");
+                }
+            }
+            c.assertValueEqual(QuickHudPanel.capCompactLine("   \u00B7 \u00B7   ", 45), "",
+                "Separator-only compact line trims to empty");
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void presetsPrivateSoundCueAndMultiPlayerIsolationWithReconnect(GameTestHelper c) {
+        run(c, s -> {
+            var p1Join = s.joinSurvivor("hud-u1", 2);
+            var p2Join = s.joinSurvivor("hud-u2", 3);
+            ServerPlayer p1 = p1Join.player;
+            ServerPlayer p2 = p2Join.player;
+
+            boolean prevAdvance = s.level.getGameRules().get(GameRules.ADVANCE_TIME);
+            s.onClose(() -> s.level.getGameRules().set(GameRules.ADVANCE_TIME, prevAdvance, s.server));
+            s.level.getGameRules().set(GameRules.ADVANCE_TIME, false, s.server);
+
+            p2.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+
+            // 1. /hud preset compact sends private positive sound to p1 ONLY.
+            long saves = QuickHudPanel.saveCount;
+            p2Join.drain();
+            var rCompact = exec(p1Join, "hud preset compact");
+            c.assertValueEqual(rCompact.code(), 1, "/hud preset compact succeeds");
+            c.assertValueEqual(QuickHudPanel.settings(p1),
+                new QuickHudPanel.Settings(true, true, true, true, true, true, true),
+                "compact preset sets exact settings");
+            c.assertValueEqual(QuickHudPanel.saveCount, saves + 1L, "compact preset saves once");
+            c.assertValueEqual(rCompact.sounds().size(), 1, "p1 receives 1 sound packet on compact preset");
+            c.assertTrue(rCompact.sounds().get(0).getSound().equals(SoundEvents.UI_BUTTON_CLICK)
+                && rCompact.sounds().get(0).getSource() == SoundSource.PLAYERS
+                && rCompact.sounds().get(0).getPitch() > 1.0F,
+                "p1 sound is positive UI_BUTTON_CLICK");
+            c.assertTrue(drainSounds(p2Join).isEmpty(), "Nearby p2 receives ZERO sound packets");
+
+            // 2. /hud preset full sends private positive sound to p1 ONLY.
+            p2Join.drain();
+            var rFull = exec(p1Join, "hud preset full");
+            c.assertValueEqual(rFull.code(), 1, "/hud preset full succeeds");
+            c.assertValueEqual(QuickHudPanel.settings(p1),
+                new QuickHudPanel.Settings(true, false, true, true, true, true, true),
+                "full preset sets exact settings");
+            c.assertValueEqual(QuickHudPanel.saveCount, saves + 2L, "full preset saves once");
+            c.assertValueEqual(rFull.sounds().size(), 1, "p1 receives 1 sound packet on full preset");
+            c.assertTrue(drainSounds(p2Join).isEmpty(), "Nearby p2 receives ZERO sound packets on full");
+
+            // 3. /hud preset minimal sends private positive sound to p1 ONLY.
+            p2Join.drain();
+            var rMin = exec(p1Join, "hud preset minimal");
+            c.assertValueEqual(rMin.code(), 1, "/hud preset minimal succeeds");
+            QuickHudPanel.Settings minimal = new QuickHudPanel.Settings(true, true, true, false, true, false, false);
+            c.assertValueEqual(QuickHudPanel.settings(p1), minimal, "minimal preset sets exact settings");
+            c.assertValueEqual(QuickHudPanel.saveCount, saves + 3L, "minimal preset saves once");
+            c.assertValueEqual(rMin.sounds().size(), 1, "p1 receives 1 sound packet on minimal preset");
+            c.assertTrue(drainSounds(p2Join).isEmpty(), "Nearby p2 receives ZERO sound packets on minimal");
+
+            // 4. Repeat /hud preset minimal is idempotent (no save, no sound).
+            p2Join.drain();
+            var rMinRepeat = exec(p1Join, "hud preset minimal");
+            c.assertValueEqual(rMinRepeat.code(), 1, "Repeated /hud preset minimal succeeds");
+            c.assertValueEqual(QuickHudPanel.saveCount, saves + 3L, "Repeated minimal skips save");
+            c.assertTrue(rMinRepeat.sounds().isEmpty(), "Idempotent preset emits ZERO sound");
+            c.assertTrue(drainSounds(p2Join).isEmpty(), "p2 receives ZERO sound on idempotent preset");
+
+            // 5. Invalid preset refused with zero save and zero sound.
+            var rBogus = exec(p1Join, "hud preset bogus");
+            c.assertValueEqual(rBogus.code(), 0, "Invalid preset refused");
+            c.assertValueEqual(QuickHudPanel.settings(p1), minimal, "Invalid preset keeps settings");
+            c.assertValueEqual(QuickHudPanel.saveCount, saves + 3L, "Invalid preset skips save");
+            c.assertTrue(rBogus.sounds().isEmpty(), "Invalid preset emits ZERO sound");
+
+            // 6. Negative-pitch sound on /hud off is private to p1 only.
+            p2Join.drain();
+            var rOff = exec(p1Join, "hud off");
+            c.assertValueEqual(rOff.code(), 1, "/hud off succeeds");
+            c.assertValueEqual(rOff.sounds().size(), 1, "p1 receives 1 sound on /hud off");
+            c.assertTrue(rOff.sounds().get(0).getSound().equals(SoundEvents.UI_BUTTON_CLICK)
+                && rOff.sounds().get(0).getPitch() < 1.0F,
+                "p1 /hud off plays lower-pitch UI_BUTTON_CLICK");
+            c.assertTrue(drainSounds(p2Join).isEmpty(), "Nearby p2 receives ZERO sound on p1 /hud off");
+
+            // 7. Restore p1=minimal, set p2=full -> independent HUD lines per player!
+            c.assertValueEqual(exec(p1Join, "hud preset minimal").code(), 1, "p1 back to minimal");
+            c.assertValueEqual(exec(p2Join, "hud preset full").code(), 1, "p2 set to full");
+            QuickHudPanel.Settings full = new QuickHudPanel.Settings(true, false, true, true, true, true, true);
+            p1Join.drain();
+            p2Join.drain();
+            QuickHudPanel.tick(s.server);
+            List<String> o1 = drainOverlay(p1Join);
+            List<String> o2 = drainOverlay(p2Join);
+            c.assertValueEqual(o1.size(), 1, "p1 receives 1 HUD line: " + o1);
+            c.assertValueEqual(o2.size(), 1, "p2 receives 1 HUD line: " + o2);
+            c.assertTrue(!o1.get(0).contains("XYZ ") && !o1.get(0).contains("Armor ")
+                && o1.get(0).codePointCount(0, o1.get(0).length()) <= QuickHudPanel.MAX_COMPACT_CODE_POINTS,
+                "p1 receives compact minimal HUD line: " + o1.get(0));
+            c.assertTrue(o2.get(0).contains("XYZ ") && o2.get(0).contains("Armor 100%"),
+                "p2 receives full HUD line with XYZ & Armor 100%: " + o2.get(0));
+
+            // 8. Both players survive disconnect/reconnect independently.
+            s.reconnect(p1Join, p1Back -> {
+                c.assertValueEqual(QuickHudPanel.settings(p1Back.player), minimal,
+                    "p1 minimal preset survived reconnect");
+                c.assertValueEqual(QuickHudPanel.settings(p2), full,
+                    "p2 unaffected by p1 reconnect");
+                s.reconnect(p2Join, p2Back -> {
+                    c.assertValueEqual(QuickHudPanel.settings(p2Back.player), full,
+                        "p2 full preset survived reconnect");
+                    c.assertValueEqual(QuickHudPanel.settings(p1Back.player), minimal,
+                        "p1 still minimal after p2 reconnect");
+                    s.succeed();
+                });
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void codexWrongTypeActiveTagAndClosedConnectionGuards(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-cdx1", 2);
+            ServerPlayer p = joined.player;
+
+            // Codex Alert #1: wrong-type "active" tag (IntTag / ByteTag) fails closed with zero writes/saves.
+            CompoundTag state = GameModes.state(p);
+            boolean hadActive = state.contains("active");
+            Tag origActive = hadActive ? state.get("active").copy() : null;
+            Runnable restoreActive = () -> {
+                CompoundTag st = GameModes.state(p);
+                if (hadActive && origActive != null) {
+                    st.put("active", origActive.copy());
+                } else {
+                    st.remove("active");
+                }
+            };
+            s.onClose(restoreActive);
+
+            QuickHudPanel.Settings enabledCfg = new QuickHudPanel.Settings(
+                true, false, true, true, true, true, true);
+            long savesBefore = QuickHudPanel.saveCount;
+            try {
+                for (Tag badActive : List.of(IntTag.valueOf(1), ByteTag.valueOf((byte) 1))) {
+                    GameModes.state(p).put("active", badActive.copy());
+                    c.assertTrue(QuickHudPanel.safeMode(p) == null,
+                        "safeMode returns null for wrong-type active tag: " + badActive);
+                    c.assertFalse(QuickHudPanel.eligiblePlayer(p),
+                        "eligiblePlayer returns false for wrong-type active tag: " + badActive);
+                    c.assertValueEqual(QuickHudPanel.renderHudLine(p, enabledCfg), "",
+                        "renderHudLine returns empty for wrong-type active tag: " + badActive);
+                    c.assertValueEqual(exec(joined, "hud on").code(), 0,
+                        "/hud on fails closed for " + badActive);
+                    c.assertValueEqual(exec(joined, "hud menu").code(), 0,
+                        "/hud menu fails closed for " + badActive);
+                    c.assertValueEqual(exec(joined, "hud all").code(), 0,
+                        "/hud all fails closed for " + badActive);
+                    c.assertValueEqual(exec(joined, "hud preset compact").code(), 0,
+                        "/hud preset compact fails closed for " + badActive);
+                    c.assertTrue(p.containerMenu == p.inventoryMenu,
+                        "Menu never opened for wrong-type active tag: " + badActive);
+                    c.assertFalse(GameModes.state(p).contains(QuickHudPanel.STATE_KEY),
+                        "Zero HUD NBT written for wrong-type active tag: " + badActive);
+                    c.assertTrue(badActive.equals(GameModes.state(p).get("active")),
+                        "Wrong-type active tag preserved untouched: " + badActive);
+                    c.assertValueEqual(QuickHudPanel.saveCount, savesBefore,
+                        "Zero saveCount increments for wrong-type active tag: " + badActive);
+                }
+            } finally {
+                restoreActive.run();
+            }
+
+            // Codex Alert #2: closing player's connection invalidates isCurrentPlayer and open menu stillValid/clicked.
+            c.assertValueEqual(exec(joined, "hud menu").code(), 1, "Open 27-slot menu before connection close");
+            c.assertTrue(p.containerMenu instanceof QuickHudPanel.Handler, "Player container is QuickHudPanel.Handler");
+            QuickHudPanel.Handler menu = (QuickHudPanel.Handler) p.containerMenu;
+            QuickHudPanel.Settings beforeClose = QuickHudPanel.settings(p);
+            long savesBeforeClose = QuickHudPanel.saveCount;
+
+            p.connection.disconnect(Component.literal("test"));
+            joined.wire.channel.runPendingTasks();
+
+            c.assertFalse(p.connection.isAcceptingMessages(),
+                "Disconnected connection reports isAcceptingMessages() == false");
+            c.assertTrue(p.containerMenu == menu,
+                "Menu still attached while verifying closed-connection guard directly");
+            c.assertFalse(QuickHudPanel.isCurrentPlayer(p),
+                "isCurrentPlayer returns false for closed connection");
+            c.assertFalse(menu.stillValid(p),
+                "Handler.stillValid returns false for closed connection");
+            menu.clicked(QuickHudPanel.TOGGLE_SLOT, 0, ContainerInput.PICKUP, p);
+            c.assertValueEqual(QuickHudPanel.settings(p), beforeClose,
+                "Click on closed-connection menu causes zero mutations");
+            c.assertValueEqual(QuickHudPanel.saveCount, savesBeforeClose,
+                "Click on closed-connection menu causes zero saves");
+
+            joined.close();
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void coalescedMenuSaveAmplificationDefenseAndYieldPreservation(GameTestHelper c) {
+        run(c, s -> {
+            var joined = s.joinSurvivor("hud-cdx2", 2);
+            ServerPlayer p = joined.player;
+
+            boolean prevAdvance = s.level.getGameRules().get(GameRules.ADVANCE_TIME);
+            s.onClose(() -> s.level.getGameRules().set(GameRules.ADVANCE_TIME, prevAdvance, s.server));
+            s.level.getGameRules().set(GameRules.ADVANCE_TIME, false, s.server);
+
+            // Codex Alert #3a: click-spam coalescing + close flush + reconnect disk persistence.
+            c.assertValueEqual(exec(joined, "hud menu").code(), 1, "Open /hud menu for coalescing test");
+            c.assertTrue(p.containerMenu instanceof QuickHudPanel.Handler, "Handler open");
+            QuickHudPanel.Handler menu = (QuickHudPanel.Handler) p.containerMenu;
+            long before = QuickHudPanel.saveCount;
+
+            menu.clicked(QuickHudPanel.TOGGLE_SLOT, 0, ContainerInput.PICKUP, p);
+            menu.clicked(QuickHudPanel.COORDS_SLOT, 0, ContainerInput.PICKUP, p);
+            menu.clicked(QuickHudPanel.BIOME_SLOT, 0, ContainerInput.PICKUP, p);
+            menu.clicked(QuickHudPanel.CLOCK_SLOT, 0, ContainerInput.PICKUP, p);
+            menu.clicked(QuickHudPanel.COMPASS_SLOT, 0, ContainerInput.PICKUP, p);
+            menu.clicked(QuickHudPanel.COMPACT_SLOT, 0, ContainerInput.PICKUP, p);
+
+            QuickHudPanel.Settings expected = new QuickHudPanel.Settings(
+                true, true, false, false, false, false, true);
+            c.assertValueEqual(QuickHudPanel.settings(p), expected,
+                "All 6 same-tick menu clicks apply immediately in memory");
+            c.assertValueEqual(QuickHudPanel.saveCount, before + 1L,
+                "First click flushed once; clicks 2..6 coalesced without save amplification");
+
+            p.closeContainer();
+            c.assertValueEqual(QuickHudPanel.saveCount, before + 2L,
+                "Closing menu flushes exactly one coalesced save");
+
+            s.reconnect(joined, reconnected -> {
+                ServerPlayer rp = reconnected.player;
+                c.assertValueEqual(QuickHudPanel.settings(rp), expected,
+                    "All 6 coalesced menu settings survived disk reload cleanly");
+
+                // Codex Alert #3b: tick-based coalesced flush while menu stays open.
+                c.assertValueEqual(exec(reconnected, "hud menu").code(), 1, "Reopen menu for tick flush test");
+                c.assertTrue(rp.containerMenu instanceof QuickHudPanel.Handler, "Reopened handler open");
+                QuickHudPanel.Handler menu2 = (QuickHudPanel.Handler) rp.containerMenu;
+                long before2 = QuickHudPanel.saveCount;
+
+                menu2.clicked(QuickHudPanel.ARMOR_SLOT, 0, ContainerInput.PICKUP, rp);
+                menu2.clicked(QuickHudPanel.COORDS_SLOT, 0, ContainerInput.PICKUP, rp);
+                c.assertValueEqual(QuickHudPanel.saveCount, before2 + 1L,
+                    "Two same-tick clicks in reopened menu increment saveCount by 1");
+                QuickHudPanel.Settings expectedAfter2 = new QuickHudPanel.Settings(
+                    true, true, true, false, false, false, false);
+                c.assertValueEqual(QuickHudPanel.settings(rp), expectedAfter2,
+                    "Both reopened menu clicks applied immediately in memory");
+
+                s.afterRaw((int) QuickHudPanel.MENU_SAVE_COOLDOWN_TICKS + 2, () -> {
+                    c.assertTrue(rp.containerMenu == menu2, "Menu remained open through save cooldown");
+                    c.assertValueEqual(QuickHudPanel.saveCount, before2 + 2L,
+                        "tick() flushed coalesced save once automatically after cooldown");
+                    rp.closeContainer();
+                    c.assertValueEqual(QuickHudPanel.saveCount, before2 + 2L,
+                        "Closing after automatic tick flush does not double-save");
+
+                    // Integration Audit P1-X01: 1-arg yieldHud(p) preserved across mid-yield markDirtyForResend.
+                    drainOverlay(reconnected);
+                    s.afterRaw(1, () -> {
+                        c.assertValueEqual(drainOverlay(reconnected).size(), 1,
+                            "Initial HUD overlay sent before 1-arg yieldHud");
+                        long yieldStart = QuickHudPanel.currentClock(s.server);
+                        QuickHudPanel.yieldHud(rp);
+                        drainOverlay(reconnected);
+
+                        s.afterRaw(5, () -> {
+                            c.assertTrue(drainOverlay(reconnected).isEmpty(),
+                                "1-arg yieldHud suppressed HUD through tick +4");
+                            c.assertValueEqual(exec(reconnected, "hud set biome on").code(), 1,
+                                "Mid-yield /hud set biome on triggers markDirtyForResend");
+                            drainOverlay(reconnected);
+
+                            s.afterRaw(1, () -> {
+                                c.assertTrue(drainOverlay(reconnected).isEmpty(),
+                                    "HUD does NOT stomp active yield window at tick +6 after markDirtyForResend");
+
+                                s.afterRaw(29, () -> {
+                                    c.assertTrue(drainOverlay(reconnected).isEmpty(),
+                                        "HUD still suppressed at tick +35 inside 40-tick yield window");
+
+                                    s.afterRaw(6, () -> {
+                                        long elapsed = QuickHudPanel.currentClock(s.server) - yieldStart;
+                                        c.assertTrue(elapsed >= QuickHudPanel.YIELD_TICKS,
+                                            "Elapsed ticks reached full 40-tick default yield: " + elapsed);
+                                        List<String> resumed = drainOverlay(reconnected);
+                                        c.assertValueEqual(resumed.size(), 1,
+                                            "HUD cleanly resumes once 40-tick default yield finishes: " + resumed);
+                                        String expectedLine = QuickHudPanel.renderHudLine(
+                                            rp, QuickHudPanel.settings(rp));
+                                        c.assertValueEqual(resumed.get(0), expectedLine,
+                                            "Resumed overlay reflects mid-yield biome change");
+                                        s.succeed();
+                                    });
+                                });
+                            });
                         });
                     });
                 });
