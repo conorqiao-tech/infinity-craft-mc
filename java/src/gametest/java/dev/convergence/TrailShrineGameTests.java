@@ -54,7 +54,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.npc.villager.Villager;
@@ -185,10 +187,13 @@ public class TrailShrineGameTests {
         }
 
         void saveFootprint(BlockPos origin) {
-            for (int dy = 0; dy < TrailShrine.HEIGHT; dy++) {
+            for (int dy = -1; dy < TrailShrine.HEIGHT; dy++) {
                 for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
                     for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
-                        saveBlock(origin.offset(dx, dy, dz));
+                        BlockPos pos = origin.offset(dx, dy, dz);
+                        if (level.isInWorldBounds(pos)) {
+                            saveBlock(pos);
+                        }
                     }
                 }
             }
@@ -196,6 +201,17 @@ public class TrailShrineGameTests {
 
         void clearFootprint(BlockPos origin) {
             saveFootprint(origin);
+            for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
+                for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
+                    BlockPos base = origin.offset(dx, -1, dz);
+                    if (level.isInWorldBounds(base)) {
+                        if (level.getBlockEntity(base) instanceof net.minecraft.world.Container container) {
+                            container.clearContent();
+                        }
+                        level.setBlock(base, Blocks.STONE.defaultBlockState(), RESTORE_FLAGS);
+                    }
+                }
+            }
             for (int dy = 0; dy < TrailShrine.HEIGHT; dy++) {
                 for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
                     for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
@@ -942,12 +958,12 @@ public class TrailShrineGameTests {
                     c.assertValueEqual(countItem(claimant.player, Items.BREAD), TrailShrine.REWARD_BREAD, "First Bread grant");
                     c.assertValueEqual(claimant.player.totalExperience, TrailShrine.REWARD_XP, "First XP grant");
 
-                    // Duplicate interact on same shrine returns PASS with zero extra items/XP.
+                    // Duplicate interact on already-claimed intact shrine returns FAIL with zero extra items/XP.
                     TrailShrine.resetRateLimitForTest(claimant.player.getUUID());
                     InteractionResult dupClick = useBlockCallback(
                         claimant.player, origin1.offset(1, 3, 1), InteractionHand.MAIN_HAND);
-                    c.assertValueEqual(dupClick, InteractionResult.PASS,
-                        "Repeat interact on already-claimed shrine returns PASS");
+                    c.assertValueEqual(dupClick, InteractionResult.FAIL,
+                        "Repeat interact on already-claimed intact shrine returns FAIL");
                     c.assertValueEqual(countItem(claimant.player, Items.BREAD), TrailShrine.REWARD_BREAD,
                         "Repeat interact grants zero extra Bread");
                     c.assertValueEqual(countItem(claimant.player, Items.EMERALD), TrailShrine.REWARD_EMERALD,
@@ -1107,11 +1123,11 @@ public class TrailShrineGameTests {
                     c.assertTrue(Arrays.equals(beforeSave, Files.readAllBytes(saveFile)),
                         "Full-inventory /shrine claim leaves player .dat unmodified");
 
-                    // Attempt right-click interact with completely full inventory.
+                    // Attempt right-click interact with completely full inventory (intact shrine returns FAIL).
                     TrailShrine.resetRateLimitForTest(p.player.getUUID());
                     InteractionResult fullClick = useBlockCallback(p.player, origin.offset(1, 3, 1), InteractionHand.MAIN_HAND);
-                    c.assertValueEqual(fullClick, InteractionResult.PASS,
-                        "Full-inventory interact returns PASS");
+                    c.assertValueEqual(fullClick, InteractionResult.FAIL,
+                        "Full-inventory interact on intact shrine returns FAIL");
                     assertInventoryUnchanged(c, p.player, fullSnap, "Full-inventory interact leaves all 36 slots intact");
                     c.assertValueEqual(p.player.totalExperience, xpBefore, "Full-inventory interact grants 0 XP");
                     c.assertTrue(TrailShrine.claimedIds(p.player, GameModes.Mode.SURVIVAL).isEmpty(),
@@ -1325,8 +1341,50 @@ public class TrailShrineGameTests {
                     friend.discard();
                 }
 
-                // 5. Atomic rollback when lantern is sabotaged in beforeVerifyHook.
-                level.setBlock(origin.offset(0, 0, 0), Blocks.GRASS_BLOCK.defaultBlockState(), RESTORE_FLAGS);
+                // Codex P2-02: Vine inside footprint refuses placement and is preserved untouched.
+                BlockPos vinePos = origin.offset(0, 1, 0);
+                s.saveBlock(vinePos);
+                BlockState savedVine = level.getBlockState(vinePos);
+                level.setBlock(vinePos, Blocks.VINE.defaultBlockState(), RESTORE_FLAGS);
+                try {
+                    boolean vineOk = TrailShrine.place(
+                        op.player.createCommandSourceStack(), op.player, origin, "VineBlocked", null);
+                    c.assertFalse(vineOk, "Refuses placement with Blocks.VINE inside footprint");
+                    c.assertTrue(level.getBlockState(vinePos).is(Blocks.VINE), "Preserves Blocks.VINE untouched");
+                    c.assertTrue(s.newShrineIds().isEmpty(), "Vine refusal adds zero registry entries");
+                } finally {
+                    level.setBlock(vinePos, savedVine, RESTORE_FLAGS);
+                }
+
+                // Codex P1-02: Oversized Scale-16 bystander player outside inflate(2.0) whose bounding box intersects footprint.
+                var scaleAttr = bystander.player.getAttribute(Attributes.SCALE);
+                c.assertTrue(scaleAttr != null, "Bystander has SCALE attribute");
+                double origScale = scaleAttr.getBaseValue();
+                BlockPos origBystanderPos = bystander.player.blockPosition();
+                try {
+                    scaleAttr.setBaseValue(16.0);
+                    bystander.player.refreshDimensions();
+                    // West edge of footprint is origin.x; standing 3.5 blocks west puts center outside inflate(2.0),
+                    // while scale-16 player width (9.6 blocks, half-width 4.8) intersects footprintBox.
+                    bystander.player.connection.teleport(
+                        origin.getX() - 3.5, origin.getY(), origin.getZ() + 1.5, 0f, 0f);
+                    bystander.drain();
+                    c.assertTrue(bystander.player.getBoundingBox().intersects(footprintBox(origin)),
+                        "Precondition: expanded scale-16 AABB genuinely intersects footprintBox");
+                    boolean scaledOk = TrailShrine.place(
+                        op.player.createCommandSourceStack(), op.player, origin, "ScaledPlayer", null);
+                    c.assertFalse(scaledOk, "Refuses placement intersecting scale-16 bystander bounding box");
+                    c.assertTrue(s.newShrineIds().isEmpty(), "Scale-16 refusal adds zero registry entries");
+                } finally {
+                    scaleAttr.setBaseValue(origScale);
+                    bystander.player.refreshDimensions();
+                    bystander.player.connection.teleport(
+                        origBystanderPos.getX() + 0.5, origBystanderPos.getY(), origBystanderPos.getZ() + 0.5, 0f, 0f);
+                    bystander.drain();
+                }
+
+                // 5. Atomic rollback (including Codex P1-01 suspended SAND) when lantern is sabotaged in beforeVerifyHook.
+                level.setBlock(origin.offset(0, 0, 0), Blocks.SAND.defaultBlockState(), RESTORE_FLAGS);
                 level.setBlock(origin.offset(1, 0, 1), Blocks.DIRT.defaultBlockState(), RESTORE_FLAGS);
                 level.setBlock(origin.offset(2, 0, 2), Blocks.STONE.defaultBlockState(), RESTORE_FLAGS);
                 BlockState[] beforeRollback = snapshotVolume(level, origin);
@@ -1340,10 +1398,47 @@ public class TrailShrineGameTests {
                 c.assertFalse(rollbackOk, "Sabotaged lantern verification causes place() to return false");
                 assertVolumeMatches(c, level, origin, beforeRollback,
                     "Atomic rollback restores all 36 blocks to exact pre-placement states");
+                c.assertTrue(level.getBlockState(origin.offset(0, 0, 0)).is(Blocks.SAND),
+                    "Sand block restored immediately after rollback");
+                c.assertTrue(level.getEntitiesOfClass(FallingBlockEntity.class, footprintBox(origin).inflate(2.0)).isEmpty(),
+                    "Zero FallingBlockEntity spawned immediately after sand rollback");
                 c.assertTrue(s.newShrineIds().isEmpty(),
                     "Atomic rollback creates zero entries in ShrineRegistry");
 
-                s.succeed();
+                s.later(2, () -> {
+                    c.assertTrue(level.getBlockState(origin.offset(0, 0, 0)).is(Blocks.SAND),
+                        "Sand block remains intact 2 ticks after rollback");
+                    c.assertTrue(level.getEntitiesOfClass(FallingBlockEntity.class, footprintBox(origin).inflate(2.0)).isEmpty(),
+                        "Zero FallingBlockEntity spawned 2 ticks after sand rollback");
+
+                    // 5b. ChatGPT Web P1-03: Incomplete rollback reports exact failing coordinate and never claims clean rollback.
+                    BlockPos brokenCorner = origin.offset(0, 0, 0);
+                    BlockState savedCorner = level.getBlockState(brokenCorner);
+                    try {
+                        op.drain();
+                        TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                        boolean incompleteOk = TrailShrine.place(
+                            op.player.createCommandSourceStack(),
+                            op.player,
+                            origin,
+                            "BrokenRollback",
+                            () -> level.setBlock(origin.offset(1, 3, 1), Blocks.AIR.defaultBlockState(), RESTORE_FLAGS),
+                            () -> level.setBlock(brokenCorner, Blocks.COBBLESTONE.defaultBlockState(), RESTORE_FLAGS));
+                        CommandResult incompleteMsgs = drainMessages(op, incompleteOk ? 1 : 0);
+                        c.assertFalse(incompleteOk, "Incomplete rollback causes place() to return false");
+                        c.assertTrue(s.newShrineIds().isEmpty(), "Incomplete rollback creates zero registry entries");
+                        String msg = incompleteMsgs.allText();
+                        String expectedCoord = origin.getX() + "," + origin.getY() + "," + origin.getZ();
+                        c.assertTrue(msg.toLowerCase(java.util.Locale.ROOT).contains("rollback incomplete"),
+                            "Incomplete rollback reports 'rollback incomplete', got: " + msg);
+                        c.assertTrue(msg.contains(expectedCoord),
+                            "Incomplete rollback reports failing coordinate " + expectedCoord + ", got: " + msg);
+                    } finally {
+                        level.setBlock(brokenCorner, savedCorner, RESTORE_FLAGS);
+                    }
+
+                    s.succeed();
+                });
             });
         });
     }
@@ -1492,15 +1587,17 @@ public class TrailShrineGameTests {
                         .stream().anyMatch(r -> r.id().equals(shrine.id()) && r.origin().equals(origin));
                     c.assertTrue(shrineStillListed, "ShrineRegistry persists across disconnect/reconnect");
 
-                    // Exact NBT schema persisted.
+                    // Exact NBT schema persisted (Round 2 P1-02/P1-04: mode-keyed interact_claim, strict key allowlist).
                     CompoundTag saved = GameModes.state(rp).getCompoundOrEmpty(TrailShrine.STATE_KEY);
+                    c.assertValueEqual(saved.keySet(), Set.of("format", "modes"),
+                        "trail_shrine_v1 top-level keys are strictly format + modes");
                     Tag formatTag = saved.get("format");
                     c.assertTrue(formatTag instanceof IntTag && saved.getIntOr("format", -1) == TrailShrine.FORMAT_VERSION,
                         "format is IntTag 1");
-                    Tag interactTag = saved.get("interact_claim");
-                    c.assertTrue(interactTag instanceof ByteTag && saved.getByteOr("interact_claim", (byte) -1) == (byte) 0,
-                        "interact_claim is ByteTag 0");
                     CompoundTag survivalBucket = saved.getCompoundOrEmpty("modes").getCompoundOrEmpty("SURVIVAL");
+                    Tag interactTag = survivalBucket.get("interact_claim");
+                    c.assertTrue(interactTag instanceof ByteTag && survivalBucket.getByteOr("interact_claim", (byte) -1) == (byte) 0,
+                        "modes.SURVIVAL.interact_claim is ByteTag 0");
                     Tag lastTickTag = survivalBucket.get("last_claim_tick");
                     c.assertTrue(lastTickTag instanceof LongTag, "last_claim_tick is LongTag");
                     ListTag claimedList = survivalBucket.getListOrEmpty("claimed");
@@ -1512,14 +1609,18 @@ public class TrailShrineGameTests {
                         }
                     }
                     c.assertTrue(idInList, "modes.SURVIVAL.claimed persists exact saved shrine ID");
-                    c.assertFalse(TrailShrine.interactEnabled(rp), "interactEnabled == false persisted");
+                    c.assertFalse(TrailShrine.interactEnabled(rp, GameModes.Mode.SURVIVAL),
+                        "interactEnabled(SURVIVAL) == false persisted");
+                    c.assertTrue(TrailShrine.interactEnabled(rp, GameModes.Mode.HARDCORE),
+                        "interactEnabled(HARDCORE) remains default true");
+                    c.assertTrue(TrailShrine.interactEnabled(rp, GameModes.Mode.CREATIVE),
+                        "interactEnabled(CREATIVE) remains default true");
                     c.assertTrue(TrailShrine.claimedIds(rp, GameModes.Mode.SURVIVAL).contains(shrine.id()),
                         "claimedIds() reflects persisted shrine ID");
 
                     // 2. Unknown/future format (format = 99 with custom nested payload) fails closed & stays byte-for-byte identical.
                     CompoundTag future = new CompoundTag();
                     future.putInt("format", 99);
-                    future.putByte("interact_claim", (byte) 1);
                     CompoundTag futureNested = new CompoundTag();
                     futureNested.putString("keep", "v99-payload");
                     futureNested.putInt("schema_rev", 99);
@@ -1535,25 +1636,33 @@ public class TrailShrineGameTests {
                     c.assertTrue(Arrays.equals(futureBytes, tagBytes(GameModes.state(rp).getCompoundOrEmpty(TrailShrine.STATE_KEY))),
                         "Future format=99 CompoundTag remains byte-for-byte identical");
 
-                    // 3. Malformed field types fail closed & stay byte-for-byte identical.
+                    // 3. Malformed field types (mode-keyed interact_claim and bad claimed ID) fail closed & stay byte-for-byte identical.
                     List<CompoundTag> malformedCases = new ArrayList<>();
 
                     CompoundTag badByte = new CompoundTag();
                     badByte.putInt("format", TrailShrine.FORMAT_VERSION);
-                    badByte.put("interact_claim", ByteTag.valueOf((byte) 2));
+                    CompoundTag badByteSurvival = new CompoundTag();
+                    badByteSurvival.put("interact_claim", ByteTag.valueOf((byte) 2));
+                    CompoundTag badByteModes = new CompoundTag();
+                    badByteModes.put("SURVIVAL", badByteSurvival);
+                    badByte.put("modes", badByteModes);
                     malformedCases.add(badByte);
 
                     CompoundTag badString = new CompoundTag();
                     badString.putInt("format", TrailShrine.FORMAT_VERSION);
-                    badString.put("interact_claim", StringTag.valueOf("yes"));
+                    CompoundTag badStringSurvival = new CompoundTag();
+                    badStringSurvival.put("interact_claim", StringTag.valueOf("yes"));
+                    CompoundTag badStringModes = new CompoundTag();
+                    badStringModes.put("SURVIVAL", badStringSurvival);
+                    badString.put("modes", badStringModes);
                     malformedCases.add(badString);
 
                     CompoundTag badClaimId = new CompoundTag();
                     badClaimId.putInt("format", TrailShrine.FORMAT_VERSION);
-                    badClaimId.put("interact_claim", ByteTag.valueOf((byte) 1));
                     ListTag badList = new ListTag();
                     badList.add(StringTag.valueOf("../bad id!"));
                     CompoundTag badSurvival = new CompoundTag();
+                    badSurvival.put("interact_claim", ByteTag.valueOf((byte) 1));
                     badSurvival.put("claimed", badList);
                     CompoundTag badModes = new CompoundTag();
                     badModes.put("SURVIVAL", badSurvival);
@@ -1764,19 +1873,25 @@ public class TrailShrineGameTests {
 
                     InteractionResult offFirst = useBlockCallback(pDual.player, origin1.offset(1, 3, 1), InteractionHand.OFF_HAND);
                     CommandResult offFirstMsgs = drainMessages(pDual, 0);
-                    c.assertValueEqual(offFirst, InteractionResult.PASS, "OFF_HAND before claim returns PASS");
-                    c.assertValueEqual(offFirstMsgs.totalMessages(), 0, "OFF_HAND before claim emits 0 messages");
+                    c.assertValueEqual(offFirst, InteractionResult.FAIL, "OFF_HAND before claim on intact shrine returns FAIL");
+                    c.assertValueEqual(offFirstMsgs.chat().size(), 0, "OFF_HAND before claim emits 0 chat messages");
+                    c.assertValueEqual(offFirstMsgs.overlay().size(), 0, "OFF_HAND before claim emits 0 overlay messages");
                     assertPlayerSnapshotUnchanged(c, pDual.player, dualBefore, "OFF_HAND before claim mutates nothing");
 
                     InteractionResult mainClaim = useBlockCallback(pDual.player, origin1.offset(1, 3, 1), InteractionHand.MAIN_HAND);
                     CommandResult mainClaimMsgs = drainMessages(pDual, 1);
-                    c.assertTrue(mainClaim != InteractionResult.PASS, "MAIN_HAND claims shrine #1");
-                    c.assertValueEqual(mainClaimMsgs.totalMessages(), 1, "MAIN_HAND emits exactly 1 claim message");
+                    c.assertValueEqual(mainClaim, InteractionResult.SUCCESS, "MAIN_HAND claims shrine #1 with SUCCESS");
+                    c.assertValueEqual(mainClaimMsgs.chat().size(), 1, "MAIN_HAND emits exactly 1 full claim chat message");
+                    c.assertValueEqual(mainClaimMsgs.overlay().size(), 1, "MAIN_HAND emits exactly 1 compact claim overlay");
+                    int dualOverlayCp = mainClaimMsgs.overlay().get(0).codePointCount(0, mainClaimMsgs.overlay().get(0).length());
+                    c.assertTrue(dualOverlayCp <= 60,
+                        "MAIN_HAND claim overlay must be <= 60 code points, got " + dualOverlayCp);
 
                     InteractionResult offSecond = useBlockCallback(pDual.player, origin1.offset(1, 3, 1), InteractionHand.OFF_HAND);
                     CommandResult offSecondMsgs = drainMessages(pDual, 0);
-                    c.assertValueEqual(offSecond, InteractionResult.PASS, "OFF_HAND after claim returns PASS");
-                    c.assertValueEqual(offSecondMsgs.totalMessages(), 0, "OFF_HAND after claim emits 0 messages");
+                    c.assertValueEqual(offSecond, InteractionResult.FAIL, "OFF_HAND after claim on intact shrine returns FAIL");
+                    c.assertValueEqual(offSecondMsgs.chat().size(), 0, "OFF_HAND after claim emits 0 chat messages");
+                    c.assertValueEqual(offSecondMsgs.overlay().size(), 0, "OFF_HAND after claim emits 0 overlay messages");
 
                     c.assertValueEqual(
                         countAllOwnedItems(pDual.player, level, pDual.player.blockPosition(), 6.0, Items.BREAD, dualDrops),
@@ -1816,8 +1931,8 @@ public class TrailShrineGameTests {
                         TrailShrine.resetRateLimitForTest(pPartial.player.getUUID());
                         InteractionResult partialClick = useBlockCallback(
                             pPartial.player, origin1.offset(1, 3, 1), InteractionHand.MAIN_HAND);
-                        c.assertValueEqual(partialClick, InteractionResult.PASS,
-                            "Partial-capacity interact returns PASS");
+                        c.assertValueEqual(partialClick, InteractionResult.FAIL,
+                            "Partial-capacity interact on intact shrine returns FAIL");
                         assertPlayerSnapshotUnchanged(c, pPartial.player, partialBefore,
                             "Partial-capacity interact leaves all slots/offhand/cursor/armor/XP/NBT untouched");
                         c.assertTrue(newItemEntitiesAround(level, pPartial.player.blockPosition(), 6.0, partialDrops).isEmpty(),
@@ -1932,6 +2047,13 @@ public class TrailShrineGameTests {
                                         cSaved.forEach((pos, st) -> creativeLevel.setBlock(pos, st, RESTORE_FLAGS));
                                         creativeLevel.getChunkSource().removeTicketWithRadius(cTicket, cChunk, 1);
                                     });
+                                    for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
+                                        for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
+                                            BlockPos support = cOrigin.offset(dx, -1, dz).immutable();
+                                            cSaved.putIfAbsent(support, creativeLevel.getBlockState(support));
+                                            creativeLevel.setBlock(support, Blocks.STONE.defaultBlockState(), RESTORE_FLAGS);
+                                        }
+                                    }
                                     for (int dy = 0; dy < TrailShrine.HEIGHT; dy++) {
                                         for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
                                             for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
@@ -2003,6 +2125,570 @@ public class TrailShrineGameTests {
                                 });
                         });
                 });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void roundTwoFoundationBoundsReachHeldItemAndFailClosedGuards(GameTestHelper c) {
+        run(c, s -> {
+            ServerLevel level = c.getLevel();
+            MinecraftServer server = level.getServer();
+            NativeSessionFixture.Joined op = s.joinSurvivor("shrine-r2op", 2);
+            NativeSessionFixture.Joined p = s.joinSurvivor("shrine-r2p", 6);
+            OperatorGameTests.level(op.player, LevelBasedPermissionSet.GAMEMASTER);
+
+            BlockPos origin = s.stageAndPrepareOrigin(op, 2, 24);
+            s.await("r2 guard chunk loads", 120, () -> s.entitiesLoaded(origin), () -> {
+                // 1. P1-01: Floating / non-solid / liquid / container dy == -1 support MUST refuse placement.
+                BlockPos support = origin.offset(1, -1, 1);
+                s.saveBlock(support);
+                BlockState savedSupport = level.getBlockState(support);
+                try {
+                    for (Block badSupport : List.of(Blocks.AIR, Blocks.LAVA)) {
+                        level.setBlock(support, badSupport.defaultBlockState(), RESTORE_FLAGS);
+                        boolean ok = TrailShrine.place(
+                            op.player.createCommandSourceStack(), op.player, origin, "BadSupport", null);
+                        c.assertFalse(ok, "Refuses placement with dy == -1 support " + badSupport);
+                        c.assertTrue(level.getBlockState(support).is(badSupport), "Preserves dy == -1 " + badSupport);
+                        c.assertTrue(s.newShrineIds().isEmpty(), "Bad support adds zero registry entries");
+                    }
+
+                    level.setBlock(support, Blocks.CHEST.defaultBlockState(), RESTORE_FLAGS);
+                    if (level.getBlockEntity(support) instanceof ChestBlockEntity chest) {
+                        chest.setItem(0, new ItemStack(Items.EMERALD, 2));
+                    }
+                    boolean chestSupportOk = TrailShrine.place(
+                        op.player.createCommandSourceStack(), op.player, origin, "ChestSupport", null);
+                    c.assertFalse(chestSupportOk, "Refuses placement over chest at dy == -1");
+                    c.assertTrue(level.getBlockEntity(support) instanceof ChestBlockEntity existing
+                        && existing.getItem(0).is(Items.EMERALD) && existing.getItem(0).getCount() == 2,
+                        "Preserves chest and contents at dy == -1");
+                    if (level.getBlockEntity(support) instanceof ChestBlockEntity chest) {
+                        chest.clearContent();
+                    }
+                } finally {
+                    level.setBlock(support, savedSupport, RESTORE_FLAGS);
+                }
+
+                // 2. P2-02: Clearable non-air at dy == HEIGHT - 1 with non-air at dy == HEIGHT above it MUST refuse.
+                BlockPos topCell = origin.offset(0, TrailShrine.HEIGHT - 1, 0);
+                BlockPos aboveRoof = origin.offset(0, TrailShrine.HEIGHT, 0);
+                s.saveBlock(topCell);
+                s.saveBlock(aboveRoof);
+                BlockState savedTop = level.getBlockState(topCell);
+                BlockState savedAbove = level.getBlockState(aboveRoof);
+                level.setBlock(topCell, Blocks.SNOW.defaultBlockState(), RESTORE_FLAGS);
+                level.setBlock(aboveRoof, Blocks.TORCH.defaultBlockState(), RESTORE_FLAGS);
+                try {
+                    boolean roofOk = TrailShrine.place(
+                        op.player.createCommandSourceStack(), op.player, origin, "AboveRoof", null);
+                    c.assertFalse(roofOk, "Refuses clearable top cell with non-air block above roof");
+                    c.assertTrue(level.getBlockState(topCell).is(Blocks.SNOW), "Preserves dy == HEIGHT - 1 snow");
+                    c.assertTrue(level.getBlockState(aboveRoof).is(Blocks.TORCH), "Preserves dy == HEIGHT torch");
+                    c.assertTrue(s.newShrineIds().isEmpty(), "Above-roof refusal adds zero registry entries");
+                } finally {
+                    level.setBlock(aboveRoof, savedAbove, RESTORE_FLAGS);
+                    level.setBlock(topCell, savedTop, RESTORE_FLAGS);
+                }
+
+                // 3. Codex-2: Packed 12-bit Y bounds refused in place() and marked unwritable in ShrineRegistry.
+                for (int badY : List.of(2047, 2048, -2048, -2049)) {
+                    boolean yOk = TrailShrine.place(
+                        op.player.createCommandSourceStack(), op.player,
+                        new BlockPos(origin.getX(), badY, origin.getZ()), "BadY", null);
+                    c.assertFalse(yOk, "Refuses out-of-range packed Y=" + badY);
+                    c.assertTrue(s.newShrineIds().isEmpty(), "Bad packed Y adds zero registry entries");
+                }
+
+                CompoundTag regData = TrailShrine.registryDataForTest(server);
+                CompoundTag regBackup = regData.copy();
+                try {
+                    for (int badRegY : List.of(2045, -2048)) {
+                        CompoundTag badEntry = new CompoundTag();
+                        badEntry.putString("id", "shrine-1");
+                        badEntry.putString("mode", "SURVIVAL");
+                        badEntry.putString("dimension", "minecraft:overworld");
+                        badEntry.putInt("x", 0);
+                        badEntry.putInt("y", badRegY);
+                        badEntry.putInt("z", 0);
+                        badEntry.putString("label", "BadY");
+                        ListTag list = new ListTag();
+                        list.add(badEntry);
+                        for (String k : new ArrayList<>(regData.keySet())) {
+                            regData.remove(k);
+                        }
+                        regData.putInt("format", TrailShrine.FORMAT_VERSION);
+                        regData.putLong("next_id", 2L);
+                        regData.put("shrines", list);
+                        TrailShrine.invalidateRegistryCacheForTest(server);
+                        c.assertTrue(TrailShrine.shrinesForMode(server, GameModes.Mode.SURVIVAL).isEmpty(),
+                            "Registry entry with packed-Y violation y=" + badRegY + " fails closed");
+                    }
+
+                    // Codex-2 / P1-05: Registry format=99 and unknown root key refuse claim & report Locked (newer save).
+                    for (String modeCase : List.of("format99", "extraKey")) {
+                        for (String k : new ArrayList<>(regData.keySet())) {
+                            regData.remove(k);
+                        }
+                        if ("format99".equals(modeCase)) {
+                            regData.putInt("format", 99);
+                        } else {
+                            regData.putInt("format", TrailShrine.FORMAT_VERSION);
+                            regData.putLong("next_id", 1L);
+                            regData.put("shrines", new ListTag());
+                            regData.putInt("extra_key", 1);
+                        }
+                        TrailShrine.invalidateRegistryCacheForTest(server);
+                        byte[] lockedRegBytes = tagBytes(regData);
+                        TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                        c.assertValueEqual(runAsPlayer(op, "shrine claim").code(), 0,
+                            "Locked registry (" + modeCase + ") refuses /shrine claim");
+                        CommandResult lockedStatus = runAsPlayer(op, "shrine status");
+                        c.assertTrue(lockedStatus.allText().contains("Locked (newer save)"),
+                            "Locked registry (" + modeCase + ") surfaces 'Locked (newer save)', got: "
+                                + lockedStatus.allText());
+                        c.assertTrue(Arrays.equals(lockedRegBytes, tagBytes(regData)),
+                            "Locked registry (" + modeCase + ") remains byte-for-byte untouched");
+                    }
+                } finally {
+                    for (String k : new ArrayList<>(regData.keySet())) {
+                        regData.remove(k);
+                    }
+                    regBackup.keySet().forEach(k -> regData.put(k, regBackup.get(k).copy()));
+                    TrailShrine.invalidateRegistryCacheForTest(server);
+                }
+
+                // 4. Place shrine #1 cleanly for reach, held-item, open-screen, and NBT allowlist tests.
+                c.assertValueEqual(runAsPlayer(op, "shrine place ReachCheck").code(), 1, "OP2 places shrine #1");
+                TrailShrine.ShrineRecord shrine1 = findOnlyNewShrine(c, s, origin, "ReachCheck");
+
+                // P1-03: Reach bound (> CLAIM_RADIUS = 5) refuses onUseBlock with PASS.
+                s.movePlayerTo(p, origin.offset(1, 1, 10));
+                p.player.getInventory().clearContent();
+                InteractionResult farClick = TrailShrine.onUseBlock(
+                    p.player, level, InteractionHand.MAIN_HAND, hitAt(origin.offset(1, 3, 1)));
+                c.assertValueEqual(farClick, InteractionResult.PASS,
+                    "onUseBlock beyond CLAIM_RADIUS returns PASS");
+                c.assertTrue(TrailShrine.claimedIds(p.player, GameModes.Mode.SURVIVAL).isEmpty(),
+                    "Out-of-reach click leaves shrine unclaimed");
+                c.assertValueEqual(p.player.totalExperience, 0, "Out-of-reach click grants 0 XP");
+
+                // Claude Web P1: Off-hand Torch safety — pickaxe in MAIN_HAND + 16 torches in OFF_HAND.
+                // MAIN_HAND claims once (SUCCESS), OFF_HAND returns FAIL silently (0 messages), zero torch placed,
+                // shrine stays intact, and clicking an already-claimed intact shrine holding cobblestone returns FAIL.
+                s.movePlayerTo(p, origin.offset(1, 1, 4));
+                p.player.getInventory().setItem(p.player.getInventory().getSelectedSlot(), new ItemStack(Items.IRON_PICKAXE));
+                p.player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TORCH, 16));
+                BlockPos pillarPos = origin.offset(1, 1, 1);
+                BlockHitResult sideHit = new BlockHitResult(Vec3.atCenterOf(pillarPos), Direction.SOUTH, pillarPos, false);
+                TrailShrine.resetRateLimitForTest(p.player.getUUID());
+                p.drain();
+                InteractionResult torchMainRes = TrailShrine.onUseBlock(
+                    p.player, level, InteractionHand.MAIN_HAND, sideHit);
+                CommandResult torchMainMsgs = drainMessages(p, 1);
+                c.assertValueEqual(torchMainRes, InteractionResult.SUCCESS,
+                    "MAIN_HAND claim holding pickaxe with off-hand torches returns SUCCESS");
+                long torchClaimChatCount = torchMainMsgs.chat().stream()
+                    .filter(m -> m.contains("TrailShrine claimed"))
+                    .count();
+                c.assertValueEqual(torchClaimChatCount, 1L,
+                    "MAIN_HAND torch-safety claim emits 1 'TrailShrine claimed' chat message, got: "
+                        + torchMainMsgs.chat());
+                c.assertValueEqual(torchMainMsgs.overlay().size(), 1, "MAIN_HAND torch-safety claim emits 1 overlay");
+                c.assertValueEqual(countItem(p.player, Items.BREAD), TrailShrine.REWARD_BREAD, "Claim grants 2 Bread");
+                c.assertValueEqual(countItem(p.player, Items.EMERALD), TrailShrine.REWARD_EMERALD, "Claim grants 1 Emerald");
+                c.assertValueEqual(p.player.totalExperience, TrailShrine.REWARD_XP, "Claim grants 25 XP");
+                c.assertTrue(TrailShrine.claimedIds(p.player, GameModes.Mode.SURVIVAL).contains(shrine1.id()),
+                    "Claimed ID recorded");
+
+                p.drain();
+                InteractionResult torchOffRes = TrailShrine.onUseBlock(
+                    p.player, level, InteractionHand.OFF_HAND, sideHit);
+                CommandResult torchOffMsgs = drainMessages(p, 0);
+                c.assertValueEqual(torchOffRes, InteractionResult.FAIL,
+                    "OFF_HAND holding 16 torches on intact shrine returns FAIL silently");
+                c.assertValueEqual(torchOffMsgs.chat().size(), 0, "OFF_HAND torch click emits 0 chat messages");
+                c.assertValueEqual(torchOffMsgs.overlay().size(), 0, "OFF_HAND torch click emits 0 overlay messages");
+                c.assertTrue(p.player.getOffhandItem().is(Items.TORCH) && p.player.getOffhandItem().getCount() == 16,
+                    "Off-hand torch count remains 16 (zero torch placed)");
+                c.assertTrue(TrailShrine.isIntact(level, origin), "Shrine remains completely intact");
+
+                p.player.getInventory().setItem(p.player.getInventory().getSelectedSlot(), new ItemStack(Items.COBBLESTONE));
+                TrailShrine.resetRateLimitForTest(p.player.getUUID());
+                InteractionResult cobbleClaimedRes = TrailShrine.onUseBlock(
+                    p.player, level, InteractionHand.MAIN_HAND, sideHit);
+                c.assertValueEqual(cobbleClaimedRes, InteractionResult.FAIL,
+                    "Clicking already-claimed intact shrine holding cobblestone returns FAIL (blocks placement)");
+                c.assertTrue(TrailShrine.isIntact(level, origin), "Shrine remains intact after cobblestone click");
+                p.player.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+                p.player.getInventory().setItem(p.player.getInventory().getSelectedSlot(), ItemStack.EMPTY);
+
+                // 5. P1-02: Open container screen refuses /shrine off, /shrine on, and OP2 /shrine remove.
+                op.player.openMenu(new SimpleMenuProvider(
+                    (sync, inv, who) -> ChestMenu.threeRows(sync, inv, new SimpleContainer(27)),
+                    Component.literal("R2 Screen Guard")));
+                try {
+                    c.assertFalse(InfinityJourney.emptyScreen(op.player), "Precondition: screen open");
+                    c.assertValueEqual(runAsPlayer(op, "shrine off").code(), 0, "Open screen refuses /shrine off");
+                    c.assertValueEqual(runAsPlayer(op, "shrine on").code(), 0, "Open screen refuses /shrine on");
+                    c.assertValueEqual(runAsPlayer(op, "shrine remove " + shrine1.id()).code(), 0,
+                        "Open screen refuses /shrine remove");
+                    c.assertTrue(TrailShrine.findShrineAt(level, origin.offset(1, 3, 1)).isPresent(),
+                        "Refused /shrine remove leaves shrine registered");
+                } finally {
+                    op.player.closeContainer();
+                }
+
+                // P1-02: Mode-keyed interact_claim isolation.
+                c.assertValueEqual(runAsPlayer(op, "shrine off").code(), 1, "/shrine off succeeds in SURVIVAL");
+                c.assertFalse(TrailShrine.interactEnabled(op.player, GameModes.Mode.SURVIVAL),
+                    "SURVIVAL interact_claim is OFF");
+                c.assertTrue(TrailShrine.interactEnabled(op.player, GameModes.Mode.HARDCORE),
+                    "HARDCORE interact_claim stays ON");
+                c.assertTrue(TrailShrine.interactEnabled(op.player, GameModes.Mode.CREATIVE),
+                    "CREATIVE interact_claim stays ON");
+
+                // 6. Codex-1: Non-StringTag "active" fails closed without throwing.
+                String prevActive = GameModes.state(op.player).getStringOr("active", GameModes.Mode.SURVIVAL.name());
+                try {
+                    GameModes.state(op.player).putInt("active", 7);
+                    c.assertTrue(TrailShrine.safeMode(op.player) == null,
+                        "IntTag active=7 returns null from safeMode");
+                    TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                    c.assertValueEqual(runAsPlayer(op, "shrine claim").code(), 0,
+                        "IntTag active=7 refuses /shrine claim");
+                    TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                    c.assertValueEqual(runAsPlayer(op, "shrine place BadActive").code(), 0,
+                        "IntTag active=7 refuses /shrine place");
+                } finally {
+                    GameModes.state(op.player).putString("active", prevActive);
+                }
+
+                // 7. P1-04: Strict key allowlists on trail_shrine_v1 (top-level & per-mode).
+                CompoundTag badTopKey = new CompoundTag();
+                badTopKey.putInt("format", TrailShrine.FORMAT_VERSION);
+                badTopKey.putInt("future_flag", 1);
+                byte[] badTopBytes = tagBytes(badTopKey);
+                GameModes.state(op.player).put(TrailShrine.STATE_KEY, badTopKey.copy());
+                c.assertFalse(TrailShrine.writable(op.player), "Unknown top-level key fails closed");
+                TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                c.assertValueEqual(runAsPlayer(op, "shrine claim").code(), 0, "Unknown top-level key refuses claim");
+                c.assertTrue(Arrays.equals(badTopBytes,
+                        tagBytes(GameModes.state(op.player).getCompoundOrEmpty(TrailShrine.STATE_KEY))),
+                    "Unknown top-level key CompoundTag stays byte-for-byte untouched");
+
+                CompoundTag badModeKey = new CompoundTag();
+                badModeKey.putInt("format", TrailShrine.FORMAT_VERSION);
+                CompoundTag badModeBucket = new CompoundTag();
+                badModeBucket.putInt("future_mode_key", 1);
+                CompoundTag badModesWrap = new CompoundTag();
+                badModesWrap.put("SURVIVAL", badModeBucket);
+                badModeKey.put("modes", badModesWrap);
+                byte[] badModeBytes = tagBytes(badModeKey);
+                GameModes.state(op.player).put(TrailShrine.STATE_KEY, badModeKey.copy());
+                c.assertFalse(TrailShrine.writable(op.player), "Unknown mode key fails closed");
+                TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                c.assertValueEqual(runAsPlayer(op, "shrine claim").code(), 0, "Unknown mode key refuses claim");
+                c.assertTrue(Arrays.equals(badModeBytes,
+                        tagBytes(GameModes.state(op.player).getCompoundOrEmpty(TrailShrine.STATE_KEY))),
+                    "Unknown mode key CompoundTag stays byte-for-byte untouched");
+
+                // 7b. Codex P1-05: Incomplete claim buckets and overflowing shrine IDs fail closed & remain untouched.
+                List<CompoundTag> incompleteBuckets = new ArrayList<>();
+
+                CompoundTag tickOnly = new CompoundTag();
+                tickOnly.putInt("format", TrailShrine.FORMAT_VERSION);
+                CompoundTag tickOnlyBucket = new CompoundTag();
+                tickOnlyBucket.putLong("last_claim_tick", 10L);
+                CompoundTag tickOnlyModes = new CompoundTag();
+                tickOnlyModes.put("SURVIVAL", tickOnlyBucket);
+                tickOnly.put("modes", tickOnlyModes);
+                incompleteBuckets.add(tickOnly);
+
+                CompoundTag claimedOnly = new CompoundTag();
+                claimedOnly.putInt("format", TrailShrine.FORMAT_VERSION);
+                CompoundTag claimedOnlyBucket = new CompoundTag();
+                ListTag oneClaim = new ListTag();
+                oneClaim.add(StringTag.valueOf("shrine-1"));
+                claimedOnlyBucket.put("claimed", oneClaim);
+                CompoundTag claimedOnlyModes = new CompoundTag();
+                claimedOnlyModes.put("SURVIVAL", claimedOnlyBucket);
+                claimedOnly.put("modes", claimedOnlyModes);
+                incompleteBuckets.add(claimedOnly);
+
+                CompoundTag overflowId = new CompoundTag();
+                overflowId.putInt("format", TrailShrine.FORMAT_VERSION);
+                CompoundTag overflowBucket = new CompoundTag();
+                ListTag hugeId = new ListTag();
+                hugeId.add(StringTag.valueOf("shrine-99999999999999999999999999"));
+                overflowBucket.put("claimed", hugeId);
+                overflowBucket.putLong("last_claim_tick", 10L);
+                CompoundTag overflowModes = new CompoundTag();
+                overflowModes.put("SURVIVAL", overflowBucket);
+                overflowId.put("modes", overflowModes);
+                incompleteBuckets.add(overflowId);
+
+                for (CompoundTag invalid : incompleteBuckets) {
+                    byte[] expectedBytes = tagBytes(invalid);
+                    GameModes.state(op.player).put(TrailShrine.STATE_KEY, invalid.copy());
+                    c.assertFalse(TrailShrine.writable(op.player),
+                        "Incomplete/overflowing bucket fails writable(): " + invalid);
+                    TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                    c.assertValueEqual(runAsPlayer(op, "shrine claim").code(), 0,
+                        "Incomplete/overflowing bucket refuses /shrine claim: " + invalid);
+                    c.assertTrue(Arrays.equals(expectedBytes,
+                            tagBytes(GameModes.state(op.player).getCompoundOrEmpty(TrailShrine.STATE_KEY))),
+                        "Incomplete/overflowing bucket stays byte-for-byte untouched: " + invalid);
+                }
+
+                // 8. P1-05: Future last_claim_tick (now < lastTick) fails closed!
+                CompoundTag futureClock = new CompoundTag();
+                futureClock.putInt("format", TrailShrine.FORMAT_VERSION);
+                CompoundTag fcSurvival = new CompoundTag();
+                fcSurvival.putLong("last_claim_tick", server.overworld().getGameTime() + 5000L);
+                CompoundTag fcModes = new CompoundTag();
+                fcModes.put("SURVIVAL", fcSurvival);
+                futureClock.put("modes", fcModes);
+                GameModes.state(op.player).put(TrailShrine.STATE_KEY, futureClock);
+                TrailShrine.resetRateLimitForTest(op.player.getUUID());
+                c.assertValueEqual(runAsPlayer(op, "shrine claim").code(), 0,
+                    "Future last_claim_tick (now < lastTick) fails closed");
+                c.assertTrue(TrailShrine.claimedIds(op.player, GameModes.Mode.SURVIVAL).isEmpty(),
+                    "Future clock skew leaves shrine unclaimed");
+                c.assertValueEqual(op.player.totalExperience, 0, "Future clock skew grants 0 XP");
+
+                s.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void roundTwoHardcoreRealmOffhandOversizedAndUxPolish(GameTestHelper c) {
+        run(c, s -> {
+            ServerLevel level = c.getLevel();
+            NativeSessionFixture.Joined op = s.joinSurvivor("shrine-uxop", 2);
+            NativeSessionFixture.Joined p = s.joinSurvivor("shrine-uxp", 6);
+            OperatorGameTests.level(op.player, LevelBasedPermissionSet.GAMEMASTER);
+
+            BlockPos origin = s.stageAndPrepareOrigin(op, 2, 24);
+            s.await("ux chunk loads", 120, () -> s.entitiesLoaded(origin), () -> {
+                c.assertValueEqual(runAsPlayer(op, "shrine place RidgeVista").code(), 1, "OP2 places Survival shrine");
+                TrailShrine.ShrineRecord shrine = findOnlyNewShrine(c, s, origin, "RidgeVista");
+
+                // 1. /shrine near and /shrine status report nearest unclaimed loaded shrine distance + direction.
+                s.movePlayerTo(p, origin.offset(1, 1, 4));
+                CommandResult nearRes = runAsPlayer(p, "shrine near");
+                c.assertValueEqual(nearRes.code(), 1, "/shrine near succeeds: " + nearRes.allText());
+                c.assertTrue(nearRes.allText().contains(shrine.id()) || nearRes.allText().contains("RidgeVista"),
+                    "/shrine near references nearest shrine: " + nearRes.allText());
+                CommandResult statusRes = runAsPlayer(p, "shrine status");
+                c.assertValueEqual(statusRes.code(), 1, "/shrine status succeeds");
+                c.assertTrue(statusRes.allText().toLowerCase(java.util.Locale.ROOT).contains("near"),
+                    "/shrine status includes nearby shrine hint: " + statusRes.allText());
+
+                // 2. P2-05: Offhand oversized Bread stack (count = 65) refuses claim with zero mutation.
+                p.player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.BREAD, 65));
+                PlayerSnapshot overBefore = capturePlayerSnapshot(p.player);
+                TrailShrine.resetRateLimitForTest(p.player.getUUID());
+                c.assertValueEqual(runAsPlayer(p, "shrine claim").code(), 0,
+                    "Oversized offhand stack refuses /shrine claim");
+                assertPlayerSnapshotUnchanged(c, p.player, overBefore,
+                    "Oversized offhand refusal leaves player snapshot untouched");
+                p.player.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+
+                // 2b. Codex P2-03: XP Integer.MAX_VALUE wrap preflight refuses claim with zero wrap/reward.
+                int savedXp = p.player.totalExperience;
+                try {
+                    p.player.totalExperience = Integer.MAX_VALUE - 5;
+                    PlayerSnapshot xpBefore = capturePlayerSnapshot(p.player);
+                    TrailShrine.resetRateLimitForTest(p.player.getUUID());
+                    c.assertValueEqual(runAsPlayer(p, "shrine claim").code(), 0,
+                        "Near-overflow totalExperience refuses /shrine claim");
+                    c.assertValueEqual(p.player.totalExperience, Integer.MAX_VALUE - 5,
+                        "totalExperience does not wrap or change");
+                    assertPlayerSnapshotUnchanged(c, p.player, xpBefore,
+                        "XP-overflow refusal leaves inventory/NBT untouched");
+                    c.assertTrue(TrailShrine.claimedIds(p.player, GameModes.Mode.SURVIVAL).isEmpty(),
+                        "XP-overflow refusal leaves shrine unclaimed");
+                } finally {
+                    p.player.totalExperience = savedXp;
+                }
+
+                // 3. Compact claim action-bar overlay (<= 60 code points) via right-click claim (empty main hand).
+                p.player.getInventory().setItem(p.player.getInventory().getSelectedSlot(), ItemStack.EMPTY);
+                p.drain();
+                InteractionResult clickClaim = TrailShrine.onUseBlock(
+                    p.player, level, InteractionHand.MAIN_HAND, hitAt(origin.offset(1, 3, 1)));
+                CommandResult claimMsgs = drainMessages(p, clickClaim != InteractionResult.PASS ? 1 : 0);
+                c.assertTrue(clickClaim != InteractionResult.PASS, "Right-click claim succeeds");
+                c.assertTrue(!claimMsgs.overlay().isEmpty(), "Right-click claim emits compact overlay");
+                String overlay = claimMsgs.overlay().get(0);
+                int overlayCp = overlay.codePointCount(0, overlay.length());
+                c.assertTrue(overlayCp <= 60,
+                    "Compact claim overlay must be <= 60 code points, got " + overlayCp + ": " + overlay);
+
+                // 4. /shrine list [page] pagination (LIST_PAGE_SIZE = 8) & MAX_CLAIMED_PER_MODE == MAX_WORLD_SHRINES (512).
+                c.assertValueEqual(TrailShrine.MAX_CLAIMED_PER_MODE, TrailShrine.MAX_WORLD_SHRINES,
+                    "MAX_CLAIMED_PER_MODE matches MAX_WORLD_SHRINES");
+                c.assertValueEqual(TrailShrine.MAX_CLAIMED_PER_MODE, 512,
+                    "MAX_CLAIMED_PER_MODE is 512");
+                CompoundTag listState = new CompoundTag();
+                listState.putInt("format", TrailShrine.FORMAT_VERSION);
+                ListTag twelve = new ListTag();
+                for (int i = 1; i <= 12; i++) {
+                    twelve.add(StringTag.valueOf("shrine-" + i));
+                }
+                CompoundTag survBucket = new CompoundTag();
+                survBucket.put("claimed", twelve);
+                survBucket.putLong("last_claim_tick", 10L);
+                CompoundTag listModes = new CompoundTag();
+                listModes.put("SURVIVAL", survBucket);
+                listState.put("modes", listModes);
+                GameModes.state(p.player).put(TrailShrine.STATE_KEY, listState);
+
+                CommandResult page1 = runAsPlayer(p, "shrine list");
+                c.assertValueEqual(page1.code(), 1, "/shrine list page 1 succeeds: " + page1.allText());
+                c.assertTrue(page1.allText().contains("shrine-1") && page1.allText().contains("shrine-8"),
+                    "Page 1 lists shrine-1..shrine-8: " + page1.allText());
+                c.assertTrue(page1.allText().contains("(+4 more)"),
+                    "Page 1 indicates (+4 more): " + page1.allText());
+                c.assertTrue(page1.allText().contains("Near:"),
+                    "Page 1 includes Near: hint: " + page1.allText());
+                CommandResult page2 = runAsPlayer(p, "shrine list 2");
+                c.assertValueEqual(page2.code(), 1, "/shrine list 2 succeeds: " + page2.allText());
+                c.assertTrue(page2.allText().contains("shrine-9") && page2.allText().contains("shrine-12"),
+                    "Page 2 lists shrine-9..shrine-12: " + page2.allText());
+
+                // 5. /shrine remove wording clarifies physical blocks remain.
+                CommandResult remRes = runAsPlayer(op, "shrine remove " + shrine.id());
+                c.assertValueEqual(remRes.code(), 1, "/shrine remove succeeds: " + remRes.allText());
+                c.assertTrue(remRes.allText().toLowerCase(java.util.Locale.ROOT).contains("physical blocks"),
+                    "/shrine remove mentions physical blocks remain: " + remRes.allText());
+
+                // 6. P2-03: Real HARDCORE realm placement & claim with dy == -1 solid stone support.
+                NativeSessionFixture.Joined hc = s.joinSurvivor("shrine-r2hc", 10);
+                GameModes.switchNow(op.player, GameModes.Mode.HARDCORE, null);
+                GameModes.switchNow(hc.player, GameModes.Mode.HARDCORE, null);
+                s.onClose(() -> {
+                    GameModes.cancelPending(op.player);
+                    GameModes.cancelPending(hc.player);
+                });
+                s.await("op and hc enter HARDCORE realm", 200,
+                    () -> GameModes.current(op.player) == GameModes.Mode.HARDCORE
+                        && GameModes.of(op.player.level()) == GameModes.Mode.HARDCORE
+                        && GameModes.current(hc.player) == GameModes.Mode.HARDCORE
+                        && GameModes.of(hc.player.level()) == GameModes.Mode.HARDCORE,
+                    () -> {
+                        ServerLevel hcLevel = op.player.level();
+                        op.player.setGameMode(GameType.SURVIVAL);
+                        hc.player.setGameMode(GameType.SURVIVAL);
+                        op.player.setYRot(180f);
+                        BlockPos hcOrigin = TrailShrine.placementOrigin(op.player);
+                        TicketType hcTicket = new TicketType(++ticketSequence,
+                            TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION | TicketType.FLAG_KEEP_DIMENSION_ACTIVE);
+                        ChunkPos hcChunk = new ChunkPos(hcOrigin.getX() >> 4, hcOrigin.getZ() >> 4);
+                        hcLevel.getChunkSource().addTicketWithRadius(hcTicket, hcChunk, 1);
+                        for (int dx = -1; dx <= 1; dx++) {
+                            for (int dz = -1; dz <= 1; dz++) {
+                                hcLevel.getChunk(hcChunk.x() + dx, hcChunk.z() + dz);
+                            }
+                        }
+                        Map<BlockPos, BlockState> hcSaved = new HashMap<>();
+                        s.onClose(() -> {
+                            hcSaved.forEach((pos, st) -> hcLevel.setBlock(pos, st, RESTORE_FLAGS));
+                            hcLevel.getChunkSource().removeTicketWithRadius(hcTicket, hcChunk, 1);
+                        });
+                        for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
+                            for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
+                                BlockPos support = hcOrigin.offset(dx, -1, dz).immutable();
+                                hcSaved.putIfAbsent(support, hcLevel.getBlockState(support));
+                                hcLevel.setBlock(support, Blocks.STONE.defaultBlockState(), RESTORE_FLAGS);
+                            }
+                        }
+                        for (int dy = 0; dy < TrailShrine.HEIGHT; dy++) {
+                            for (int dz = 0; dz < TrailShrine.DEPTH; dz++) {
+                                for (int dx = 0; dx < TrailShrine.WIDTH; dx++) {
+                                    BlockPos pos = hcOrigin.offset(dx, dy, dz).immutable();
+                                    hcSaved.putIfAbsent(pos, hcLevel.getBlockState(pos));
+                                    hcLevel.setBlock(pos, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
+                                }
+                            }
+                        }
+                        // Build a 3x3 stone pad under op's standing spot at hcOrigin + (1, 1, 5) so op cannot drift/fall.
+                        for (int dx = -1; dx <= 1; dx++) {
+                            for (int dz = -1; dz <= 1; dz++) {
+                                BlockPos pad = hcOrigin.offset(1 + dx, 0, 5 + dz).immutable();
+                                BlockPos air1 = hcOrigin.offset(1 + dx, 1, 5 + dz).immutable();
+                                BlockPos air2 = hcOrigin.offset(1 + dx, 2, 5 + dz).immutable();
+                                hcSaved.putIfAbsent(pad, hcLevel.getBlockState(pad));
+                                hcSaved.putIfAbsent(air1, hcLevel.getBlockState(air1));
+                                hcSaved.putIfAbsent(air2, hcLevel.getBlockState(air2));
+                                hcLevel.setBlock(pad, Blocks.STONE.defaultBlockState(), RESTORE_FLAGS);
+                                hcLevel.setBlock(air1, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
+                                hcLevel.setBlock(air2, Blocks.AIR.defaultBlockState(), RESTORE_FLAGS);
+                            }
+                        }
+                        s.await("hardcore 3x3 chunk entities load", 120,
+                            () -> {
+                                for (int dx = -1; dx <= 1; dx++) {
+                                    for (int dz = -1; dz <= 1; dz++) {
+                                        if (!hcLevel.areEntitiesLoaded(
+                                                ChunkPos.pack(hcChunk.x() + dx, hcChunk.z() + dz))) {
+                                            return false;
+                                        }
+                                    }
+                                }
+                                return true;
+                            },
+                            () -> {
+                                op.player.closeContainer();
+                                hc.player.closeContainer();
+                                op.player.teleportTo(hcLevel,
+                                    hcOrigin.getX() + 1.5, hcOrigin.getY() + 1.0, hcOrigin.getZ() + 5.5,
+                                    Set.of(), 180f, 0f, true);
+                                op.drain();
+                                hc.player.teleportTo(hcLevel,
+                                    hcOrigin.getX() + 1.5, hcOrigin.getY() + 1.0, hcOrigin.getZ() + 4.5,
+                                    Set.of(), 180f, 0f, true);
+                                hc.drain();
+                                c.assertValueEqual(TrailShrine.placementOrigin(op.player), hcOrigin,
+                                    "OP2 placementOrigin stays pinned to hcOrigin");
+                                CommandResult hcPlace = runAsPlayer(op, "shrine place IronPass");
+                                c.assertValueEqual(hcPlace.code(), 1,
+                                    "OP2 places Hardcore shrine: " + hcPlace.allText());
+                                Optional<TrailShrine.ShrineRecord> hcFound =
+                                    TrailShrine.findShrineAt(hcLevel, hcOrigin.offset(1, 3, 1));
+                                c.assertTrue(hcFound.isPresent(), "Hardcore shrine registered");
+                                TrailShrine.ShrineRecord hcShrine = hcFound.get();
+                                s.trackShrine(hcShrine.id());
+                                c.assertValueEqual(hcShrine.mode(), GameModes.Mode.HARDCORE.name(),
+                                    "Hardcore shrine mode is HARDCORE");
+
+                                hc.player.teleportTo(hcLevel,
+                                    hcOrigin.getX() + 1.5, hcOrigin.getY() + 1.0, hcOrigin.getZ() + 4.5,
+                                    Set.of(), 180f, 0f, true);
+                                hc.player.getInventory().clearContent();
+                                hc.player.totalExperience = 0;
+                                hc.drain();
+                                CommandResult hcClaim = runAsPlayer(hc, "shrine claim");
+                                c.assertValueEqual(hcClaim.code(), 1,
+                                    "Hardcore claim succeeds: " + hcClaim.allText());
+                                c.assertValueEqual(countItem(hc.player, Items.BREAD), TrailShrine.REWARD_BREAD,
+                                    "Hardcore claim awards 2 Bread");
+                                c.assertValueEqual(countItem(hc.player, Items.EMERALD), TrailShrine.REWARD_EMERALD,
+                                    "Hardcore claim awards 1 Emerald");
+                                c.assertValueEqual(hc.player.totalExperience, TrailShrine.REWARD_XP,
+                                    "Hardcore claim awards 25 XP");
+                                c.assertTrue(TrailShrine.claimedIds(hc.player, GameModes.Mode.HARDCORE).contains(hcShrine.id()),
+                                    "HARDCORE bucket records shrine ID");
+                                c.assertTrue(TrailShrine.claimedIds(hc.player, GameModes.Mode.SURVIVAL).isEmpty(),
+                                    "SURVIVAL bucket remains empty after Hardcore claim");
+                                c.assertTrue(TrailShrine.claimedIds(hc.player, GameModes.Mode.CREATIVE).isEmpty(),
+                                    "CREATIVE bucket remains empty after Hardcore claim");
+                                s.succeed();
+                            });
+                    });
+            });
         });
     }
 }

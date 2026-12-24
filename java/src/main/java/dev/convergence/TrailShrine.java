@@ -1,8 +1,12 @@
 package dev.convergence;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import dev.convergence.mixin.AgentConsoleSourceAccess;
+import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -40,7 +44,6 @@ import net.minecraft.server.permissions.Permission.HasCommandLevel;
 import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -63,8 +66,10 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 
 /**
  * Compact 3x4x3 ordinary-vanilla waypoint shrine generator and mode-isolated discovery reward system.
@@ -81,7 +86,7 @@ final class TrailShrine {
     static final int CLAIM_RADIUS = 5;
     static final int CLAIM_VERTICAL_RADIUS = 3;
     static final int MAX_WORLD_SHRINES = 512;
-    static final int MAX_CLAIMED_PER_MODE = 64;
+    static final int MAX_CLAIMED_PER_MODE = MAX_WORLD_SHRINES;
     static final long CLAIM_COOLDOWN_TICKS = 40L;
     static final long REFUSAL_RATE_LIMIT_TICKS = 20L;
     static final int REWARD_BREAD = 2;
@@ -94,6 +99,11 @@ final class TrailShrine {
     private static final int MAX_OVERLAY_CODE_POINTS = 120;
     private static final int MAX_CHAT_CODE_POINTS = 240;
     private static final int MAX_RATE_LIMIT_ENTRIES = 1024;
+    private static final int LIST_PAGE_SIZE = 8;
+    private static final int MIN_PACKED_COORD_XZ = -29_999_980;
+    private static final int MAX_PACKED_COORD_XZ = 29_999_980;
+    private static final int MIN_SHRINE_Y = -2047;
+    private static final int MAX_SHRINE_Y = 2044;
     private static final String DEFAULT_LABEL = "Wayfarer Shrine";
     private static final String REGISTRY_ID = "convergence:trail_shrines";
     private static final String HARDCORE_DIMENSION_ID = "convergence:hardcore";
@@ -106,6 +116,8 @@ final class TrailShrine {
             | Block.UPDATE_SUPPRESS_DROPS
             | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
 
+    private static final int ROLLBACK_FLAGS = WRITE_FLAGS | Block.UPDATE_SKIP_ON_PLACE;
+
     private static final Set<Block> GROUND_COVER = Set.of(
         Blocks.SHORT_GRASS,
         Blocks.TALL_GRASS,
@@ -116,8 +128,7 @@ final class TrailShrine {
         Blocks.SHORT_DRY_GRASS,
         Blocks.TALL_DRY_GRASS,
         Blocks.SNOW,
-        Blocks.MOSS_CARPET,
-        Blocks.VINE
+        Blocks.MOSS_CARPET
     );
 
     private static final Set<Block> NATURAL_TERRAIN = Set.of(
@@ -149,11 +160,43 @@ final class TrailShrine {
         Blocks.RED_MUSHROOM
     );
 
-    private static final Set<String> ALLOWED_MODE_KEYS = Set.of("SURVIVAL", "HARDCORE", "CREATIVE");
+    private static final Set<Block> NATURAL_SOLID_SUPPORT = Set.of(
+        Blocks.GRASS_BLOCK,
+        Blocks.DIRT,
+        Blocks.COARSE_DIRT,
+        Blocks.ROOTED_DIRT,
+        Blocks.PODZOL,
+        Blocks.MYCELIUM,
+        Blocks.MUD,
+        Blocks.SAND,
+        Blocks.RED_SAND,
+        Blocks.GRAVEL,
+        Blocks.CLAY,
+        Blocks.SANDSTONE,
+        Blocks.RED_SANDSTONE,
+        Blocks.STONE,
+        Blocks.GRANITE,
+        Blocks.DIORITE,
+        Blocks.ANDESITE,
+        Blocks.TUFF,
+        Blocks.CALCITE,
+        Blocks.DEEPSLATE,
+        Blocks.MOSS_BLOCK
+    );
 
-    private static final Map<UUID, Long> LAST_REFUSAL_TICK = new HashMap<>();
+    private static final Set<String> ALLOWED_MODE_KEYS = Set.of("SURVIVAL", "HARDCORE", "CREATIVE");
+    private static final Set<String> ALLOWED_PLAYER_ROOT_KEYS = Set.of("format", "modes");
+    private static final Set<String> ALLOWED_PLAYER_MODE_KEYS = Set.of("interact_claim", "claimed", "last_claim_tick");
+    private static final Set<String> ALLOWED_REGISTRY_ROOT_KEYS = Set.of("format", "next_id", "shrines");
+    private static final Set<String> ALLOWED_REGISTRY_ENTRY_KEYS = Set.of("id", "mode", "dimension", "x", "y", "z", "label");
+
+    private record PlayerModeKey(UUID uuid, String mode) {}
+
+    private static final Map<PlayerModeKey, Long> LAST_REFUSAL_TICK = new HashMap<>();
 
     record ShrineRecord(String id, String mode, String dimension, BlockPos origin, String label) {}
+
+    record RollbackReport(boolean complete, List<BlockPos> failedPositions, List<RuntimeException> errors) {}
 
     static final class ShrineRegistry extends SavedData {
         static final SavedDataType<ShrineRegistry> TYPE = new SavedDataType<>(
@@ -164,6 +207,15 @@ final class TrailShrine {
         );
 
         final CompoundTag data;
+        private boolean cacheValid;
+        private boolean cachedWritable;
+        private List<ShrineRecord> cachedRecords = List.of();
+        private Map<String, Map<BlockPos, ShrineRecord>> cachedByScopePos = Map.of();
+        private boolean cachedEmpty;
+        private int cachedRootKeys;
+        private int cachedFormat;
+        private long cachedNextId;
+        private int cachedListSize;
 
         ShrineRegistry() {
             this(new CompoundTag());
@@ -173,52 +225,115 @@ final class TrailShrine {
             this.data = data == null ? new CompoundTag() : data;
         }
 
-        boolean isWritable() {
-            if (data.isEmpty()) {
-                return true;
+        void invalidateCache() {
+            this.cacheValid = false;
+            this.cachedWritable = false;
+            this.cachedRecords = List.of();
+            this.cachedByScopePos = Map.of();
+        }
+
+        private void ensureCache() {
+            boolean empty = data.isEmpty();
+            int rootKeys = data.size();
+            int format = data.get("format") instanceof IntTag f ? f.value() : Integer.MIN_VALUE;
+            long nextId = data.get("next_id") instanceof LongTag n ? n.value() : Long.MIN_VALUE;
+            int listSize = data.get("shrines") instanceof ListTag l ? l.size() : -1;
+            if (cacheValid
+                && cachedEmpty == empty
+                && cachedRootKeys == rootKeys
+                && cachedFormat == format
+                && cachedNextId == nextId
+                && cachedListSize == listSize) {
+                return;
             }
-            if (!(data.get("format") instanceof IntTag fmt) || fmt.value() != FORMAT_VERSION) {
-                return false;
+            cachedEmpty = empty;
+            cachedRootKeys = rootKeys;
+            cachedFormat = format;
+            cachedNextId = nextId;
+            cachedListSize = listSize;
+            cacheValid = true;
+            if (empty) {
+                cachedWritable = true;
+                cachedRecords = List.of();
+                cachedByScopePos = Map.of();
+                return;
             }
-            if (!(data.get("next_id") instanceof LongTag nextTag) || nextTag.value() < 1L) {
-                return false;
+            for (String key : data.keySet()) {
+                if (!ALLOWED_REGISTRY_ROOT_KEYS.contains(key)) {
+                    cachedWritable = false;
+                    cachedRecords = List.of();
+                    cachedByScopePos = Map.of();
+                    return;
+                }
             }
-            if (!(data.get("shrines") instanceof ListTag list) || list.size() > MAX_WORLD_SHRINES) {
-                return false;
+            if (format != FORMAT_VERSION || nextId < 1L || listSize < 0 || listSize > MAX_WORLD_SHRINES) {
+                cachedWritable = false;
+                cachedRecords = List.of();
+                cachedByScopePos = Map.of();
+                return;
             }
-            long nextId = nextTag.value();
+            ListTag list = (ListTag) data.get("shrines");
             Set<String> seenIds = new HashSet<>();
+            List<ShrineRecord> parsed = new ArrayList<>(listSize);
+            Map<String, Map<BlockPos, ShrineRecord>> byScopePos = new HashMap<>();
             for (Tag raw : list) {
                 if (!(raw instanceof CompoundTag entry)) {
-                    return false;
+                    cachedWritable = false;
+                    cachedRecords = List.of();
+                    cachedByScopePos = Map.of();
+                    return;
                 }
                 ShrineRecord rec = parseEntry(entry);
                 if (rec == null || !seenIds.add(rec.id())) {
-                    return false;
+                    cachedWritable = false;
+                    cachedRecords = List.of();
+                    cachedByScopePos = Map.of();
+                    return;
                 }
                 long seq = parseSequence(rec.id());
                 if (seq < 1L || seq >= nextId) {
-                    return false;
+                    cachedWritable = false;
+                    cachedRecords = List.of();
+                    cachedByScopePos = Map.of();
+                    return;
                 }
-            }
-            return true;
-        }
-
-        List<ShrineRecord> records() {
-            if (data.isEmpty() || !isWritable()) {
-                return List.of();
-            }
-            ListTag list = data.getListOrEmpty("shrines");
-            List<ShrineRecord> out = new ArrayList<>(list.size());
-            for (Tag raw : list) {
-                if (raw instanceof CompoundTag entry) {
-                    ShrineRecord rec = parseEntry(entry);
-                    if (rec != null) {
-                        out.add(rec);
+                parsed.add(rec);
+                Map<BlockPos, ShrineRecord> scopeMap =
+                    byScopePos.computeIfAbsent(rec.mode() + "|" + rec.dimension(), ignored -> new HashMap<>());
+                BlockPos recOrigin = rec.origin();
+                for (int dy = 0; dy < HEIGHT; dy++) {
+                    for (int dz = 0; dz < DEPTH; dz++) {
+                        for (int dx = 0; dx < WIDTH; dx++) {
+                            scopeMap.put(recOrigin.offset(dx, dy, dz), rec);
+                        }
                     }
                 }
             }
-            return Collections.unmodifiableList(out);
+            cachedWritable = true;
+            cachedRecords = Collections.unmodifiableList(parsed);
+            cachedByScopePos = byScopePos;
+        }
+
+        boolean isWritable() {
+            ensureCache();
+            return cachedWritable;
+        }
+
+        List<ShrineRecord> records() {
+            ensureCache();
+            return cachedRecords;
+        }
+
+        Optional<ShrineRecord> findAt(String modeName, String dim, BlockPos pos) {
+            if (modeName == null || dim == null || pos == null) {
+                return Optional.empty();
+            }
+            ensureCache();
+            Map<BlockPos, ShrineRecord> scopeMap = cachedByScopePos.get(modeName + "|" + dim);
+            if (scopeMap == null) {
+                return Optional.empty();
+            }
+            return Optional.ofNullable(scopeMap.get(pos));
         }
 
         Optional<ShrineRecord> add(String mode, String dimension, BlockPos origin, String label) {
@@ -249,6 +364,7 @@ final class TrailShrine {
             data.putInt("format", FORMAT_VERSION);
             data.putLong("next_id", nextId + 1L);
             data.put("shrines", existing);
+            invalidateCache();
             setDirty();
             return Optional.of(new ShrineRecord(id, mode, dimension, origin.immutable(), cleanLabel));
         }
@@ -271,11 +387,17 @@ final class TrailShrine {
                 return false;
             }
             data.put("shrines", updated);
+            invalidateCache();
             setDirty();
             return true;
         }
 
         private static ShrineRecord parseEntry(CompoundTag entry) {
+            for (String key : entry.keySet()) {
+                if (!ALLOWED_REGISTRY_ENTRY_KEYS.contains(key)) {
+                    return null;
+                }
+            }
             if (!(entry.get("id") instanceof StringTag idTag)) {
                 return null;
             }
@@ -302,10 +424,18 @@ final class TrailShrine {
                 || !(entry.get("z") instanceof IntTag zTag)) {
                 return null;
             }
+            int x = xTag.value();
+            int y = yTag.value();
+            int z = zTag.value();
+            if (x < MIN_PACKED_COORD_XZ || x > MAX_PACKED_COORD_XZ
+                || z < MIN_PACKED_COORD_XZ || z > MAX_PACKED_COORD_XZ
+                || y < MIN_SHRINE_Y || y > MAX_SHRINE_Y) {
+                return null;
+            }
             if (!(entry.get("label") instanceof StringTag labelTag)) {
                 return null;
             }
-            BlockPos origin = new BlockPos(xTag.value(), yTag.value(), zTag.value());
+            BlockPos origin = new BlockPos(x, y, z);
             return new ShrineRecord(id, mode, dim, origin, sanitizeLabel(labelTag.value()));
         }
     }
@@ -314,6 +444,21 @@ final class TrailShrine {
 
     static void register() {
         UseBlockCallback.EVENT.register(TrailShrine::onUseBlock);
+        PolymerBlockUtils.POLYMER_BLOCK_INTERACTION_CHECK.register(
+            (state, player, hand, stack, world, hit, result) ->
+                (result == InteractionResult.SUCCESS || result == InteractionResult.FAIL)
+                    && player instanceof ServerPlayer sp
+                    && world instanceof ServerLevel sl
+                    && hit != null
+                    && hit.getType() == HitResult.Type.BLOCK
+                    && isCurrentPlayer(sp)
+                    && sp.level() == sl
+                    && findShrineAt(sl, hit.getBlockPos())
+                        .map(rec -> isStructureBlock(rec.origin(), hit.getBlockPos())
+                            && isIntact(sl, rec.origin())
+                            && isWithinClaimReach(sp, rec.origin())
+                            && interactEnabled(sp, safeMode(sp)))
+                        .orElse(false));
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayer player = handler.player;
@@ -321,7 +466,8 @@ final class TrailShrine {
             if (active != null && active != player) {
                 return;
             }
-            LAST_REFUSAL_TICK.remove(player.getUUID());
+            UUID uuid = player.getUUID();
+            LAST_REFUSAL_TICK.keySet().removeIf(k -> k.uuid().equals(uuid));
         });
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> LAST_REFUSAL_TICK.clear());
@@ -330,11 +476,15 @@ final class TrailShrine {
             dispatcher.register(Commands.literal("shrine")
                 .executes(TrailShrine::cmdStatus)
                 .then(Commands.literal("status").executes(TrailShrine::cmdStatus))
+                .then(Commands.literal("near").executes(TrailShrine::cmdNear))
                 .then(Commands.literal("on").executes(ctx -> cmdToggle(ctx, true)))
                 .then(Commands.literal("off").executes(ctx -> cmdToggle(ctx, false)))
                 .then(Commands.literal("claim").executes(TrailShrine::cmdClaim))
                 .then(Commands.literal("discover").executes(TrailShrine::cmdClaim))
-                .then(Commands.literal("list").executes(TrailShrine::cmdList))
+                .then(Commands.literal("list")
+                    .executes(ctx -> cmdList(ctx, 1))
+                    .then(Commands.argument("page", IntegerArgumentType.integer(1, 64))
+                        .executes(ctx -> cmdList(ctx, IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("blueprint").executes(TrailShrine::cmdBlueprint))
                 .then(Commands.literal("help").executes(TrailShrine::cmdHelp))
                 .then(Commands.literal("place")
@@ -406,7 +556,7 @@ final class TrailShrine {
         if (uuid == null) {
             LAST_REFUSAL_TICK.clear();
         } else {
-            LAST_REFUSAL_TICK.remove(uuid);
+            LAST_REFUSAL_TICK.keySet().removeIf(k -> k.uuid().equals(uuid));
         }
     }
 
@@ -414,8 +564,10 @@ final class TrailShrine {
         if (player == null || server == null || player.isSpectator()) {
             return false;
         }
+        GameModes.Mode mode = safeMode(player);
+        PlayerModeKey key = new PlayerModeKey(player.getUUID(), mode != null ? mode.name() : "NONE");
         long now = server.overworld().getGameTime();
-        Long last = LAST_REFUSAL_TICK.get(player.getUUID());
+        Long last = LAST_REFUSAL_TICK.get(key);
         if (last != null && now >= last && (now - last) < REFUSAL_RATE_LIMIT_TICKS) {
             return false;
         }
@@ -425,7 +577,7 @@ final class TrailShrine {
                 LAST_REFUSAL_TICK.clear();
             }
         }
-        LAST_REFUSAL_TICK.put(player.getUUID(), now);
+        LAST_REFUSAL_TICK.put(key, now);
         return true;
     }
 
@@ -462,6 +614,7 @@ final class TrailShrine {
             && !player.isRemoved()
             && !player.hasDisconnected()
             && player.connection != null
+            && player.connection.isAcceptingMessages()
             && player.level() != null
             && player.level().getServer() != null
             && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player;
@@ -472,6 +625,10 @@ final class TrailShrine {
             return null;
         }
         try {
+            CompoundTag st = GameModes.state(player);
+            if (st == null || (st.contains("active") && !(st.get("active") instanceof StringTag))) {
+                return null;
+            }
             return GameModes.current(player);
         } catch (IllegalStateException ex) {
             return null;
@@ -577,12 +734,61 @@ final class TrailShrine {
         return server.overworld().getDataStorage().computeIfAbsent(ShrineRegistry.TYPE);
     }
 
+    private static ShrineRegistry registryIfPresent(MinecraftServer server) {
+        return server.overworld().getDataStorage().get(ShrineRegistry.TYPE);
+    }
+
+    private static boolean hasUnreadableRegistryFile(MinecraftServer server) {
+        if (server == null) {
+            return false;
+        }
+        try {
+            Path dataDir = server.getWorldPath(LevelResource.ROOT).resolve("data");
+            Path namespaced = Identifier.parse(REGISTRY_ID).withSuffix(".dat").resolveAgainst(dataDir);
+            Path flat = dataDir.resolve("convergence_trail_shrines.dat");
+            return Files.exists(namespaced) || Files.exists(flat);
+        } catch (RuntimeException ex) {
+            return true;
+        }
+    }
+
+    private static boolean isRegistryReadable(MinecraftServer server) {
+        ShrineRegistry reg = registryIfPresent(server);
+        if (reg == null) {
+            return !hasUnreadableRegistryFile(server);
+        }
+        return reg.isWritable();
+    }
+
+    private static List<ShrineRecord> readRegistryRecords(MinecraftServer server) {
+        ShrineRegistry reg = registryIfPresent(server);
+        if (reg == null) {
+            return List.of();
+        }
+        return reg.records();
+    }
+
+    static CompoundTag registryDataForTest(MinecraftServer server) {
+        ShrineRegistry reg = registry(server);
+        reg.invalidateCache();
+        return reg.data;
+    }
+
+    static void invalidateRegistryCacheForTest(MinecraftServer server) {
+        if (server != null) {
+            ShrineRegistry reg = registryIfPresent(server);
+            if (reg != null) {
+                reg.invalidateCache();
+            }
+        }
+    }
+
     static List<ShrineRecord> shrinesForMode(MinecraftServer server, GameModes.Mode mode) {
         if (server == null || mode == null || !isAllowedMode(mode)) {
             return List.of();
         }
         String modeName = mode.name();
-        List<ShrineRecord> all = registry(server).records();
+        List<ShrineRecord> all = readRegistryRecords(server);
         List<ShrineRecord> filtered = new ArrayList<>();
         for (ShrineRecord rec : all) {
             if (modeName.equals(rec.mode())) {
@@ -600,21 +806,11 @@ final class TrailShrine {
         if (!isAllowedMode(worldMode) || !isAllowedDimension(level, worldMode)) {
             return Optional.empty();
         }
-        String modeName = worldMode.name();
-        String dim = dimensionId(level);
-        for (ShrineRecord rec : registry(level.getServer()).records()) {
-            if (modeName.equals(rec.mode()) && dim.equals(rec.dimension()) && isInsideFootprint(rec.origin(), pos)) {
-                return Optional.of(rec);
-            }
+        ShrineRegistry reg = registryIfPresent(level.getServer());
+        if (reg == null) {
+            return Optional.empty();
         }
-        return Optional.empty();
-    }
-
-    private static boolean isInsideFootprint(BlockPos origin, BlockPos pos) {
-        int dx = pos.getX() - origin.getX();
-        int dy = pos.getY() - origin.getY();
-        int dz = pos.getZ() - origin.getZ();
-        return dx >= 0 && dx < WIDTH && dy >= 0 && dy < HEIGHT && dz >= 0 && dz < DEPTH;
+        return reg.findAt(worldMode.name(), dimensionId(level), pos);
     }
 
     static boolean isStructureBlock(BlockPos origin, BlockPos pos) {
@@ -649,8 +845,8 @@ final class TrailShrine {
         if (server == null || !isValidShrineId(shrineId)) {
             return false;
         }
-        ShrineRegistry reg = registry(server);
-        if (!reg.removeById(shrineId)) {
+        ShrineRegistry reg = registryIfPresent(server);
+        if (reg == null || !reg.removeById(shrineId)) {
             return false;
         }
         server.overworld().getDataStorage().scheduleSave();
@@ -742,20 +938,18 @@ final class TrailShrine {
         if (state.getBlock() instanceof LeavesBlock) {
             return !state.getValue(LeavesBlock.PERSISTENT);
         }
-        return GROUND_COVER.contains(state.getBlock()) || state.is(BlockTags.SMALL_FLOWERS);
+        return GROUND_COVER.contains(state.getBlock());
+    }
+
+    private static boolean isSolidNaturalSupport(BlockState state) {
+        return NATURAL_SOLID_SUPPORT.contains(state.getBlock());
     }
 
     private static boolean isReplaceableFoundation(BlockState state) {
-        if (state.is(BlockTags.ORES)) {
-            return false;
-        }
         if (state.isAir() || isClearableGroundCover(state)) {
             return true;
         }
-        return NATURAL_TERRAIN.contains(state.getBlock())
-            || state.is(BlockTags.BASE_STONE_OVERWORLD)
-            || state.is(BlockTags.DIRT)
-            || state.is(BlockTags.SAND);
+        return NATURAL_TERRAIN.contains(state.getBlock());
     }
 
     // -------------------------------------------------------------------------
@@ -780,6 +974,17 @@ final class TrailShrine {
         BlockPos origin,
         String rawLabel,
         Runnable beforeVerifyHook
+    ) {
+        return place(source, player, origin, rawLabel, beforeVerifyHook, null);
+    }
+
+    static boolean place(
+        CommandSourceStack source,
+        ServerPlayer player,
+        BlockPos origin,
+        String rawLabel,
+        Runnable beforeVerifyHook,
+        Runnable afterRollbackHook
     ) {
         if (player == null || !isCurrentPlayer(player)) {
             return false;
@@ -811,6 +1016,10 @@ final class TrailShrine {
             return false;
         }
 
+        if (registryIfPresent(server) == null && hasUnreadableRegistryFile(server)) {
+            sendRefusal(player, server, false, "TrailShrine registry locked (unreadable save) · existing data preserved.");
+            return false;
+        }
         ShrineRegistry reg = registry(server);
         if (!reg.isWritable()) {
             sendRefusal(player, server, false, "TrailShrine registry locked (newer save) · existing data preserved.");
@@ -853,15 +1062,23 @@ final class TrailShrine {
         }
 
         if (failure != null) {
-            rollbackFootprint(level, origin, snapshot, failure);
-            sendRefusal(player, server, false, "TrailShrine place rolled back · verification failed.");
+            RollbackReport report = rollbackFootprint(level, origin, snapshot, failure, afterRollbackHook);
+            if (report.complete()) {
+                sendRefusal(player, server, false, "TrailShrine place rolled back · verification failed.");
+            } else {
+                sendRefusal(player, server, false, formatIncompleteRollback(report));
+            }
             return false;
         }
 
         Optional<ShrineRecord> saved = reg.add(modeName, dim, origin, rawLabel);
         if (saved.isEmpty()) {
-            rollbackFootprint(level, origin, snapshot, null);
-            sendRefusal(player, server, false, "TrailShrine place rolled back · registry write refused.");
+            RollbackReport report = rollbackFootprint(level, origin, snapshot, null, afterRollbackHook);
+            if (report.complete()) {
+                sendRefusal(player, server, false, "TrailShrine place rolled back · registry write refused.");
+            } else {
+                sendRefusal(player, server, false, formatIncompleteRollback(report));
+            }
             return false;
         }
 
@@ -879,10 +1096,13 @@ final class TrailShrine {
         long ox = origin.getX();
         long oy = origin.getY();
         long oz = origin.getZ();
-        if (ox < -29_999_980L || ox > 29_999_980L || oz < -29_999_980L || oz > 29_999_980L) {
+        if (ox < MIN_PACKED_COORD_XZ || ox > MAX_PACKED_COORD_XZ
+            || oz < MIN_PACKED_COORD_XZ || oz > MAX_PACKED_COORD_XZ) {
             return "TrailShrine place refused · outside world bounds.";
         }
-        if (oy < level.getMinY() || (oy + HEIGHT - 1L) > level.getMaxY()) {
+        if (oy < MIN_SHRINE_Y || oy > MAX_SHRINE_Y
+            || (oy - 1L) < Math.max(level.getMinY(), -2048)
+            || (oy + HEIGHT - 1L) > Math.min(level.getMaxY(), 2047)) {
             return "TrailShrine place refused · footprint out of world height bounds.";
         }
 
@@ -928,8 +1148,39 @@ final class TrailShrine {
         if (!overlapping.isEmpty()) {
             return "TrailShrine place refused · entity inside footprint.";
         }
+        for (ServerPlayer online : level.players()) {
+            if (!online.isRemoved() && online.getBoundingBox().intersects(footprintBox)) {
+                return "TrailShrine place refused · entity inside footprint.";
+            }
+        }
+        for (Entity loaded : level.getAllEntities()) {
+            if (loaded != null && !loaded.isRemoved() && loaded.getBoundingBox().intersects(footprintBox)) {
+                return "TrailShrine place refused · entity inside footprint.";
+            }
+        }
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        // Verify sturdy natural non-container foundation directly beneath footprint (dy == -1).
+        for (int dz = 0; dz < DEPTH; dz++) {
+            for (int dx = 0; dx < WIDTH; dx++) {
+                cursor.set(minX + dx, minY - 1, minZ + dz);
+                if (!level.isInWorldBounds(cursor) || !level.getWorldBorder().isWithinBounds(cursor)) {
+                    return "TrailShrine place refused · support below footprint out of bounds.";
+                }
+                if (level.getBlockEntity(cursor) != null) {
+                    return "TrailShrine place refused · container or block entity beneath footprint.";
+                }
+                BlockState support = level.getBlockState(cursor);
+                if (support.isAir()
+                    || !support.getFluidState().isEmpty()
+                    || support.getDestroySpeed(level, cursor) < 0.0f
+                    || !support.isFaceSturdy(level, cursor, Direction.UP)
+                    || !isSolidNaturalSupport(support)) {
+                    return "TrailShrine place refused · requires sturdy natural ground beneath footprint.";
+                }
+            }
+        }
+
         for (int dy = 0; dy < HEIGHT; dy++) {
             for (int dz = 0; dz < DEPTH; dz++) {
                 for (int dx = 0; dx < WIDTH; dx++) {
@@ -966,6 +1217,12 @@ final class TrailShrine {
                         }
                     } else if (!state.isAir() && !isClearableGroundCover(state)) {
                         return "TrailShrine place refused · clearance above foundation is blocked.";
+                    }
+                    if (dy == HEIGHT - 1 && !state.isAir()) {
+                        BlockPos abovePos = new BlockPos(minX + dx, minY + HEIGHT, minZ + dz);
+                        if (abovePos.getY() <= level.getMaxY() && !level.getBlockState(abovePos).isAir()) {
+                            return "TrailShrine place refused · block rests above top clearance.";
+                        }
                     }
                 }
             }
@@ -1004,12 +1261,15 @@ final class TrailShrine {
         }
     }
 
-    private static void rollbackFootprint(
+    private static RollbackReport rollbackFootprint(
         ServerLevel level,
         BlockPos origin,
         BlockState[] snapshot,
-        RuntimeException primary
+        RuntimeException primary,
+        Runnable afterRollbackHook
     ) {
+        List<RuntimeException> errors = new ArrayList<>();
+        List<BlockPos> failedPositions = new ArrayList<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int dy = HEIGHT - 1; dy >= 0; dy--) {
             for (int dz = DEPTH - 1; dz >= 0; dz--) {
@@ -1018,9 +1278,10 @@ final class TrailShrine {
                     BlockState original = snapshot[footprintIndex(dx, dy, dz)];
                     try {
                         if (!level.getBlockState(cursor).equals(original)) {
-                            level.setBlock(cursor, original, WRITE_FLAGS);
+                            level.setBlock(cursor, original, ROLLBACK_FLAGS);
                         }
                     } catch (RuntimeException secondary) {
+                        errors.add(secondary);
                         if (primary != null) {
                             primary.addSuppressed(secondary);
                         }
@@ -1028,6 +1289,64 @@ final class TrailShrine {
                 }
             }
         }
+        if (afterRollbackHook != null) {
+            try {
+                afterRollbackHook.run();
+            } catch (RuntimeException hookEx) {
+                errors.add(hookEx);
+                if (primary != null) {
+                    primary.addSuppressed(hookEx);
+                }
+            }
+        }
+        for (int dy = 0; dy < HEIGHT; dy++) {
+            for (int dz = 0; dz < DEPTH; dz++) {
+                for (int dx = 0; dx < WIDTH; dx++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    BlockState original = snapshot[footprintIndex(dx, dy, dz)];
+                    try {
+                        if (!level.getBlockState(cursor).equals(original)) {
+                            failedPositions.add(cursor.immutable());
+                        }
+                    } catch (RuntimeException verifyEx) {
+                        errors.add(verifyEx);
+                        failedPositions.add(cursor.immutable());
+                        if (primary != null) {
+                            primary.addSuppressed(verifyEx);
+                        }
+                    }
+                }
+            }
+        }
+        return new RollbackReport(
+            failedPositions.isEmpty() && errors.isEmpty(),
+            List.copyOf(failedPositions),
+            List.copyOf(errors)
+        );
+    }
+
+    private static String formatIncompleteRollback(RollbackReport report) {
+        if (report.failedPositions().isEmpty()) {
+            String detail = report.errors().isEmpty()
+                ? "unknown error"
+                : String.valueOf(report.errors().get(0).getMessage());
+            return "TrailShrine rollback incomplete (" + detail + ") · inspect blocks manually.";
+        }
+        List<BlockPos> failed = report.failedPositions();
+        int shown = Math.min(4, failed.size());
+        StringBuilder coords = new StringBuilder();
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) {
+                coords.append(", ");
+            }
+            BlockPos p = failed.get(i);
+            coords.append(p.getX()).append(',').append(p.getY()).append(',').append(p.getZ());
+        }
+        int remaining = failed.size() - shown;
+        if (remaining > 0) {
+            coords.append(" (+").append(remaining).append(" more)");
+        }
+        return "TrailShrine rollback incomplete at " + coords + " · inspect blocks manually.";
     }
 
     private static int footprintIndex(int dx, int dy, int dz) {
@@ -1052,13 +1371,13 @@ final class TrailShrine {
         if (!(root.get(STATE_KEY) instanceof CompoundTag saved)) {
             return false;
         }
-        if (!(saved.get("format") instanceof IntTag fmt) || fmt.value() != FORMAT_VERSION) {
-            return false;
-        }
-        if (saved.contains("interact_claim")) {
-            if (!(saved.get("interact_claim") instanceof ByteTag ic) || (ic.value() != 0 && ic.value() != 1)) {
+        for (String key : saved.keySet()) {
+            if (!ALLOWED_PLAYER_ROOT_KEYS.contains(key)) {
                 return false;
             }
+        }
+        if (!(saved.get("format") instanceof IntTag fmt) || fmt.value() != FORMAT_VERSION) {
+            return false;
         }
         if (saved.contains("modes")) {
             if (!(saved.get("modes") instanceof CompoundTag modes)) {
@@ -1071,7 +1390,22 @@ final class TrailShrine {
                 if (!(modes.get(modeKey) instanceof CompoundTag modeTag)) {
                     return false;
                 }
-                if (modeTag.contains("claimed")) {
+                for (String field : modeTag.keySet()) {
+                    if (!ALLOWED_PLAYER_MODE_KEYS.contains(field)) {
+                        return false;
+                    }
+                }
+                if (modeTag.contains("interact_claim")) {
+                    if (!(modeTag.get("interact_claim") instanceof ByteTag ic) || (ic.value() != 0 && ic.value() != 1)) {
+                        return false;
+                    }
+                }
+                boolean hasClaimed = modeTag.contains("claimed");
+                boolean hasLastTick = modeTag.contains("last_claim_tick");
+                if (hasClaimed != hasLastTick) {
+                    return false;
+                }
+                if (hasClaimed) {
                     if (!(modeTag.get("claimed") instanceof ListTag list) || list.size() > MAX_CLAIMED_PER_MODE) {
                         return false;
                     }
@@ -1081,12 +1415,12 @@ final class TrailShrine {
                             return false;
                         }
                         String id = str.value();
-                        if (!isValidShrineId(id) || !seen.add(id)) {
+                        if (!isValidShrineId(id) || parseSequence(id) < 1L || !seen.add(id)) {
                             return false;
                         }
                     }
                 }
-                if (modeTag.contains("last_claim_tick")) {
+                if (hasLastTick) {
                     if (!(modeTag.get("last_claim_tick") instanceof LongTag tick) || tick.value() < 0L) {
                         return false;
                     }
@@ -1097,18 +1431,26 @@ final class TrailShrine {
     }
 
     static boolean interactEnabled(ServerPlayer player) {
-        if (!writable(player)) {
+        return interactEnabled(player, safeMode(player));
+    }
+
+    static boolean interactEnabled(ServerPlayer player, GameModes.Mode mode) {
+        if (!writable(player) || !isAllowedMode(mode)) {
             return false;
         }
         CompoundTag root = GameModes.state(player);
         if (!root.contains(STATE_KEY)) {
             return true;
         }
-        CompoundTag saved = root.getCompoundOrEmpty(STATE_KEY);
-        if (!saved.contains("interact_claim")) {
+        CompoundTag modes = root.getCompoundOrEmpty(STATE_KEY).getCompoundOrEmpty("modes");
+        if (!modes.contains(mode.name())) {
             return true;
         }
-        return saved.getByteOr("interact_claim", (byte) 1) == 1;
+        CompoundTag modeTag = modes.getCompoundOrEmpty(mode.name());
+        if (!modeTag.contains("interact_claim")) {
+            return true;
+        }
+        return modeTag.getByteOr("interact_claim", (byte) 1) == 1;
     }
 
     static List<String> claimedIds(ServerPlayer player, GameModes.Mode mode) {
@@ -1161,11 +1503,11 @@ final class TrailShrine {
         CompoundTag root = GameModes.state(player);
         CompoundTag saved = root.contains(STATE_KEY) ? root.getCompoundOrEmpty(STATE_KEY).copy() : new CompoundTag();
         saved.putInt("format", FORMAT_VERSION);
-        if (!saved.contains("interact_claim")) {
-            saved.putByte("interact_claim", (byte) 1);
-        }
         CompoundTag modes = saved.contains("modes") ? saved.getCompoundOrEmpty("modes").copy() : new CompoundTag();
         CompoundTag modeTag = modes.contains(mode.name()) ? modes.getCompoundOrEmpty(mode.name()).copy() : new CompoundTag();
+        if (!modeTag.contains("interact_claim")) {
+            modeTag.putByte("interact_claim", (byte) 1);
+        }
         ListTag claimed = modeTag.contains("claimed") ? modeTag.getListOrEmpty("claimed").copy() : new ListTag();
         claimed.add(StringTag.valueOf(shrineId));
         modeTag.put("claimed", claimed);
@@ -1182,26 +1524,37 @@ final class TrailShrine {
         if (player.isSpectator()) {
             return 0;
         }
-        if (!ServerMenu.allowed(player) || !player.isAlive()) {
+        ServerLevel level = player.level();
+        MinecraftServer server = level.getServer();
+        if (!ServerMenu.allowed(player) || !player.isAlive() || !InfinityJourney.emptyScreen(player)) {
+            sendRefusal(player, server, false, "TrailShrine toggle refused · close screens and try again.");
             return 0;
         }
-        MinecraftServer server = player.level().getServer();
+        GameModes.Mode mode = safeMode(player);
+        if (!isAllowedMode(mode) || mode != GameModes.of(level) || !isAllowedDimension(level, mode)) {
+            sendRefusal(player, server, false, "TrailShrine toggle is only allowed in Survival, Hardcore, or Creative overworlds.");
+            return 0;
+        }
         if (!writable(player)) {
             sendRefusal(player, server, false, "TrailShrine locked (newer save) · existing data preserved.");
             return 0;
         }
-        boolean current = interactEnabled(player);
+        boolean current = interactEnabled(player, mode);
         if (current == enabled) {
-            sendChat(player, "TrailShrine click-claim already " + (enabled ? "ON" : "OFF") + ".");
+            sendChat(player, "TrailShrine click-claim already " + (enabled ? "ON" : "OFF") + " (" + mode.name() + ").");
             return 1;
         }
         CompoundTag root = GameModes.state(player);
         CompoundTag saved = root.contains(STATE_KEY) ? root.getCompoundOrEmpty(STATE_KEY).copy() : new CompoundTag();
         saved.putInt("format", FORMAT_VERSION);
-        saved.putByte("interact_claim", (byte) (enabled ? 1 : 0));
+        CompoundTag modes = saved.contains("modes") ? saved.getCompoundOrEmpty("modes").copy() : new CompoundTag();
+        CompoundTag modeTag = modes.contains(mode.name()) ? modes.getCompoundOrEmpty(mode.name()).copy() : new CompoundTag();
+        modeTag.putByte("interact_claim", (byte) (enabled ? 1 : 0));
+        modes.put(mode.name(), modeTag);
+        saved.put("modes", modes);
         root.put(STATE_KEY, saved);
         PlayerPersistence.save(player);
-        sendChat(player, "TrailShrine click-claim set to " + (enabled ? "ON" : "OFF") + ".");
+        sendChat(player, "TrailShrine click-claim set to " + (enabled ? "ON" : "OFF") + " (" + mode.name() + ").");
         return 1;
     }
 
@@ -1209,19 +1562,29 @@ final class TrailShrine {
     // Claim UX & inventory safety (ZERO Inventory.add())
     // -------------------------------------------------------------------------
 
+    private static boolean isWithinClaimReach(ServerPlayer player, BlockPos origin) {
+        BlockPos pPos = player.blockPosition();
+        BlockPos anchor = origin.offset(CENTER, 0, CENTER);
+        long dx = (long) anchor.getX() - pPos.getX();
+        long dy = (long) anchor.getY() - pPos.getY();
+        long dz = (long) anchor.getZ() - pPos.getZ();
+        return Math.abs(dx) <= CLAIM_RADIUS
+            && Math.abs(dz) <= CLAIM_RADIUS
+            && Math.abs(dy) <= CLAIM_VERTICAL_RADIUS
+            && (dx * dx + dz * dz) <= (long) CLAIM_RADIUS * CLAIM_RADIUS;
+    }
+
     static InteractionResult onUseBlock(Player player, Level level, InteractionHand hand, BlockHitResult hit) {
         if (player == null || player.isSpectator()) {
             return InteractionResult.PASS;
         }
         if (!(player instanceof ServerPlayer serverPlayer)
             || !(level instanceof ServerLevel serverLevel)
-            || hand != InteractionHand.MAIN_HAND) {
+            || hit == null
+            || hit.getType() != HitResult.Type.BLOCK) {
             return InteractionResult.PASS;
         }
-        if (!isCurrentPlayer(serverPlayer) || !ServerMenu.allowed(serverPlayer)) {
-            return InteractionResult.PASS;
-        }
-        if (hit == null) {
+        if (!isCurrentPlayer(serverPlayer) || serverPlayer.level() != serverLevel || !ServerMenu.allowed(serverPlayer)) {
             return InteractionResult.PASS;
         }
         BlockPos pos = hit.getBlockPos();
@@ -1233,10 +1596,26 @@ final class TrailShrine {
         if (found.isEmpty() || !isStructureBlock(found.get().origin(), pos)) {
             return InteractionResult.PASS;
         }
-        if (!interactEnabled(serverPlayer)) {
+        GameModes.Mode mode = safeMode(serverPlayer);
+        if (!interactEnabled(serverPlayer, mode)) {
             return InteractionResult.PASS;
         }
-        return tryClaimShrine(serverPlayer, found.get(), true) ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        BlockPos origin = found.get().origin();
+        if (!isIntact(serverLevel, origin)) {
+            return InteractionResult.PASS;
+        }
+        if (!isWithinClaimReach(serverPlayer, origin)) {
+            return InteractionResult.PASS;
+        }
+        if (hand == InteractionHand.OFF_HAND) {
+            return InteractionResult.FAIL;
+        }
+        if (hand == InteractionHand.MAIN_HAND) {
+            return tryClaimShrine(serverPlayer, found.get(), true)
+                ? InteractionResult.SUCCESS
+                : InteractionResult.FAIL;
+        }
+        return InteractionResult.PASS;
     }
 
     static int executeClaim(CommandSourceStack source, ServerPlayer player) {
@@ -1265,12 +1644,19 @@ final class TrailShrine {
             sendRefusal(player, server, false, "TrailShrine locked (newer save) · existing data preserved.");
             return 0;
         }
+        if (!isRegistryReadable(server)) {
+            sendRefusal(player, server, false, "TrailShrine registry locked (newer save) · existing data preserved.");
+            return 0;
+        }
         String modeName = mode.name();
         String dim = dimensionId(level);
+        Set<String> claimed = new HashSet<>(claimedIds(player, mode));
         BlockPos pPos = player.blockPosition();
-        ShrineRecord nearest = null;
-        long bestDistSq = Long.MAX_VALUE;
-        for (ShrineRecord rec : registry(server).records()) {
+        ShrineRecord nearestUnclaimed = null;
+        long bestUnclaimedDistSq = Long.MAX_VALUE;
+        ShrineRecord nearestAny = null;
+        long bestAnyDistSq = Long.MAX_VALUE;
+        for (ShrineRecord rec : readRegistryRecords(server)) {
             if (!modeName.equals(rec.mode()) || !dim.equals(rec.dimension())) {
                 continue;
             }
@@ -1285,20 +1671,42 @@ final class TrailShrine {
             if (horizSq > (long) CLAIM_RADIUS * CLAIM_RADIUS) {
                 continue;
             }
-            if (!isIntact(level, rec.origin())) {
+            if (!canInteractFootprint(level, rec.origin()) || !isIntact(level, rec.origin())) {
                 continue;
             }
             long distSq = horizSq + dy * dy;
-            if (distSq < bestDistSq) {
-                bestDistSq = distSq;
-                nearest = rec;
+            if (distSq < bestAnyDistSq) {
+                bestAnyDistSq = distSq;
+                nearestAny = rec;
+            }
+            if (!claimed.contains(rec.id()) && distSq < bestUnclaimedDistSq) {
+                bestUnclaimedDistSq = distSq;
+                nearestUnclaimed = rec;
             }
         }
+        ShrineRecord nearest = nearestUnclaimed != null ? nearestUnclaimed : nearestAny;
         if (nearest == null) {
             sendRefusal(player, server, false, "No intact TrailShrine within " + CLAIM_RADIUS + " blocks.");
             return 0;
         }
         return tryClaimShrine(player, nearest, false) ? 1 : 0;
+    }
+
+    private static boolean canInteractFootprint(ServerLevel level, BlockPos origin) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int dy = 0; dy < HEIGHT; dy++) {
+            for (int dz = 0; dz < DEPTH; dz++) {
+                for (int dx = 0; dx < WIDTH; dx++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    if (!level.isInWorldBounds(cursor)
+                        || !level.getWorldBorder().isWithinBounds(cursor)
+                        || level.getChunkSource().getChunkNow(cursor.getX() >> 4, cursor.getZ() >> 4) == null) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean tryClaimShrine(ServerPlayer player, ShrineRecord shrine, boolean fromInteract) {
@@ -1331,25 +1739,20 @@ final class TrailShrine {
             sendRefusal(player, server, fromInteract, "TrailShrine locked (newer save) · existing data preserved.");
             return false;
         }
+        if (!isRegistryReadable(server)) {
+            sendRefusal(player, server, fromInteract, "TrailShrine registry locked (newer save) · existing data preserved.");
+            return false;
+        }
 
         BlockPos origin = shrine.origin();
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        for (int dy = 0; dy < HEIGHT; dy++) {
-            for (int dz = 0; dz < DEPTH; dz++) {
-                for (int dx = 0; dx < WIDTH; dx++) {
-                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
-                    if (!level.isInWorldBounds(cursor)
-                        || !level.getWorldBorder().isWithinBounds(cursor)
-                        || level.getChunkSource().getChunkNow(cursor.getX() >> 4, cursor.getZ() >> 4) == null) {
-                        sendRefusal(player, server, fromInteract, "TrailShrine unavailable · chunk or border check failed.");
-                        return false;
-                    }
-                    if (!level.mayInteract(player, cursor) || !player.mayInteract(level, cursor)) {
-                        sendRefusal(player, server, fromInteract, "TrailShrine claim refused · no permission here.");
-                        return false;
-                    }
-                }
-            }
+        if (!isWithinClaimReach(player, origin)) {
+            sendRefusal(player, server, fromInteract, "TrailShrine too far · move within " + CLAIM_RADIUS + " blocks.");
+            return false;
+        }
+
+        if (!canInteractFootprint(level, origin)) {
+            sendRefusal(player, server, fromInteract, "TrailShrine unavailable · chunk or border check failed.");
+            return false;
         }
         if (!isIntact(level, origin)) {
             sendRefusal(player, server, fromInteract, "TrailShrine damaged · cannot claim.");
@@ -1369,7 +1772,11 @@ final class TrailShrine {
         long now = server.overworld().getGameTime();
         if (hasLastClaimTick(player, mode)) {
             long lastTick = lastClaimTick(player, mode);
-            if (now >= lastTick && (now - lastTick) < CLAIM_COOLDOWN_TICKS) {
+            if (now < lastTick) {
+                sendRefusal(player, server, fromInteract, "TrailShrine cooldown locked · clock skew detected.");
+                return false;
+            }
+            if ((now - lastTick) < CLAIM_COOLDOWN_TICKS) {
                 long wait = CLAIM_COOLDOWN_TICKS - (now - lastTick);
                 sendRefusal(player, server, fromInteract, "TrailShrine cooldown · wait " + wait + " ticks.");
                 return false;
@@ -1380,8 +1787,14 @@ final class TrailShrine {
             writeClaimState(player, mode, shrine.id(), now);
             PlayerPersistence.save(player);
             playClaimEffects(level, origin);
-            sendFeedback(player, fromInteract, "TrailShrine discovered · " + shrine.id() + " (" + shrine.label() + ") · Creative log saved.");
+            player.sendOverlayMessage(Component.literal(capOverlay("Shrine logged · " + shrine.id() + " (Creative)")));
+            sendChat(player, "TrailShrine discovered · " + shrine.id() + " (" + shrine.label() + ") · Creative log saved.");
             return true;
+        }
+
+        if ((long) player.totalExperience + (long) REWARD_XP > Integer.MAX_VALUE) {
+            sendRefusal(player, server, fromInteract, "TrailShrine reward held · experience cap reached.");
+            return false;
         }
 
         Inventory inv = player.getInventory();
@@ -1391,7 +1804,14 @@ final class TrailShrine {
         }
         ItemStack bread = new ItemStack(Items.BREAD, REWARD_BREAD);
         ItemStack emerald = new ItemStack(Items.EMERALD, REWARD_EMERALD);
-        if (hasOversizedMatchingReward(staged, bread) || hasOversizedMatchingReward(staged, emerald)) {
+        ItemStack offhand = inv.getItem(Inventory.SLOT_OFFHAND);
+        ItemStack carried = player.containerMenu.getCarried();
+        if (hasOversizedMatchingReward(staged, bread)
+            || hasOversizedMatchingReward(staged, emerald)
+            || isOversizedMatchingReward(offhand, bread)
+            || isOversizedMatchingReward(offhand, emerald)
+            || isOversizedMatchingReward(carried, bread)
+            || isOversizedMatchingReward(carried, emerald)) {
             sendRefusal(player, server, fromInteract, "TrailShrine reward held · oversized stack detected in inventory.");
             return false;
         }
@@ -1400,33 +1820,69 @@ final class TrailShrine {
             return false;
         }
 
-        writeClaimState(player, mode, shrine.id(), now);
+        CompoundTag root = GameModes.state(player);
+        CompoundTag prevRootState = root.contains(STATE_KEY) ? root.getCompoundOrEmpty(STATE_KEY).copy() : null;
+        ItemStack[] prevSlots = new ItemStack[MAIN_INVENTORY_SIZE];
         for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
-            ItemStack next = staged.get(i);
-            if (!ItemStack.matches(inv.getItem(i), next)) {
-                inv.setItem(i, next);
-            }
+            prevSlots[i] = inv.getItem(i).copy();
         }
-        inv.setChanged();
-        player.giveExperiencePoints(REWARD_XP);
-        player.containerMenu.broadcastChanges();
-        PlayerPersistence.save(player);
+        int prevTotalXp = player.totalExperience;
+        int prevXpLevel = player.experienceLevel;
+        float prevXpProgress = player.experienceProgress;
+
+        try {
+            writeClaimState(player, mode, shrine.id(), now);
+            for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
+                ItemStack next = staged.get(i);
+                if (!ItemStack.matches(inv.getItem(i), next)) {
+                    inv.setItem(i, next);
+                }
+            }
+            inv.setChanged();
+            player.giveExperiencePoints(REWARD_XP);
+            player.containerMenu.broadcastChanges();
+            PlayerPersistence.save(player);
+        } catch (RuntimeException ex) {
+            if (prevRootState == null) {
+                root.remove(STATE_KEY);
+            } else {
+                root.put(STATE_KEY, prevRootState);
+            }
+            for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
+                if (!ItemStack.matches(inv.getItem(i), prevSlots[i])) {
+                    inv.setItem(i, prevSlots[i]);
+                }
+            }
+            inv.setChanged();
+            player.totalExperience = prevTotalXp;
+            player.experienceLevel = prevXpLevel;
+            player.experienceProgress = prevXpProgress;
+            player.containerMenu.broadcastChanges();
+            sendRefusal(player, server, fromInteract, "TrailShrine claim rolled back · save error.");
+            return false;
+        }
 
         playClaimEffects(level, origin);
-        sendFeedback(
+        player.sendOverlayMessage(Component.literal(capOverlay(
+            "Shrine claimed · +" + REWARD_BREAD + " Bread · +" + REWARD_EMERALD + " Emerald · +" + REWARD_XP + " XP"
+        )));
+        sendChat(
             player,
-            fromInteract,
             "TrailShrine claimed · " + shrine.id() + " (" + shrine.label() + ") · +" + REWARD_BREAD
                 + " Bread, +" + REWARD_EMERALD + " Emerald, +" + REWARD_XP + " XP."
         );
         return true;
     }
 
+    private static boolean isOversizedMatchingReward(ItemStack slot, ItemStack reward) {
+        return !slot.isEmpty()
+            && slot.getCount() > slot.getMaxStackSize()
+            && ItemStack.isSameItemSameComponents(slot, reward);
+    }
+
     private static boolean hasOversizedMatchingReward(List<ItemStack> slots, ItemStack reward) {
         for (ItemStack slot : slots) {
-            if (!slot.isEmpty()
-                && slot.getCount() > slot.getMaxStackSize()
-                && ItemStack.isSameItemSameComponents(slot, reward)) {
+            if (isOversizedMatchingReward(slot, reward)) {
                 return true;
             }
         }
@@ -1478,6 +1934,71 @@ final class TrailShrine {
         double cz = origin.getZ() + 1.5;
         level.playSound(null, cx, cy, cz, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.9f, 1.1f);
         level.sendParticles(ParticleTypes.END_ROD, cx, cy, cz, 10, 0.25, 0.2, 0.25, 0.02);
+        level.sendParticles(ParticleTypes.HAPPY_VILLAGER, cx, cy, cz, 6, 0.3, 0.25, 0.3, 0.01);
+    }
+
+    static Optional<ShrineRecord> findNearestUnclaimedLoaded(ServerLevel level, ServerPlayer player, GameModes.Mode mode) {
+        if (level == null || player == null || !isAllowedMode(mode) || !isAllowedDimension(level, mode)) {
+            return Optional.empty();
+        }
+        if (!writable(player)) {
+            return Optional.empty();
+        }
+        if (!isRegistryReadable(level.getServer())) {
+            return Optional.empty();
+        }
+        String modeName = mode.name();
+        String dim = dimensionId(level);
+        Set<String> claimed = new HashSet<>(claimedIds(player, mode));
+        BlockPos pPos = player.blockPosition();
+        ShrineRecord nearest = null;
+        long bestDistSq = Long.MAX_VALUE;
+        for (ShrineRecord rec : readRegistryRecords(level.getServer())) {
+            if (!modeName.equals(rec.mode()) || !dim.equals(rec.dimension()) || claimed.contains(rec.id())) {
+                continue;
+            }
+            if (!isIntact(level, rec.origin())) {
+                continue;
+            }
+            BlockPos anchor = rec.origin().offset(CENTER, 0, CENTER);
+            long dx = (long) anchor.getX() - pPos.getX();
+            long dy = (long) anchor.getY() - pPos.getY();
+            long dz = (long) anchor.getZ() - pPos.getZ();
+            long distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                nearest = rec;
+            }
+        }
+        return Optional.ofNullable(nearest);
+    }
+
+    private static String cardinal8(long dx, long dz) {
+        if (dx == 0L && dz == 0L) {
+            return "HERE";
+        }
+        double angle = Math.atan2((double) dx, (double) -dz);
+        int sector = (int) Math.floor((angle + Math.PI / 8.0) / (Math.PI / 4.0)) & 7;
+        return switch (sector) {
+            case 0 -> "N";
+            case 1 -> "NE";
+            case 2 -> "E";
+            case 3 -> "SE";
+            case 4 -> "S";
+            case 5 -> "SW";
+            case 6 -> "W";
+            default -> "NW";
+        };
+    }
+
+    private static String formatNearSummary(ServerPlayer player, ShrineRecord rec) {
+        BlockPos anchor = rec.origin().offset(CENTER, 0, CENTER);
+        BlockPos pPos = player.blockPosition();
+        long dx = (long) anchor.getX() - pPos.getX();
+        long dy = (long) anchor.getY() - pPos.getY();
+        long dz = (long) anchor.getZ() - pPos.getZ();
+        long dist = Math.round(Math.sqrt((double) dx * dx + (double) dy * dy + (double) dz * dz));
+        return rec.label() + " " + dist + "m " + cardinal8(dx, dz);
     }
 
     // -------------------------------------------------------------------------
@@ -1491,16 +2012,26 @@ final class TrailShrine {
         if (player.isSpectator() || !ServerMenu.allowed(player)) {
             return 0;
         }
+        ServerLevel level = player.level();
         boolean canWrite = writable(player);
-        String state = canWrite ? (interactEnabled(player) ? "ON" : "OFF") : "Locked (newer save)";
+        boolean regWritable = isRegistryReadable(level.getServer());
         GameModes.Mode mode = safeMode(player);
+        String state = (canWrite && isAllowedMode(mode))
+            ? (interactEnabled(player, mode) ? "ON" : "OFF")
+            : (canWrite ? "N/A" : "Locked (newer save)");
         String modeLabel = mode == null ? "UNKNOWN" : mode.name();
         int count = (canWrite && mode != null && isAllowedMode(mode)) ? claimedIds(player, mode).size() : 0;
-        sendChat(
-            player,
-            "TrailShrine · Click-claim: " + state + " · Mode: " + modeLabel
-                + " · Claimed: " + count + "/" + MAX_CLAIMED_PER_MODE
-        );
+        StringBuilder msg = new StringBuilder();
+        msg.append("TrailShrine · Click-claim: ").append(state)
+            .append(" · Mode: ").append(modeLabel)
+            .append(" · Claimed: ").append(count).append("/").append(MAX_CLAIMED_PER_MODE);
+        if (!regWritable) {
+            msg.append(" · Registry: Locked (newer save)");
+        } else if (canWrite && isAllowedMode(mode) && mode == GameModes.of(level) && isAllowedDimension(level, mode)) {
+            Optional<ShrineRecord> near = findNearestUnclaimedLoaded(level, player, mode);
+            msg.append(" · Near: ").append(near.map(rec -> formatNearSummary(player, rec)).orElse("none loaded"));
+        }
+        sendChat(player, msg.toString());
         return 1;
     }
 
@@ -1508,19 +2039,37 @@ final class TrailShrine {
         if (player == null || !isCurrentPlayer(player)) {
             return 0;
         }
-        if (player.isSpectator() || !ServerMenu.allowed(player) || !player.isAlive()) {
+        if (player.isSpectator()) {
             return 0;
         }
-        MinecraftServer server = player.level().getServer();
+        ServerLevel level = player.level();
+        MinecraftServer server = level.getServer();
+        if (!ServerMenu.allowed(player) || !player.isAlive() || !InfinityJourney.emptyScreen(player)) {
+            sendRefusal(player, server, false, "TrailShrine remove refused · close screens and try again.");
+            return 0;
+        }
         if (!hasCommandPermission(source) || !isDirectPlayerSource(source, player)) {
             sendRefusal(player, server, false, "TrailShrine remove requires a direct OP2+ player source.");
+            return 0;
+        }
+        GameModes.Mode mode = safeMode(player);
+        if (!isAllowedMode(mode) || mode != GameModes.of(level) || !isAllowedDimension(level, mode)) {
+            sendRefusal(player, server, false, "TrailShrine remove is only allowed in Survival, Hardcore, or Creative overworlds.");
             return 0;
         }
         if (!isValidShrineId(shrineId)) {
             sendRefusal(player, server, false, "TrailShrine remove refused · invalid ID.");
             return 0;
         }
-        ShrineRegistry reg = registry(server);
+        ShrineRegistry reg = registryIfPresent(server);
+        if (reg == null) {
+            if (hasUnreadableRegistryFile(server)) {
+                sendRefusal(player, server, false, "TrailShrine registry locked (unreadable save) · existing data preserved.");
+            } else {
+                sendRefusal(player, server, false, "TrailShrine not found · " + shrineId + ".");
+            }
+            return 0;
+        }
         if (!reg.isWritable()) {
             sendRefusal(player, server, false, "TrailShrine registry locked (newer save) · existing data preserved.");
             return 0;
@@ -1530,13 +2079,46 @@ final class TrailShrine {
             return 0;
         }
         server.overworld().getDataStorage().scheduleSave();
-        sendChat(player, "TrailShrine removed from registry · " + shrineId + ".");
+        sendChat(player, "TrailShrine unregistered · " + shrineId + " (physical blocks remain in world).");
         return 1;
     }
 
     private static int cmdStatus(CommandContext<CommandSourceStack> ctx) {
         ServerPlayer player = ctx.getSource().getPlayer();
         return showStatus(ctx.getSource(), player);
+    }
+
+    private static int cmdNear(CommandContext<CommandSourceStack> ctx) {
+        ServerPlayer player = ctx.getSource().getPlayer();
+        if (player == null || !isCurrentPlayer(player) || !isDirectPlayerSource(ctx.getSource(), player)
+            || player.isSpectator() || !ServerMenu.allowed(player)) {
+            return 0;
+        }
+        ServerLevel level = player.level();
+        MinecraftServer server = level.getServer();
+        GameModes.Mode mode = safeMode(player);
+        if (!isAllowedMode(mode) || mode != GameModes.of(level) || !isAllowedDimension(level, mode)) {
+            sendRefusal(player, server, false, "TrailShrine near is only allowed in Survival, Hardcore, or Creative overworlds.");
+            return 0;
+        }
+        if (!writable(player)) {
+            sendRefusal(player, server, false, "TrailShrine locked (newer save) · existing data preserved.");
+            return 0;
+        }
+        if (!isRegistryReadable(server)) {
+            sendRefusal(player, server, false, "TrailShrine registry locked (newer save) · existing data preserved.");
+            return 0;
+        }
+        Optional<ShrineRecord> near = findNearestUnclaimedLoaded(level, player, mode);
+        if (near.isEmpty()) {
+            player.sendOverlayMessage(Component.literal(capOverlay("Near shrine · none loaded")));
+            sendChat(player, "TrailShrine near · no unclaimed intact shrine loaded.");
+            return 1;
+        }
+        String summary = formatNearSummary(player, near.get());
+        player.sendOverlayMessage(Component.literal(capOverlay("Near shrine · " + summary)));
+        sendChat(player, "TrailShrine near · " + near.get().id() + " · " + summary + ".");
+        return 1;
     }
 
     private static int cmdToggle(CommandContext<CommandSourceStack> ctx, boolean enabled) {
@@ -1562,7 +2144,7 @@ final class TrailShrine {
         return removeShrine(ctx.getSource(), player, id);
     }
 
-    private static int cmdList(CommandContext<CommandSourceStack> ctx) {
+    private static int cmdList(CommandContext<CommandSourceStack> ctx, int page) {
         ServerPlayer player = ctx.getSource().getPlayer();
         if (player == null || !isCurrentPlayer(player) || !isDirectPlayerSource(ctx.getSource(), player)
             || player.isSpectator() || !ServerMenu.allowed(player)) {
@@ -1577,13 +2159,49 @@ final class TrailShrine {
             sendChat(player, "TrailShrine list · unavailable in this mode.");
             return 0;
         }
+        ServerLevel level = player.level();
+        MinecraftServer server = level.getServer();
+        String nearSuffix = "";
+        if (isRegistryReadable(server) && mode == GameModes.of(level) && isAllowedDimension(level, mode)) {
+            Optional<ShrineRecord> near = findNearestUnclaimedLoaded(level, player, mode);
+            nearSuffix = " · Near: " + near.map(rec -> formatNearSummary(player, rec)).orElse("none loaded");
+        }
         List<String> claimed = claimedIds(player, mode);
         if (claimed.isEmpty()) {
-            sendChat(player, "TrailShrine list (" + mode.name() + ") · none claimed yet.");
+            sendChat(player, "TrailShrine list (" + mode.name() + ") · none claimed yet." + nearSuffix);
             return 1;
         }
-        String joined = String.join(", ", claimed);
-        sendChat(player, "TrailShrine list (" + mode.name() + ", " + claimed.size() + ") · " + joined);
+        int total = claimed.size();
+        int totalPages = (total + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE;
+        int safePage = Math.max(1, Math.min(page, totalPages));
+        int from = (safePage - 1) * LIST_PAGE_SIZE;
+        int to = Math.min(from + LIST_PAGE_SIZE, total);
+        String header = "TrailShrine list (" + mode.name() + " · p" + safePage + "/" + totalPages
+            + " · " + (from + 1) + "-" + to + "/" + total + ") · ";
+        int budget = MAX_CHAT_CODE_POINTS
+            - header.codePointCount(0, header.length())
+            - nearSuffix.codePointCount(0, nearSuffix.length());
+        StringBuilder joined = new StringBuilder();
+        int shown = 0;
+        for (int i = from; i < to; i++) {
+            String token = claimed.get(i);
+            String candidate = shown == 0 ? token : ", " + token;
+            int remAfter = total - (from + shown + 1);
+            String remSuffix = remAfter > 0 ? " (+" + remAfter + " more)" : "";
+            int projected = joined.codePointCount(0, joined.length())
+                + candidate.codePointCount(0, candidate.length())
+                + remSuffix.codePointCount(0, remSuffix.length());
+            if (shown > 0 && projected > budget) {
+                break;
+            }
+            joined.append(candidate);
+            shown++;
+        }
+        int remaining = total - (from + shown);
+        String remSuffix = remaining > 0 ? " (+" + remaining + " more)" : "";
+        String finalHeader = "TrailShrine list (" + mode.name() + " · p" + safePage + "/" + totalPages
+            + " · " + (from + 1) + "-" + (from + shown) + "/" + total + ") · ";
+        sendChat(player, finalHeader + joined + remSuffix + nearSuffix);
         return 1;
     }
 
@@ -1608,7 +2226,7 @@ final class TrailShrine {
         }
         sendChat(
             player,
-            "/shrine · status · on · off · claim · discover · list · blueprint · help (OP2: place [label], remove <id>)"
+            "/shrine · status · near · on · off · claim · discover · list [page] · blueprint · help (OP2: place [label], remove <id>)"
         );
         return 1;
     }
