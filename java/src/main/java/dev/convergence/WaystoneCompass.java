@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -26,6 +27,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -39,7 +41,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.Mth;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
@@ -52,6 +53,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.LodestoneTracker;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -73,7 +76,9 @@ final class WaystoneCompass {
     static final int MAX_NAME_LENGTH = 20;
     static final double BIND_REACH = 5.0;
     static final long REFUSAL_COOLDOWN_TICKS = 20L;
-    static final int GUIDE_INTERVAL_TICKS = 10;
+    static final long MENU_MUTATION_DEBOUNCE_TICKS = 10L;
+    static final int GUIDE_INTERVAL_TICKS = 20;
+    static final long OVERLAY_YIELD_TICKS = 40L;
     static final int MAX_OVERLAY_CODE_POINTS = 120;
     static final int MENU_SIZE = 27;
     static final int GUIDE_SLOT = 18;
@@ -88,22 +93,29 @@ final class WaystoneCompass {
         }
     }
 
-    private record BindTarget(BlockPos pos, boolean isLodestone) {}
+    private enum BindFailure { NONE, UNLOADED_RAY, BORDER_OR_BOUNDS, PROTECTED_AREA }
+    private record BindTarget(BlockPos pos, boolean isLodestone, BindFailure failure) {}
     private record LastGuide(String text, long sentTick) {}
+    private record AttuneResult(boolean ok, String message, boolean changed) {}
 
     private static final int MIN_XZ = -30_000_000;
-    private static final int MAX_XZ = 30_000_000;
+    private static final int MAX_XZ = 29_999_999;
     private static final int MIN_Y = -2048;
-    private static final int MAX_Y = 2048;
+    private static final int MAX_Y = 2047;
     private static final int PRUNE_THRESHOLD = 128;
-    private static final long GUIDE_REFRESH_TICKS = 30L;
+    static final long GUIDE_REFRESH_TICKS = 30L;
 
+    private static final Set<String> ALLOWED_SAVED_KEYS = Set.of("format", "modes");
     private static final Set<String> ALLOWED_MODE_KEYS = Set.of("SURVIVAL", "HARDCORE", "CREATIVE");
+    private static final Set<String> ALLOWED_MODE_TAG_KEYS = Set.of("guide_enabled", "active_guide", "waypoints");
+    private static final Set<String> ALLOWED_WAYPOINT_KEYS = Set.of("dim", "x", "y", "z");
     private static final Set<String> RESERVED_NAMES = Set.of("on", "off", "status", "none");
     private static final String[] CARDINALS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 
     private static final Map<UUID, Long> LAST_REFUSAL_TICK = new HashMap<>();
+    private static final Map<UUID, Long> LAST_MENU_MUTATION_TICK = new HashMap<>();
     private static final Map<UUID, LastGuide> LAST_GUIDE_TEXT = new HashMap<>();
+    private static final Map<UUID, Long> OVERLAY_YIELD_UNTIL = new HashMap<>();
 
     private WaystoneCompass() {}
 
@@ -116,13 +128,19 @@ final class WaystoneCompass {
             ServerPlayer active = server.getPlayerList().getPlayer(id);
             if (active != null && active != player) return;
             LAST_GUIDE_TEXT.remove(id);
+            OVERLAY_YIELD_UNTIL.remove(id);
+            LAST_MENU_MUTATION_TICK.remove(id);
             long now = server.overworld().getGameTime();
             pruneExpiredAlways(LAST_REFUSAL_TICK, now, REFUSAL_COOLDOWN_TICKS);
+            pruneExpiredAlways(LAST_MENU_MUTATION_TICK, now, MENU_MUTATION_DEBOUNCE_TICKS);
+            pruneExpiredYields(now);
         });
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             LAST_REFUSAL_TICK.clear();
+            LAST_MENU_MUTATION_TICK.clear();
             LAST_GUIDE_TEXT.clear();
+            OVERLAY_YIELD_UNTIL.clear();
         });
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
@@ -142,6 +160,7 @@ final class WaystoneCompass {
                             ctx.getSource().getPlayerOrException(),
                             StringArgumentType.getString(ctx, "name")))))
                 .then(Commands.literal("guide")
+                    .executes(ctx -> guideStatusCommand(ctx.getSource().getPlayerOrException()))
                     .then(Commands.literal("on")
                         .executes(ctx -> guideOnCommand(ctx.getSource().getPlayerOrException())))
                     .then(Commands.literal("off")
@@ -187,12 +206,17 @@ final class WaystoneCompass {
 
     static boolean isCurrentPlayer(ServerPlayer p) {
         return p != null && !p.isRemoved() && !p.hasDisconnected() && p.connection != null
+            && p.connection.isAcceptingMessages()
             && p.level().getServer() != null
             && p.level().getServer().getPlayerList().getPlayer(p.getUUID()) == p;
     }
 
     static GameModes.Mode safeMode(ServerPlayer p) {
         if (p == null) return null;
+        CompoundTag state = GameModes.state(p);
+        if (state.contains("active") && !(state.get("active") instanceof StringTag)) {
+            return null;
+        }
         try {
             return GameModes.current(p);
         } catch (IllegalStateException e) {
@@ -244,7 +268,15 @@ final class WaystoneCompass {
     static void clearRuntimeStateFor(UUID playerId) {
         if (playerId == null) return;
         LAST_REFUSAL_TICK.remove(playerId);
+        LAST_MENU_MUTATION_TICK.remove(playerId);
         LAST_GUIDE_TEXT.remove(playerId);
+        OVERLAY_YIELD_UNTIL.remove(playerId);
+    }
+
+    static String lastSentGuideText(UUID playerId) {
+        if (playerId == null) return null;
+        LastGuide last = LAST_GUIDE_TEXT.get(playerId);
+        return last == null ? null : last.text();
     }
 
     private static void pruneExpired(Map<UUID, Long> map, long now, long duration) {
@@ -253,7 +285,57 @@ final class WaystoneCompass {
     }
 
     private static void pruneExpiredAlways(Map<UUID, Long> map, long now, long duration) {
-        map.values().removeIf(last -> last == null || (now - last) >= duration);
+        map.values().removeIf(last -> last == null || (now - last) < 0L || (now - last) >= duration);
+    }
+
+    private static void pruneExpiredYields(long now) {
+        OVERLAY_YIELD_UNTIL.values().removeIf(until -> until == null || (now - until) >= 0L);
+    }
+
+    private static void markTransientOverlay(ServerPlayer p) {
+        if (p == null) return;
+        long now = gameTime(p);
+        if (OVERLAY_YIELD_UNTIL.size() >= PRUNE_THRESHOLD) {
+            pruneExpiredYields(now);
+        }
+        OVERLAY_YIELD_UNTIL.put(p.getUUID(), now + OVERLAY_YIELD_TICKS);
+    }
+
+    static boolean isGuideYielding(ServerPlayer p) {
+        if (p == null) return false;
+        if (ConcertStage.current(p) != null) return true;
+        UUID id = p.getUUID();
+        if (WorldInspect.isEnabled(p) && (WorldInspect.hasCachedNotice(id) || WorldInspect.inspectTarget(p) != null)) {
+            return true;
+        }
+        Long yieldUntil = OVERLAY_YIELD_UNTIL.get(id);
+        if (yieldUntil != null) {
+            if ((yieldUntil - gameTime(p)) > 0L) {
+                return true;
+            }
+            OVERLAY_YIELD_UNTIL.remove(id);
+        }
+        return false;
+    }
+
+    private static boolean allowMenuMutation(ServerPlayer p) {
+        if (!isCurrentPlayer(p) || p.isSpectator()) return false;
+        long now = gameTime(p);
+        Long last = LAST_MENU_MUTATION_TICK.get(p.getUUID());
+        if (last != null) {
+            long elapsed = now - last;
+            if (elapsed >= 0L && elapsed < MENU_MUTATION_DEBOUNCE_TICKS) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void recordMenuMutation(ServerPlayer p) {
+        if (p == null) return;
+        long now = gameTime(p);
+        pruneExpired(LAST_MENU_MUTATION_TICK, now, MENU_MUTATION_DEBOUNCE_TICKS);
+        LAST_MENU_MUTATION_TICK.put(p.getUUID(), now);
     }
 
     private static boolean allowRefusal(ServerPlayer p) {
@@ -332,9 +414,9 @@ final class WaystoneCompass {
 
     private static void notifyPlayer(ServerPlayer p, String message) {
         if (p == null || p.isSpectator()) return;
-        String clean = capOverlay(message);
-        CommunityServer.say(p, clean);
-        p.sendOverlayMessage(Component.literal(clean));
+        CommunityServer.say(p, sanitize(message));
+        p.sendOverlayMessage(Component.literal(capOverlay(message)));
+        markTransientOverlay(p);
     }
 
     private static String shortDim(String dim) {
@@ -350,6 +432,9 @@ final class WaystoneCompass {
         CompoundTag root = GameModes.state(p);
         if (!root.contains(STATE_KEY)) return true;
         if (!(root.get(STATE_KEY) instanceof CompoundTag saved)) return false;
+        for (String key : saved.keySet()) {
+            if (!ALLOWED_SAVED_KEYS.contains(key)) return false;
+        }
         if (!(saved.get("format") instanceof IntTag formatTag) || formatTag.value() != FORMAT_VERSION) {
             return false;
         }
@@ -365,6 +450,9 @@ final class WaystoneCompass {
     }
 
     private static boolean validateModeTag(CompoundTag modeTag) {
+        for (String key : modeTag.keySet()) {
+            if (!ALLOWED_MODE_TAG_KEYS.contains(key)) return false;
+        }
         if (modeTag.contains("guide_enabled")) {
             if (!(modeTag.get("guide_enabled") instanceof ByteTag enabledTag)) return false;
             byte val = enabledTag.value();
@@ -385,13 +473,25 @@ final class WaystoneCompass {
                 if (!validateWaypointTag(entry)) return false;
             }
         }
+        CompoundTag wpMap = modeTag.get("waypoints") instanceof CompoundTag w ? w : null;
+        String active = modeTag.getStringOr("active_guide", "");
+        boolean enabled = modeTag.getBooleanOr("guide_enabled", false);
+        if (!active.isEmpty() && (wpMap == null || !wpMap.contains(active))) return false;
+        if (enabled && active.isEmpty()) return false;
         return true;
     }
 
     private static boolean validateWaypointTag(CompoundTag entry) {
+        if (entry.size() != 4) return false;
+        for (String key : entry.keySet()) {
+            if (!ALLOWED_WAYPOINT_KEYS.contains(key)) return false;
+        }
         if (!(entry.get("dim") instanceof StringTag dimTag)) return false;
         String dim = dimTag.value();
-        if (dim.isEmpty() || Identifier.tryParse(dim) == null) return false;
+        Identifier parsed = Identifier.tryParse(dim);
+        if (dim.isEmpty() || parsed == null || parsed.getPath().isEmpty() || !parsed.toString().equals(dim)) {
+            return false;
+        }
         if (!(entry.get("x") instanceof IntTag xTag)) return false;
         if (!(entry.get("y") instanceof IntTag yTag)) return false;
         if (!(entry.get("z") instanceof IntTag zTag)) return false;
@@ -484,55 +584,47 @@ final class WaystoneCompass {
         return level.isInWorldBounds(pos) && isChunkLoaded(level, pos.getX() >> 4, pos.getZ() >> 4);
     }
 
-    private static boolean spatialInteractAllowed(ServerPlayer p, ServerLevel level, BlockPos pos) {
-        return isPosLoaded(level, pos)
-            && level.getWorldBorder().isWithinBounds(pos)
-            && level.mayInteract(p, pos)
-            && p.mayInteract(level, pos);
+    private static BindTarget validateBindCandidate(ServerPlayer p, ServerLevel level, BlockPos pos, boolean isLodestone) {
+        if (!isPosLoaded(level, pos) || !level.getWorldBorder().isWithinBounds(pos)) {
+            return new BindTarget(null, isLodestone, BindFailure.BORDER_OR_BOUNDS);
+        }
+        if (!level.mayInteract(p, pos) || !p.mayInteract(level, pos)) {
+            return new BindTarget(null, isLodestone, BindFailure.PROTECTED_AREA);
+        }
+        return new BindTarget(pos, isLodestone, BindFailure.NONE);
     }
 
-    private static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
-        double sx = Mth.lerp(-1.0E-7, start.x, end.x);
-        double sz = Mth.lerp(-1.0E-7, start.z, end.z);
-        double ex = Mth.lerp(-1.0E-7, end.x, start.x);
-        double ez = Mth.lerp(-1.0E-7, end.z, start.z);
-        int minCx = Math.min(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int maxCx = Math.max(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int minCz = Math.min(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        int maxCz = Math.max(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        for (int cx = minCx; cx <= maxCx; cx++) {
-            for (int cz = minCz; cz <= maxCz; cz++) {
-                if (!isChunkLoaded(level, cx, cz)) {
-                    return false;
-                }
+    static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
+        Boolean loaded = BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+            if (!isChunkLoaded(world, pos.getX() >> 4, pos.getZ() >> 4)) {
+                return Boolean.FALSE;
             }
-        }
-        return true;
+            return null;
+        }, world -> Boolean.TRUE);
+        return Boolean.TRUE.equals(loaded);
     }
 
     private static BindTarget findBindTarget(ServerPlayer p) {
         ServerLevel level = p.level();
         Vec3 start = p.getEyePosition();
         Vec3 end = start.add(p.getViewVector(1.0F).scale(BIND_REACH));
-        if (rayChunksLoaded(level, start, end)) {
-            BlockHitResult hit = level.clip(new ClipContext(
-                start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
-            if (hit.getType() == HitResult.Type.BLOCK) {
-                BlockPos pos = hit.getBlockPos();
-                if (isPosLoaded(level, pos) && level.getBlockState(pos).is(Blocks.LODESTONE)) {
-                    return spatialInteractAllowed(p, level, pos) ? new BindTarget(pos, true) : null;
-                }
+        if (!rayChunksLoaded(level, start, end)) {
+            return new BindTarget(null, false, BindFailure.UNLOADED_RAY);
+        }
+        BlockHitResult hit = level.clip(new ClipContext(
+            start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        if (hit.getType() == HitResult.Type.BLOCK) {
+            BlockPos pos = hit.getBlockPos();
+            if (isPosLoaded(level, pos) && level.getBlockState(pos).is(Blocks.LODESTONE)) {
+                return validateBindCandidate(p, level, pos, true);
             }
         }
         BlockPos underfoot = p.blockPosition().below();
         if (isPosLoaded(level, underfoot) && level.getBlockState(underfoot).is(Blocks.LODESTONE)) {
-            return spatialInteractAllowed(p, level, underfoot) ? new BindTarget(underfoot, true) : null;
+            return validateBindCandidate(p, level, underfoot, true);
         }
         BlockPos feet = p.blockPosition();
-        if (spatialInteractAllowed(p, level, feet)) {
-            return new BindTarget(feet, false);
-        }
-        return null;
+        return validateBindCandidate(p, level, feet, false);
     }
 
     // ---- Pure-math distance & cardinal guidance -----------------------------------------------
@@ -556,22 +648,28 @@ final class WaystoneCompass {
 
     private static String formatGuideLine(ServerPlayer p, Waypoint wp) {
         String name = sanitize(wp.name());
+        String prefix = name.length() > 14 ? "WS: " : "Guide: ";
         String currentDim = p.level().dimension().identifier().toString();
         if (!currentDim.equals(wp.dimension())) {
-            return capOverlay("Guide: " + name + " · other dim (" + shortDim(wp.dimension()) + ")");
+            return capOverlay(prefix + name + " · other dim (" + shortDim(wp.dimension()) + ")");
         }
         double dx = (wp.x() + 0.5) - p.getX();
         double dy = wp.y() - p.getY();
         double dz = (wp.z() + 0.5) - p.getZ();
-        double dist = Math.hypot(Math.hypot(dx, dz), dy);
+        double horiz = Math.hypot(dx, dz);
+        double dist = Math.hypot(horiz, dy);
         if (dist <= 3.0) {
-            return capOverlay("Guide: " + name + " · ARRIVED");
+            return capOverlay(prefix + name + " · ARRIVED");
         }
-        String cardinal = cardinalBetween(dx, dz);
         long distRounded = Math.round(dist);
         long dyRounded = Math.round(dy);
         String vertical = dyRounded == 0L ? "level" : (dyRounded > 0L ? "+" + dyRounded + "y" : dyRounded + "y");
-        return capOverlay("Guide: " + name + " · " + distRounded + "m " + cardinal + " · " + vertical);
+        if (horiz < 0.75) {
+            String vertDir = dy >= 0.0 ? "above" : "below";
+            return capOverlay(prefix + name + " · " + distRounded + "m " + vertDir + " · " + vertical);
+        }
+        String cardinal = cardinalBetween(dx, dz);
+        return capOverlay(prefix + name + " · " + distRounded + "m " + cardinal + " · " + vertical);
     }
 
     private static String formatShortOffset(ServerPlayer p, Waypoint wp) {
@@ -582,8 +680,13 @@ final class WaystoneCompass {
         double dx = (wp.x() + 0.5) - p.getX();
         double dy = wp.y() - p.getY();
         double dz = (wp.z() + 0.5) - p.getZ();
-        double dist = Math.hypot(Math.hypot(dx, dz), dy);
+        double horiz = Math.hypot(dx, dz);
+        double dist = Math.hypot(horiz, dy);
         if (dist <= 3.0) return "ARRIVED";
+        if (horiz < 0.75) {
+            String vertDir = dy >= 0.0 ? "above" : "below";
+            return Math.round(dist) + "m " + vertDir;
+        }
         return Math.round(dist) + "m " + cardinalBetween(dx, dz);
     }
 
@@ -597,7 +700,7 @@ final class WaystoneCompass {
             }
             if (!sendGuides) continue;
             UUID id = p.getUUID();
-            if (!usable(p) || !writable(p) || !InfinityJourney.emptyScreen(p)) {
+            if (!usable(p) || !writable(p) || !InfinityJourney.emptyScreen(p) || isGuideYielding(p)) {
                 LAST_GUIDE_TEXT.remove(id);
                 continue;
             }
@@ -647,7 +750,7 @@ final class WaystoneCompass {
     // ---- Command handlers ---------------------------------------------------------------------
 
     static int showHelp(ServerPlayer p) {
-        if (!isCurrentPlayer(p) || p.isSpectator()) return 0;
+        if (!isCurrentPlayer(p) || !ServerMenu.allowed(p) || !p.isAlive() || p.isSpectator()) return 0;
         CommunityServer.say(p, sanitize(
             "Waystone Compass (wayfinding only, no teleport — use /home to teleport): "
                 + "/waystone (menu), /waystone status, /waystone list, "
@@ -666,9 +769,12 @@ final class WaystoneCompass {
         String active = activeGuide(p, mode);
         boolean enabled = isGuideEnabled(p, mode);
         Waypoint wp = active.isEmpty() ? null : map.get(active);
+        boolean hasValidTarget = wp != null;
         String guidePart;
-        if (enabled && wp != null) {
+        if (enabled && hasValidTarget) {
             guidePart = "Guide ON (" + formatGuideLine(p, wp) + ")";
+        } else if (!active.isEmpty() && !hasValidTarget) {
+            guidePart = "Guide: OFF (missing target)";
         } else if (!active.isEmpty()) {
             guidePart = "Guide OFF (target: " + active + ")";
         } else {
@@ -715,8 +821,15 @@ final class WaystoneCompass {
             return 0;
         }
         BindTarget target = findBindTarget(p);
-        if (target == null) {
-            refuse(p, "Stand in a loaded, permitted location or look at a Lodestone within " + (int) BIND_REACH + " blocks.");
+        if (target == null || target.pos() == null || target.failure() != BindFailure.NONE) {
+            BindFailure failure = target == null ? null : target.failure();
+            String msg = failure == null ? "Stand in a loaded, permitted location or look at a Lodestone within " + (int) BIND_REACH + " blocks." : switch (failure) {
+                case UNLOADED_RAY -> "Cannot inspect aimed blocks across an unloaded chunk boundary — look toward loaded terrain or step back.";
+                case PROTECTED_AREA -> "Cannot bind here: this area is spawn protected (move outside spawn protection or ask an operator).";
+                case BORDER_OR_BOUNDS -> "Cannot bind outside the world border or world bounds.";
+                default -> "Stand in a loaded, permitted location or look at a Lodestone within " + (int) BIND_REACH + " blocks.";
+            };
+            refuse(p, msg);
             return 0;
         }
         String dim = p.level().dimension().identifier().toString();
@@ -774,6 +887,7 @@ final class WaystoneCompass {
         }
         String active = activeGuide(p, mode);
         boolean enabled = isGuideEnabled(p, mode);
+        String currentDim = p.level().dimension().identifier().toString();
         StringBuilder sb = new StringBuilder();
         sb.append("Waypoints [").append(mode.name()).append(" ").append(map.size()).append("/").append(MAX_WAYPOINTS).append("]: ");
         boolean first = true;
@@ -782,8 +896,14 @@ final class WaystoneCompass {
             first = false;
             sb.append(wp.name());
             if (enabled && wp.name().equals(active)) sb.append(" [GUIDE ON]");
-            sb.append(" (").append(wp.x()).append(", ").append(wp.y()).append(", ").append(wp.z())
-                .append(" · ").append(formatShortOffset(p, wp)).append(")");
+            String offset = formatShortOffset(p, wp);
+            sb.append(" (").append(wp.x()).append(", ").append(wp.y()).append(", ").append(wp.z()).append(" · ");
+            if (currentDim.equals(wp.dimension())) {
+                sb.append(shortDim(wp.dimension())).append(" · ").append(offset);
+            } else {
+                sb.append(offset);
+            }
+            sb.append(")");
         }
         CommunityServer.say(p, sanitize(sb.toString()));
         return 1;
@@ -809,9 +929,10 @@ final class WaystoneCompass {
             return 0;
         }
         String bar = formatGuideLine(p, wp);
-        CommunityServer.say(p, capOverlay((alreadyOn ? "Guide already ON · " : "Guide ON · ") + bar));
+        CommunityServer.say(p, sanitize((alreadyOn ? "Guide already ON · " : "Guide ON · ") + wp.name() + " (" + formatShortOffset(p, wp) + ")"));
         p.sendOverlayMessage(Component.literal(bar));
         LAST_GUIDE_TEXT.put(p.getUUID(), new LastGuide(bar, gameTime(p)));
+        markTransientOverlay(p);
         return 1;
     }
 
@@ -849,9 +970,10 @@ final class WaystoneCompass {
             return 0;
         }
         String bar = formatGuideLine(p, wp);
-        CommunityServer.say(p, capOverlay((alreadySet ? "Guide already ON · " : "Guide ON · ") + bar));
+        CommunityServer.say(p, sanitize((alreadySet ? "Guide already ON · " : "Guide ON · ") + wp.name() + " (" + formatShortOffset(p, wp) + ")"));
         p.sendOverlayMessage(Component.literal(bar));
         LAST_GUIDE_TEXT.put(p.getUUID(), new LastGuide(bar, gameTime(p)));
+        markTransientOverlay(p);
         return 1;
     }
 
@@ -864,40 +986,93 @@ final class WaystoneCompass {
             refuse(p, "Invalid waypoint name.");
             return 0;
         }
-        String result = attuneInternal(p, mode, name);
-        if (result == null) return 0;
-        notifyPlayer(p, result);
+        AttuneResult res = attuneInternal(p, mode, name);
+        if (!res.ok()) {
+            refuse(p, res.message());
+            return 0;
+        }
+        notifyPlayer(p, res.message());
         return 1;
     }
 
+    static boolean isWaystoneAttunedLore(ItemLore lore) {
+        return lore != null
+            && lore.lines().size() == 3
+            && lore.lines().get(0).getString().startsWith("Waypoint: ")
+            && lore.lines().get(1).getString().startsWith("Coords: ")
+            && lore.lines().get(2).getString().equals("Wayfinding pointer only (no teleport)");
+    }
+
+    static boolean isAttunableCompass(ItemStack held) {
+        if (held == null || !held.is(Items.COMPASS) || held.getCount() != 1) return false;
+        if (ServerMenu.isNavigator(held)
+            || CreativeGearPicker.isPicker(held)
+            || Convergence.custom(held)) {
+            return false;
+        }
+        DataComponentPatch patch = held.getComponentsPatch();
+        if (patch.isEmpty()) {
+            return true;
+        }
+        LodestoneTracker tracker = held.get(DataComponents.LODESTONE_TRACKER);
+        ItemLore lore = held.get(DataComponents.LORE);
+        if (tracker == null || tracker.tracked() || !isWaystoneAttunedLore(lore)) {
+            return false;
+        }
+        return patch.forget(type -> type == DataComponents.LODESTONE_TRACKER || type == DataComponents.LORE).isEmpty();
+    }
+
     /**
-     * Explicit opt-in attunement of a single plain main-hand compass to a same-dimension waypoint.
-     * Uses tracked=false so Minecraft never clears the pointer when chunks are unloaded or no
-     * physical Lodestone exists. Never loads chunks. Returns success message or null on refusal.
+     * Explicit opt-in attunement of a single plain main-hand compass (or re-attuning an already
+     * WaystoneCompass-attuned compass) to a same-dimension waypoint. Uses tracked=false so
+     * Minecraft never clears the pointer when chunks are unloaded or no physical Lodestone exists.
+     * Never loads chunks and never calls refuse() directly so callers control chat/overlay UX.
      */
-    private static String attuneInternal(ServerPlayer p, GameModes.Mode mode, String name) {
+    private static AttuneResult attuneInternal(ServerPlayer p, GameModes.Mode mode, String name) {
         Waypoint wp = waypoints(p, mode).get(name);
         if (wp == null) {
-            refuse(p, "Waypoint '" + name + "' not found in " + mode.name() + ".");
-            return null;
+            return new AttuneResult(false, "Waypoint '" + name + "' not found in " + mode.name() + ".", false);
         }
         String currentDim = p.level().dimension().identifier().toString();
         if (!currentDim.equals(wp.dimension())) {
-            refuse(p, "Waypoint '" + name + "' is in " + shortDim(wp.dimension())
-                + " — cross-dimension compass attunement is disabled.");
-            return null;
+            return new AttuneResult(false, "Waypoint '" + name + "' is in " + shortDim(wp.dimension())
+                + " — cross-dimension compass attunement is disabled.", false);
+        }
+        if (!p.level().isInWorldBounds(wp.pos()) || !p.level().getWorldBorder().isWithinBounds(wp.pos())) {
+            return new AttuneResult(false,
+                "Waypoint '" + wp.name() + "' is outside the current world bounds or world border.",
+                false);
         }
         ItemStack held = p.getMainHandItem();
         if (!held.is(Items.COMPASS) || held.getCount() != 1) {
-            refuse(p, "Hold a single plain compass in your main hand to attune it.");
-            return null;
+            return new AttuneResult(false, "Hold a single plain compass in your main hand to attune it.", false);
         }
         if (ServerMenu.isNavigator(held)
             || CreativeGearPicker.isPicker(held)
             || held.get(DataComponents.CUSTOM_DATA) != null
             || Convergence.custom(held)) {
-            refuse(p, "Cannot attune a special or custom compass. Hold a plain vanilla compass.");
-            return null;
+            return new AttuneResult(false, "Cannot attune a special or custom compass. Hold a plain vanilla compass.", false);
+        }
+        if (held.get(DataComponents.CUSTOM_NAME) != null) {
+            return new AttuneResult(false, "Cannot attune a renamed compass. Hold a plain vanilla compass.", false);
+        }
+        ItemEnchantments ench = held.get(DataComponents.ENCHANTMENTS);
+        if (ench != null && !ench.isEmpty()) {
+            return new AttuneResult(false, "Cannot attune an enchanted compass. Hold a plain vanilla compass.", false);
+        }
+        LodestoneTracker existingTracker = held.get(DataComponents.LODESTONE_TRACKER);
+        ItemLore existingLore = held.get(DataComponents.LORE);
+        if (existingTracker != null) {
+            if (existingTracker.tracked() || !isWaystoneAttunedLore(existingLore)) {
+                return new AttuneResult(false,
+                    "Cannot overwrite a vanilla Lodestone or foreign-tracked compass. Hold a plain vanilla compass.",
+                    false);
+            }
+        } else if (existingLore != null && !existingLore.lines().isEmpty()) {
+            return new AttuneResult(false, "Cannot attune a compass with custom lore. Hold a plain vanilla compass.", false);
+        }
+        if (!isAttunableCompass(held)) {
+            return new AttuneResult(false, "Cannot attune a compass with custom components. Hold a plain vanilla compass.", false);
         }
         LodestoneTracker tracker = new LodestoneTracker(
             Optional.of(GlobalPos.of(p.level().dimension(), wp.pos())), false);
@@ -905,17 +1080,25 @@ final class WaystoneCompass {
             Component.literal(sanitize("Waypoint: " + wp.name() + " (" + mode.name() + ")")),
             Component.literal(sanitize("Coords: " + wp.x() + ", " + wp.y() + ", " + wp.z())),
             Component.literal("Wayfinding pointer only (no teleport)")));
-        if (tracker.equals(held.get(DataComponents.LODESTONE_TRACKER))
-            && lore.equals(held.get(DataComponents.LORE))) {
-            return "Compass already attuned to '" + wp.name() + "' (" + wp.x() + ", " + wp.y() + ", " + wp.z() + ").";
+        if (tracker.equals(existingTracker) && lore.equals(existingLore)) {
+            return new AttuneResult(true,
+                "Compass already attuned to '" + wp.name() + "' (" + wp.x() + ", " + wp.y() + ", " + wp.z() + ").",
+                false);
         }
         held.set(DataComponents.LODESTONE_TRACKER, tracker);
         held.set(DataComponents.LORE, lore);
-        p.inventoryMenu.sendAllDataToRemote();
+        p.getInventory().setChanged();
+        int selected = p.getInventory().getSelectedSlot();
+        if (p.connection != null && selected >= 0 && selected < Inventory.SELECTION_SIZE) {
+            p.connection.send(p.getInventory().createInventoryUpdatePacket(selected));
+        }
+        p.containerMenu.broadcastChanges();
         PlayerPersistence.save(p);
         p.level().playSound(null, p.getX(), p.getY(), p.getZ(),
             SoundEvents.LODESTONE_COMPASS_LOCK, SoundSource.PLAYERS, 0.85F, 1.0F);
-        return "Attuned compass to '" + wp.name() + "' (" + wp.x() + ", " + wp.y() + ", " + wp.z() + ").";
+        return new AttuneResult(true,
+            "Attuned compass to '" + wp.name() + "' (" + wp.x() + ", " + wp.y() + ", " + wp.z() + ").",
+            true);
     }
 
     static int removeCommand(ServerPlayer p, String rawName) {
@@ -960,7 +1143,7 @@ final class WaystoneCompass {
         GameModes.Mode mode = safeMode(p);
         if (!eligibleMode(mode)) return 0;
         SimpleContainer chest = new SimpleContainer(MENU_SIZE);
-        populateView(chest, p, mode);
+        populateView(chest, p, mode, "");
         p.openMenu(new SimpleMenuProvider(
             (sync, inventory, who) -> new Handler(sync, inventory, chest, p, mode),
             Component.literal("Waystone Compass")
@@ -979,13 +1162,14 @@ final class WaystoneCompass {
         view.setItem(slot, stack);
     }
 
-    private static void populateView(SimpleContainer view, ServerPlayer p, GameModes.Mode mode) {
+    private static void populateView(SimpleContainer view, ServerPlayer p, GameModes.Mode mode, String attuneError) {
         for (int i = 0; i < view.getContainerSize(); i++) {
             view.setItem(i, ItemStack.EMPTY);
         }
         Map<String, Waypoint> map = waypoints(p, mode);
         String active = activeGuide(p, mode);
         boolean guideOn = isGuideEnabled(p, mode);
+        boolean hasValidTarget = !active.isEmpty() && map.containsKey(active);
 
         int slot = 0;
         for (Waypoint wp : map.values()) {
@@ -1001,12 +1185,18 @@ final class WaystoneCompass {
             slot++;
         }
 
-        if (!active.isEmpty() && guideOn) {
+        if (!active.isEmpty() && !hasValidTarget) {
+            setIcon(view, GUIDE_SLOT, Items.MAP, false,
+                "Guide: OFF (missing target)",
+                "Saved target '" + active + "' not found.",
+                "Click a waypoint to track it on your bar.",
+                "Bedrock: /waystone guide <name>");
+        } else if (hasValidTarget && guideOn) {
             setIcon(view, GUIDE_SLOT, Items.MAP, true,
                 "Guide: ON (" + active + ")",
                 "Click to turn the live guide OFF.",
                 "Bedrock: /waystone guide off");
-        } else if (!active.isEmpty()) {
+        } else if (hasValidTarget) {
             setIcon(view, GUIDE_SLOT, Items.MAP, false,
                 "Guide: OFF (" + active + ")",
                 "Click to turn the live guide ON.",
@@ -1018,12 +1208,17 @@ final class WaystoneCompass {
                 "Bedrock: /waystone guide <name>");
         }
 
-        setIcon(view, ATTUNE_SLOT, Items.COMPASS, !active.isEmpty() && guideOn,
+        List<String> attuneLore = new ArrayList<>();
+        attuneLore.add(hasValidTarget ? "Target: " + active : "Select a valid waypoint first.");
+        attuneLore.add("Hold 1 plain compass in main hand.");
+        attuneLore.add("Wayfinding pointer only (no teleport).");
+        attuneLore.add("Bedrock: /waystone attune <name>");
+        if (attuneError != null && !attuneError.isEmpty()) {
+            attuneLore.add("Status: " + attuneError);
+        }
+        setIcon(view, ATTUNE_SLOT, Items.COMPASS, guideOn && hasValidTarget,
             "Attune Held Compass",
-            active.isEmpty() ? "Select a waypoint first." : "Target: " + active,
-            "Hold 1 plain compass in main hand.",
-            "Wayfinding pointer only (no teleport).",
-            "Bedrock: /waystone attune <name>");
+            attuneLore.toArray(String[]::new));
 
         setIcon(view, BIND_HINT_SLOT, Items.LODESTONE, false,
             "Bind / Remove Waypoints",
@@ -1031,10 +1226,13 @@ final class WaystoneCompass {
             "Remove: /waystone remove <name>",
             "Up to " + MAX_WAYPOINTS + " waypoints per mode.");
 
+        String summaryGuide = !active.isEmpty() && !hasValidTarget
+            ? "OFF (missing target)"
+            : (guideOn && hasValidTarget ? "ON (" + active + ")" : "OFF");
         setIcon(view, SUMMARY_SLOT, Items.BOOK, false,
             "Waystone Compass (" + mode.name() + ")",
             "Bound: " + map.size() + "/" + MAX_WAYPOINTS,
-            "Guide: " + (guideOn && !active.isEmpty() ? "ON (" + active + ")" : "OFF"),
+            "Guide: " + summaryGuide,
             "Wayfinding only (use /home to teleport).",
             "Commands: /waystone help");
 
@@ -1048,6 +1246,11 @@ final class WaystoneCompass {
         final GameModes.Mode mode;
         final SimpleContainer chest;
         String notice = "";
+        String attuneError = "";
+        int reviewedSlot = -1;
+        ItemStack reviewedHeld = ItemStack.EMPTY;
+        String reviewedTargetName = "";
+        Waypoint reviewedTargetWaypoint = null;
 
         Handler(int sync, Inventory inventory, SimpleContainer chest, ServerPlayer owner, GameModes.Mode mode) {
             super(MenuType.GENERIC_9x3, sync, inventory, chest, 3);
@@ -1056,10 +1259,19 @@ final class WaystoneCompass {
             this.world = owner.level();
             this.mode = mode;
             this.chest = chest;
+            captureReviewedSnapshot();
+        }
+
+        private void captureReviewedSnapshot() {
+            reviewedSlot = owner.getInventory().getSelectedSlot();
+            reviewedHeld = owner.getMainHandItem().copy();
+            reviewedTargetName = activeGuide(owner, mode);
+            reviewedTargetWaypoint = reviewedTargetName.isEmpty() ? null : waypoints(owner, mode).get(reviewedTargetName);
         }
 
         private void refreshView() {
-            populateView(chest, owner, mode);
+            populateView(chest, owner, mode, attuneError);
+            captureReviewedSnapshot();
         }
 
         @Override public boolean stillValid(Player p) {
@@ -1088,6 +1300,7 @@ final class WaystoneCompass {
                 || button < 0 || button > 1
                 || !getCarried().isEmpty()
                 || slot < 0 || slot >= MENU_SIZE) {
+                resetQuickCraft();
                 sendAllDataToRemote();
                 return;
             }
@@ -1096,11 +1309,20 @@ final class WaystoneCompass {
                 return;
             }
             if (slot == GUIDE_SLOT) {
+                if (!allowMenuMutation(owner)) {
+                    notice = "Please wait a moment before changing waystone settings again.";
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
+                    refreshView();
+                    sendAllDataToRemote();
+                    return;
+                }
                 String active = activeGuide(owner, mode);
                 boolean guideOn = isGuideEnabled(owner, mode);
                 if (guideOn) {
                     if (setGuideEnabledOnly(owner, mode, false)) {
                         LAST_GUIDE_TEXT.remove(owner.getUUID());
+                        recordMenuMutation(owner);
                         notice = "Guide OFF.";
                     } else {
                         notice = "Saved data preserved; guide unchanged.";
@@ -1111,34 +1333,79 @@ final class WaystoneCompass {
                         String bar = formatGuideLine(owner, wp);
                         notice = bar;
                         LAST_GUIDE_TEXT.put(owner.getUUID(), new LastGuide(bar, gameTime(owner)));
+                        recordMenuMutation(owner);
                     } else {
                         notice = "Saved data preserved; guide unchanged.";
                     }
                 } else {
                     notice = active.isEmpty()
                         ? "Guide OFF. Click a waypoint to track it."
-                        : "Guide OFF (target '" + active + "' not found).";
+                        : "Guide: OFF (missing target).";
                 }
                 owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                markTransientOverlay(owner);
                 refreshView();
                 sendAllDataToRemote();
                 return;
             }
             if (slot == ATTUNE_SLOT) {
-                String active = activeGuide(owner, mode);
-                if (active.isEmpty()) {
-                    notice = "Select a waypoint first before attuning your compass.";
-                    owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                if (action != ContainerInput.PICKUP || button != 0) {
+                    notice = "Left-click Attune Held Compass to confirm.";
+                    attuneError = notice;
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
                     refreshView();
                     sendAllDataToRemote();
                     return;
                 }
-                String result = attuneInternal(owner, mode, active);
-                if (result != null) {
-                    notice = result;
+                String currentTargetName = activeGuide(owner, mode);
+                Waypoint currentTargetWp = currentTargetName.isEmpty() ? null : waypoints(owner, mode).get(currentTargetName);
+                if (owner.getInventory().getSelectedSlot() != reviewedSlot
+                    || !ItemStack.matches(owner.getMainHandItem(), reviewedHeld)
+                    || !Objects.equals(currentTargetName, reviewedTargetName)
+                    || !Objects.equals(currentTargetWp, reviewedTargetWaypoint)) {
+                    notice = "Selection or held item changed — review Attune slot and click again.";
+                    attuneError = notice;
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
+                    refreshView();
+                    sendAllDataToRemote();
+                    return;
+                }
+                if (currentTargetName.isEmpty() || currentTargetWp == null) {
+                    String msg = currentTargetName.isEmpty()
+                        ? "Select a valid waypoint first before attuning your compass."
+                        : "Saved target '" + currentTargetName + "' not found. Select a valid waypoint first.";
+                    notice = msg;
+                    attuneError = msg;
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
+                    refreshView();
+                    sendAllDataToRemote();
+                    return;
+                }
+                if (!allowMenuMutation(owner)) {
+                    notice = "Please wait a moment before changing waystone settings again.";
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
+                    refreshView();
+                    sendAllDataToRemote();
+                    return;
+                }
+                AttuneResult res = attuneInternal(owner, mode, currentTargetName);
+                if (res.ok()) {
+                    attuneError = "";
+                    notice = res.message();
+                    if (res.changed()) {
+                        recordMenuMutation(owner);
+                    }
                     owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                    markTransientOverlay(owner);
                 } else {
-                    notice = "Could not attune compass (hold 1 plain compass, same dim).";
+                    notice = res.message();
+                    attuneError = res.message();
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
                 }
                 refreshView();
                 sendAllDataToRemote();
@@ -1147,15 +1414,22 @@ final class WaystoneCompass {
             if (slot == BIND_HINT_SLOT) {
                 notice = "Use /waystone bind <name> or /waystone remove <name>.";
                 owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                markTransientOverlay(owner);
                 refreshView();
                 sendAllDataToRemote();
                 return;
             }
             if (slot == SUMMARY_SLOT) {
-                int count = waypoints(owner, mode).size();
-                boolean guideOn = isGuideEnabled(owner, mode) && !activeGuide(owner, mode).isEmpty();
-                notice = mode.name() + ": " + count + "/" + MAX_WAYPOINTS + " · Guide " + (guideOn ? "ON" : "OFF");
+                Map<String, Waypoint> map = waypoints(owner, mode);
+                String active = activeGuide(owner, mode);
+                boolean hasValidTarget = !active.isEmpty() && map.containsKey(active);
+                boolean guideOn = isGuideEnabled(owner, mode) && hasValidTarget;
+                String guideText = !active.isEmpty() && !hasValidTarget
+                    ? "OFF (missing target)"
+                    : (guideOn ? "ON" : "OFF");
+                notice = mode.name() + ": " + map.size() + "/" + MAX_WAYPOINTS + " · Guide " + guideText;
                 owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                markTransientOverlay(owner);
                 refreshView();
                 sendAllDataToRemote();
                 return;
@@ -1163,34 +1437,49 @@ final class WaystoneCompass {
             if (slot >= 0 && slot < MAX_WAYPOINTS) {
                 List<Waypoint> list = new ArrayList<>(waypoints(owner, mode).values());
                 if (slot >= list.size()) {
+                    resetQuickCraft();
                     sendAllDataToRemote();
                     return;
                 }
+                if (!allowMenuMutation(owner)) {
+                    notice = "Please wait a moment before changing waystone settings again.";
+                    refuseOverlay(owner, notice);
+                    resetQuickCraft();
+                    refreshView();
+                    sendAllDataToRemote();
+                    return;
+                }
+                attuneError = "";
                 Waypoint wp = list.get(slot);
                 String active = activeGuide(owner, mode);
                 boolean guideOn = isGuideEnabled(owner, mode);
                 if (guideOn && wp.name().equals(active)) {
                     if (setGuideEnabledOnly(owner, mode, false)) {
                         LAST_GUIDE_TEXT.remove(owner.getUUID());
+                        recordMenuMutation(owner);
                         notice = "Guide OFF.";
                     } else {
                         notice = "Saved data preserved; guide unchanged.";
                     }
                     owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                    markTransientOverlay(owner);
                 } else {
                     if (setGuideState(owner, mode, wp.name(), true)) {
                         String bar = formatGuideLine(owner, wp);
                         notice = bar;
                         LAST_GUIDE_TEXT.put(owner.getUUID(), new LastGuide(bar, gameTime(owner)));
+                        recordMenuMutation(owner);
                     } else {
                         notice = "Saved data preserved; guide unchanged.";
                     }
                     owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
+                    markTransientOverlay(owner);
                 }
                 refreshView();
                 sendAllDataToRemote();
                 return;
             }
+            resetQuickCraft();
             sendAllDataToRemote();
         }
     }
