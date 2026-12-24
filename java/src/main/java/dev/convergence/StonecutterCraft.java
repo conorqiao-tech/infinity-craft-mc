@@ -20,6 +20,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -27,6 +29,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -74,6 +78,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Server-side Vanilla+ Stonecutter & Single-Ingredient Workshop utility (/cutter).
@@ -125,7 +130,11 @@ final class StonecutterCraft {
     private static volatile List<RecipeEntry> cachedRecipes = List.of();
     private static volatile Map<String, RecipeEntry> cachedById = Map.of();
 
-    private static final Map<UUID, Long> REFUSAL_UNTIL = new HashMap<>();
+    private static final Map<UUID, Long> LAST_REFUSAL_TICK = new ConcurrentHashMap<>();
+
+    private static final Set<String> ALLOWED_TOP_KEYS = Set.of(FIELD_FORMAT, FIELD_MODES);
+    private static final Set<String> ALLOWED_MODE_KEYS = Set.of("survival", "hardcore", "creative");
+    private static final Set<String> ALLOWED_ENTRY_KEYS = Set.of(FIELD_SHORTCUT, FIELD_FEEDBACK, FIELD_CRAFTS);
 
     enum RecipeSource {
         STONECUTTER("Stonecutter", "sc"),
@@ -162,7 +171,7 @@ final class StonecutterCraft {
         NO_ROOM
     }
 
-    private record ModeState(boolean shortcut, boolean feedback, int crafts, boolean locked) {}
+    private record ModeState(boolean shortcut, boolean feedback, long crafts, boolean locked) {}
 
     private record Candidate(RecipeSource source, Item input, int inputCount, Item output, int outputCount) {}
 
@@ -175,17 +184,26 @@ final class StonecutterCraft {
         UseBlockCallback.EVENT.register(StonecutterCraft::onUseBlock);
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayer active = server.getPlayerList().getPlayer(handler.player.getUUID());
-            if (active == null || active == handler.player) {
-                REFUSAL_UNTIL.remove(handler.player.getUUID());
-            }
+            if (active != null && active != handler.player) return;
+            long now = server.overworld() != null ? server.overworld().getGameTime() : 0L;
+            LAST_REFUSAL_TICK.entrySet().removeIf(e -> {
+                long last = e.getValue();
+                return now < last || now - last >= REFUSAL_COOLDOWN_TICKS;
+            });
         });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> clearRecipeCache());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearRuntimeStateForTest());
     }
 
     static void clearRuntimeStateForTest() {
-        REFUSAL_UNTIL.clear();
+        LAST_REFUSAL_TICK.clear();
         clearRecipeCache();
+    }
+
+    static void replaceDisplayedRecipeForTest(AbstractContainerMenu menu, int slot, RecipeEntry entry) {
+        if (menu instanceof CutterMenu cm && slot >= 0 && slot < cm.displayed.size()) {
+            cm.displayed.set(slot, entry);
+        }
     }
 
     private static void clearRecipeCache() {
@@ -587,11 +605,25 @@ final class StonecutterCraft {
     }
 
     private static GameModes.Mode safeMode(ServerPlayer p) {
+        if (p == null) return null;
+        CompoundTag root = GameModes.state(p);
+        if (root.contains("active") && !(root.get("active") instanceof StringTag)) {
+            return null;
+        }
         try {
             return GameModes.current(p);
         } catch (IllegalStateException badMode) {
             return null;
         }
+    }
+
+    private static boolean isSafePackedPos(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return false;
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        if (x < -30_000_000 || x > 29_999_999 || z < -30_000_000 || z > 29_999_999 || y < -2048 || y > 2047) {
+            return false;
+        }
+        return level.isInWorldBounds(pos);
     }
 
     private static boolean isAllowedModeAndGameType(GameModes.Mode mode, GameType gameType) {
@@ -624,7 +656,7 @@ final class StonecutterCraft {
         return menu instanceof CutterMenu;
     }
 
-    private static boolean baseEligible(ServerPlayer p, boolean allowOpenOwnMenu, boolean notify) {
+    private static boolean canUseCommand(ServerPlayer p, boolean notify) {
         if (p == null || !isCurrentPlayer(p)) return false;
         if (p.isSpectator()) return false;
         if (!p.isAlive() || !ServerMenu.allowed(p)) return false;
@@ -639,8 +671,20 @@ final class StonecutterCraft {
             if (notify) refuse(p, "Workshop is available only in Survival, Hardcore, or Creative mode.");
             return false;
         }
+        BlockPos pos = p.blockPosition();
+        if (!isSafePackedPos(level, pos)
+            || level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
+            || !level.getWorldBorder().isWithinBounds(pos)) {
+            if (notify) refuse(p, "Stand inside a loaded chunk within the world border.");
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean baseEligible(ServerPlayer p, boolean allowOpenOwnMenu, boolean notify) {
+        if (!canUseCommand(p, notify)) return false;
         boolean screenOk = allowOpenOwnMenu
-            ? (isOwnCutterMenu(p) || InfinityJourney.emptyScreen(p))
+            ? ((isOwnCutterMenu(p) && p.containerMenu.getCarried().isEmpty()) || InfinityJourney.emptyScreen(p))
             : InfinityJourney.emptyScreen(p);
         if (!screenOk) {
             if (notify) refuse(p, "Close your open screen and clear your cursor first.");
@@ -650,7 +694,7 @@ final class StonecutterCraft {
     }
 
     private static boolean canAccessBlock(ServerPlayer p, ServerLevel level, BlockPos pos) {
-        if (!level.isInWorldBounds(pos)) return false;
+        if (!isSafePackedPos(level, pos)) return false;
         if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return false;
         if (!level.getWorldBorder().isWithinBounds(pos)) return false;
         if (!level.mayInteract(p, pos) || !p.mayInteract(level, pos)) return false;
@@ -667,9 +711,9 @@ final class StonecutterCraft {
     private static void refuse(ServerPlayer p, String message) {
         if (p == null || p.isSpectator() || !isCurrentPlayer(p)) return;
         long now = overworldGameTime(p);
-        Long until = REFUSAL_UNTIL.get(p.getUUID());
-        if (until != null && now < until) return;
-        REFUSAL_UNTIL.put(p.getUUID(), now + REFUSAL_COOLDOWN_TICKS);
+        Long last = LAST_REFUSAL_TICK.get(p.getUUID());
+        if (last != null && now >= last && now - last < REFUSAL_COOLDOWN_TICKS) return;
+        LAST_REFUSAL_TICK.put(p.getUUID(), now);
         p.sendSystemMessage(Component.literal(capChat("Cutter · " + message)));
     }
 
@@ -693,40 +737,47 @@ final class StonecutterCraft {
     private static ModeState readModeState(ServerPlayer p, GameModes.Mode mode) {
         CompoundTag root = GameModes.state(p);
         if (!root.contains(STATE_KEY)) {
-            return new ModeState(true, true, 0, false);
+            return new ModeState(true, true, 0L, false);
         }
         Tag raw = root.get(STATE_KEY);
         if (!(raw instanceof CompoundTag saved)) {
-            return new ModeState(false, false, 0, true);
+            return new ModeState(false, false, 0L, true);
+        }
+        if (!ALLOWED_TOP_KEYS.containsAll(saved.keySet())) {
+            return new ModeState(false, false, 0L, true);
         }
         if (!(saved.get(FIELD_FORMAT) instanceof IntTag formatTag) || formatTag.intValue() != FORMAT_VERSION) {
-            return new ModeState(false, false, 0, true);
+            return new ModeState(false, false, 0L, true);
         }
         if (!saved.contains(FIELD_MODES)) {
-            return new ModeState(true, true, 0, false);
+            return new ModeState(true, true, 0L, false);
         }
         if (!(saved.get(FIELD_MODES) instanceof CompoundTag modes)) {
-            return new ModeState(false, false, 0, true);
+            return new ModeState(false, false, 0L, true);
         }
-        // Validate every existing mode entry strictly before allowing any write.
+        // Validate every existing mode key and entry strictly before allowing any write.
         for (String key : modes.keySet()) {
+            if (!ALLOWED_MODE_KEYS.contains(key)) {
+                return new ModeState(false, false, 0L, true);
+            }
             if (!isValidModeCompound(modes.get(key))) {
-                return new ModeState(false, false, 0, true);
+                return new ModeState(false, false, 0L, true);
             }
         }
         String key = modeKey(mode);
         if (!modes.contains(key)) {
-            return new ModeState(true, true, 0, false);
+            return new ModeState(true, true, 0L, false);
         }
         CompoundTag entry = (CompoundTag) modes.get(key);
         boolean shortcut = readBoolOrDefault(entry, FIELD_SHORTCUT, true);
         boolean feedback = readBoolOrDefault(entry, FIELD_FEEDBACK, true);
-        int crafts = entry.get(FIELD_CRAFTS) instanceof IntTag c ? c.intValue() : 0;
+        long crafts = readCraftsOrZero(entry);
         return new ModeState(shortcut, feedback, crafts, false);
     }
 
     private static boolean isValidModeCompound(Tag raw) {
         if (!(raw instanceof CompoundTag entry)) return false;
+        if (!ALLOWED_ENTRY_KEYS.containsAll(entry.keySet())) return false;
         if (entry.contains(FIELD_SHORTCUT)) {
             if (!(entry.get(FIELD_SHORTCUT) instanceof ByteTag b)) return false;
             byte v = b.byteValue();
@@ -738,9 +789,23 @@ final class StonecutterCraft {
             if (v != 0 && v != 1) return false;
         }
         if (entry.contains(FIELD_CRAFTS)) {
-            if (!(entry.get(FIELD_CRAFTS) instanceof IntTag c) || c.intValue() < 0) return false;
+            Tag ct = entry.get(FIELD_CRAFTS);
+            if (ct instanceof LongTag l) {
+                if (l.longValue() < 0L) return false;
+            } else if (ct instanceof IntTag c) {
+                if (c.intValue() < 0) return false;
+            } else {
+                return false;
+            }
         }
         return true;
+    }
+
+    private static long readCraftsOrZero(CompoundTag entry) {
+        Tag ct = entry.get(FIELD_CRAFTS);
+        if (ct instanceof LongTag l) return Math.max(0L, l.longValue());
+        if (ct instanceof IntTag c) return Math.max(0L, (long) c.intValue());
+        return 0L;
     }
 
     private static boolean readBoolOrDefault(CompoundTag entry, String key, boolean fallback) {
@@ -748,7 +813,7 @@ final class StonecutterCraft {
         return b.byteValue() == 1;
     }
 
-    private static void stageModeState(ServerPlayer p, GameModes.Mode mode, boolean shortcut, boolean feedback, int crafts) {
+    private static void stageModeState(ServerPlayer p, GameModes.Mode mode, boolean shortcut, boolean feedback, long crafts) {
         CompoundTag root = GameModes.state(p);
         CompoundTag saved = root.get(STATE_KEY) instanceof CompoundTag existing ? existing.copy() : new CompoundTag();
         saved.putInt(FIELD_FORMAT, FORMAT_VERSION);
@@ -757,7 +822,7 @@ final class StonecutterCraft {
         CompoundTag entry = modes.get(key) instanceof CompoundTag existingEntry ? existingEntry.copy() : new CompoundTag();
         entry.putByte(FIELD_SHORTCUT, (byte) (shortcut ? 1 : 0));
         entry.putByte(FIELD_FEEDBACK, (byte) (feedback ? 1 : 0));
-        entry.putInt(FIELD_CRAFTS, Math.max(0, crafts));
+        entry.putLong(FIELD_CRAFTS, Math.max(0L, crafts));
         modes.put(key, entry);
         saved.put(FIELD_MODES, modes);
         root.put(STATE_KEY, saved);
@@ -859,12 +924,8 @@ final class StonecutterCraft {
             }
         }
 
-        int nextCrafts;
-        try {
-            nextCrafts = Math.addExact(state.crafts(), count);
-        } catch (ArithmeticException overflow) {
-            nextCrafts = Integer.MAX_VALUE;
-        }
+        long curCrafts = Math.max(0L, state.crafts());
+        long nextCrafts = Long.MAX_VALUE - curCrafts < count ? Long.MAX_VALUE : curCrafts + count;
         stageModeState(player, mode, state.shortcut(), state.feedback(), nextCrafts);
         PlayerPersistence.save(player);
 
@@ -873,9 +934,13 @@ final class StonecutterCraft {
             cm.sendAllDataToRemote();
         } else {
             player.containerMenu.broadcastChanges();
+            player.inventoryMenu.sendAllDataToRemote();
         }
 
-        if (state.feedback()) {
+        if (state.feedback() && !player.isSpectator()) {
+            float pitch = entry.source() == RecipeSource.STONECUTTER ? 1.0F : 1.15F;
+            player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.UI_STONECUTTER_TAKE_RESULT, SoundSource.PLAYERS, 0.5F, pitch);
             String msg = "Crafted " + totalOutput + "x " + itemName(entry.output())
                 + " · " + entry.source().label()
                 + " · -" + totalInput + "x " + itemName(entry.input());
@@ -1015,7 +1080,7 @@ final class StonecutterCraft {
     }
 
     private static boolean showPreferenceStatus(ServerPlayer p, boolean isShortcut) {
-        if (p == null || !isCurrentPlayer(p) || !p.isAlive() || p.isSpectator()) return false;
+        if (!canUseCommand(p, true)) return false;
         GameModes.Mode mode = safeMode(p);
         if (mode == null) {
             notifyInfo(p, "Unable to read current mode.", false);
@@ -1033,7 +1098,7 @@ final class StonecutterCraft {
     }
 
     private static boolean showStatus(ServerPlayer p) {
-        if (p == null || !isCurrentPlayer(p) || !p.isAlive() || p.isSpectator()) return false;
+        if (!canUseCommand(p, true)) return false;
         GameModes.Mode mode = safeMode(p);
         if (mode == null) {
             notifyInfo(p, "Mode: Unknown · Workshop unavailable.", false);
@@ -1056,6 +1121,14 @@ final class StonecutterCraft {
             + " · Feedback: " + (state.feedback() ? "ON" : "OFF")
             + " · Crafts: " + state.crafts()
             + " · Recipes: " + scCount + " Stonecutter, " + ctCount + " Crafting Table", false);
+        return true;
+    }
+
+    private static boolean showHelp(ServerPlayer p) {
+        if (!canUseCommand(p, true)) return false;
+        notifyInfo(p, "/cutter · menu [hand|stonecutter|crafting] · list [tab] [page] · craft <recipe> [1-"
+            + MAX_CRAFT_COUNT + "] · status · shortcut <on|off|status> · feedback <on|off|status> · toggle <shortcut|feedback>"
+            + " · Sources: [Stonecutter] & [Crafting Table]", false);
         return true;
     }
 
@@ -1136,7 +1209,7 @@ final class StonecutterCraft {
     }
 
     private static boolean listRecipes(ServerPlayer p, String requestedTab, int page) {
-        if (p == null || !isCurrentPlayer(p) || !p.isAlive() || p.isSpectator()) return false;
+        if (!canUseCommand(p, true)) return false;
         String tab = normalizeTab(p, requestedTab);
         List<RecipeEntry> list = filterRecipes(p, tab);
         if (list.isEmpty()) {
@@ -1162,7 +1235,7 @@ final class StonecutterCraft {
     // Optional Stonecutter sneak-click (empty main hand only)
     // -------------------------------------------------------------------------
 
-    private static InteractionResult onUseBlock(Player player, Level world, InteractionHand hand, BlockHitResult hit) {
+    static InteractionResult onUseBlock(Player player, Level world, InteractionHand hand, BlockHitResult hit) {
         if (!(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel level)) {
             return InteractionResult.PASS;
         }
@@ -1276,11 +1349,8 @@ final class StonecutterCraft {
         @Override
         public boolean stillValid(Player player) {
             if (player != owner || owner.containerMenu != this || owner.connection != ownerConnection) return false;
-            if (!isCurrentPlayer(owner) || !owner.isAlive() || owner.isSpectator()) return false;
-            if (!ServerMenu.allowed(owner) || owner.level() != world) return false;
-            GameModes.Mode currentMode = safeMode(owner);
-            if (currentMode != mode || currentMode != GameModes.of(world) || !matchesModeDimension(currentMode, world)) return false;
-            if (!isAllowedModeAndGameType(currentMode, owner.gameMode.getGameModeForPlayer())) return false;
+            if (owner.level() != world || !canUseCommand(owner, false)) return false;
+            if (safeMode(owner) != mode) return false;
             if (blockPos != null && !canAccessBlock(owner, world, blockPos)) return false;
             return true;
         }
@@ -1318,17 +1388,23 @@ final class StonecutterCraft {
                 || (action != ContainerInput.PICKUP && action != ContainerInput.QUICK_MOVE)
                 || button < 0 || button > 1
                 || slot < 0 || slot >= MENU_SIZE) {
+                resetQuickCraft();
+                broadcastFullState();
                 sendAllDataToRemote();
                 return;
             }
 
             if (slot < RECIPE_SLOTS_PER_PAGE) {
                 if (slot >= displayed.size()) {
+                    resetQuickCraft();
+                    broadcastFullState();
                     sendAllDataToRemote();
                     return;
                 }
                 RecipeEntry clicked = displayed.get(slot);
                 if (clicked == null) {
+                    resetQuickCraft();
+                    broadcastFullState();
                     sendAllDataToRemote();
                     return;
                 }
@@ -1337,6 +1413,8 @@ final class StonecutterCraft {
                 if (live == null || !live.equals(clicked)) {
                     refuse(owner, "Recipe changed or is no longer available. View refreshed.");
                     refreshView(false);
+                    resetQuickCraft();
+                    broadcastFullState();
                     sendAllDataToRemote();
                     return;
                 }
@@ -1348,6 +1426,8 @@ final class StonecutterCraft {
                 Outcome outcome = craft(owner, live.id(), craftCount, true);
                 if (outcome != Outcome.CRAFTED) {
                     refreshView(false);
+                    resetQuickCraft();
+                    broadcastFullState();
                     sendAllDataToRemote();
                 }
                 return;
@@ -1399,7 +1479,11 @@ final class StonecutterCraft {
                     sendAllDataToRemote();
                 }
                 case SLOT_CLOSE -> owner.closeContainer();
-                default -> sendAllDataToRemote();
+                default -> {
+                    resetQuickCraft();
+                    broadcastFullState();
+                    sendAllDataToRemote();
+                }
             }
         }
 
@@ -1436,7 +1520,7 @@ final class StonecutterCraft {
                 int ready = maxBatchCraftable(owner, entry, MAX_CRAFT_COUNT);
                 String title = itemName(entry.output()) + " · " + entry.inputCount() + " -> " + entry.outputCount();
                 List<String> lore = List.of(
-                    "Source: " + entry.source().label(),
+                    "[" + entry.source().label() + "] · Dynamic RecipeManager",
                     "Input: " + entry.inputCount() + "x " + itemName(entry.input()),
                     "Output: " + entry.outputCount() + "x " + itemName(entry.output()),
                     "ID: " + entry.id(),
@@ -1497,13 +1581,15 @@ final class StonecutterCraft {
 
     private static final SuggestionProvider<CommandSourceStack> RECIPE_SUGGESTIONS = (ctx, builder) -> {
         ServerPlayer player = ctx.getSource().getPlayer();
-        if (player == null) return builder.buildFuture();
-        List<RecipeEntry> all = recipes(player.level());
-        List<String> ids = new ArrayList<>(all.size());
-        for (RecipeEntry r : all) {
-            ids.add(r.id());
+        if (player == null || !canUseCommand(player, false)) return builder.buildFuture();
+        Set<String> ordered = new LinkedHashSet<>();
+        for (RecipeEntry r : filterRecipes(player, TAB_HAND)) {
+            ordered.add(r.id());
         }
-        return SharedSuggestionProvider.suggest(ids, builder);
+        for (RecipeEntry r : recipes(player.level())) {
+            ordered.add(r.id());
+        }
+        return SharedSuggestionProvider.suggest(ordered, builder);
     };
 
     private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -1513,6 +1599,12 @@ final class StonecutterCraft {
                 if (p == null) return 0;
                 return openMenu(p, null) ? 1 : 0;
             })
+            .then(Commands.literal("help")
+                .executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayer();
+                    if (p == null) return 0;
+                    return showHelp(p) ? 1 : 0;
+                }))
             .then(Commands.literal("menu")
                 .executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayer();

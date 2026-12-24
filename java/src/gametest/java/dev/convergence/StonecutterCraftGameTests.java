@@ -12,6 +12,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
@@ -44,6 +45,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -148,11 +150,15 @@ public final class StonecutterCraftGameTests {
 
         @Override
         void cleanup() {
+            RuntimeException problem = null;
             try {
                 for (int i = undo.size() - 1; i >= 0; i--) {
                     try {
                         undo.get(i).run();
-                    } catch (Throwable ignored) {}
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
+                    }
                 }
                 for (Joined j : players) {
                     try {
@@ -163,17 +169,36 @@ public final class StonecutterCraftGameTests {
                         for (ItemEntity e : nearbyDrops(j.player)) {
                             e.discard();
                         }
-                    } catch (Throwable ignored) {}
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
+                    }
                 }
                 List<Map.Entry<BlockPos, BlockState>> entries = new ArrayList<>(savedBlocks.entrySet());
                 for (int i = entries.size() - 1; i >= 0; i--) {
                     var e = entries.get(i);
-                    level.setBlock(e.getKey(), e.getValue(), QUIET);
+                    try {
+                        level.setBlock(e.getKey(), e.getValue(), QUIET);
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
+                    }
                 }
-                StonecutterCraft.clearRuntimeStateForTest();
+                try {
+                    StonecutterCraft.clearRuntimeStateForTest();
+                } catch (RuntimeException failure) {
+                    if (problem == null) problem = failure;
+                    else problem.addSuppressed(failure);
+                }
             } finally {
-                level.getChunkSource().removeTicketWithRadius(ticket, chunk, 2);
+                try {
+                    level.getChunkSource().removeTicketWithRadius(ticket, chunk, 2);
+                } catch (RuntimeException failure) {
+                    if (problem == null) problem = failure;
+                    else problem.addSuppressed(failure);
+                }
             }
+            if (problem != null) throw problem;
         }
     }
 
@@ -938,12 +963,21 @@ public final class StonecutterCraftGameTests {
             menu.clicked(53, 0, ContainerInput.PICKUP, p);           // out of range slot
             beforeRefusals.assertUnchanged(c, p, "menu illegal action/slot refusals");
 
-            // Non-empty cursor refusal
+            // Non-empty cursor refusal (including P1-03: direct craft & command toggle while carrying item)
             menu.setCarried(new ItemStack(Items.EMERALD, 3));
+            StateSnapshot beforeCursor = StateSnapshot.capture(p);
             menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p);
-            c.assertValueEqual(menu.getCarried().getCount(), 3, "Cursor preserved on non-empty cursor refusal");
-            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 10, "No craft with non-empty cursor");
-            c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 0, "No planks crafted with non-empty cursor");
+            c.assertValueEqual(
+                StonecutterCraft.craft(p, "ct_bamboo_block_to_bamboo_planks", 1, true),
+                StonecutterCraft.Outcome.REFUSED,
+                "P1-03: direct craft refused while carrying item on open CutterMenu cursor"
+            );
+            c.assertValueEqual(
+                runCmd(p, "cutter shortcut off"),
+                0,
+                "P1-03: /cutter shortcut off refused while carrying item on open CutterMenu cursor"
+            );
+            beforeCursor.assertUnchanged(c, p, "P1-03 carried cursor while own CutterMenu open");
             menu.setCarried(ItemStack.EMPTY);
 
             // PICKUP crafts 1x and updates in place without closing menu
@@ -1166,7 +1200,7 @@ public final class StonecutterCraftGameTests {
                         .getCompoundOrEmpty("modes");
                     CompoundTag sv = modes.getCompoundOrEmpty("survival");
                     c.assertValueEqual(sv.get("shortcut"), ByteTag.valueOf((byte) 0), "Survival retains shortcut OFF");
-                    c.assertValueEqual(sv.get("crafts"), IntTag.valueOf(1), "Survival retains crafts=1");
+                    c.assertValueEqual(sv.get("crafts"), LongTag.valueOf(1L), "Survival retains crafts=1L");
                     s.succeed();
                 }));
         });
@@ -1220,7 +1254,7 @@ public final class StonecutterCraftGameTests {
             CompoundTag surv = saved.getCompoundOrEmpty("modes").getCompoundOrEmpty("survival");
             c.assertValueEqual(surv.get("shortcut"), ByteTag.valueOf((byte) 0), "shortcut=0b");
             c.assertValueEqual(surv.get("feedback"), ByteTag.valueOf((byte) 0), "feedback=0b");
-            c.assertValueEqual(surv.get("crafts"), IntTag.valueOf(2), "crafts=2");
+            c.assertValueEqual(surv.get("crafts"), LongTag.valueOf(2L), "crafts=2L (LongTag)");
 
             // Verify StonecutterCraft.craft(...) itself flushed the .dat snapshot to disk (no manual save!)
             ServerPlayer fromDisk = reloadFromDisk(p);
@@ -1280,21 +1314,281 @@ public final class StonecutterCraftGameTests {
                 runCmd(rp, "cutter shortcut on");
                 snapBool.assertUnchanged(c, rp, "malformed ByteTag(2) preserved verbatim");
 
-                // Malformed negative crafts IntTag(-5)
-                CompoundTag badCrafts = new CompoundTag();
-                badCrafts.putInt("format", 1);
+                // Malformed negative crafts IntTag(-5) & LongTag(-5L)
+                CompoundTag badCraftsInt = new CompoundTag();
+                badCraftsInt.putInt("format", 1);
                 CompoundTag badModes2 = new CompoundTag();
                 CompoundTag badSv2 = new CompoundTag();
                 badSv2.putInt("crafts", -5);
                 badModes2.put("survival", badSv2);
-                badCrafts.put("modes", badModes2);
-                GameModes.state(rp).put(StonecutterCraft.STATE_KEY, badCrafts.copy());
+                badCraftsInt.put("modes", badModes2);
+                GameModes.state(rp).put(StonecutterCraft.STATE_KEY, badCraftsInt.copy());
                 StateSnapshot snapCrafts = StateSnapshot.capture(rp);
                 c.assertValueEqual(StonecutterCraft.craft(rp, "sc_stone_to_stone_slab", 1, false),
-                    StonecutterCraft.Outcome.LOCKED_NBT, "Negative crafts fails closed");
+                    StonecutterCraft.Outcome.LOCKED_NBT, "Negative IntTag crafts fails closed");
                 runCmd(rp, "cutter feedback off");
-                snapCrafts.assertUnchanged(c, rp, "malformed negative crafts preserved verbatim");
+                snapCrafts.assertUnchanged(c, rp, "malformed negative IntTag crafts preserved verbatim");
 
+                CompoundTag badCraftsLong = new CompoundTag();
+                badCraftsLong.putInt("format", 1);
+                CompoundTag badModes3 = new CompoundTag();
+                CompoundTag badSv3 = new CompoundTag();
+                badSv3.putLong("crafts", -5L);
+                badModes3.put("survival", badSv3);
+                badCraftsLong.put("modes", badModes3);
+                GameModes.state(rp).put(StonecutterCraft.STATE_KEY, badCraftsLong.copy());
+                StateSnapshot snapCraftsLong = StateSnapshot.capture(rp);
+                c.assertValueEqual(StonecutterCraft.craft(rp, "sc_stone_to_stone_slab", 1, false),
+                    StonecutterCraft.Outcome.LOCKED_NBT, "Negative LongTag crafts fails closed");
+                snapCraftsLong.assertUnchanged(c, rp, "malformed negative LongTag crafts preserved verbatim");
+
+                // P1-02 strict NBT key allowlist: unknown top-level key
+                CompoundTag extraTop = new CompoundTag();
+                extraTop.putInt("format", 1);
+                extraTop.putInt("extra_top", 1);
+                // Unknown mode key
+                CompoundTag unknownMode = new CompoundTag();
+                unknownMode.putInt("format", 1);
+                CompoundTag umModes = new CompoundTag();
+                CompoundTag umEntry = new CompoundTag();
+                umEntry.putByte("shortcut", (byte) 1);
+                umModes.put("future_mode", umEntry);
+                unknownMode.put("modes", umModes);
+                // Mismatched-case mode key (SURVIVAL vs survival)
+                CompoundTag badCaseMode = new CompoundTag();
+                badCaseMode.putInt("format", 1);
+                CompoundTag bcModes = new CompoundTag();
+                CompoundTag bcEntry = new CompoundTag();
+                bcEntry.putByte("shortcut", (byte) 0);
+                bcModes.put("SURVIVAL", bcEntry);
+                badCaseMode.put("modes", bcModes);
+                // Unknown field inside mode entry
+                CompoundTag extraField = new CompoundTag();
+                extraField.putInt("format", 1);
+                CompoundTag efModes = new CompoundTag();
+                CompoundTag efEntry = new CompoundTag();
+                efEntry.putByte("shortcut", (byte) 1);
+                efEntry.putInt("unknown_field", 1);
+                efModes.put("survival", efEntry);
+                extraField.put("modes", efModes);
+
+                for (CompoundTag strictBad : List.of(extraTop, unknownMode, badCaseMode, extraField)) {
+                    GameModes.state(rp).put(StonecutterCraft.STATE_KEY, strictBad.copy());
+                    StateSnapshot strictSnap = StateSnapshot.capture(rp);
+                    c.assertValueEqual(StonecutterCraft.craft(rp, "sc_stone_to_stone_slab", 1, false),
+                        StonecutterCraft.Outcome.LOCKED_NBT, "P1-02 strict allowlist locks: " + strictBad);
+                    c.assertFalse(StonecutterCraft.openMenu(rp, null),
+                        "P1-02 strict allowlist refuses menu: " + strictBad);
+                    strictSnap.assertUnchanged(c, rp, "P1-02 strict allowlist preserved verbatim: " + strictBad);
+                }
+
+                s.succeed();
+            });
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 13. Round 2: WorldBorder, Cold Chunk, Out-of-Bounds Pos, Corrupt/Wrong-Type Mode & /cutter help
+    // -------------------------------------------------------------------------
+
+    @GameTest(maxTicks = 1200)
+    public void round2SpatialBorderColdChunkCorruptModeAndHelp(GameTestHelper c) {
+        runIsolated(c, "r2-spatial-mode", s -> {
+            var j = s.joinSurvival("sc-r2s", 2);
+            ServerPlayer p = j.player;
+            BlockPos cutterPos = s.setBlock(2, 2, 4, Blocks.STONECUTTER.defaultBlockState());
+            p.getInventory().setItem(0, new ItemStack(Items.STONE, 2));
+            p.setShiftKeyDown(true);
+
+            // /cutter help in Survival returns 1 with sanitized help text
+            j.wire.drain();
+            c.assertValueEqual(runCmd(p, "cutter help"), 1, "/cutter help returns 1 in Survival");
+            List<String> helpMsgs = allMessages(j);
+            c.assertFalse(helpMsgs.isEmpty(), "/cutter help emits help lines");
+            for (String line : helpMsgs) {
+                c.assertFalse(line.contains("§"), "Help line sanitized: " + line);
+            }
+
+            // /cutter help as Spectator returns 0 with ZERO messages
+            p.setGameMode(GameType.SPECTATOR);
+            j.wire.drain();
+            c.assertValueEqual(runCmd(p, "cutter help"), 0, "Spectator /cutter help returns 0");
+            c.assertTrue(allMessages(j).isEmpty(), "Spectator /cutter help sends ZERO messages");
+            p.setGameMode(GameType.SURVIVAL);
+
+            // Cold chunk zero-load check (P2-04): invoke StonecutterCraft.onUseBlock directly so
+            // pre-existing unguarded UseBlockCallback listeners don't load chunk (500, 500).
+            c.assertTrue(s.level.getChunkSource().getChunkNow(500, 500) == null, "Chunk (500,500) starts unloaded");
+            BlockPos farPos = new BlockPos(500 << 4, 64, 500 << 4);
+            c.assertValueEqual(
+                StonecutterCraft.onUseBlock(p, p.level(), InteractionHand.MAIN_HAND, hitAt(farPos)),
+                InteractionResult.PASS,
+                "Cold chunk sneak-click returns PASS"
+            );
+            c.assertTrue(s.level.getChunkSource().getChunkNow(500, 500) == null,
+                "P2-04: StonecutterCraft.onUseBlock must NOT load unloaded chunk (500,500)");
+
+            // Codex CLI out-of-packed-bounds BlockPos (Y = 2048) returns PASS safely
+            c.assertValueEqual(
+                StonecutterCraft.onUseBlock(p, p.level(), InteractionHand.MAIN_HAND, hitAt(new BlockPos(0, 2048, 0))),
+                InteractionResult.PASS,
+                "Out-of-packed-bounds Y=2048 returns PASS safely"
+            );
+
+            // P1-01 WorldBorder refusal (restored in try/finally + onClose safety net)
+            WorldBorder border = s.level.getWorldBorder();
+            double origX = border.getCenterX();
+            double origZ = border.getCenterZ();
+            double origSize = border.getSize();
+            s.onClose(() -> {
+                border.setCenter(origX, origZ);
+                border.setSize(origSize);
+            });
+            try {
+                border.setCenter(p.getX() + 5000.0, p.getZ() + 5000.0);
+                border.setSize(10.0);
+                c.assertFalse(border.isWithinBounds(p.blockPosition()), "Player is outside shrunken border");
+                StateSnapshot bSnap = StateSnapshot.capture(p);
+                c.assertValueEqual(runCmd(p, "cutter"), 0, "P1-01 border: /cutter returns 0");
+                c.assertValueEqual(runCmd(p, "cutter craft sc_stone_to_stone_slab 1"), 0, "P1-01 border: craft returns 0");
+                c.assertValueEqual(runCmd(p, "cutter status"), 0, "P1-01 border: status returns 0");
+                c.assertValueEqual(runCmd(p, "cutter list"), 0, "P1-01 border: list returns 0");
+                c.assertValueEqual(runCmd(p, "cutter help"), 0, "P1-01 border: help returns 0");
+                c.assertValueEqual(useBlock(p, InteractionHand.MAIN_HAND, cutterPos), InteractionResult.PASS,
+                    "P1-01 border: stonecutter sneak-click returns PASS");
+                bSnap.assertUnchanged(c, p, "P1-01 outside world border");
+            } finally {
+                border.setCenter(origX, origZ);
+                border.setSize(origSize);
+            }
+
+            // P1-04 / P2-04 / Codex CLI: corrupt active, wrong-type IntTag(1), mode-world mismatch & TRANSITIONS
+            Tag origActive = GameModes.state(p).get("active") != null ? GameModes.state(p).get("active").copy() : null;
+            try {
+                // 1) CORRUPTED_FUTURE_MODE
+                GameModes.state(p).putString("active", "CORRUPTED_FUTURE_MODE");
+                StateSnapshot cSnap1 = StateSnapshot.capture(p);
+                c.assertValueEqual(runCmd(p, "cutter"), 0, "Corrupt active: /cutter returns 0");
+                c.assertValueEqual(runCmd(p, "cutter craft sc_stone_to_stone_slab 1"), 0, "Corrupt active: craft returns 0");
+                c.assertValueEqual(runCmd(p, "cutter status"), 0, "Corrupt active: status returns 0");
+                c.assertValueEqual(runCmd(p, "cutter list"), 0, "Corrupt active: list returns 0");
+                c.assertValueEqual(runCmd(p, "cutter help"), 0, "Corrupt active: help returns 0");
+                cSnap1.assertUnchanged(c, p, "corrupt active string");
+
+                // 2) Wrong-type active = IntTag(1) (Codex CLI alert: must NOT fall back to SURVIVAL!)
+                GameModes.state(p).putInt("active", 1);
+                StateSnapshot cSnap2 = StateSnapshot.capture(p);
+                c.assertValueEqual(runCmd(p, "cutter"), 0, "IntTag active: /cutter returns 0");
+                c.assertValueEqual(runCmd(p, "cutter craft sc_stone_to_stone_slab 1"), 0, "IntTag active: craft returns 0");
+                c.assertValueEqual(runCmd(p, "cutter status"), 0, "IntTag active: status returns 0");
+                c.assertValueEqual(runCmd(p, "cutter list"), 0, "IntTag active: list returns 0");
+                c.assertValueEqual(runCmd(p, "cutter help"), 0, "IntTag active: help returns 0");
+                cSnap2.assertUnchanged(c, p, "wrong-type active IntTag(1)");
+
+                // 3) Mode-world mismatch (CREATIVE in Survival overworld)
+                GameModes.state(p).putString("active", "CREATIVE");
+                StateSnapshot cSnap3 = StateSnapshot.capture(p);
+                c.assertValueEqual(runCmd(p, "cutter"), 0, "Mode mismatch: /cutter returns 0");
+                c.assertValueEqual(runCmd(p, "cutter craft sc_stone_to_stone_slab 1"), 0, "Mode mismatch: craft returns 0");
+                c.assertValueEqual(runCmd(p, "cutter status"), 0, "Mode mismatch: status returns 0");
+                c.assertValueEqual(runCmd(p, "cutter list"), 0, "Mode mismatch: list returns 0");
+                c.assertValueEqual(runCmd(p, "cutter help"), 0, "Mode mismatch: help returns 0");
+                cSnap3.assertUnchanged(c, p, "mode-world mismatch");
+            } finally {
+                if (origActive != null) GameModes.state(p).put("active", origActive);
+                else GameModes.state(p).remove("active");
+            }
+
+            // 4) Active GameModes.TRANSITIONS
+            UUID id = p.getUUID();
+            GameModes.TRANSITIONS.add(id);
+            try {
+                StateSnapshot tSnap = StateSnapshot.capture(p);
+                c.assertValueEqual(runCmd(p, "cutter"), 0, "TRANSITIONS: /cutter returns 0");
+                c.assertValueEqual(runCmd(p, "cutter craft sc_stone_to_stone_slab 1"), 0, "TRANSITIONS: craft returns 0");
+                c.assertValueEqual(runCmd(p, "cutter status"), 0, "TRANSITIONS: status returns 0");
+                c.assertValueEqual(runCmd(p, "cutter list"), 0, "TRANSITIONS: list returns 0");
+                c.assertValueEqual(runCmd(p, "cutter help"), 0, "TRANSITIONS: help returns 0");
+                tSnap.assertUnchanged(c, p, "GameModes.TRANSITIONS active");
+            } finally {
+                GameModes.TRANSITIONS.remove(id);
+            }
+
+            s.succeed();
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 14. Round 2: Refusal Rate-Limit, Stale Recipe Invalidation & Legacy IntTag Migration
+    // -------------------------------------------------------------------------
+
+    @GameTest(maxTicks = 1200)
+    public void round2RateLimitStaleRecipeAndLegacyIntMigration(GameTestHelper c) {
+        runIsolated(c, "r2-rl-stale-mig", s -> {
+            var j = s.joinSurvival("sc-r2m", 2);
+            ServerPlayer p = j.player;
+
+            // P2-03: Legacy format=1 with IntTag(3) reads "Crafts: 3" and upgrades to LongTag(4L) on next craft
+            CompoundTag legacy = new CompoundTag();
+            legacy.putInt("format", 1);
+            CompoundTag legModes = new CompoundTag();
+            CompoundTag legSv = new CompoundTag();
+            legSv.putByte("shortcut", (byte) 1);
+            legSv.putByte("feedback", (byte) 1);
+            legSv.putInt("crafts", 3);
+            legModes.put("survival", legSv);
+            legacy.put("modes", legModes);
+            GameModes.state(p).put(StonecutterCraft.STATE_KEY, legacy.copy());
+
+            j.wire.drain();
+            c.assertValueEqual(runCmd(p, "cutter status"), 1, "Legacy IntTag(3) status succeeds");
+            List<String> legMsgs = allMessages(j);
+            c.assertTrue(legMsgs.stream().anyMatch(m -> m.contains("Crafts: 3")),
+                "Legacy IntTag(3) reads as Crafts: 3, got: " + legMsgs);
+
+            p.getInventory().setItem(0, new ItemStack(Items.STONE, 1));
+            c.assertValueEqual(StonecutterCraft.craft(p, "sc_stone_to_stone_slab", 1, false),
+                StonecutterCraft.Outcome.CRAFTED, "Craft upgrades legacy IntTag(3)");
+            CompoundTag migratedSv = GameModes.state(p).getCompoundOrEmpty(StonecutterCraft.STATE_KEY)
+                .getCompoundOrEmpty("modes").getCompoundOrEmpty("survival");
+            c.assertValueEqual(migratedSv.get("crafts"), LongTag.valueOf(4L),
+                "P2-03: Legacy IntTag(3) migrated to LongTag(4L)");
+
+            // P2-04: Stale recipe invalidation inside open CutterMenu
+            p.getInventory().setItem(0, new ItemStack(Items.STONE, 4));
+            c.assertTrue(StonecutterCraft.openMenu(p, "stonecutter"), "Open Stonecutter tab");
+            AbstractContainerMenu menu = p.containerMenu;
+            StonecutterCraft.RecipeEntry staleEntry = new StonecutterCraft.RecipeEntry(
+                "sc_fake_stale_recipe_id",
+                StonecutterCraft.RecipeSource.STONECUTTER,
+                Items.STONE, 1, Items.STONE_SLAB, 2
+            );
+            StonecutterCraft.replaceDisplayedRecipeForTest(menu, 0, staleEntry);
+            StateSnapshot beforeStaleClick = StateSnapshot.capture(p);
+            menu.clicked(0, 0, ContainerInput.PICKUP, p);
+            beforeStaleClick.assertUnchanged(c, p, "P2-04 stale recipe click mutates nothing");
+            c.assertValueEqual(findSlotWithRecipe(menu, "sc_fake_stale_recipe_id"), -1,
+                "P2-04 stale recipe cleared from displayed view");
+            p.closeContainer();
+
+            // P2-01: Refusal rate-limiting (<= 1 refusal message per 20 ticks)
+            StonecutterCraft.clearRuntimeStateForTest();
+            j.wire.drain();
+            c.assertValueEqual(StonecutterCraft.craft(p, "no_such_recipe_rl1", 1, false),
+                StonecutterCraft.Outcome.UNKNOWN_RECIPE, "First refusal triggers");
+            c.assertValueEqual(StonecutterCraft.craft(p, "no_such_recipe_rl2", 1, false),
+                StonecutterCraft.Outcome.UNKNOWN_RECIPE, "Second same-tick refusal triggers");
+            List<String> burstMsgs = allMessages(j);
+            c.assertTrue(burstMsgs.size() == 1,
+                "P2-01: Expected exactly 1 refusal message in same tick burst, got " + burstMsgs.size() + ": " + burstMsgs);
+
+            s.later(21, () -> {
+                j.wire.drain();
+                c.assertValueEqual(StonecutterCraft.craft(p, "no_such_recipe_rl3", 1, false),
+                    StonecutterCraft.Outcome.UNKNOWN_RECIPE, "Post-cooldown refusal triggers");
+                List<String> afterCooldown = allMessages(j);
+                c.assertTrue(afterCooldown.size() == 1,
+                    "P2-01: Expected new refusal message after 21 ticks, got " + afterCooldown.size() + ": " + afterCooldown);
                 s.succeed();
             });
         });
