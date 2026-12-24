@@ -24,7 +24,9 @@ import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -61,13 +63,16 @@ import net.minecraft.world.item.crafting.StonecutterRecipe;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.BlockHitResult;
 
 import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -103,7 +108,6 @@ final class StonecutterCraft {
     private static final int MAX_CHAT_CODE_POINTS = 240;
     private static final long REFUSAL_COOLDOWN_TICKS = 20L;
     private static final double BLOCK_REACH_SQR = 6.5 * 6.5;
-    private static final double CYCLE_EPS = 1.0e-12;
 
     private static final String FIELD_FORMAT = "format";
     private static final String FIELD_MODES = "modes";
@@ -129,6 +133,7 @@ final class StonecutterCraft {
     private static volatile RecipeManager cachedManager;
     private static volatile List<RecipeEntry> cachedRecipes = List.of();
     private static volatile Map<String, RecipeEntry> cachedById = Map.of();
+    private static volatile Map<String, LiveRecipeMeta> cachedMetaById = Map.of();
 
     private static final Map<UUID, Long> LAST_REFUSAL_TICK = new ConcurrentHashMap<>();
 
@@ -175,6 +180,14 @@ final class StonecutterCraft {
 
     private record Candidate(RecipeSource source, Item input, int inputCount, Item output, int outputCount) {}
 
+    private record LiveRecipeMeta(
+        ResourceKey<Recipe<?>> recipeKey,
+        boolean stonecutter,
+        int width,
+        int height,
+        boolean[] occupiedMask
+    ) {}
+
     private record SimResult(boolean ok, List<ItemStack> nextSlots) {}
 
     private StonecutterCraft() {}
@@ -211,6 +224,7 @@ final class StonecutterCraft {
             cachedManager = null;
             cachedRecipes = List.of();
             cachedById = Map.of();
+            cachedMetaById = Map.of();
         }
     }
 
@@ -281,13 +295,15 @@ final class StonecutterCraft {
         if (cachedManager == manager) return cachedRecipes;
         synchronized (CACHE_LOCK) {
             if (cachedManager == manager) return cachedRecipes;
-            List<RecipeEntry> built = buildRecipeCache(level, manager);
+            Map<String, LiveRecipeMeta> metaById = new LinkedHashMap<>();
+            List<RecipeEntry> built = buildRecipeCache(level, manager, metaById);
             Map<String, RecipeEntry> byId = new LinkedHashMap<>(built.size());
             for (RecipeEntry entry : built) {
                 byId.put(entry.id(), entry);
             }
             cachedRecipes = Collections.unmodifiableList(built);
             cachedById = Collections.unmodifiableMap(byId);
+            cachedMetaById = Collections.unmodifiableMap(metaById);
             cachedManager = manager;
             return cachedRecipes;
         }
@@ -299,20 +315,35 @@ final class StonecutterCraft {
         return cachedById.get(id.toLowerCase(Locale.ROOT));
     }
 
-    private static List<RecipeEntry> buildRecipeCache(ServerLevel level, RecipeManager manager) {
-        Set<Candidate> dedup = new LinkedHashSet<>();
+    private static LiveRecipeMeta findMeta(ServerLevel level, String id) {
+        if (level == null || id == null || id.isEmpty()) return null;
+        recipes(level);
+        return cachedMetaById.get(id.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean isVanillaRecipeKey(ResourceKey<Recipe<?>> key) {
+        return key != null && key.identifier() != null && "minecraft".equals(key.identifier().getNamespace());
+    }
+
+    private static List<RecipeEntry> buildRecipeCache(
+        ServerLevel level,
+        RecipeManager manager,
+        Map<String, LiveRecipeMeta> metaOut
+    ) {
+        Map<Candidate, LiveRecipeMeta> dedup = new LinkedHashMap<>();
         for (RecipeHolder<?> holder : manager.getRecipes()) {
+            if (!isVanillaRecipeKey(holder.id())) continue;
             Recipe<?> recipe = holder.value();
             if (recipe instanceof StonecutterRecipe sc) {
-                collectStonecutterRecipe(level, sc, dedup);
+                collectStonecutterRecipe(level, holder.id(), sc, dedup);
             } else if (recipe instanceof ShapedRecipe shaped) {
-                collectShapedRecipe(level, shaped, dedup);
+                collectShapedRecipe(level, holder.id(), shaped, dedup);
             } else if (recipe instanceof ShapelessRecipe shapeless) {
-                collectShapelessRecipe(level, shapeless, dedup);
+                collectShapelessRecipe(level, holder.id(), shapeless, dedup);
             }
         }
 
-        List<Candidate> ordered = new ArrayList<>(dedup);
+        List<Candidate> ordered = new ArrayList<>(dedup.keySet());
         ordered.sort(Comparator
             .comparingInt((Candidate c) -> c.source().ordinal())
             .thenComparing(c -> itemPath(c.input()))
@@ -328,15 +359,22 @@ final class StonecutterCraft {
             String base = c.source().prefix() + "_" + itemPath(c.input()) + "_to_" + itemPath(c.output());
             String id = allocateUniqueId(base, c.inputCount(), c.outputCount(), usedIds);
             entries.add(new RecipeEntry(id, c.source(), c.input(), c.inputCount(), c.output(), c.outputCount()));
+            metaOut.put(id, dedup.get(c));
         }
         return entries;
     }
 
-    private static void collectStonecutterRecipe(ServerLevel level, StonecutterRecipe recipe, Set<Candidate> out) {
+    private static void collectStonecutterRecipe(
+        ServerLevel level,
+        ResourceKey<Recipe<?>> recipeKey,
+        StonecutterRecipe recipe,
+        Map<Candidate, LiveRecipeMeta> out
+    ) {
         if (recipe.isSpecial()) return;
         Ingredient ingredient = recipe.input();
         if (ingredient.isEmpty()) return;
 
+        LiveRecipeMeta meta = new LiveRecipeMeta(recipeKey, true, 1, 1, new boolean[]{true});
         ingredient.items().forEach(holder -> {
             Item inputItem = holder.value();
             if (!isVanillaItem(inputItem)) return;
@@ -344,11 +382,16 @@ final class StonecutterCraft {
             if (!recipe.matches(input, level)) return;
             ItemStack result = recipe.assemble(input);
             if (!isValidRecipeOutput(result) || result.getItem() == inputItem) return;
-            out.add(new Candidate(RecipeSource.STONECUTTER, inputItem, 1, result.getItem(), result.getCount()));
+            out.putIfAbsent(new Candidate(RecipeSource.STONECUTTER, inputItem, 1, result.getItem(), result.getCount()), meta);
         });
     }
 
-    private static void collectShapedRecipe(ServerLevel level, ShapedRecipe recipe, Set<Candidate> out) {
+    private static void collectShapedRecipe(
+        ServerLevel level,
+        ResourceKey<Recipe<?>> recipeKey,
+        ShapedRecipe recipe,
+        Map<Candidate, LiveRecipeMeta> out
+    ) {
         if (recipe.isSpecial() || recipe.placementInfo().isImpossibleToPlace()) return;
 
         List<Optional<Ingredient>> slots = recipe.getIngredients();
@@ -368,22 +411,31 @@ final class StonecutterCraft {
         int width = recipe.getWidth();
         int height = recipe.getHeight();
         int inputCount = nonEmpty.size();
+        boolean[] mask = new boolean[width * height];
+        for (int i = 0; i < width * height; i++) {
+            mask[i] = i < slots.size() && slots.get(i).isPresent();
+        }
+        LiveRecipeMeta meta = new LiveRecipeMeta(recipeKey, false, width, height, mask);
 
         for (Item inputItem : common) {
             List<ItemStack> grid = new ArrayList<>(width * height);
             for (int i = 0; i < width * height; i++) {
-                boolean occupied = i < slots.size() && slots.get(i).isPresent();
-                grid.add(occupied ? new ItemStack(inputItem) : ItemStack.EMPTY);
+                grid.add(mask[i] ? new ItemStack(inputItem) : ItemStack.EMPTY);
             }
             CraftingInput ci = CraftingInput.of(width, height, grid);
             if (!matchesWithoutRemainder(recipe, ci, level)) continue;
             ItemStack result = recipe.assemble(ci);
             if (!isValidRecipeOutput(result) || result.getItem() == inputItem) continue;
-            out.add(new Candidate(RecipeSource.CRAFTING_TABLE, inputItem, inputCount, result.getItem(), result.getCount()));
+            out.putIfAbsent(new Candidate(RecipeSource.CRAFTING_TABLE, inputItem, inputCount, result.getItem(), result.getCount()), meta);
         }
     }
 
-    private static void collectShapelessRecipe(ServerLevel level, ShapelessRecipe recipe, Set<Candidate> out) {
+    private static void collectShapelessRecipe(
+        ServerLevel level,
+        ResourceKey<Recipe<?>> recipeKey,
+        ShapelessRecipe recipe,
+        Map<Candidate, LiveRecipeMeta> out
+    ) {
         if (recipe.isSpecial() || recipe.placementInfo().isImpossibleToPlace()) return;
 
         List<Ingredient> nonEmpty = recipe.placementInfo().ingredients();
@@ -398,18 +450,55 @@ final class StonecutterCraft {
         int inputCount = nonEmpty.size();
         if (inputCount > 9) return;
         int dim = inputCount <= 1 ? 1 : inputCount <= 4 ? 2 : 3;
+        boolean[] mask = new boolean[dim * dim];
+        for (int i = 0; i < inputCount; i++) {
+            mask[i] = true;
+        }
+        LiveRecipeMeta meta = new LiveRecipeMeta(recipeKey, false, dim, dim, mask);
 
         for (Item inputItem : common) {
             List<ItemStack> grid = new ArrayList<>(dim * dim);
             for (int i = 0; i < dim * dim; i++) {
-                grid.add(i < inputCount ? new ItemStack(inputItem) : ItemStack.EMPTY);
+                grid.add(mask[i] ? new ItemStack(inputItem) : ItemStack.EMPTY);
             }
             CraftingInput ci = CraftingInput.of(dim, dim, grid);
             if (!matchesWithoutRemainder(recipe, ci, level)) continue;
             ItemStack result = recipe.assemble(ci);
             if (!isValidRecipeOutput(result) || result.getItem() == inputItem) continue;
-            out.add(new Candidate(RecipeSource.CRAFTING_TABLE, inputItem, inputCount, result.getItem(), result.getCount()));
+            out.putIfAbsent(new Candidate(RecipeSource.CRAFTING_TABLE, inputItem, inputCount, result.getItem(), result.getCount()), meta);
         }
+    }
+
+    private static boolean revalidateLiveRecipe(ServerLevel level, RecipeEntry entry, LiveRecipeMeta meta) {
+        if (level == null || entry == null || meta == null) return false;
+        if (!isVanillaRecipeKey(meta.recipeKey())) return false;
+        Optional<RecipeHolder<?>> holderOpt = level.getServer().getRecipeManager().byKey(meta.recipeKey());
+        if (holderOpt.isEmpty()) return false;
+        Recipe<?> recipe = holderOpt.get().value();
+        if (meta.stonecutter()) {
+            if (!(recipe instanceof StonecutterRecipe sc) || sc.isSpecial()) return false;
+            SingleRecipeInput input = new SingleRecipeInput(new ItemStack(entry.input()));
+            if (!sc.matches(input, level)) return false;
+            ItemStack result = sc.assemble(input);
+            return isValidRecipeOutput(result)
+                && result.getItem() == entry.output()
+                && result.getCount() == entry.outputCount();
+        }
+        if (!(recipe instanceof ShapedRecipe) && !(recipe instanceof ShapelessRecipe)) return false;
+        CraftingRecipe cr = (CraftingRecipe) recipe;
+        if (cr.isSpecial() || cr.placementInfo().isImpossibleToPlace()) return false;
+        int total = meta.width() * meta.height();
+        if (total <= 0 || meta.occupiedMask().length != total) return false;
+        List<ItemStack> grid = new ArrayList<>(total);
+        for (int i = 0; i < total; i++) {
+            grid.add(meta.occupiedMask()[i] ? new ItemStack(entry.input()) : ItemStack.EMPTY);
+        }
+        CraftingInput ci = CraftingInput.of(meta.width(), meta.height(), grid);
+        if (!matchesWithoutRemainder(cr, ci, level)) return false;
+        ItemStack result = cr.assemble(ci);
+        return isValidRecipeOutput(result)
+            && result.getItem() == entry.output()
+            && result.getCount() == entry.outputCount();
     }
 
     private static boolean matchesWithoutRemainder(CraftingRecipe recipe, CraftingInput ci, ServerLevel level) {
@@ -492,14 +581,28 @@ final class StonecutterCraft {
         List<Candidate> edges = new ArrayList<>(input);
         int maxPrunes = edges.size();
         for (int iter = 0; iter < maxPrunes; iter++) {
-            int dropIndex = findGainCycleEdge(edges);
+            int dropIndex = findExactGainCycleEdge(edges);
             if (dropIndex < 0) break;
             edges.remove(dropIndex);
         }
         return edges;
     }
 
-    private static int findGainCycleEdge(List<Candidate> edges) {
+    static boolean hasExactProfitCycleForTest(List<RecipeEntry> entries) {
+        if (entries == null || entries.isEmpty()) return false;
+        List<Candidate> candidates = new ArrayList<>(entries.size());
+        for (RecipeEntry e : entries) {
+            candidates.add(new Candidate(e.source(), e.input(), e.inputCount(), e.output(), e.outputCount()));
+        }
+        return findExactGainCycleEdge(candidates) >= 0;
+    }
+
+    /**
+     * Exact rational (BigInteger) profit-cycle detection inside each Tarjan strongly connected
+     * component. Eliminates floating-point log/epsilon blind spots completely while keeping
+     * exact 1:1 round-trips (e.g. 9 ingots <-> 1 block) untouched.
+     */
+    private static int findExactGainCycleEdge(List<Candidate> edges) {
         Map<Item, Integer> nodeIndex = new HashMap<>();
         for (Candidate e : edges) {
             nodeIndex.computeIfAbsent(e.input(), k -> nodeIndex.size());
@@ -508,64 +611,170 @@ final class StonecutterCraft {
         int v = nodeIndex.size();
         if (v == 0 || edges.isEmpty()) return -1;
 
-        double[] dist = new double[v];
-        int[] prevNode = new int[v];
-        int[] prevEdge = new int[v];
-        Arrays.fill(prevNode, -1);
-        Arrays.fill(prevEdge, -1);
-
         int eCount = edges.size();
         int[] src = new int[eCount];
         int[] dst = new int[eCount];
-        double[] weight = new double[eCount];
+        @SuppressWarnings("unchecked")
+        List<Integer>[] adj = new List[v];
+        for (int i = 0; i < v; i++) adj[i] = new ArrayList<>();
         for (int i = 0; i < eCount; i++) {
             Candidate c = edges.get(i);
             src[i] = nodeIndex.get(c.input());
             dst[i] = nodeIndex.get(c.output());
-            weight[i] = -Math.log((double) c.outputCount() / (double) c.inputCount());
+            adj[src[i]].add(i);
         }
 
-        int lastRelaxed = -1;
-        for (int pass = 0; pass < v; pass++) {
-            boolean changed = false;
-            lastRelaxed = -1;
-            for (int i = 0; i < eCount; i++) {
-                double nd = dist[src[i]] + weight[i];
-                if (nd < dist[dst[i]] - CYCLE_EPS) {
-                    dist[dst[i]] = nd;
-                    prevNode[dst[i]] = src[i];
-                    prevEdge[dst[i]] = i;
-                    changed = true;
-                    lastRelaxed = dst[i];
+        // Tarjan SCC (recursive over <= ~1000 vanilla items; use explicit stacks to stay safe on large graphs).
+        int[] disc = new int[v];
+        int[] low = new int[v];
+        int[] compId = new int[v];
+        boolean[] onStack = new boolean[v];
+        Arrays.fill(disc, -1);
+        Arrays.fill(compId, -1);
+        Deque<Integer> tarjanStack = new ArrayDeque<>();
+        int[] nextIdx = new int[v];
+        Deque<Integer> dfsNodes = new ArrayDeque<>();
+        int timer = 0;
+        int compCount = 0;
+        List<List<Integer>> comps = new ArrayList<>();
+
+        for (int start = 0; start < v; start++) {
+            if (disc[start] != -1) continue;
+            disc[start] = low[start] = timer++;
+            tarjanStack.push(start);
+            onStack[start] = true;
+            dfsNodes.push(start);
+
+            while (!dfsNodes.isEmpty()) {
+                int u = dfsNodes.peek();
+                if (nextIdx[u] < adj[u].size()) {
+                    int edgeIdx = adj[u].get(nextIdx[u]++);
+                    int w = dst[edgeIdx];
+                    if (disc[w] == -1) {
+                        disc[w] = low[w] = timer++;
+                        tarjanStack.push(w);
+                        onStack[w] = true;
+                        dfsNodes.push(w);
+                    } else if (onStack[w]) {
+                        low[u] = Math.min(low[u], disc[w]);
+                    }
+                } else {
+                    dfsNodes.pop();
+                    if (!dfsNodes.isEmpty()) {
+                        int parent = dfsNodes.peek();
+                        low[parent] = Math.min(low[parent], low[u]);
+                    }
+                    if (low[u] == disc[u]) {
+                        List<Integer> comp = new ArrayList<>();
+                        while (true) {
+                            int node = tarjanStack.pop();
+                            onStack[node] = false;
+                            compId[node] = compCount;
+                            comp.add(node);
+                            if (node == u) break;
+                        }
+                        comps.add(comp);
+                        compCount++;
+                    }
                 }
             }
-            if (!changed) return -1;
-        }
-        if (lastRelaxed < 0) return -1;
-
-        int cur = lastRelaxed;
-        for (int i = 0; i < v; i++) {
-            if (prevNode[cur] < 0) return -1;
-            cur = prevNode[cur];
         }
 
-        List<Integer> cycleEdges = new ArrayList<>();
-        Set<Integer> seen = new HashSet<>();
-        int walk = cur;
-        BigInteger num = BigInteger.ONE;
-        BigInteger den = BigInteger.ONE;
-        while (seen.add(walk)) {
-            int edgeIdx = prevEdge[walk];
-            if (edgeIdx < 0) return -1;
-            cycleEdges.add(edgeIdx);
-            Candidate c = edges.get(edgeIdx);
-            num = num.multiply(BigInteger.valueOf(c.outputCount()));
-            den = den.multiply(BigInteger.valueOf(c.inputCount()));
-            walk = prevNode[walk];
-            if (walk == cur) break;
+        // Group internal edges by SCC.
+        @SuppressWarnings("unchecked")
+        List<Integer>[] sccEdges = new List[compCount];
+        for (int i = 0; i < eCount; i++) {
+            int cu = compId[src[i]];
+            if (cu == compId[dst[i]]) {
+                if (sccEdges[cu] == null) sccEdges[cu] = new ArrayList<>();
+                sccEdges[cu].add(i);
+            }
         }
-        if (num.compareTo(den) <= 0 || cycleEdges.isEmpty()) return -1;
 
+        int[] localIdx = new int[v];
+        Arrays.fill(localIdx, -1);
+
+        for (int c = 0; c < compCount; c++) {
+            List<Integer> internal = sccEdges[c];
+            if (internal == null || internal.isEmpty()) continue;
+            List<Integer> nodes = comps.get(c);
+            int k = nodes.size();
+            for (int i = 0; i < k; i++) localIdx[nodes.get(i)] = i;
+
+            BigInteger[] num = new BigInteger[k];
+            BigInteger[] den = new BigInteger[k];
+            int[] prevLocal = new int[k];
+            int[] prevEdge = new int[k];
+            Arrays.fill(num, BigInteger.ONE);
+            Arrays.fill(den, BigInteger.ONE);
+            Arrays.fill(prevLocal, -1);
+            Arrays.fill(prevEdge, -1);
+
+            int lastRelaxed = -1;
+            for (int pass = 0; pass < k; pass++) {
+                boolean changed = false;
+                lastRelaxed = -1;
+                for (int edgeIdx : internal) {
+                    Candidate cand = edges.get(edgeIdx);
+                    int u = localIdx[src[edgeIdx]];
+                    int w = localIdx[dst[edgeIdx]];
+                    BigInteger candNum = num[u].multiply(BigInteger.valueOf(cand.outputCount()));
+                    BigInteger candDen = den[u].multiply(BigInteger.valueOf(cand.inputCount()));
+                    // Exact comparison: candNum / candDen > num[w] / den[w]
+                    if (candNum.multiply(den[w]).compareTo(num[w].multiply(candDen)) > 0) {
+                        BigInteger g = candNum.gcd(candDen);
+                        if (!g.equals(BigInteger.ONE)) {
+                            candNum = candNum.divide(g);
+                            candDen = candDen.divide(g);
+                        }
+                        num[w] = candNum;
+                        den[w] = candDen;
+                        prevLocal[w] = u;
+                        prevEdge[w] = edgeIdx;
+                        changed = true;
+                        lastRelaxed = w;
+                    }
+                }
+                if (!changed) break;
+            }
+
+            if (lastRelaxed >= 0) {
+                int cur = lastRelaxed;
+                for (int i = 0; i < k; i++) {
+                    if (prevLocal[cur] < 0) {
+                        cur = -1;
+                        break;
+                    }
+                    cur = prevLocal[cur];
+                }
+                if (cur >= 0) {
+                    List<Integer> cycleEdges = new ArrayList<>();
+                    Set<Integer> seen = new HashSet<>();
+                    int walk = cur;
+                    BigInteger pNum = BigInteger.ONE;
+                    BigInteger pDen = BigInteger.ONE;
+                    while (seen.add(walk)) {
+                        int edgeIdx = prevEdge[walk];
+                        if (edgeIdx < 0) break;
+                        cycleEdges.add(edgeIdx);
+                        Candidate cand = edges.get(edgeIdx);
+                        pNum = pNum.multiply(BigInteger.valueOf(cand.outputCount()));
+                        pDen = pDen.multiply(BigInteger.valueOf(cand.inputCount()));
+                        walk = prevLocal[walk];
+                        if (walk == cur) break;
+                    }
+                    if (pNum.compareTo(pDen) > 0 && !cycleEdges.isEmpty()) {
+                        for (int n : nodes) localIdx[n] = -1;
+                        return pickCycleEdgeToDrop(edges, cycleEdges);
+                    }
+                }
+            }
+            for (int n : nodes) localIdx[n] = -1;
+        }
+        return -1;
+    }
+
+    private static int pickCycleEdgeToDrop(List<Candidate> edges, List<Integer> cycleEdges) {
         // Prefer dropping a CRAFTING_TABLE edge with the highest single-edge ratio.
         int best = cycleEdges.get(0);
         for (int idx : cycleEdges) {
@@ -600,6 +809,7 @@ final class StonecutterCraft {
 
     private static boolean isCurrentPlayer(ServerPlayer p) {
         return p != null && !p.isRemoved() && !p.hasDisconnected() && p.connection != null
+            && p.connection.isAcceptingMessages()
             && p.level().getServer() != null
             && p.level().getServer().getPlayerList().getPlayer(p.getUUID()) == p;
     }
@@ -649,7 +859,7 @@ final class StonecutterCraft {
     }
 
     private static boolean isOwnCutterMenu(ServerPlayer p) {
-        return p.containerMenu instanceof CutterMenu cm && cm.isOwnedBy(p);
+        return p.containerMenu instanceof CutterMenu cm && cm.isOwnedBy(p) && cm.stillValid(p);
     }
 
     static boolean isCutterMenu(AbstractContainerMenu menu) {
@@ -844,8 +1054,20 @@ final class StonecutterCraft {
 
         ServerLevel level = player.level();
         RecipeEntry entry = findRecipe(level, recipeId);
-        if (entry == null) {
+        LiveRecipeMeta meta = findMeta(level, recipeId);
+        if (entry == null || meta == null) {
             refuse(player, "Unknown recipe: " + sanitize(recipeId) + ".");
+            return Outcome.UNKNOWN_RECIPE;
+        }
+        if (Boolean.TRUE.equals(level.getGameRules().get(GameRules.LIMITED_CRAFTING))
+            && !player.isCreative()
+            && !player.getRecipeBook().contains(meta.recipeKey())) {
+            refuse(player, "Recipe is locked by limited crafting.");
+            return Outcome.REFUSED;
+        }
+        if (!revalidateLiveRecipe(level, entry, meta)) {
+            clearRecipeCache();
+            refuse(player, "Recipe changed or is no longer available.");
             return Outcome.UNKNOWN_RECIPE;
         }
 
@@ -931,7 +1153,7 @@ final class StonecutterCraft {
 
         if (player.containerMenu instanceof CutterMenu cm && cm.isOwnedBy(player)) {
             cm.refreshView(false);
-            cm.sendAllDataToRemote();
+            cm.broadcastFullState();
         } else {
             player.containerMenu.broadcastChanges();
             player.inventoryMenu.sendAllDataToRemote();
@@ -939,8 +1161,11 @@ final class StonecutterCraft {
 
         if (state.feedback() && !player.isSpectator()) {
             float pitch = entry.source() == RecipeSource.STONECUTTER ? 1.0F : 1.15F;
-            player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.UI_STONECUTTER_TAKE_RESULT, SoundSource.PLAYERS, 0.5F, pitch);
+            player.connection.send(new ClientboundSoundPacket(
+                BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.UI_STONECUTTER_TAKE_RESULT),
+                SoundSource.PLAYERS,
+                player.getX(), player.getY(), player.getZ(),
+                0.5F, pitch, player.getRandom().nextLong()));
             String msg = "Crafted " + totalOutput + "x " + itemName(entry.output())
                 + " · " + entry.source().label()
                 + " · -" + totalInput + "x " + itemName(entry.input());
@@ -964,14 +1189,25 @@ final class StonecutterCraft {
             slots.add(inv.getItem(i).copy());
         }
 
-        // Remove exact input from safe plain matching stacks in 0..35.
+        // Remove exact input from safe plain matching stacks in 0..35, smallest stacks first
+        // to free maximum inventory slots on full inventories (tie-break by slot index).
+        List<Integer> inputSlots = new ArrayList<>();
+        for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
+            if (isSafeIngredient(slots.get(i), entry.input())) {
+                inputSlots.add(i);
+            }
+        }
+        inputSlots.sort(Comparator
+            .comparingInt((Integer i) -> slots.get(i).getCount())
+            .thenComparingInt(Integer::intValue));
+
         long remainingIn = totalInput;
-        for (int i = 0; i < MAIN_INVENTORY_SIZE && remainingIn > 0L; i++) {
-            ItemStack s = slots.get(i);
-            if (!isSafeIngredient(s, entry.input())) continue;
+        for (int idx : inputSlots) {
+            if (remainingIn <= 0L) break;
+            ItemStack s = slots.get(idx);
             long take = Math.min(remainingIn, s.getCount());
             int left = s.getCount() - (int) take;
-            slots.set(i, left <= 0 ? ItemStack.EMPTY : s.copyWithCount(left));
+            slots.set(idx, left <= 0 ? ItemStack.EMPTY : s.copyWithCount(left));
             remainingIn -= take;
         }
         if (remainingIn > 0L) {
@@ -1005,30 +1241,131 @@ final class StonecutterCraft {
         return new SimResult(remainingOut == 0L, slots);
     }
 
-    private static int maxBatchCraftable(ServerPlayer player, RecipeEntry entry, int cap) {
-        if (player == null || entry == null || cap <= 0) return 0;
-        Inventory inv = player.getInventory();
-        long availableSafe = 0L;
+    private static final class InventorySummary {
+        final int emptySlots;
+        final Set<Item> oversizedItems;
+        final Map<Item, long[]> safeInputPrefixSums;
+        final Map<Item, Long> plainOutputMergeRoom;
+
+        InventorySummary(
+            int emptySlots,
+            Set<Item> oversizedItems,
+            Map<Item, long[]> safeInputPrefixSums,
+            Map<Item, Long> plainOutputMergeRoom
+        ) {
+            this.emptySlots = emptySlots;
+            this.oversizedItems = oversizedItems;
+            this.safeInputPrefixSums = safeInputPrefixSums;
+            this.plainOutputMergeRoom = plainOutputMergeRoom;
+        }
+
+        long safeTotal(Item item) {
+            long[] prefix = safeInputPrefixSums.get(item);
+            return (prefix == null || prefix.length == 0) ? 0L : prefix[prefix.length - 1];
+        }
+
+        int freedSlots(Item item, long totalIn) {
+            long[] prefix = safeInputPrefixSums.get(item);
+            if (prefix == null) return 0;
+            int freed = 0;
+            for (long p : prefix) {
+                if (p <= totalIn) freed++;
+                else break;
+            }
+            return freed;
+        }
+
+        long outputMergeRoom(Item item) {
+            return plainOutputMergeRoom.getOrDefault(item, 0L);
+        }
+    }
+
+    private static InventorySummary summarizeInventory(Inventory inv) {
+        int emptySlots = 0;
+        Set<Item> oversizedItems = new HashSet<>();
+        Map<Item, List<Integer>> safeCounts = new HashMap<>();
+        Map<Item, Long> plainOutputMergeRoom = new HashMap<>();
+
         for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
             ItemStack s = inv.getItem(i);
-            if (s.isEmpty() || !s.is(entry.input())) continue;
-            if (s.getCount() > s.getMaxStackSize()) return 0;
-            if (!isSafeIngredient(s, entry.input())) continue;
-            availableSafe += s.getCount();
+            if (s.isEmpty()) {
+                emptySlots++;
+                continue;
+            }
+            Item item = s.getItem();
+            int max = s.getMaxStackSize();
+            if (s.getCount() > max) {
+                oversizedItems.add(item);
+                continue;
+            }
+            if (!isPlainStack(s)) continue;
+            safeCounts.computeIfAbsent(item, k -> new ArrayList<>()).add(s.getCount());
+            if (s.getCount() < max) {
+                plainOutputMergeRoom.merge(item, (long) (max - s.getCount()), Long::sum);
+            }
         }
-        int byInput = (int) Math.min(cap, availableSafe / entry.inputCount());
+
+        Map<Item, long[]> prefixSums = new HashMap<>(safeCounts.size());
+        for (Map.Entry<Item, List<Integer>> e : safeCounts.entrySet()) {
+            List<Integer> list = e.getValue();
+            // Match simulateSwap smallest-stack-first consumption order for exact freed-slot parity.
+            list.sort(Integer::compare);
+            long[] prefix = new long[list.size()];
+            long running = 0L;
+            for (int i = 0; i < list.size(); i++) {
+                running += list.get(i);
+                prefix[i] = running;
+            }
+            prefixSums.put(e.getKey(), prefix);
+        }
+        return new InventorySummary(emptySlots, oversizedItems, prefixSums, plainOutputMergeRoom);
+    }
+
+    static int maxBatchCraftable(InventorySummary summary, RecipeEntry entry, int cap) {
+        if (summary == null || entry == null || cap <= 0) return 0;
+        if (summary.oversizedItems.contains(entry.input())) return 0;
+        if (entry.input() == entry.output()) return 0;
+        int outMax = entry.output().getDefaultMaxStackSize();
+        if (outMax <= 0) return 0;
+
+        long safeInput = summary.safeTotal(entry.input());
+        int byInput = (int) Math.min(cap, safeInput / entry.inputCount());
+        if (byInput <= 0) return 0;
+
+        long outMergeRoom = summary.outputMergeRoom(entry.output());
         for (int k = byInput; k >= 1; k--) {
+            final long totalIn;
+            final long totalOut;
             try {
-                long totalIn = Math.multiplyExact((long) entry.inputCount(), (long) k);
-                long totalOut = Math.multiplyExact((long) entry.outputCount(), (long) k);
-                if (simulateSwap(inv, entry, totalIn, totalOut).ok()) {
-                    return k;
-                }
+                totalIn = Math.multiplyExact((long) entry.inputCount(), (long) k);
+                totalOut = Math.multiplyExact((long) entry.outputCount(), (long) k);
             } catch (ArithmeticException overflow) {
                 continue;
             }
+            int freed = summary.freedSlots(entry.input(), totalIn);
+            long capacity;
+            try {
+                capacity = Math.addExact(
+                    outMergeRoom,
+                    Math.multiplyExact((long) (summary.emptySlots + freed), (long) outMax)
+                );
+            } catch (ArithmeticException overflow) {
+                capacity = Long.MAX_VALUE;
+            }
+            if (totalOut <= capacity) {
+                return k;
+            }
         }
         return 0;
+    }
+
+    private static int maxBatchCraftable(ServerPlayer player, RecipeEntry entry, int cap) {
+        if (player == null || entry == null || cap <= 0) return 0;
+        return maxBatchCraftable(summarizeInventory(player.getInventory()), entry, cap);
+    }
+
+    static int maxBatchCraftableForTest(ServerPlayer player, RecipeEntry entry, int cap) {
+        return maxBatchCraftable(player, entry, cap);
     }
 
     private static String itemName(Item item) {
@@ -1243,7 +1580,10 @@ final class StonecutterCraft {
         if (sp.isSpectator() || !sp.isAlive()) {
             return InteractionResult.PASS;
         }
-        if (hand != InteractionHand.MAIN_HAND || !sp.isShiftKeyDown() || !sp.getMainHandItem().isEmpty()) {
+        if (hand != InteractionHand.MAIN_HAND
+            || !sp.isShiftKeyDown()
+            || !sp.getMainHandItem().isEmpty()
+            || !sp.getOffhandItem().isEmpty()) {
             return InteractionResult.PASS;
         }
         BlockPos pos = hit.getBlockPos();
@@ -1288,7 +1628,7 @@ final class StonecutterCraft {
         }
 
         String tab = normalizeTab(player, initialTab);
-        Component title = Component.literal(capChat("Workshop · " + tabDisplayName(tab)));
+        Component title = Component.literal("Workshop");
         player.openMenu(new SimpleMenuProvider(
             (syncId, inv, who) -> new CutterMenu(syncId, inv, player, mode, tab, blockPos),
             title));
@@ -1321,7 +1661,20 @@ final class StonecutterCraft {
         private int page;
         private int totalFiltered = 0;
         private int totalPages = 1;
+        private int batchMode = 1;
+        private long viewRevision = 0L;
+        private int armedSlot = -1;
+        private String armedRecipeId = null;
+        private int armedCount = 0;
+        private long armedRevision = -1L;
         private List<RecipeEntry> displayed = new ArrayList<>();
+
+        private void disarm() {
+            armedSlot = -1;
+            armedRecipeId = null;
+            armedCount = 0;
+            armedRevision = -1L;
+        }
 
         CutterMenu(int containerId, Inventory playerInventory, ServerPlayer owner,
                    GameModes.Mode mode, String initialTab, BlockPos blockPos) {
@@ -1386,49 +1739,65 @@ final class StonecutterCraft {
             }
             if (!getCarried().isEmpty()
                 || (action != ContainerInput.PICKUP && action != ContainerInput.QUICK_MOVE)
-                || button < 0 || button > 1
+                || button != 0
                 || slot < 0 || slot >= MENU_SIZE) {
                 resetQuickCraft();
                 broadcastFullState();
-                sendAllDataToRemote();
                 return;
             }
 
             if (slot < RECIPE_SLOTS_PER_PAGE) {
                 if (slot >= displayed.size()) {
+                    disarm();
                     resetQuickCraft();
                     broadcastFullState();
-                    sendAllDataToRemote();
                     return;
                 }
                 RecipeEntry clicked = displayed.get(slot);
                 if (clicked == null) {
+                    disarm();
                     resetQuickCraft();
                     broadcastFullState();
-                    sendAllDataToRemote();
                     return;
                 }
                 // Re-validate dynamically against the live RecipeManager to block stale selections.
                 RecipeEntry live = findRecipe(world, clicked.id());
                 if (live == null || !live.equals(clicked)) {
+                    disarm();
                     refuse(owner, "Recipe changed or is no longer available. View refreshed.");
                     refreshView(false);
                     resetQuickCraft();
                     broadcastFullState();
-                    sendAllDataToRemote();
                     return;
                 }
                 int craftCount = 1;
                 if (action == ContainerInput.QUICK_MOVE) {
-                    int batch = maxBatchCraftable(owner, live, QUICK_MOVE_BATCH);
+                    int shiftCap = Math.max(QUICK_MOVE_BATCH, batchMode);
+                    int batch = maxBatchCraftable(owner, live, shiftCap);
+                    craftCount = batch > 0 ? batch : 1;
+                } else if (batchMode > 1) {
+                    int batch = maxBatchCraftable(owner, live, batchMode);
                     craftCount = batch > 0 ? batch : 1;
                 }
+                boolean confirmed = slot == armedSlot
+                    && live.id().equals(armedRecipeId)
+                    && craftCount == armedCount
+                    && viewRevision == armedRevision;
+                if (!confirmed) {
+                    armedSlot = slot;
+                    armedRecipeId = live.id();
+                    armedCount = craftCount;
+                    armedRevision = viewRevision;
+                    refreshView(false);
+                    broadcastFullState();
+                    return;
+                }
+                disarm();
                 Outcome outcome = craft(owner, live.id(), craftCount, true);
                 if (outcome != Outcome.CRAFTED) {
                     refreshView(false);
                     resetQuickCraft();
                     broadcastFullState();
-                    sendAllDataToRemote();
                 }
                 return;
             }
@@ -1437,58 +1806,87 @@ final class StonecutterCraft {
                 case SLOT_TAB_HAND -> {
                     tab = TAB_HAND;
                     page = 0;
+                    viewRevision++;
+                    disarm();
                     refreshView(true);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_TAB_STONECUTTER -> {
                     tab = TAB_STONECUTTER;
                     page = 0;
+                    viewRevision++;
+                    disarm();
                     refreshView(true);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_TAB_CRAFTING -> {
                     tab = TAB_CRAFTING;
                     page = 0;
+                    viewRevision++;
+                    disarm();
                     refreshView(true);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_PREV -> {
-                    if (page > 0) page--;
+                    if (page <= 0) {
+                        broadcastFullState();
+                        return;
+                    }
+                    page--;
+                    viewRevision++;
+                    disarm();
                     refreshView(true);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_NEXT -> {
                     List<RecipeEntry> list = filterRecipes(owner, tab);
                     int nextTotalPages = Math.max(1, (list.size() + RECIPE_SLOTS_PER_PAGE - 1) / RECIPE_SLOTS_PER_PAGE);
-                    if (page + 1 < nextTotalPages) page++;
+                    if (page + 1 >= nextTotalPages) {
+                        broadcastFullState();
+                        return;
+                    }
+                    page++;
+                    viewRevision++;
+                    disarm();
                     refreshView(true);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_STATUS -> {
+                    batchMode = switch (batchMode) {
+                        case 1 -> QUICK_MOVE_BATCH;
+                        case QUICK_MOVE_BATCH -> MAX_CRAFT_COUNT;
+                        default -> 1;
+                    };
+                    viewRevision++;
+                    disarm();
                     refreshView(false);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_SHORTCUT -> {
                     togglePreference(owner, true, false);
                     refreshView(false);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
                 case SLOT_FEEDBACK -> {
                     togglePreference(owner, false, false);
                     refreshView(false);
-                    sendAllDataToRemote();
+                    broadcastFullState();
                 }
-                case SLOT_CLOSE -> owner.closeContainer();
+                case SLOT_CLOSE -> {
+                    disarm();
+                    owner.closeContainer();
+                }
                 default -> {
                     resetQuickCraft();
                     broadcastFullState();
-                    sendAllDataToRemote();
                 }
             }
         }
 
         void refreshView(boolean refilter) {
             if (refilter) {
+                viewRevision++;
+                disarm();
                 List<RecipeEntry> filtered = filterRecipes(owner, tab);
                 totalFiltered = filtered.size();
                 totalPages = Math.max(1, (totalFiltered + RECIPE_SLOTS_PER_PAGE - 1) / RECIPE_SLOTS_PER_PAGE);
@@ -1507,31 +1905,61 @@ final class StonecutterCraft {
                     RecipeEntry live = findRecipe(world, pinned.id());
                     if (live == null || !live.equals(pinned)) {
                         displayed.set(i, null);
+                        if (i == armedSlot) disarm();
                     }
                 }
             }
 
+            InventorySummary summary = summarizeInventory(owner.getInventory());
             for (int i = 0; i < RECIPE_SLOTS_PER_PAGE; i++) {
                 RecipeEntry entry = i < displayed.size() ? displayed.get(i) : null;
                 if (entry == null) {
                     chest.setItem(i, ItemStack.EMPTY);
                     continue;
                 }
-                int ready = maxBatchCraftable(owner, entry, MAX_CRAFT_COUNT);
-                String title = itemName(entry.output()) + " · " + entry.inputCount() + " -> " + entry.outputCount();
+                int ready = maxBatchCraftable(summary, entry, MAX_CRAFT_COUNT);
+                int targetQty = batchMode == 1 ? 1 : (ready > 0 ? Math.min(batchMode, ready) : 1);
+                long previewIn = (long) entry.inputCount() * (long) targetQty;
+                long previewOut = (long) entry.outputCount() * (long) targetQty;
+                boolean isArmed = i == armedSlot
+                    && entry.id().equals(armedRecipeId)
+                    && viewRevision == armedRevision;
+                String title = itemName(entry.output()) + " x" + previewOut;
+                String readyLine;
+                if (ready > 0) {
+                    readyLine = "Ready: " + ready + "x · Batch: " + batchMode + "x";
+                } else if (summary.oversizedItems.contains(entry.input())) {
+                    readyLine = "Split oversized " + itemName(entry.input()) + " stack";
+                } else if (summary.safeTotal(entry.input()) < entry.inputCount()) {
+                    readyLine = "Need " + entry.inputCount() + "x " + itemName(entry.input());
+                } else {
+                    int outMax = entry.output().getDefaultMaxStackSize();
+                    long cap1 = summary.outputMergeRoom(entry.output())
+                        + (long) (summary.emptySlots + summary.freedSlots(entry.input(), entry.inputCount())) * outMax;
+                    long deficit = Math.max(1L, entry.outputCount() - cap1);
+                    long slotsNeeded = (deficit + outMax - 1L) / outMax;
+                    readyLine = "Ready: 0x · Needs " + slotsNeeded + " more inventory slot(s)";
+                }
                 List<String> lore = List.of(
-                    "[" + entry.source().label() + "] · Dynamic RecipeManager",
-                    "Input: " + entry.inputCount() + "x " + itemName(entry.input()),
-                    "Output: " + entry.outputCount() + "x " + itemName(entry.output()),
+                    "[" + entry.source().label() + "] · " + (isArmed
+                        ? "ARMED · Tap again to craft " + armedCount + "x"
+                        : "Tap to arm · 2nd tap crafts"),
+                    "Costs " + previewIn + "x " + itemName(entry.input()) + " -> " + previewOut + "x " + itemName(entry.output()),
                     "ID: " + entry.id(),
-                    "Ready: " + ready + "x · Click 1x · Shift up to " + QUICK_MOVE_BATCH + "x"
+                    readyLine
                 );
-                chest.setItem(i, makeIcon(entry.output(), entry.outputCount(), title, lore));
+                ItemStack icon = makeIcon(entry.output(), entry.outputCount(), title, lore);
+                if (isArmed) {
+                    icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+                }
+                chest.setItem(i, icon);
             }
 
             ModeState state = readModeState(owner, mode);
             String scStatus = state.locked() ? "Locked (newer save)" : (state.shortcut() ? "ON" : "OFF");
             String fbStatus = state.locked() ? "Locked (newer save)" : (state.feedback() ? "ON" : "OFF");
+            boolean canPrev = page > 0;
+            boolean canNext = page + 1 < totalPages;
 
             chest.setItem(SLOT_TAB_HAND, makeIcon(Items.BOOK, 1,
                 "Tab: Hand" + (TAB_HAND.equals(tab) ? " (Active)" : ""),
@@ -1542,20 +1970,22 @@ final class StonecutterCraft {
             chest.setItem(SLOT_TAB_CRAFTING, makeIcon(Items.CRAFTING_TABLE, 1,
                 "Tab: Crafting Table" + (TAB_CRAFTING.equals(tab) ? " (Active)" : ""),
                 List.of("Source: Single-ingredient Crafting Table recipes.")));
-            chest.setItem(SLOT_PREV, makeIcon(Items.ARROW, 1,
-                "Prev Page",
+            chest.setItem(SLOT_PREV, makeIcon(
+                canPrev ? Items.ARROW : Items.STAINED_GLASS_PANE.pick(DyeColor.GRAY), 1,
+                canPrev ? "Prev Page" : "Prev Page (Start)",
                 List.of("Page " + (page + 1) + " of " + totalPages)));
-            chest.setItem(SLOT_STATUS, makeIcon(Items.PAPER, 1,
-                "Workshop · " + tabDisplayName(tab),
+            chest.setItem(SLOT_STATUS, makeIcon(Items.PAPER, batchMode,
+                "Batch: " + batchMode + "x · Tap to Cycle",
                 List.of(
-                    "Mode: " + mode.name(),
+                    "Tap to cycle: 1x -> " + QUICK_MOVE_BATCH + "x -> " + MAX_CRAFT_COUNT + "x",
+                    "Workshop · " + tabDisplayName(tab) + " · Mode: " + mode.name(),
                     "Page: " + (page + 1) + "/" + totalPages + " · " + totalFiltered + " recipes",
-                    "Shortcut: " + scStatus,
-                    "Feedback: " + fbStatus,
+                    "Shortcut: " + scStatus + " · Feedback: " + fbStatus,
                     state.locked() ? "Status: Locked (newer save)" : "Crafts: " + state.crafts()
                 )));
-            chest.setItem(SLOT_NEXT, makeIcon(Items.ARROW, 1,
-                "Next Page",
+            chest.setItem(SLOT_NEXT, makeIcon(
+                canNext ? Items.ARROW : Items.STAINED_GLASS_PANE.pick(DyeColor.GRAY), 1,
+                canNext ? "Next Page" : "Next Page (End)",
                 List.of("Page " + (page + 1) + " of " + totalPages)));
             chest.setItem(SLOT_SHORTCUT, makeIcon(
                 !state.locked() && state.shortcut() ? Items.DYE.pick(DyeColor.LIME) : Items.DYE.pick(DyeColor.GRAY), 1,

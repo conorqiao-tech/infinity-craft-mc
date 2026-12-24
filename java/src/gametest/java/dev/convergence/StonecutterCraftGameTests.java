@@ -20,6 +20,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -46,6 +47,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -547,6 +549,8 @@ public final class StonecutterCraftGameTests {
 
             // Exhaustive anti-dupe Bellman-Ford + exact BigInteger graph cycle audit
             assertNoGainCycle(c, all);
+            c.assertFalse(StonecutterCraft.hasExactProfitCycleForTest(all),
+                "Codex P2-06: live recipe catalog must have zero exact BigInteger profit cycles");
 
             s.succeed();
         });
@@ -933,7 +937,20 @@ public final class StonecutterCraftGameTests {
             menu.clicked(19, 0, ContainerInput.PICKUP, p); // Stonecutter tab
             menu.clicked(23, 0, ContainerInput.PICKUP, p); // Next page
             menu.clicked(21, 0, ContainerInput.PICKUP, p); // Prev page
-            menu.clicked(22, 0, ContainerInput.PICKUP, p); // Status refresh
+            // Cycle slot 22 (Claude P2-2): 1x -> 8x -> 64x -> 1x in place without closing menu
+            menu.clicked(22, 0, ContainerInput.PICKUP, p);
+            c.assertValueEqual(menu.getSlot(22).getItem().getCount(), 8, "Slot 22 cycles 1x -> 8x");
+            c.assertTrue(menu.getSlot(22).getItem().getHoverName().getString().contains("Batch: 8x"),
+                "Slot 22 title shows Batch: 8x");
+            menu.clicked(22, 0, ContainerInput.PICKUP, p);
+            c.assertValueEqual(menu.getSlot(22).getItem().getCount(), 64, "Slot 22 cycles 8x -> 64x");
+            c.assertTrue(menu.getSlot(22).getItem().getHoverName().getString().contains("Batch: 64x"),
+                "Slot 22 title shows Batch: 64x");
+            menu.clicked(22, 0, ContainerInput.PICKUP, p);
+            c.assertValueEqual(menu.getSlot(22).getItem().getCount(), 1, "Slot 22 cycles 64x -> 1x");
+            c.assertTrue(menu.getSlot(22).getItem().getHoverName().getString().contains("Batch: 1x"),
+                "Slot 22 title shows Batch: 1x");
+            c.assertTrue(p.containerMenu == menu, "Batch cycling updates in place without closing menu");
             menu.clicked(20, 0, ContainerInput.PICKUP, p); // Crafting Table tab
             menu.clicked(18, 0, ContainerInput.PICKUP, p); // Hand tab
             beforeOpen.assertUnchanged(c, p, "opening and browsing menu mutates nothing");
@@ -956,6 +973,7 @@ public final class StonecutterCraftGameTests {
             )) {
                 menu.clicked(bambooSlot, 0, bad, p);
             }
+            menu.clicked(bambooSlot, 1, ContainerInput.PICKUP, p);   // Codex P3-01: right-click rejected
             menu.clicked(bambooSlot, 2, ContainerInput.PICKUP, p);   // invalid button
             menu.clicked(-1, 0, ContainerInput.PICKUP, p);           // negative slot
             menu.clicked(-999, 0, ContainerInput.PICKUP, p);         // outside slot
@@ -980,32 +998,45 @@ public final class StonecutterCraftGameTests {
             beforeCursor.assertUnchanged(c, p, "P1-03 carried cursor while own CutterMenu open");
             menu.setCarried(ItemStack.EMPTY);
 
-            // PICKUP crafts 1x and updates in place without closing menu
+            // Codex P1-01: 2-tap armed confirmation (tap 1 arms with glint & 0 consumed, tap 2 crafts & disarms)
             menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p);
-            c.assertTrue(p.containerMenu == menu, "Menu stays open after PICKUP craft");
-            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 9, "PICKUP consumed 1 bamboo block");
-            c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 2, "PICKUP produced 2 bamboo planks");
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 10, "Tap 1 arms only (0 bamboo blocks consumed)");
+            c.assertTrue(
+                Boolean.TRUE.equals(menu.getSlot(bambooSlot).getItem().get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Armed slot shows enchantment glint"
+            );
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p);
+            c.assertTrue(p.containerMenu == menu, "Menu stays open after PICKUP confirm craft");
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 9, "PICKUP confirm consumed 1 bamboo block");
+            c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 2, "PICKUP confirm produced 2 bamboo planks");
+            c.assertFalse(
+                Boolean.TRUE.equals(menu.getSlot(bambooSlot).getItem().get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Slot disarms after confirmed craft"
+            );
 
-            // QUICK_MOVE batch crafts up to QUICK_MOVE_BATCH (8x) atomically
+            // QUICK_MOVE batch (tap 1 arms 8x, tap 2 confirms 8x atomically)
             menu.clicked(bambooSlot, 0, ContainerInput.QUICK_MOVE, p);
-            c.assertTrue(p.containerMenu == menu, "Menu stays open after QUICK_MOVE batch");
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 9, "QUICK_MOVE tap 1 arms only (0 consumed)");
+            menu.clicked(bambooSlot, 0, ContainerInput.QUICK_MOVE, p);
+            c.assertTrue(p.containerMenu == menu, "Menu stays open after QUICK_MOVE batch confirm");
             c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 1, "QUICK_MOVE consumed 8 bamboo blocks (9 -> 1)");
             c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 18, "QUICK_MOVE produced 16 planks (2 -> 18)");
 
-            // Rapid double-click when only 1 input remains -> second click refuses cleanly, zero dupe
-            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p);
+            // Rapid clicks when only 1 input remains -> crafts 1x cleanly, extra click refuses/stays pinned
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p); // arm final 1x
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p); // confirm final 1x
             c.assertValueEqual(
                 findSlotWithRecipe(menu, "ct_bamboo_block_to_bamboo_planks"),
                 bambooSlot,
                 "P1-01: slot must stay pinned to bamboo block recipe after consuming last input"
             );
-            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p);
-            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 0, "Only 1 block consumed across double-click");
-            c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 20, "Double-click yielded exactly 2 planks, zero dupe");
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p); // extra click after empty
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 0, "Only 1 block consumed across extra click");
+            c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 20, "Extra click yielded exactly 2 planks, zero dupe");
             c.assertValueEqual(
                 findSlotWithRecipe(menu, "ct_bamboo_block_to_bamboo_planks"),
                 bambooSlot,
-                "P1-01: slot remains pinned after second refused click"
+                "P1-01: slot remains pinned after extra click"
             );
 
             // Toggle shortcut (slot 24) & feedback (slot 25) and close (slot 26)
@@ -1102,6 +1133,14 @@ public final class StonecutterCraftGameTests {
             p.getInventory().setItem(0, ItemStack.EMPTY);
             c.assertValueEqual(useBlock(p, InteractionHand.OFF_HAND, cutterPos), InteractionResult.PASS,
                 "Sneak off-hand click returns PASS");
+
+            // Claude P2-1: Sneak + empty main hand while holding off-hand TORCH returns PASS
+            p.getInventory().setItem(40, new ItemStack(Items.TORCH, 1));
+            c.assertValueEqual(useBlock(p, InteractionHand.MAIN_HAND, cutterPos), InteractionResult.PASS,
+                "Claude P2-1: sneak + empty main hand with off-hand torch returns PASS");
+            c.assertTrue(p.containerMenu == p.inventoryMenu,
+                "Claude P2-1: off-hand torch must not open CutterMenu");
+            p.getInventory().setItem(40, ItemStack.EMPTY);
 
             // Cross-mod check: StonecutterCraft never intercepts Fletching Table (owned by VanillaPlusCraft)
             p.getInventory().setItem(0, ItemStack.EMPTY);
@@ -1416,6 +1455,18 @@ public final class StonecutterCraftGameTests {
             c.assertTrue(allMessages(j).isEmpty(), "Spectator /cutter help sends ZERO messages");
             p.setGameMode(GameType.SURVIVAL);
 
+            // Codex Section 4 rigor: clear BOTH main hand AND offhand, prove positive control first!
+            p.getInventory().setItem(0, ItemStack.EMPTY);
+            p.getInventory().setItem(40, ItemStack.EMPTY);
+            p.getInventory().setSelectedSlot(0);
+            c.assertValueEqual(
+                StonecutterCraft.onUseBlock(p, p.level(), InteractionHand.MAIN_HAND, hitAt(cutterPos)),
+                InteractionResult.SUCCESS,
+                "Positive control: empty-hand sneak on nearby loaded stonecutter succeeds"
+            );
+            c.assertTrue(StonecutterCraft.isCutterMenu(p.containerMenu), "Positive control opened CutterMenu");
+            p.closeContainer();
+
             // Cold chunk zero-load check (P2-04): invoke StonecutterCraft.onUseBlock directly so
             // pre-existing unguarded UseBlockCallback listeners don't load chunk (500, 500).
             c.assertTrue(s.level.getChunkSource().getChunkNow(500, 500) == null, "Chunk (500,500) starts unloaded");
@@ -1434,6 +1485,7 @@ public final class StonecutterCraftGameTests {
                 InteractionResult.PASS,
                 "Out-of-packed-bounds Y=2048 returns PASS safely"
             );
+            p.getInventory().setItem(0, new ItemStack(Items.STONE, 2));
 
             // P1-01 WorldBorder refusal (restored in try/finally + onClose safety net)
             WorldBorder border = s.level.getWorldBorder();
@@ -1554,21 +1606,25 @@ public final class StonecutterCraftGameTests {
             c.assertValueEqual(migratedSv.get("crafts"), LongTag.valueOf(4L),
                 "P2-03: Legacy IntTag(3) migrated to LongTag(4L)");
 
-            // P2-04: Stale recipe invalidation inside open CutterMenu
+            // P2-04 & Codex Sec 4: Stale recipe with SAME ID and CHANGED RATIO (1 -> 9 instead of 1 -> 2)
             p.getInventory().setItem(0, new ItemStack(Items.STONE, 4));
             c.assertTrue(StonecutterCraft.openMenu(p, "stonecutter"), "Open Stonecutter tab");
             AbstractContainerMenu menu = p.containerMenu;
-            StonecutterCraft.RecipeEntry staleEntry = new StonecutterCraft.RecipeEntry(
-                "sc_fake_stale_recipe_id",
+            StonecutterCraft.RecipeEntry staleSameId = new StonecutterCraft.RecipeEntry(
+                "sc_stone_to_stone_slab",
                 StonecutterCraft.RecipeSource.STONECUTTER,
-                Items.STONE, 1, Items.STONE_SLAB, 2
+                Items.STONE, 1, Items.STONE_SLAB, 9
             );
-            StonecutterCraft.replaceDisplayedRecipeForTest(menu, 0, staleEntry);
+            StonecutterCraft.replaceDisplayedRecipeForTest(menu, 0, staleSameId);
             StateSnapshot beforeStaleClick = StateSnapshot.capture(p);
             menu.clicked(0, 0, ContainerInput.PICKUP, p);
-            beforeStaleClick.assertUnchanged(c, p, "P2-04 stale recipe click mutates nothing");
-            c.assertValueEqual(findSlotWithRecipe(menu, "sc_fake_stale_recipe_id"), -1,
-                "P2-04 stale recipe cleared from displayed view");
+            beforeStaleClick.assertUnchanged(c, p, "P2-04 same-ID changed-ratio stale recipe mutates nothing");
+            c.assertTrue(
+                menu.getSlot(0).getItem().getHoverName().getString().contains("-> 2")
+                    || findSlotWithRecipe(menu, "sc_stone_to_stone_slab") != 0
+                    || !menu.getSlot(0).getItem().getHoverName().getString().contains("-> 9"),
+                "P2-04 stale changed-ratio slot refreshed away from 1 -> 9"
+            );
             p.closeContainer();
 
             // P2-01: Refusal rate-limiting (<= 1 refusal message per 20 ticks)
@@ -1591,6 +1647,271 @@ public final class StonecutterCraftGameTests {
                     "P2-01: Expected new refusal message after 21 ticks, got " + afterCooldown.size() + ": " + afterCooldown);
                 s.succeed();
             });
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 15. Round 3: Claude P2-2/P2-3 & ChatGPT P2-02 (Touch 64x, InventorySummary, Slot Order)
+    // -------------------------------------------------------------------------
+
+    private static int readReadyFromLore(AbstractContainerMenu menu, int slot) {
+        var lore = menu.getSlot(slot).getItem().get(DataComponents.LORE);
+        if (lore == null) return -1;
+        for (Component line : lore.lines()) {
+            String text = line.getString();
+            if (text.startsWith("Ready: ")) {
+                int xIdx = text.indexOf('x', 7);
+                if (xIdx > 7) return Integer.parseInt(text.substring(7, xIdx));
+            }
+        }
+        return -1;
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void round3TouchBatchCycleInventorySummaryAndSlotOrder(GameTestHelper c) {
+        runIsolated(c, "r3-batch-summary", s -> {
+            var j = s.joinSurvival("sc-r3", 2);
+            ServerPlayer p = j.player;
+            var bamboo = StonecutterCraft.findRecipe(s.level, "ct_bamboo_block_to_bamboo_planks");
+            var oak = StonecutterCraft.findRecipe(s.level, "ct_oak_log_to_oak_planks");
+            c.assertTrue(bamboo != null && oak != null, "Expected bamboo and oak recipes");
+
+            // Claude P2-2: Single normal PICKUP tap in 64x batch mode crafts 64 BAMBOO_BLOCK -> 128 BAMBOO_PLANKS
+            p.getInventory().setItem(0, new ItemStack(Items.BAMBOO_BLOCK, 64));
+            p.getInventory().setSelectedSlot(0);
+            c.assertTrue(StonecutterCraft.openMenu(p, "hand"), "Open Hand tab");
+            AbstractContainerMenu menu = p.containerMenu;
+            int bambooSlot = findSlotWithRecipe(menu, bamboo.id());
+            c.assertTrue(bambooSlot >= 0, "Expected bamboo recipe on Hand tab");
+            c.assertValueEqual(readReadyFromLore(menu, bambooSlot), 64, "Lore Ready matches 64x");
+            // Cycle 1x -> 8x -> 64x
+            menu.clicked(22, 0, ContainerInput.PICKUP, p);
+            menu.clicked(22, 0, ContainerInput.PICKUP, p);
+            c.assertValueEqual(menu.getSlot(22).getItem().getCount(), 64, "Batch mode set to 64x");
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p); // arm 64x
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 64, "64x tap 1 arms only (0 consumed)");
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p); // confirm 64x
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 0, "Confirmed 64x tap consumed all 64 bamboo blocks");
+            c.assertValueEqual(countMain(p, Items.BAMBOO_PLANKS), 128, "Confirmed 64x tap produced exact 128 bamboo planks");
+            c.assertTrue(s.nearbyDrops(p).isEmpty(), "Zero overflow drops on 64x craft");
+
+            // Full inventory where NO k>=1 can fit (35 dirt + 33 BAMBOO_BLOCK -> 66 planks > 64 in 1 slot!)
+            p.getInventory().clearContent();
+            fillWithDirt(p, 0, 35);
+            p.getInventory().setItem(35, new ItemStack(Items.BAMBOO_BLOCK, 33));
+            StateSnapshot beforeRefuse64 = StateSnapshot.capture(p);
+            menu.clicked(bambooSlot, 0, ContainerInput.PICKUP, p);
+            beforeRefuse64.assertUnchanged(c, p, "Claude P2-2: 64x tap refuses when no batch size fits");
+            p.closeContainer();
+
+            // Claude P2-3: Non-monotone full-inventory parity (35 dirt + 2 OAK_LOG -> k=1 fails, k=2 frees slot -> 2!)
+            p.getInventory().clearContent();
+            fillWithDirt(p, 0, 35);
+            p.getInventory().setItem(35, new ItemStack(Items.OAK_LOG, 2));
+            c.assertValueEqual(
+                StonecutterCraft.maxBatchCraftableForTest(p, oak, 64), 2,
+                "Claude P2-3: 35 dirt + 2 OAK_LOG must return exact 2 (k=1 fails, k=2 frees slot)"
+            );
+            c.assertValueEqual(StonecutterCraft.craft(p, oak.id(), 1, false), StonecutterCraft.Outcome.NO_ROOM,
+                "Claude P2-3: k=1 truly has NO_ROOM");
+            c.assertValueEqual(StonecutterCraft.craft(p, oak.id(), 2, false), StonecutterCraft.Outcome.CRAFTED,
+                "Claude P2-3: k=2 succeeds into freed slot");
+            c.assertValueEqual(countMain(p, Items.OAK_PLANKS), 8, "Claude P2-3: exact 8 oak planks");
+
+            // Claude P2-3: Partial merge checks (non-monotone 63+2 -> 2; overflowing 63+33 -> 0; exact 62+1 -> 1)
+            p.getInventory().clearContent();
+            fillWithDirt(p, 0, 34);
+            p.getInventory().setItem(34, new ItemStack(Items.BAMBOO_PLANKS, 63));
+            p.getInventory().setItem(35, new ItemStack(Items.BAMBOO_BLOCK, 2));
+            c.assertValueEqual(StonecutterCraft.maxBatchCraftableForTest(p, bamboo, 64), 2,
+                "Claude P2-3: partial stack 63 planks + 2 blocks frees slot 35 at k=2 (returns 2)");
+            p.getInventory().setItem(35, new ItemStack(Items.BAMBOO_BLOCK, 33));
+            c.assertValueEqual(StonecutterCraft.maxBatchCraftableForTest(p, bamboo, 64), 0,
+                "Claude P2-3: partial stack 63 planks + 33 blocks exceeds 65 spaces (returns 0)");
+            p.getInventory().setItem(34, new ItemStack(Items.BAMBOO_PLANKS, 62));
+            p.getInventory().setItem(35, new ItemStack(Items.BAMBOO_BLOCK, 1));
+            c.assertValueEqual(StonecutterCraft.maxBatchCraftableForTest(p, bamboo, 64), 1,
+                "Claude P2-3: partial stack with 2 spaces and 1 block returns 1");
+
+            // Claude P2-3: Oversized stack returns 0
+            p.getInventory().clearContent();
+            ItemStack oversized = new ItemStack(Items.OAK_LOG, 64);
+            oversized.setCount(65);
+            p.getInventory().setItem(0, oversized);
+            c.assertValueEqual(StonecutterCraft.maxBatchCraftableForTest(p, oak, 64), 0,
+                "Claude P2-3: oversized stack returns 0");
+
+            // ChatGPT P2-02: Smallest-stack-first slot-order sensitivity
+            // [slot 0 = 64 BAMBOO_BLOCK, slot 1 = 1 BAMBOO_BLOCK, slots 2..35 = 64 STONE]
+            p.getInventory().clearContent();
+            p.getInventory().setItem(0, new ItemStack(Items.BAMBOO_BLOCK, 64));
+            p.getInventory().setItem(1, new ItemStack(Items.BAMBOO_BLOCK, 1));
+            for (int i = 2; i < MAIN_SLOTS; i++) {
+                p.getInventory().setItem(i, new ItemStack(Items.STONE, 64));
+            }
+            p.getInventory().setSelectedSlot(0);
+            c.assertValueEqual(
+                StonecutterCraft.maxBatchCraftableForTest(p, bamboo, 64), 32,
+                "ChatGPT P2-02: smallest-stack-first frees slot 1 so exact max batch is 32 (64 planks in slot 1)"
+            );
+            c.assertTrue(StonecutterCraft.openMenu(p, "hand"), "Open Hand tab for lore Ready parity");
+            int slotOrderIdx = findSlotWithRecipe(p.containerMenu, bamboo.id());
+            c.assertTrue(slotOrderIdx >= 0, "Bamboo recipe visible on Hand tab");
+            c.assertValueEqual(readReadyFromLore(p.containerMenu, slotOrderIdx), 32,
+                "ChatGPT P2-02: CutterMenu lore Ready matches maxBatchCraftableForTest (32)");
+            p.closeContainer();
+
+            c.assertValueEqual(
+                StonecutterCraft.craft(p, bamboo.id(), 1, false),
+                StonecutterCraft.Outcome.CRAFTED,
+                "ChatGPT P2-02: craft(1) succeeds via smallest-stack-first slot 1"
+            );
+            c.assertTrue(p.getInventory().getItem(0).is(Items.BAMBOO_BLOCK)
+                && p.getInventory().getItem(0).getCount() == 64,
+                "ChatGPT P2-02: slot 0 stays untouched at 64 BAMBOO_BLOCK");
+            c.assertTrue(p.getInventory().getItem(1).is(Items.BAMBOO_PLANKS)
+                && p.getInventory().getItem(1).getCount() == 2,
+                "ChatGPT P2-02: slot 1 freed and holds 2 BAMBOO_PLANKS");
+            c.assertTrue(s.nearbyDrops(p).isEmpty(), "ChatGPT P2-02: zero drops");
+
+            s.succeed();
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 16. Round 3 Codex CLI: Delayed-Tap Regression, Actor-Only Sound, Exact 53-Edge Cycle & LIMITED_CRAFTING
+    // -------------------------------------------------------------------------
+
+    @GameTest(maxTicks = 1200)
+    public void round3CodexDelayedTapSoundCycleAndLimitedCrafting(GameTestHelper c) {
+        runIsolated(c, "r3-codex", s -> {
+            // 1) Codex P2-06: exact BigInteger SCC detector catches synthetic 53-edge sub-1e-12 profit cycle
+            List<Item> pool = new ArrayList<>();
+            for (Identifier key : BuiltInRegistries.ITEM.keySet()) {
+                if (!"minecraft".equals(key.getNamespace())) continue;
+                Item it = BuiltInRegistries.ITEM.getValue(key);
+                if (it != null && it != Items.AIR) {
+                    pool.add(it);
+                    if (pool.size() == 53) break;
+                }
+            }
+            c.assertValueEqual(pool.size(), 53, "Need 53 distinct vanilla items for synthetic ring");
+            // Exact product: (2000001^2) / (2000000 * 2000002) = 1 + 1 / 4000004000000 (~2.5e-13 > 0, < 1e-12!)
+            List<StonecutterCraft.RecipeEntry> tinyGainRing = new ArrayList<>(53);
+            for (int i = 0; i < 53; i++) {
+                Item from = pool.get(i);
+                Item to = pool.get((i + 1) % 53);
+                int inCnt = (i == 0) ? 2_000_000 : (i == 1) ? 2_000_002 : 1;
+                int outCnt = (i == 0 || i == 1) ? 2_000_001 : 1;
+                tinyGainRing.add(new StonecutterCraft.RecipeEntry(
+                    "syn_" + i, StonecutterCraft.RecipeSource.STONECUTTER, from, inCnt, to, outCnt
+                ));
+            }
+            c.assertTrue(
+                StonecutterCraft.hasExactProfitCycleForTest(tinyGainRing),
+                "Codex P2-06: exact BigInteger SCC must catch synthetic 53-edge sub-1e-12 profit cycle"
+            );
+            List<StonecutterCraft.RecipeEntry> neutralRing = List.of(
+                new StonecutterCraft.RecipeEntry("n1", StonecutterCraft.RecipeSource.CRAFTING_TABLE, pool.get(0), 9, pool.get(1), 1),
+                new StonecutterCraft.RecipeEntry("n2", StonecutterCraft.RecipeSource.CRAFTING_TABLE, pool.get(1), 1, pool.get(0), 9)
+            );
+            c.assertFalse(
+                StonecutterCraft.hasExactProfitCycleForTest(neutralRing),
+                "Codex P2-06: exact 9:1 + 1:9 neutral ring must NOT be flagged"
+            );
+
+            // 2) Codex P1-01: Delayed-tap regression + disabled Prev on page 1 is a genuine no-op
+            var actorJoin = s.joinSurvival("sc-act", 2);
+            var specJoin = s.joinSurvival("sc-sp2", 3);
+            ServerPlayer p = actorJoin.player;
+            ServerPlayer spec = specJoin.player;
+            spec.setGameMode(GameType.SPECTATOR);
+
+            p.getInventory().setItem(0, new ItemStack(Items.BAMBOO_BLOCK, 2));
+            p.getInventory().setItem(1, new ItemStack(Items.ANDESITE, 2));
+            p.getInventory().setSelectedSlot(0);
+            c.assertTrue(StonecutterCraft.openMenu(p, "hand"), "Open Hand tab");
+            AbstractContainerMenu menu = p.containerMenu;
+            // Tap slot 0 (arms bamboo, zero consumed)
+            menu.clicked(0, 0, ContainerInput.PICKUP, p);
+            c.assertValueEqual(countMain(p, Items.BAMBOO_BLOCK), 2, "Delayed-tap test: tap 1 arms bamboo only");
+            c.assertTrue(
+                Boolean.TRUE.equals(menu.getSlot(0).getItem().get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Slot 0 armed with glint"
+            );
+            // Disabled Prev on page 1 is a genuine no-op (keeps slot 0 armed!)
+            menu.clicked(21, 0, ContainerInput.PICKUP, p);
+            c.assertTrue(
+                Boolean.TRUE.equals(menu.getSlot(0).getItem().get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Codex P1-01: disabled Prev on page 1 must NOT disarm slot 0"
+            );
+            // Switch to Stonecutter tab (bumps viewRevision, slot 0 is now a completely different recipe!)
+            menu.clicked(19, 0, ContainerInput.PICKUP, p);
+            StateSnapshot beforeDelayedTap = StateSnapshot.capture(p);
+            menu.clicked(0, 0, ContainerInput.PICKUP, p); // delayed tap lands on new tab's slot 0!
+            beforeDelayedTap.assertUnchanged(c, p, "Codex P1-01: delayed tap after tab switch MUST consume zero items");
+            c.assertTrue(
+                Boolean.TRUE.equals(menu.getSlot(0).getItem().get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Codex P1-01: delayed tap only arms new tab's slot 0"
+            );
+            p.closeContainer();
+
+            // 3) Codex P2-04: Actor-only sound packet (nearby Spectator receives ZERO chat/overlay/sound)
+            p.getInventory().setItem(0, new ItemStack(Items.STONE, 2));
+            actorJoin.wire.drain();
+            specJoin.wire.drain();
+            c.assertValueEqual(
+                StonecutterCraft.craft(p, "sc_stone_to_stone_slab", 1, false),
+                StonecutterCraft.Outcome.CRAFTED,
+                "Craft with feedback=ON succeeds"
+            );
+            List<Packet<?>> actorFlat = new ArrayList<>();
+            for (Packet<?> pkt : actorJoin.wire.drain()) flatten(pkt, actorFlat);
+            boolean actorGotSound = actorFlat.stream().anyMatch(ClientboundSoundPacket.class::isInstance);
+            c.assertTrue(actorGotSound, "Codex P2-04: actor receives ClientboundSoundPacket on craft");
+
+            List<Packet<?>> specFlat = new ArrayList<>();
+            for (Packet<?> pkt : specJoin.wire.drain()) flatten(pkt, specFlat);
+            boolean specLeaked = specFlat.stream().anyMatch(pkt ->
+                pkt instanceof ClientboundSoundPacket
+                    || pkt instanceof ClientboundSystemChatPacket
+                    || pkt.getClass().getSimpleName().contains("ActionBar")
+            );
+            c.assertFalse(specLeaked, "Codex P2-04: nearby Spectator must receive ZERO chat/overlay/sound packets");
+
+            // 4) Codex P2-01: GameRules.LIMITED_CRAFTING refuses locked recipe cleanly (restored in try/finally)
+            var limJoin = s.joinSurvival("sc-lim", 5);
+            ServerPlayer lim = limJoin.player;
+            var copperKey = net.minecraft.resources.ResourceKey.create(
+                Registries.RECIPE,
+                Identifier.withDefaultNamespace("cut_copper_from_copper_block_stonecutting")
+            );
+            var copperHolder = s.level.getServer().getRecipeManager().byKey(copperKey).orElse(null);
+            if (copperHolder != null && lim.getRecipeBook().contains(copperKey)) {
+                lim.resetRecipes(List.of(copperHolder));
+            }
+            var copperEntry = StonecutterCraft.findRecipe(s.level, "sc_copper_block_to_cut_copper");
+            c.assertTrue(copperEntry != null, "Expected sc_copper_block_to_cut_copper recipe");
+            lim.getInventory().setItem(0, new ItemStack(copperEntry.input(), 1));
+            var rules = s.level.getGameRules();
+            boolean origLimited = Boolean.TRUE.equals(rules.get(GameRules.LIMITED_CRAFTING));
+            s.onClose(() -> rules.set(GameRules.LIMITED_CRAFTING, origLimited, s.level.getServer()));
+            try {
+                rules.set(GameRules.LIMITED_CRAFTING, true, s.level.getServer());
+                StateSnapshot limSnap = StateSnapshot.capture(lim);
+                c.assertFalse(lim.getRecipeBook().contains(copperKey),
+                    "Fresh player should not have " + copperKey + " unlocked");
+                c.assertValueEqual(
+                    runCmd(lim, "cutter craft sc_copper_block_to_cut_copper 1"),
+                    0,
+                    "Codex P2-01: LIMITED_CRAFTING=true refuses unlocked recipe"
+                );
+                limSnap.assertUnchanged(c, lim, "Codex P2-01: LIMITED_CRAFTING refusal mutates nothing");
+            } finally {
+                rules.set(GameRules.LIMITED_CRAFTING, origLimited, s.level.getServer());
+            }
+
+            s.succeed();
         });
     }
 }

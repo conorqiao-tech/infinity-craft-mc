@@ -13,7 +13,7 @@ Source: [`StonecutterCraft.java`](../java/src/main/java/dev/convergence/Stonecut
 
 ## Two Recipe Sources (Dynamic, Zero Hardcoded Yields)
 
-**Zero yield tables are hardcoded.** Every ratio is read dynamically from the server's live `RecipeManager` at runtime and checked to ensure zero round-trip duplication loops. The workshop strictly separates and labels its two vanilla recipe sources everywhere in the menu and chat listings:
+**Zero yield tables are hardcoded.** Every ratio is read dynamically from the server's live `RecipeManager` at runtime. Only `minecraft:`-namespace recipes with plain vanilla `minecraft:` items are exposed, and exact rational (`BigInteger`) strongly connected component (SCC) cycle pruning guarantees zero profitable cycles (`> 1`). At commit time, the original `ResourceKey<Recipe<?>>`, live recipe matching, empty crafting remainders, assembled output, and `GameRules.LIMITED_CRAFTING` authorization are all re-validated before anything mutates. The workshop strictly separates and labels its two vanilla recipe sources everywhere in the menu and chat listings:
 
 1. **Stonecutter recipes (`sc_*`, labeled `[Stonecutter]`):**
    - Loaded dynamically from `RecipeType.STONECUTTING`.
@@ -43,13 +43,16 @@ Every menu click action has an identical command fallback for Bedrock/Geyser and
 
 - **In-place icon updates & clear source badges:** switching tabs or pages updates icons inside the existing 27-slot chest menu instead of closing and reopening the screen, avoiding Bedrock/Geyser close/reopen churn. Each recipe item displays explicit `[Stonecutter]` or `[Crafting Table]` badge lines in its lore so the vanilla source is unmistakable.
 - **Pinned recipe slots after crafting:** recipe slots stay **pinned in place** after crafting, toggles, or refusals—updating only `Ready: <n>x` counts until the player explicitly switches tabs or pages—preventing rapid double-clicks or iPad double-taps from accidentally triggering a substituted recipe.
-- **Strict click & cursor rules:**
-  - **Left-click (`PICKUP`):** crafts `1x`.
+- **Strict click, two-tap confirmation & cursor rules:**
+  - **Two-tap armed confirmation (`CutterMenu`):** recipe slots accept left-click (`button == 0`) with an **armed-then-confirm** flow bound to `(slot, recipeId, quantity, viewRevision)`. The first tap arms and highlights the slot with exact cost, output, and shortage lore; the second tap executes the craft. Switching tabs, changing pages, or cycling batch mode increments `viewRevision` and disarms so delayed taps never consume the wrong ingredient.
+  - **Left-click (`PICKUP`):** arms/confirms crafting the selected batch size (`1x` by default, or up to `8x` / `64x` after cycling slot `22`).
   - **Shift-click (`QUICK_MOVE`):** crafts a batch up to `8x`.
+  - **Touch-friendly batch-mode button (slot `22`):** `Batch: 1x / 8x / 64x · Tap to Cycle` lets Bedrock/iPad touch players without shift-click craft up to `8x` or `64x` in a single confirmed tap (`PICKUP`). Use `/cutter craft <recipe> <count>` as the command equivalent.
+  - **Disabled navigation buttons:** Prev/Next buttons at page boundaries are inert no-ops.
   - **Empty cursor required** across both menu clicks and command crafting paths.
   - Refuses `SWAP`, `THROW`, `CLONE`, `PICKUP_ALL`, and drag/outside actions, calling `resetQuickCraft()` and sending a full remote state resync after every refusal.
-- **Sound feedback:** plays a subtle vanilla stonecutter sound on successful crafts when `feedback` is `ON`. Refusals and Spectators stay silent.
-- **Stonecutter shortcut:** when `shortcut` is `ON`, **Sneak + Right-Click** a placed vanilla Stonecutter with an **empty main hand** opens the Workshop Menu. Normal (non-sneak) clicks and clicks while holding any item pass through untouched to vanilla.
+- **Actor-only sound feedback:** plays a subtle vanilla stonecutter sound (`UI_STONECUTTER_TAKE_RESULT`) via an actor-only sound packet on successful crafts when `feedback` is `ON`, so nearby Spectators and other players stay silent. Refusals stay silent as well.
+- **Stonecutter shortcut:** when `shortcut` is `ON`, **Sneak + Right-Click** a placed vanilla Stonecutter with **both main hand and off-hand empty** opens the Workshop Menu, so off-hand torches or blocks never trigger accidental placement as the menu opens. Normal (non-sneak) clicks and clicks while holding any item in either hand pass through untouched to vanilla.
 
 ## Anti-Dupe, Anti-Loss, Mode Isolation & Persistence
 
