@@ -56,6 +56,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -834,7 +835,8 @@ public class CampfireHearthGameTests {
         run(c, s -> {
             s.ensureNormalDifficulty();
             BlockPos campfire = s.setCampfire(4, 2, 2, Blocks.CAMPFIRE, true, false);
-            ServerPlayer p = s.joinSurvivor("hr-spatial", 2).player;
+            var jSpatial = s.joinSurvivor("hr-spatial", 2);
+            ServerPlayer p = jSpatial.player;
             c.assertValueEqual(CampfireHearth.findNearbyLitCampfire(p), campfire,
                 "In-border lit campfire discovered");
 
@@ -900,6 +902,28 @@ public class CampfireHearthGameTests {
                 "y = -2049 rejected by isWithinPackedBounds");
             c.assertFalse(CampfireHearth.isCandidateAllowed(p, s.level, new BlockPos(30_000_000, 64, 0)),
                 "isCandidateAllowed rejects out-of-packed-bounds position");
+
+            // Spawn-protection read-only Overworld spawn campfire check for non-OP Survivor.
+            c.assertFalse(GameModes.operator(p), "Test player must be non-OP for spawn-protection check");
+            LevelData.RespawnData prevRespawn = s.server.getRespawnData();
+            BlockState beforeSpawnFire = s.level.getBlockState(campfire);
+            try {
+                s.server.setRespawnData(LevelData.RespawnData.of(s.level.dimension(), campfire, 0.0F, 0.0F));
+                CmdOutcome spawnStatus = s.runPlayerCmd(jSpatial, "hearth status");
+                String spawnStatusText = String.join(" ", spawnStatus.chat());
+                c.assertTrue(spawnStatusText.contains("campfire") && spawnStatusText.contains("m")
+                    && !spawnStatusText.contains("no campfire"),
+                    "Non-OP /hearth status near Overworld spawn campfire reports distance, got: " + spawnStatusText);
+
+                CmdOutcome spawnRest = s.runPlayerCmd(jSpatial, "hearth rest");
+                c.assertValueEqual(spawnRest.result(), 1,
+                    "Non-OP /hearth rest succeeds near Overworld spawn campfire");
+                assertRegenComfort(c, p, "Overworld spawn campfire comfort");
+                c.assertValueEqual(s.level.getBlockState(campfire), beforeSpawnFire,
+                    "Spawn campfire block state remains completely unchanged (read-only)");
+            } finally {
+                s.server.setRespawnData(prevRespawn);
+            }
             s.succeed();
         });
     }
@@ -1360,6 +1384,8 @@ public class CampfireHearthGameTests {
             // [P1-X02] Attacking owned tamed Wolf must not trigger a false combat lock.
             Wolf ownedWolf = s.spawnWolf(5.5, 2.0, 2.5);
             ownedWolf.tame(p);
+            c.assertTrue(ownedWolf.isTame() && ownedWolf.isOwnedBy(p),
+                "Wolf is tamed and owned by player");
             AttackEntityCallback.EVENT.invoker().interact(
                 p, s.level, InteractionHand.MAIN_HAND, ownedWolf, null);
             c.assertFalse(CampfireHearth.isCombatLocked(p),
@@ -1576,6 +1602,100 @@ public class CampfireHearthGameTests {
                         "HARDCORE combat lock does not leak to SURVIVAL");
                     s.succeed();
                 }));
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void verticalRadiusBoundsProtectedAreaMessagesAndRecordCombatSafety(GameTestHelper c) {
+        run(c, s -> {
+            s.ensureNormalDifficulty();
+
+            // [ChatGPT R2 P2-09] Vertical radius rejection (dy = -3 <= 4.5m Euclidean) vs dy = -2 allowed.
+            var jVert = s.joinSurvivor("hr-vert", 8);
+            ServerPlayer vp = jVert.player;
+            BlockPos origin = c.absolutePos(BlockPos.ZERO);
+            vp.connection.teleport(origin.getX() + 8.5, origin.getY() + 5.0, origin.getZ() + 2.5, 0.0F, 0.0F);
+            jVert.drain();
+            BlockPos belowCampfire = s.setCampfire(8, 2, 2, Blocks.CAMPFIRE, true, false);
+            c.assertFalse(CampfireHearth.isWithinHearthRange(vp, belowCampfire),
+                "Campfire 3 blocks below (dy=-3) rejected by isWithinHearthRange");
+            c.assertTrue(CampfireHearth.findNearbyLitCampfire(vp) == null,
+                "Campfire 3 blocks below ignored by findNearbyLitCampfire");
+            c.assertFalse(CampfireHearth.applyComfort(vp, belowCampfire, false),
+                "Campfire 3 blocks below rejected by applyComfort");
+            vp.setShiftKeyDown(true);
+            vp.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            vp.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            InteractionResult vertClick = UseBlockCallback.EVENT.invoker().interact(
+                vp, s.level, InteractionHand.MAIN_HAND, hitAt(belowCampfire));
+            c.assertValueEqual(vertClick, InteractionResult.PASS,
+                "Sneak + empty-hand click on campfire 3 blocks below returns PASS");
+            c.assertFalse(GameModes.state(vp).contains(CampfireHearth.STATE_KEY),
+                "Vertical-radius refusals wrote zero NBT");
+            c.assertFalse(vp.hasEffect(MobEffects.REGENERATION),
+                "Vertical-radius refusals applied zero Regeneration");
+
+            BlockPos within2 = s.setCampfire(8, 3, 2, Blocks.CAMPFIRE, true, false);
+            c.assertTrue(CampfireHearth.isWithinHearthRange(vp, within2),
+                "Campfire 2 blocks below (dy=-2) accepted by isWithinHearthRange");
+
+            // [Claude R2 P2] Protected / no-mayInteract campfire message clarity.
+            s.set(8, 2, 2, Blocks.AIR.defaultBlockState());
+            s.set(8, 3, 2, Blocks.AIR.defaultBlockState());
+            BlockPos protFire = s.setCampfire(4, 2, 2, Blocks.CAMPFIRE, true, false);
+            var jProt = s.joinSurvivor("hr-prot", 2);
+            ServerPlayer pp = jProt.player;
+            CampfireHearth.InteractionChecker denyAll = (pl, lvl, pos) -> false;
+
+            CampfireHearth.NearbyCampfire scan = CampfireHearth.scanNearbyLitCampfire(pp, denyAll);
+            c.assertTrue(scan != null, "scanNearbyLitCampfire detects protected campfire");
+            c.assertTrue(scan.protectedArea(), "Detected campfire flagged protectedArea=true");
+            c.assertValueEqual(scan.pos(), protFire, "Detected protected campfire pos matches");
+
+            jProt.drain();
+            int restResult = CampfireHearth.restCommand(pp, denyAll);
+            c.assertValueEqual(restResult, 0, "restCommand returns 0 for protected campfire");
+            List<String> pc = new ArrayList<>(), po = new ArrayList<>();
+            jProt.wire.drain().forEach(pkt -> collectSystemMessages(pkt, pc, po));
+            String restChat = String.join(" ", pc);
+            c.assertTrue(restChat.contains("Campfire Hearth: nearby campfire is in a protected area."),
+                "Protected restCommand explains protected area, got: " + restChat);
+            c.assertFalse(restChat.contains("within 4") || restChat.contains("move within"),
+                "Protected restCommand does not tell player to move closer");
+            c.assertFalse(GameModes.state(pp).contains(CampfireHearth.STATE_KEY),
+                "Protected restCommand wrote zero NBT");
+            c.assertFalse(pp.hasEffect(MobEffects.REGENERATION),
+                "Protected restCommand granted zero Regeneration");
+
+            jProt.drain();
+            int statusResult = CampfireHearth.showStatus(pp, denyAll);
+            c.assertValueEqual(statusResult, 1, "showStatus returns 1 for protected campfire");
+            pc.clear();
+            po.clear();
+            jProt.wire.drain().forEach(pkt -> collectSystemMessages(pkt, pc, po));
+            String statusChat = String.join(" ", pc);
+            c.assertTrue(statusChat.contains("protected campfire") && !statusChat.contains("no campfire"),
+                "Protected showStatus reports protected campfire, got: " + statusChat);
+
+            // [ChatGPT R2 P2-05] recordCombat safety under mode/world mismatch & wrong-type active NBT.
+            String prevActive = GameModes.state(pp).getStringOr("active", GameModes.Mode.SURVIVAL.name());
+            try {
+                CampfireHearth.clearTransientState(pp.getUUID());
+                GameModes.state(pp).putString("active", GameModes.Mode.CREATIVE.name());
+                CampfireHearth.recordCombat(pp);
+                c.assertFalse(CampfireHearth.isCombatLocked(pp, GameModes.Mode.SURVIVAL),
+                    "recordCombat under CREATIVE/SURVIVAL mismatch does not lock SURVIVAL");
+                c.assertFalse(CampfireHearth.isCombatLocked(pp, GameModes.Mode.CREATIVE),
+                    "recordCombat under CREATIVE/SURVIVAL mismatch does not lock CREATIVE");
+
+                GameModes.state(pp).putInt("active", 42);
+                CampfireHearth.recordCombat(pp);
+                c.assertFalse(CampfireHearth.isCombatLocked(pp, GameModes.Mode.SURVIVAL),
+                    "recordCombat under wrong-type active IntTag does not lock SURVIVAL");
+            } finally {
+                GameModes.state(pp).putString("active", prevActive);
+            }
+            s.succeed();
         });
     }
 }

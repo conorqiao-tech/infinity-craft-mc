@@ -92,10 +92,22 @@ final class CampfireHearth {
         "convergence:survival");
     private static final String HARDCORE_DIMENSION = "convergence:hardcore";
 
+    private static final String PROTECTED_AREA_MSG = "Campfire Hearth: nearby campfire is in a protected area.";
+
     @FunctionalInterface
     interface EffectApplier {
         boolean apply(ServerPlayer player, MobEffectInstance effect);
     }
+
+    @FunctionalInterface
+    interface InteractionChecker {
+        boolean mayInteract(ServerPlayer player, ServerLevel level, BlockPos pos);
+    }
+
+    record NearbyCampfire(BlockPos pos, boolean protectedArea) {}
+
+    private static final InteractionChecker DEFAULT_INTERACTION_CHECKER =
+        (p, level, pos) -> level.mayInteract(p, pos) && p.mayInteract(level, pos);
 
     record Settings(boolean enabled, Map<String, Long> cooldowns) {
         Settings {
@@ -178,14 +190,18 @@ final class CampfireHearth {
                 return InteractionResult.PASS;
             }
             BlockPos pos = hit.getBlockPos();
-            if (!isCandidateAllowed(sp, level, pos)) {
+            if (!isWithinHearthRange(sp, pos)
+                || !isWithinPackedBounds(pos)
+                || !level.isInWorldBounds(pos)
+                || !level.getWorldBorder().isWithinBounds(pos)
+                || !isChunkLoaded(level, pos)
+                || !isLitCampfire(level.getBlockState(pos))) {
                 return InteractionResult.PASS;
             }
-            if (!isLitCampfire(level.getBlockState(pos))) {
-                return InteractionResult.PASS;
-            }
-            double distSqr = sp.position().distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-            if (distSqr > MAX_DISTANCE_SQR) {
+            if (!DEFAULT_INTERACTION_CHECKER.mayInteract(sp, level, pos)) {
+                if (hasLineOfSight(sp, level, pos)) {
+                    notifyRefusal(sp, mode, PROTECTED_AREA_MSG);
+                }
                 return InteractionResult.PASS;
             }
             return attemptRestAt(sp, pos) ? InteractionResult.SUCCESS : InteractionResult.PASS;
@@ -607,13 +623,23 @@ final class CampfireHearth {
             && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
     }
 
+    static boolean isWithinHearthRange(ServerPlayer p, BlockPos pos) {
+        if (p == null || pos == null) return false;
+        BlockPos origin = p.blockPosition();
+        if (Math.abs(pos.getX() - origin.getX()) > HEARTH_RADIUS
+            || Math.abs(pos.getY() - origin.getY()) > HEARTH_VERTICAL_RADIUS
+            || Math.abs(pos.getZ() - origin.getZ()) > HEARTH_RADIUS) {
+            return false;
+        }
+        return p.position().distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) <= MAX_DISTANCE_SQR;
+    }
+
     static boolean isCandidateAllowed(ServerPlayer p, ServerLevel level, BlockPos pos) {
         return isWithinPackedBounds(pos)
             && level.isInWorldBounds(pos)
             && level.getWorldBorder().isWithinBounds(pos)
             && isChunkLoaded(level, pos)
-            && level.mayInteract(p, pos)
-            && p.mayInteract(level, pos);
+            && DEFAULT_INTERACTION_CHECKER.mayInteract(p, level, pos);
     }
 
     static boolean isLitCampfire(BlockState state) {
@@ -650,34 +676,51 @@ final class CampfireHearth {
         return hit instanceof BlockHitResult bhr && bhr.getBlockPos().equals(pos);
     }
 
-    static BlockPos findNearbyLitCampfire(ServerPlayer p) {
+    static NearbyCampfire scanNearbyLitCampfire(ServerPlayer p, InteractionChecker checker) {
         if (!isCurrentPlayer(p)) return null;
+        InteractionChecker interaction = checker != null ? checker : DEFAULT_INTERACTION_CHECKER;
         ServerLevel level = p.level();
         BlockPos origin = p.blockPosition();
         Vec3 playerPos = p.position();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        BlockPos bestPos = null;
-        double bestDistSqr = MAX_DISTANCE_SQR + 1.0E-9;
+        BlockPos bestInteractable = null;
+        double bestInteractableDistSqr = MAX_DISTANCE_SQR + 1.0E-9;
+        BlockPos bestProtected = null;
+        double bestProtectedDistSqr = MAX_DISTANCE_SQR + 1.0E-9;
 
         for (int dy = -HEARTH_VERTICAL_RADIUS; dy <= HEARTH_VERTICAL_RADIUS; dy++) {
             for (int dx = -HEARTH_RADIUS; dx <= HEARTH_RADIUS; dx++) {
                 for (int dz = -HEARTH_RADIUS; dz <= HEARTH_RADIUS; dz++) {
                     cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    if (!isWithinHearthRange(p, cursor)) continue;
                     double distSqr = playerPos.distanceToSqr(
                         cursor.getX() + 0.5, cursor.getY() + 0.5, cursor.getZ() + 0.5);
-                    if (distSqr > MAX_DISTANCE_SQR || distSqr >= bestDistSqr) continue;
+                    if (bestInteractable != null && distSqr >= bestInteractableDistSqr) continue;
                     if (!isWithinPackedBounds(cursor) || !level.isInWorldBounds(cursor)
                         || !level.getWorldBorder().isWithinBounds(cursor)) continue;
                     if (!isChunkLoaded(level, cursor)) continue;
                     if (!isLitCampfire(level.getBlockState(cursor))) continue;
-                    if (!level.mayInteract(p, cursor) || !p.mayInteract(level, cursor)) continue;
                     if (!hasLineOfSight(p, level, cursor)) continue;
-                    bestDistSqr = distSqr;
-                    bestPos = cursor.immutable();
+                    if (interaction.mayInteract(p, level, cursor)) {
+                        if (distSqr < bestInteractableDistSqr) {
+                            bestInteractableDistSqr = distSqr;
+                            bestInteractable = cursor.immutable();
+                        }
+                    } else if (bestInteractable == null && distSqr < bestProtectedDistSqr) {
+                        bestProtectedDistSqr = distSqr;
+                        bestProtected = cursor.immutable();
+                    }
                 }
             }
         }
-        return bestPos;
+        if (bestInteractable != null) return new NearbyCampfire(bestInteractable, false);
+        if (bestProtected != null) return new NearbyCampfire(bestProtected, true);
+        return null;
+    }
+
+    static BlockPos findNearbyLitCampfire(ServerPlayer p) {
+        NearbyCampfire found = scanNearbyLitCampfire(p, DEFAULT_INTERACTION_CHECKER);
+        return found != null && !found.protectedArea() ? found.pos() : null;
     }
 
     // ---- Tick & Comfort Application -----------------------------------------------------------
@@ -729,8 +772,7 @@ final class CampfireHearth {
         ServerLevel level = p.level();
         if (!isCandidateAllowed(p, level, campfirePos)
             || !isLitCampfire(level.getBlockState(campfirePos))
-            || p.position().distanceToSqr(campfirePos.getX() + 0.5, campfirePos.getY() + 0.5, campfirePos.getZ() + 0.5)
-                > MAX_DISTANCE_SQR
+            || !isWithinHearthRange(p, campfirePos)
             || !hasLineOfSight(p, level, campfirePos)) {
             return false;
         }
@@ -796,6 +838,10 @@ final class CampfireHearth {
     // ---- Commands (Java & Bedrock/Geyser Friendly) --------------------------------------------
 
     static int restCommand(ServerPlayer p) {
+        return restCommand(p, DEFAULT_INTERACTION_CHECKER);
+    }
+
+    static int restCommand(ServerPlayer p, InteractionChecker checker) {
         if (!isCurrentPlayer(p) || p.isSpectator() || !ServerMenu.allowed(p)) return 0;
         GameModes.Mode mode = safeMode(p);
         String reason = refusalReason(p);
@@ -807,12 +853,16 @@ final class CampfireHearth {
             notifyRefusal(p, mode, "Hearth · stronger Regen already active.");
             return 0;
         }
-        BlockPos campfirePos = findNearbyLitCampfire(p);
-        if (campfirePos == null) {
+        NearbyCampfire found = scanNearbyLitCampfire(p, checker);
+        if (found == null) {
             notifyRefusal(p, mode, "Hearth · need lit campfire within 4m.");
             return 0;
         }
-        return applyComfort(p, campfirePos, false) ? 1 : 0;
+        if (found.protectedArea()) {
+            notifyRefusal(p, mode, PROTECTED_AREA_MSG);
+            return 0;
+        }
+        return applyComfort(p, found.pos(), false) ? 1 : 0;
     }
 
     static int setEnabled(ServerPlayer p, boolean enabled) {
@@ -866,6 +916,10 @@ final class CampfireHearth {
     }
 
     static int showStatus(ServerPlayer p) {
+        return showStatus(p, DEFAULT_INTERACTION_CHECKER);
+    }
+
+    static int showStatus(ServerPlayer p, InteractionChecker checker) {
         if (!isCurrentPlayer(p) || p.isSpectator() || !ServerMenu.allowed(p)) return 0;
         if (!writable(p)) {
             notifyPlayer(p, "Campfire Hearth OFF · saved data invalid (preserved).");
@@ -903,12 +957,15 @@ final class CampfireHearth {
             } else {
                 detail = "ready";
             }
-            BlockPos near = findNearbyLitCampfire(p);
-            if (near != null && isChunkLoaded(level, near)) {
+            NearbyCampfire found = scanNearbyLitCampfire(p, checker);
+            if (found != null && !found.protectedArea() && isChunkLoaded(level, found.pos())) {
+                BlockPos near = found.pos();
                 boolean soul = level.getBlockState(near).is(Blocks.SOUL_CAMPFIRE);
                 double dist = Math.sqrt(p.position().distanceToSqr(
                     near.getX() + 0.5, near.getY() + 0.5, near.getZ() + 0.5));
                 nearText = (soul ? "soul " : "campfire ") + String.format(Locale.ROOT, "%.1f", dist) + "m";
+            } else if (found != null && found.protectedArea()) {
+                nearText = "protected campfire";
             } else {
                 nearText = "no campfire";
             }
