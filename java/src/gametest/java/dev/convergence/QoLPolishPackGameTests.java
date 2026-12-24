@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -159,18 +160,25 @@ public class QoLPolishPackGameTests {
     private static List<String> drainMessages(NativeSessionFixture.Joined joined, boolean overlayOnly) {
         List<String> out = new ArrayList<>();
         for (Packet<?> packet : joined.wire.drain()) {
-            collectMessages(packet, overlayOnly, out);
+            collectMessages(packet, overlayOnly, false, out);
         }
         return out;
     }
 
-    private static void collectMessages(Packet<?> packet, boolean overlayOnly, List<String> out) {
+    private static void drainChatAndOverlay(NativeSessionFixture.Joined joined, List<String> chat, List<String> overlay) {
+        for (Packet<?> packet : joined.wire.drain()) {
+            collectMessages(packet, false, true, chat);
+            collectMessages(packet, true, false, overlay);
+        }
+    }
+
+    private static void collectMessages(Packet<?> packet, boolean overlayOnly, boolean chatOnly, List<String> out) {
         if (packet instanceof ClientboundBundlePacket bundle) {
-            bundle.subPackets().forEach(sub -> collectMessages(sub, overlayOnly, out));
+            bundle.subPackets().forEach(sub -> collectMessages(sub, overlayOnly, chatOnly, out));
         } else if (packet instanceof ClientboundSystemChatPacket chat) {
-            if (!overlayOnly || chat.overlay()) {
-                out.add(chat.content().getString());
-            }
+            if (overlayOnly && !chat.overlay()) return;
+            if (chatOnly && chat.overlay()) return;
+            out.add(chat.content().getString());
         }
     }
 
@@ -256,6 +264,15 @@ public class QoLPolishPackGameTests {
                         "Slot " + slot + " lore includes command hint");
                 }
 
+                // Clicking GUIDE_SLOT updates in place with a Last: feedback line in its lore.
+                menu.clicked(QoLPolishPack.GUIDE_SLOT, 0, ContainerInput.PICKUP, p);
+                c.assertTrue(p.containerMenu == menu, "Guide click keeps menu open");
+                c.assertTrue(menu.getCarried().isEmpty(), "Guide click never steals item");
+                c.assertFalse(menu.notice.isEmpty(), "Guide click sets menu.notice");
+                List<String> guideLore = slotLore(menu, QoLPolishPack.GUIDE_SLOT);
+                c.assertTrue(guideLore.stream().anyMatch(l -> l.startsWith("Last: ")),
+                    "Guide slot lore displays Last: feedback line, got: " + guideLore);
+
                 // Clicking every feature icon and text summary updates in place without closing/reopening.
                 for (QoLPolishPack.Feature f : QoLPolishPack.Feature.values()) {
                     menu.clicked(f.slot, 0, ContainerInput.PICKUP, p);
@@ -282,19 +299,55 @@ public class QoLPolishPackGameTests {
                 if (p.containerMenu != p.inventoryMenu) p.closeContainer();
             }
 
-            // Crossplay text, status, help, and idempotent no-op compact off must trigger ZERO saves/mutations.
+            // Crossplay text, summary alias, status, help, and idempotent no-op compact off must trigger ZERO saves/mutations.
             joined.wire.drain();
             c.assertValueEqual(command(p, "qolpanel text"), 1, "/qolpanel text succeeds without opening GUI");
             c.assertTrue(p.containerMenu == p.inventoryMenu, "/qolpanel text leaves player without open GUI");
-            c.assertValueEqual(command(p, "qolpanel status"), 1, "/qolpanel status succeeds without opening GUI");
-            c.assertValueEqual(command(p, "qolpanel help"), 1, "/qolpanel help succeeds");
-            c.assertValueEqual(command(p, "qolpanel compact off"), 1, "Idempotent no-op /qolpanel compact off succeeds");
+            List<String> textChat = new ArrayList<>();
+            List<String> textOverlay = new ArrayList<>();
+            drainChatAndOverlay(joined, textChat, textOverlay);
+            c.assertFalse(textChat.isEmpty(), "/qolpanel text emits chat summary");
+            c.assertTrue(textChat.size() >= 2, "/qolpanel text emits concise grouped chat lines (>= 2), got: " + textChat);
+            for (String line : textChat) assertCleanText(c, line, "Text chat output");
+            for (String line : textOverlay) assertCleanText(c, line, "Text overlay output");
 
-            List<String> allChat = drainMessages(joined, false);
-            c.assertFalse(allChat.isEmpty(), "Text/status/help commands send sanitized chat output");
-            for (String line : allChat) {
-                assertCleanText(c, line, "Chat output");
-            }
+            c.assertValueEqual(command(p, "qolpanel summary"), 1, "/qolpanel summary alias succeeds without opening GUI");
+            c.assertTrue(p.containerMenu == p.inventoryMenu, "/qolpanel summary leaves player without open GUI");
+            List<String> summaryChat = new ArrayList<>();
+            List<String> summaryOverlay = new ArrayList<>();
+            drainChatAndOverlay(joined, summaryChat, summaryOverlay);
+            c.assertValueEqual(summaryChat, textChat, "/qolpanel summary emits exact same sanitized summary as /qolpanel text");
+            c.assertValueEqual(summaryOverlay, textOverlay, "/qolpanel summary emits exact same overlay as /qolpanel text");
+            for (String line : summaryChat) assertCleanText(c, line, "Summary chat output");
+            for (String line : summaryOverlay) assertCleanText(c, line, "Summary overlay output");
+
+            c.assertValueEqual(command(p, "qolpanel status"), 1, "/qolpanel status succeeds without opening GUI");
+            List<String> statusChat = drainMessages(joined, false);
+            c.assertFalse(statusChat.isEmpty(), "/qolpanel status emits chat output");
+            for (String line : statusChat) assertCleanText(c, line, "Status chat output");
+
+            c.assertValueEqual(command(p, "qolpanel help"), 1, "/qolpanel help succeeds");
+            List<String> helpChat = drainMessages(joined, false);
+            c.assertFalse(helpChat.isEmpty(), "/qolpanel help emits chat output");
+            for (String line : helpChat) assertCleanText(c, line, "Help chat output");
+            String helpJoined = String.join(" ", helpChat);
+            c.assertTrue(helpJoined.contains("CommunityEssentials") && helpJoined.contains("/qol"),
+                "/qolpanel help explicitly attributes /qol to CommunityEssentials, got: " + helpJoined);
+            c.assertTrue(helpJoined.contains("summary"),
+                "/qolpanel help lists summary alias, got: " + helpJoined);
+
+            c.assertValueEqual(command(p, "qolpanel compact off"), 1, "Idempotent no-op /qolpanel compact off succeeds");
+            List<String> noopChat = new ArrayList<>();
+            List<String> noopOverlay = new ArrayList<>();
+            drainChatAndOverlay(joined, noopChat, noopOverlay);
+            c.assertFalse(noopChat.isEmpty(), "No-op /qolpanel compact off emits chat confirmation");
+            c.assertFalse(noopOverlay.isEmpty(), "No-op /qolpanel compact off emits overlay confirmation");
+            for (String line : noopChat) assertCleanText(c, line, "No-op compact off chat");
+            for (String line : noopOverlay) assertCleanText(c, line, "No-op compact off overlay");
+            c.assertTrue(noopChat.stream().anyMatch(m -> m.toLowerCase(Locale.ROOT).contains("unchanged")),
+                "No-op /qolpanel compact off chat uses unified 'unchanged' wording, got: " + noopChat);
+            c.assertTrue(noopOverlay.stream().anyMatch(m -> m.toLowerCase(Locale.ROOT).contains("unchanged")),
+                "No-op /qolpanel compact off overlay uses unified 'unchanged' wording, got: " + noopOverlay);
             String summary = QoLPolishPack.formatSummaryText(p, GameModes.Mode.SURVIVAL);
             assertCleanText(c, summary, "Summary text");
             c.assertTrue(summary.contains("Compact: OFF"), "Summary shows explicit Compact: OFF");
@@ -306,9 +359,9 @@ public class QoLPolishPackGameTests {
 
             // Zero keys created and zero disk writes performed for read-only + no-op operations.
             c.assertValueEqual(GameModes.state(p), stateBefore,
-                "Read-only panel, icon clicks, text/status/help, and no-op compact off mutate zero NBT");
+                "Read-only panel, icon clicks, text/summary/status/help, and no-op compact off mutate zero NBT");
             assertDiskSnapshotEqual(c, diskBefore, readFileOrNull(saveFile),
-                "Read-only panel and no-op compact off trigger zero disk saves");
+                "Read-only panel, summary, and no-op compact off trigger zero disk saves");
 
             // /qolpanel open alias also opens cleanly.
             c.assertValueEqual(command(p, "qolpanel open"), 1, "/qolpanel open opens menu");
@@ -658,8 +711,17 @@ public class QoLPolishPackGameTests {
                 fsMode.put("compact", StringTag.valueOf("yes"));
                 fixedStr.put("hardcore", fsMode);
 
+                CompoundTag emptyActiveMode = new CompoundTag();
+                emptyActiveMode.putInt("format", 1);
+                emptyActiveMode.put("hardcore", new CompoundTag());
+
+                CompoundTag emptyInactiveMode = new CompoundTag();
+                emptyInactiveMode.putInt("format", 1);
+                emptyInactiveMode.put("survival", new CompoundTag());
+
                 List<Tag> malformedCases = List.of(
-                    futureFmt, fixedInt, fixedByte2, fixedStr, unknownMode, extraSubKey, StringTag.valueOf("bad")
+                    futureFmt, fixedInt, fixedByte2, fixedStr, unknownMode, extraSubKey,
+                    emptyActiveMode, emptyInactiveMode, StringTag.valueOf("bad")
                 );
                 for (int i = 0; i < malformedCases.size(); i++) {
                     Tag bad = malformedCases.get(i);
@@ -758,6 +820,15 @@ public class QoLPolishPackGameTests {
                 c.assertValueEqual(command(p, "qolpanel"), 0, "Corrupt mode string caught safely");
                 c.assertValueEqual(command(p, "qolpanel text"), 0, "Corrupt mode string caught safely for text");
                 c.assertValueEqual(command(p, "qolpanel compact"), 0, "Corrupt mode string caught safely for compact");
+
+                // Non-string active tag (e.g. IntTag) fails safeMode/usable and returns 0 on all commands.
+                GameModes.state(p).put("active", IntTag.valueOf(1));
+                c.assertTrue(QoLPolishPack.safeMode(p) == null, "Non-string active tag returns null from safeMode()");
+                c.assertFalse(QoLPolishPack.usable(p), "Non-string active tag fails usable()");
+                c.assertValueEqual(command(p, "qolpanel"), 0, "Non-string active tag refuses /qolpanel");
+                c.assertValueEqual(command(p, "qolpanel text"), 0, "Non-string active tag refuses /qolpanel text");
+                c.assertValueEqual(command(p, "qolpanel summary"), 0, "Non-string active tag refuses /qolpanel summary");
+                c.assertValueEqual(command(p, "qolpanel compact on"), 0, "Non-string active tag refuses /qolpanel compact on");
             } finally {
                 GameModes.state(p).putString("active", prevActive);
             }
@@ -813,13 +884,17 @@ public class QoLPolishPackGameTests {
                 c.assertTrue(p.containerMenu == openPanel, "COMPACT_SLOT click updates open panel in place");
                 c.assertTrue(QoLPolishPack.isCompact(p, GameModes.Mode.SURVIVAL),
                     "COMPACT_SLOT click toggles compact ON while /qolpanel is open");
-                // Reset back to OFF cleanly before section 6 checks /qol vs /qolpanel independence.
+                // Immediate second same-tick COMPACT_SLOT click must be debounced (keeps compact ON).
                 openPanel.clicked(QoLPolishPack.COMPACT_SLOT, 0, ContainerInput.PICKUP, p);
-                c.assertFalse(QoLPolishPack.isCompact(p, GameModes.Mode.SURVIVAL),
-                    "Second COMPACT_SLOT click resets compact back to OFF");
+                c.assertTrue(QoLPolishPack.isCompact(p, GameModes.Mode.SURVIVAL),
+                    "Immediate same-tick repeat COMPACT_SLOT click is debounced and keeps compact ON");
             } finally {
                 if (p.containerMenu != p.inventoryMenu) p.closeContainer();
             }
+            // Reset back to OFF cleanly before section 6 checks /qol vs /qolpanel independence.
+            c.assertValueEqual(command(p, "qolpanel compact off"), 1, "Reset compact back to OFF via command");
+            c.assertFalse(QoLPolishPack.isCompact(p, GameModes.Mode.SURVIVAL),
+                "Compact reset back to OFF before section 6");
 
             // 6. Zero collision between /qol (CommunityEssentials) and /qolpanel (QoLPolishPack).
             c.assertValueEqual(command(p, "qol"), 1, "CommunityEssentials /qol root still works");
@@ -847,6 +922,198 @@ public class QoLPolishPackGameTests {
             c.assertValueEqual(QoLPolishPack.helpCommand(p), 0, "Stale player cannot run help");
 
             s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void exactGameTypeMismatchRefusesAllCommandsWithZeroWrites(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined joined = s.survivor("qol-gt", 2);
+            ServerPlayer p = joined.player;
+            Path saveFile = GameModes.savedPlayerFile(s.server, p.getUUID());
+            CompoundTag survStateBefore = GameModes.state(p).copy();
+            byte[] survDiskBefore = readFileOrNull(saveFile);
+
+            try {
+                // SURVIVAL + GameType.ADVENTURE mismatch.
+                p.setGameMode(GameType.ADVENTURE);
+                c.assertFalse(QoLPolishPack.usable(p), "SURVIVAL + ADVENTURE fails usable()");
+                c.assertValueEqual(command(p, "qolpanel"), 0, "SURVIVAL + ADVENTURE refuses /qolpanel");
+                c.assertValueEqual(command(p, "qolpanel text"), 0, "SURVIVAL + ADVENTURE refuses /qolpanel text");
+                c.assertValueEqual(command(p, "qolpanel summary"), 0, "SURVIVAL + ADVENTURE refuses /qolpanel summary");
+                c.assertValueEqual(command(p, "qolpanel compact on"), 0, "SURVIVAL + ADVENTURE refuses /qolpanel compact on");
+                c.assertTrue(p.containerMenu == p.inventoryMenu, "SURVIVAL + ADVENTURE opens no GUI");
+                c.assertValueEqual(GameModes.state(p), survStateBefore, "SURVIVAL + ADVENTURE mutates zero NBT");
+                assertDiskSnapshotEqual(c, survDiskBefore, readFileOrNull(saveFile),
+                    "SURVIVAL + ADVENTURE triggers zero disk saves");
+
+                // SURVIVAL + GameType.CREATIVE mismatch.
+                p.setGameMode(GameType.CREATIVE);
+                c.assertFalse(QoLPolishPack.usable(p), "SURVIVAL + CREATIVE fails usable()");
+                c.assertValueEqual(command(p, "qolpanel"), 0, "SURVIVAL + CREATIVE refuses /qolpanel");
+                c.assertValueEqual(command(p, "qolpanel compact on"), 0, "SURVIVAL + CREATIVE refuses /qolpanel compact on");
+                c.assertTrue(p.containerMenu == p.inventoryMenu, "SURVIVAL + CREATIVE opens no GUI");
+                c.assertValueEqual(GameModes.state(p), survStateBefore, "SURVIVAL + CREATIVE mutates zero NBT");
+                assertDiskSnapshotEqual(c, survDiskBefore, readFileOrNull(saveFile),
+                    "SURVIVAL + CREATIVE triggers zero disk saves");
+            } finally {
+                p.setGameMode(GameType.SURVIVAL);
+            }
+
+            // Real CREATIVE mode checks: mismatch with SURVIVAL and ADVENTURE refused, exact CREATIVE succeeds.
+            GameModes.switchNow(p, GameModes.Mode.CREATIVE, null);
+            s.onClose(() -> GameModes.cancelPending(p));
+            s.await("Creative mode entry for GameType test", 240, () ->
+                GameModes.current(p) == GameModes.Mode.CREATIVE
+                    && GameModes.of(p.level()) == GameModes.Mode.CREATIVE
+                    && p.isCreative(),
+                () -> s.later(5, () -> {
+                    if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+                    CompoundTag crStateBefore = GameModes.state(p).copy();
+                    byte[] crDiskBefore = readFileOrNull(saveFile);
+
+                    try {
+                        p.setGameMode(GameType.SURVIVAL);
+                        c.assertFalse(QoLPolishPack.usable(p), "CREATIVE + SURVIVAL fails usable()");
+                        c.assertValueEqual(command(p, "qolpanel"), 0, "CREATIVE + SURVIVAL refuses /qolpanel");
+                        c.assertValueEqual(command(p, "qolpanel text"), 0, "CREATIVE + SURVIVAL refuses /qolpanel text");
+                        c.assertValueEqual(command(p, "qolpanel summary"), 0, "CREATIVE + SURVIVAL refuses /qolpanel summary");
+                        c.assertValueEqual(command(p, "qolpanel compact on"), 0, "CREATIVE + SURVIVAL refuses /qolpanel compact on");
+                        c.assertValueEqual(GameModes.state(p), crStateBefore, "CREATIVE + SURVIVAL mutates zero NBT");
+                        assertDiskSnapshotEqual(c, crDiskBefore, readFileOrNull(saveFile),
+                            "CREATIVE + SURVIVAL triggers zero disk saves");
+
+                        p.setGameMode(GameType.ADVENTURE);
+                        c.assertFalse(QoLPolishPack.usable(p), "CREATIVE + ADVENTURE fails usable()");
+                        c.assertValueEqual(command(p, "qolpanel"), 0, "CREATIVE + ADVENTURE refuses /qolpanel");
+                        c.assertValueEqual(command(p, "qolpanel text"), 0, "CREATIVE + ADVENTURE refuses /qolpanel text");
+                        c.assertValueEqual(command(p, "qolpanel summary"), 0, "CREATIVE + ADVENTURE refuses /qolpanel summary");
+                        c.assertValueEqual(command(p, "qolpanel compact on"), 0, "CREATIVE + ADVENTURE refuses /qolpanel compact on");
+                        c.assertValueEqual(GameModes.state(p), crStateBefore, "CREATIVE + ADVENTURE mutates zero NBT");
+                        assertDiskSnapshotEqual(c, crDiskBefore, readFileOrNull(saveFile),
+                            "CREATIVE + ADVENTURE triggers zero disk saves");
+                    } finally {
+                        p.setGameMode(GameType.CREATIVE);
+                    }
+
+                    // Exact CREATIVE + GameType.CREATIVE succeeds cleanly.
+                    c.assertTrue(QoLPolishPack.usable(p), "CREATIVE + CREATIVE passes usable()");
+                    c.assertValueEqual(command(p, "qolpanel"), 1, "CREATIVE + CREATIVE opens /qolpanel");
+                    c.assertTrue(p.containerMenu instanceof QoLPolishPack.Handler, "CREATIVE + CREATIVE opens Handler");
+                    p.closeContainer();
+                    c.assertValueEqual(command(p, "qolpanel summary"), 1, "CREATIVE + CREATIVE runs /qolpanel summary");
+                    c.assertValueEqual(command(p, "qolpanel compact on"), 1, "CREATIVE + CREATIVE runs /qolpanel compact on");
+                    c.assertTrue(QoLPolishPack.isCompact(p, GameModes.Mode.CREATIVE),
+                        "CREATIVE + CREATIVE persists compact ON");
+
+                    // Codex P2-03 operational availability checks in CREATIVE: AutoToolSwap ON -> Paused here (no glint),
+                    // DisplayCraft lore explicitly notes Java only.
+                    c.assertValueEqual(AutoToolSwap.setEnabled(p, true), 1, "Enable AutoToolSwap in Creative for status check");
+                    c.assertValueEqual(command(p, "qolpanel compact off"), 1, "Disable compact for full status title check");
+                    c.assertValueEqual(command(p, "qolpanel"), 1, "Open /qolpanel in Creative with AutoToolSwap ON");
+                    QoLPolishPack.Handler crMenu = (QoLPolishPack.Handler) p.containerMenu;
+                    try {
+                        String atsTitle = slotTitle(crMenu, QoLPolishPack.AUTO_TOOL_SWAP_SLOT);
+                        c.assertTrue(atsTitle.contains("ON · Paused here"),
+                            "Creative AutoToolSwap ON shows 'ON · Paused here', got: " + atsTitle);
+                        c.assertFalse(hasGlint(crMenu, QoLPolishPack.AUTO_TOOL_SWAP_SLOT),
+                            "Paused Creative AutoToolSwap icon has no glint");
+                        List<String> dcLore = slotLore(crMenu, QoLPolishPack.DISPLAY_CRAFT_SLOT);
+                        c.assertTrue(dcLore.stream().anyMatch(l -> l.contains("Java only")),
+                            "DisplayCraft lore notes Java only restriction, got: " + dcLore);
+                    } finally {
+                        if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+                    }
+
+                    s.succeed();
+                }));
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void survivalCombatLockShowsOnCombatLockedWithoutGlint(GameTestHelper c) {
+        run(c, s -> {
+            ServerPlayer p = s.survivor("qol-clock", 2).player;
+            p.setPermanentlyInvulnerable(false);
+            boolean hit = p.hurtServer(p.level(), p.level().damageSources().generic(), 2.0F);
+            c.assertTrue(hit && p.isAlive(), "Player takes nonfatal 1-heart damage to trigger EnderPouch combat lock");
+            c.assertTrue(EnderPouch.combatLockRemaining(p, s.server.getTickCount()) > 0,
+                "EnderPouch combat lock is active");
+
+            c.assertValueEqual(command(p, "qolpanel"), 1, "Open /qolpanel while combat-locked");
+            QoLPolishPack.Handler menu = (QoLPolishPack.Handler) p.containerMenu;
+            try {
+                String epTitle = slotTitle(menu, QoLPolishPack.ENDER_POUCH_SLOT);
+                c.assertTrue(epTitle.contains("ON · Combat locked"),
+                    "Combat-locked EnderPouch ON shows 'ON · Combat locked', got: " + epTitle);
+                c.assertFalse(hasGlint(menu, QoLPolishPack.ENDER_POUCH_SLOT),
+                    "Combat-locked EnderPouch icon has no glint");
+            } finally {
+                if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+            }
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void refusalRateLimitPersistsAcrossReconnectWithinCooldown(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined joined = s.survivor("qol-rlim", 2);
+            ServerPlayer p = joined.player;
+            UUID originalId = p.getUUID();
+
+            // Trigger initial refusal via mismatched GameType and verify it emits exactly 1 refusal message.
+            long firstRefusalTick = QoLPolishPack.currentTick(p);
+            try {
+                p.setGameMode(GameType.ADVENTURE);
+                joined.wire.drain();
+                c.assertValueEqual(command(p, "qolpanel"), 0, "Initial mismatched refusal returns 0");
+                List<String> firstMsgs = drainMessages(joined, false);
+                c.assertValueEqual(firstMsgs.size(), 1, "Initial refusal emits exactly 1 message");
+            } finally {
+                p.setGameMode(GameType.SURVIVAL);
+            }
+
+            // Immediately disconnect and reconnect within the 20-tick cooldown window.
+            s.reconnect(joined, rejoined -> {
+                ServerPlayer rp = rejoined.player;
+                c.assertTrue(rp.getUUID().equals(originalId), "Reconnect retains same player UUID");
+                long afterReconnectTick = QoLPolishPack.currentTick(rp);
+                long elapsed = afterReconnectTick - firstRefusalTick;
+                c.assertTrue(elapsed >= 0L && elapsed < QoLPolishPack.REFUSAL_COOLDOWN_TICKS,
+                    "Reconnect completed within 20-tick cooldown window, elapsed=" + elapsed);
+
+                try {
+                    rp.setGameMode(GameType.ADVENTURE);
+                    rejoined.wire.drain();
+                    c.assertValueEqual(command(rp, "qolpanel"), 0, "Post-reconnect refusal still returns 0");
+                    List<String> throttledMsgs = drainMessages(rejoined, false);
+                    c.assertTrue(throttledMsgs.isEmpty(),
+                        "Active 20-tick refusal rate-limit preserved across reconnect, got: " + throttledMsgs);
+                } finally {
+                    rp.setGameMode(GameType.SURVIVAL);
+                }
+
+                // Wait until >= 20 ticks have elapsed since the initial refusal and verify notice is allowed again.
+                int waitTicks = (int) (QoLPolishPack.REFUSAL_COOLDOWN_TICKS - elapsed + 1L);
+                s.later(waitTicks, () -> {
+                    long expiredElapsed = QoLPolishPack.currentTick(rp) - firstRefusalTick;
+                    c.assertTrue(expiredElapsed >= QoLPolishPack.REFUSAL_COOLDOWN_TICKS,
+                        "Cooldown expired after wait, elapsed=" + expiredElapsed);
+                    try {
+                        rp.setGameMode(GameType.ADVENTURE);
+                        rejoined.wire.drain();
+                        c.assertValueEqual(command(rp, "qolpanel"), 0, "Post-cooldown refusal returns 0");
+                        List<String> allowedMsgs = drainMessages(rejoined, false);
+                        c.assertValueEqual(allowedMsgs.size(), 1,
+                            "Refusal notice allowed again once >= 20 ticks elapsed");
+                    } finally {
+                        rp.setGameMode(GameType.SURVIVAL);
+                    }
+                    s.succeed();
+                });
+            });
         });
     }
 }

@@ -20,6 +20,7 @@ Two small polish issues documented after PR `#295` are fixed directly in their o
   - **Title:** `Reroll Contracts (Claim First)`
   - **Lore:** `Claim completed contracts before rerolling.`
 - This holds even while the 5-minute (`6000`-tick) reroll cooldown is active, keeping the chest tooltip consistent with `/bounty status` and `/bounty reroll` (which refuses rerolling while all 3 contracts are complete without consuming cooldown).
+- If the 5-minute reroll cooldown expires while the Bounty Board chest menu stays open, clicking the stale cooling-down Clock **refreshes it to Ready first** instead of firing an unexpected reroll.
 
 ### 2. `EnderPouch` — `returnCarriedToInventory` Merge Priority
 
@@ -27,6 +28,8 @@ Two small polish issues documented after PR `#295` are fixed directly in their o
   1. **Merge pass (matching partial stacks only):** checks the **selected hotbar slot** first, then **offhand (slot `40`)**, then remaining main inventory slots **`0..35`**.
   2. **Empty-slot pass:** scans **only main inventory slots `0..35`** — never auto-filling an empty offhand slot.
 - Never calls `Inventory.add()` (which silently deletes overflow when `hasInfiniteMaterials()` is true in Creative). Any remainder that does not fit stays on the cursor for vanilla drop handling, and updated slot packets are sent to the active connection.
+- **Fatal-death closure (`keepInventory` parity):** closing the pouch on fatal death settles any cursor-carried item cleanly respecting `keepInventory` — dropping it at the death location when `keepInventory=false` (so it is never stranded in the dead player's inventory), and returning/dropping overflow when `keepInventory=true`.
+- **Vanilla Creative pickup boundary:** `EnderPouch` preserves Creative overflow at closure by dropping the remainder cleanly instead of calling `Inventory.add()`; any subsequent pickup of that dropped entity after vanilla's 40-tick pickup delay still follows vanilla Creative `Inventory.add()` rules.
 
 ---
 
@@ -42,18 +45,23 @@ Two small polish issues documented after PR `#295` are fixed directly in their o
 |---|---|
 | `/qolpanel` | Opens the guarded 27-slot **QoL Panel** chest menu (same as `/qolpanel open`). |
 | `/qolpanel open` | Opens the guarded 27-slot **QoL Panel** chest menu (requires no other open screen and an empty cursor). |
-| `/qolpanel text` | Bedrock/iPad-friendly text fallback printing the sanitized status of all 9 shipped QoL mods. |
-| `/qolpanel status` | Read-only status summary (performs **zero** saves; shows current view preference and per-mod states). |
+| `/qolpanel text` | Bedrock/iPad-friendly text fallback printing concise grouped status lines for all 9 shipped QoL mods (read-only, zero saves). |
+| `/qolpanel status` | Read-only grouped status summary (performs **zero** saves; shows current view preference and per-mod states). |
+| `/qolpanel summary` | Crossplay alias of `/qolpanel text` and `/qolpanel status` (concise grouped lines for phone/tablet readability; read-only, zero saves). |
 | `/qolpanel compact [on\|off]` | Toggles or explicitly sets the per-mode compact/detailed view preference (`compact = 0` detailed, `1` compact). |
-| `/qolpanel help` | Displays concise command usage and notes that `/qol` belongs to `CommunityEssentials`. |
+| `/qolpanel help` | Displays concise command usage (listing `/qolpanel summary`) and explicitly notes that `/qol` belongs to `CommunityEssentials`. |
 
 ### Guarded 27-Slot Chest Menu
 
 The chest menu provides a **read-only status overview** for all 9 shipped QoL mods, a **compact/detailed view preference toggle**, and clean text-fallback hints for Bedrock/iPad clients:
 
 - **In-place icon updates:** toggling the compact/detailed view updates menu icons **in place** rather than closing and reopening the screen, improving reliability on Bedrock/Geyser clients.
-- **Strict click guards:** accepts only `PICKUP` and `QUICK_MOVE` clicks with an **empty cursor** from the exact opening player on the same connection, dimension, and mode. Foreign clicks, `SWAP`, `CLONE`, `THROW`, `PICKUP_ALL`, `QUICK_CRAFT`, outside clicks, cursor clicks, and icon theft are blocked and resynced.
+- **Saved preference vs. live availability:** feature cards distinguish saved preferences from current operational availability (for example, `ON · Paused here`, `ON · Combat locked`, and `DisplayCraft` `Hide frames: Java only`).
+- **Clickable Guide book & last-action display:** the Guide book icon is clickable and displays the last action directly inside the chest menu.
+- **Subtle vanilla audio feedback:** plays subtle vanilla UI sounds on menu open, interactive clicks, and compact-view state changes (**strictly silent for Spectators**; **zero** saves on menu open or read-only clicks).
+- **Strict click guards:** accepts only `PICKUP` and `QUICK_MOVE` clicks with an **empty cursor** from the exact opening player on the same connection, dimension, mode, and opening native `GameType` (the menu `Handler` captures the opening `GameType` and closes if it changes). Foreign clicks, `SWAP`, `CLONE`, `THROW`, `PICKUP_ALL`, `QUICK_CRAFT`, outside clicks, cursor clicks, and icon theft are blocked and resynced.
 - **No mutation of other mods:** clicking a mod card only reports status or directs you to that mod's own command; `QoLPolishPack` never writes to any other mod's NBT compound.
+- **Crossplay text equivalent:** the Text Summary button mirrors `/qolpanel text`, `/qolpanel status`, and `/qolpanel summary`, outputting concise grouped lines for phone/tablet readability (read-only, zero saves).
 
 ### Shipped QoL Mods Summarized by `/qolpanel`
 
@@ -80,8 +88,9 @@ The chest menu provides a **read-only status overview** for all 9 shipped QoL mo
   - `format`: `IntTag` (`1`)
   - `<mode>` (lowercase mode key, e.g., `survival`, `hardcore`, `creative`, `hub`, `minigames`, `adventure`): nested `CompoundTag` containing:
     - `compact`: strict `ByteTag` (`0` = detailed, `1` = compact)
-- **Zero wasted writes:** no-op preference updates (setting `compact` to its current value) skip saving entirely; read-only status calls (`/qolpanel status`, `/qolpanel text`, opening the menu) perform **zero** saves.
-- **Fail-closed own NBT preservation:** if `"qol_polish_pack_v1"` contains an unknown/future `format`, wrong tag types, or malformed fields, `QoLPolishPack` fails closed and preserves the compound **byte-for-byte untouched** rather than overwriting it.
+- **Copy-on-write staging & atomic commit:** updates to `"qol_polish_pack_v1"` stage changes on **copy-on-write copies** of the compound and nested mode sub-compound rather than mutating live `GameModes.state(player)` tags in place, then commit the staged tag in a **single atomic write followed by one `PlayerPersistence.save(player)`** call.
+- **Zero wasted writes:** no-op preference updates (setting `compact` to its current value) skip NBT mutation and saving entirely; read-only calls (`/qolpanel status`, `/qolpanel text`, `/qolpanel summary`, opening the menu) perform **zero** saves.
+- **Fail-closed own NBT preservation:** if `"qol_polish_pack_v1"` contains an unknown/future `format`, wrong tag types, malformed fields, or empty mode sub-compounds (e.g., `{format:1, survival:{}}`), `QoLPolishPack` fails closed and preserves the compound **byte-for-byte untouched** rather than overwriting it.
 - **Read-only foreign NBT preservation:** `QoLPolishPack` only inspects other mods' NBT compounds read-only. Any unreadable, unknown, or newer-version foreign NBT compound is displayed as **`"Locked (newer save)"`** and remains **byte-for-byte untouched**.
 
 ---
@@ -91,9 +100,9 @@ The chest menu provides a **read-only status overview** for all 9 shipped QoL mo
 - **Text sanitization:** strips Minecraft formatting pairs (`§.`), stray `§`, ISO control characters (`Character.isISOControl`), Unicode `Character.FORMAT` code points (bidi/zero-width), **and** Private Use Area code points **`U+E000–U+F8FF`** (Bedrock controller icons).
 - **Clear non-color-only formatting:** uses explicit **`ON`** / **`OFF`** labels (never color alone) and plain text separated with **`·`**.
 - **Bounded overlays:** action-bar overlays are capped at **`<= 120` Unicode code points** without splitting UTF-16 surrogate pairs.
-- **Eligibility & mode/screen guards:** wraps `GameModes.current(player)` safely, checks active current session (`isCurrentPlayer`), `ServerMenu.allowed(player)`, alive, non-spectator, exact `GameType`, explicit dimension-key agreement (`Level.OVERWORLD`/`NETHER`/`END` for Survival; `convergence:<mode>` for custom modes, guarding against `GameModes.of(level)`'s default Survival fallback on unrecognized dimensions), and `emptyScreen` when opening the chest menu or mutating preferences via command (`/qolpanel compact`).
-- **Spectator silence:** Spectators receive **zero** messages (no chat spam, no action-bar overlays).
-- **Refusal rate limiting:** refusal messages are rate-limited to at most **`1` per second** (`1/s`) per player.
+- **Eligibility & mode/screen guards:** wraps `GameModes.current(player)` safely (and `safeMode` rejects present non-string `"active"` tags), checks active current session (`isCurrentPlayer`), `ServerMenu.allowed(player)`, alive, non-spectator, exact `(GameModes.Mode, GameType)` pairing (**`SURVIVAL` / `HARDCORE`** require `GameType.SURVIVAL`, **`CREATIVE`** requires `GameType.CREATIVE`, and **`HUB` / `ADVENTURE` / `MINIGAMES`** require `GameType.ADVENTURE`), explicit dimension-key agreement (`Level.OVERWORLD`/`NETHER`/`END` for `SURVIVAL`; `convergence:<mode>` for custom modes, guarding against `GameModes.of(level)`'s default Survival fallback on unrecognized dimensions), and `emptyScreen` when opening the chest menu or mutating preferences via command (`/qolpanel compact`). Open chest menu `Handler` instances also capture the opening native `GameType` and close immediately if it changes.
+- **Spectator silence:** Spectators are refused silently and receive **zero** feedback (no chat messages, no action-bar overlays, and no audio cues).
+- **Refusal rate limiting:** refusal messages are rate-limited to at most **`1` per second (`20` ticks)** per player using overworld game time (`long`). Active cooldown entries **persist across immediate reconnects** — disconnect cleanup and map-capacity management prune only expired entries rather than wiping active entries on disconnect or cap.
 - **Zero mixins:** implemented purely with Fabric events, Brigadier commands, vanilla chest menus, and server-side Polymer-safe item components.
 
 ---

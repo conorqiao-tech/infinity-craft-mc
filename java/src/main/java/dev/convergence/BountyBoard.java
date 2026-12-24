@@ -304,7 +304,7 @@ final class BountyBoard {
         if (!activePlayer(p) || !ServerMenu.allowed(p)) return false;
         if (p.isCreative() || p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) return false;
         GameModes.Mode mode = safeMode(p);
-        return eligibleMode(mode) && GameModes.of(p.level()) == mode;
+        return eligibleMode(mode) && QoLPolishPack.modeMatchesLevel(mode, p.level());
     }
 
     static boolean editable(ServerPlayer p, ServerLevel level, BlockPos pos) {
@@ -928,6 +928,7 @@ final class BountyBoard {
         final ServerLevel world;
         final GameModes.Mode mode;
         final SimpleContainer chest;
+        private boolean displayedRerollReady;
         String notice = "";
 
         Handler(int sync, Inventory inventory, SimpleContainer chest, ServerPlayer owner, GameModes.Mode mode) {
@@ -937,11 +938,23 @@ final class BountyBoard {
             this.world = owner.level();
             this.mode = mode;
             this.chest = chest;
+            Board initial = readBoard(owner, mode);
+            long now = currentTick(owner);
+            this.displayedRerollReady = initial != null
+                && remainingRerollTicks(initial, now) == 0L
+                && initial.readyCount() < Category.values().length;
         }
 
         private void refreshView() {
             Board board = readBoard(owner, mode);
-            if (board != null) populateView(chest, mode, board, currentTick(owner));
+            long now = currentTick(owner);
+            if (board != null) {
+                this.displayedRerollReady = remainingRerollTicks(board, now) == 0L
+                    && board.readyCount() < Category.values().length;
+                populateView(chest, mode, board, now);
+            } else {
+                this.displayedRerollReady = false;
+            }
         }
 
         @Override public boolean stillValid(Player p) {
@@ -978,6 +991,19 @@ final class BountyBoard {
             }
             if (slot == REROLL_SLOT) {
                 long now = currentTick(owner);
+                if (!displayedRerollReady) {
+                    Board board = readBoard(owner, mode);
+                    boolean readyNow = board != null
+                        && remainingRerollTicks(board, now) == 0L
+                        && board.readyCount() < Category.values().length;
+                    if (readyNow) {
+                        refreshView();
+                        notice = "Reroll is now ready — click again to reroll.";
+                        overlay(owner, notice);
+                        sendAllDataToRemote();
+                        return;
+                    }
+                }
                 RerollOutcome outcome = reroll(owner, now);
                 if (outcome == RerollOutcome.COOLDOWN) {
                     Board board = readBoard(owner, mode);
