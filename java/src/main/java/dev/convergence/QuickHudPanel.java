@@ -60,6 +60,7 @@ final class QuickHudPanel {
     static final int REFRESH_INTERVAL_TICKS = 25;
     static final int MIN_SEND_INTERVAL_TICKS = 10;
     static final int YIELD_TICKS = 40;
+    static final long OVERLAY_OWNERSHIP_WINDOW_TICKS = 60L;
     static final int REFUSAL_COOLDOWN_TICKS = 20;
     static final long MENU_SAVE_COOLDOWN_TICKS = 10L;
     static final int MENU_SIZE = 27;
@@ -223,7 +224,10 @@ final class QuickHudPanel {
             }
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> resetRuntimeState());
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> resetRuntimeState());
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            flushAllPendingSaves(server);
+            resetRuntimeState();
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> resetRuntimeState());
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
             Commands.literal("hud")
@@ -384,7 +388,8 @@ final class QuickHudPanel {
 
     /**
      * Strips Minecraft formatting pairs (§.), stray §, ISO controls, Unicode FORMAT code points,
-     * and Private Use Area glyphs (U+E000..U+F8FF, Bedrock controller icons).
+     * isolated UTF-16 surrogates, and Private Use Area glyphs (U+E000..U+F8FF, Bedrock controller
+     * icons).
      */
     static String sanitize(String input) {
         if (input == null || input.isEmpty()) return "";
@@ -400,6 +405,7 @@ final class QuickHudPanel {
             }
             if (Character.isISOControl(cp)
                 || Character.getType(cp) == Character.FORMAT
+                || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE)
                 || (cp >= 0xE000 && cp <= 0xF8FF)) {
                 continue;
             }
@@ -480,9 +486,10 @@ final class QuickHudPanel {
     }
 
     /**
-     * Strictly validates format = 1 IntTag, rejects dead top-level boolean keys and disallowed or
-     * wrong-case mode keys, and validates every allowed mode sub-compound's strict ByteTag (0/1)
-     * boolean flags. Preserves unknown/future/malformed data untouched (fail closed).
+     * Strictly validates the v1 schema: format = 1 IntTag, only allowed lowercase mode keys at the
+     * top level, and each present mode sub-compound must be non-empty and contain only known
+     * boolean keys with strict ByteTag (0/1) values. Preserves unknown/future/malformed data
+     * untouched (fail closed).
      */
     static boolean writable(ServerPlayer p) {
         if (p == null) return false;
@@ -496,18 +503,14 @@ final class QuickHudPanel {
             if (KEY_FORMAT.equals(key)) {
                 continue;
             }
-            if (BOOLEAN_KEYS.contains(key)) {
+            if (!ALLOWED_MODE_KEYS.contains(key)) {
                 return false;
             }
-            if (ALLOWED_MODE_KEYS.contains(key)) {
-                if (!(saved.get(key) instanceof CompoundTag modeTag)) return false;
-                for (String boolKey : BOOLEAN_KEYS) {
-                    if (!isValidBooleanTag(modeTag, boolKey)) return false;
-                }
-                continue;
+            if (!(saved.get(key) instanceof CompoundTag modeTag) || modeTag.isEmpty()) {
+                return false;
             }
-            for (GameModes.Mode mode : GameModes.Mode.values()) {
-                if (mode.name().equalsIgnoreCase(key)) {
+            for (String modeField : modeTag.keySet()) {
+                if (!BOOLEAN_KEYS.contains(modeField) || !isValidBooleanTag(modeTag, modeField)) {
                     return false;
                 }
             }
@@ -553,7 +556,7 @@ final class QuickHudPanel {
     private static SaveResult saveSettings(
         ServerPlayer p, GameModes.Mode mode, Settings next, boolean coalesceMenuSave
     ) {
-        if (!isCurrentPlayer(p) || mode == null || next == null || !writable(p)) {
+        if (!eligiblePlayer(p) || mode == null || safeMode(p) != mode || next == null || !writable(p)) {
             return SaveResult.REFUSED;
         }
         Settings current = settings(p, mode);
@@ -604,6 +607,13 @@ final class QuickHudPanel {
         PENDING_SAVES.put(id, new PendingSave(server, currentClock(server), false));
     }
 
+    static void flushAllPendingSaves(MinecraftServer server) {
+        if (server == null) return;
+        for (ServerPlayer p : List.copyOf(server.getPlayerList().getPlayers())) {
+            flushPendingSave(p);
+        }
+    }
+
     // ---- HUD module formatting ------------------------------------------------------------------
 
     static String formatBiomeName(String rawId) {
@@ -647,6 +657,13 @@ final class QuickHudPanel {
         int hours = (int) (shifted / 1000L);
         int minutes = (int) (((shifted % 1000L) * 60L) / 1000L);
         return String.format(Locale.ROOT, "%02d:%02d", hours, minutes);
+    }
+
+    static String formatWorldClock(ServerLevel level) {
+        if (level == null || level.dimensionType().hasFixedTime() || level.dimensionType().defaultClock().isEmpty()) {
+            return "--:--";
+        }
+        return formatClock(level.getDefaultClockTime());
     }
 
     /** Maps MC yaw (0 = S/+Z, 90 = W/-X, 180/-180 = N/-Z, -90 = E/+X) to an 8-way compass label. */
@@ -699,50 +716,119 @@ final class QuickHudPanel {
         return "Armor " + computeArmorPercent(p);
     }
 
+    static String formatCompactLine(
+        String coords, String biome, String clock, String compass, String armor, int maxCodePoints
+    ) {
+        if (maxCodePoints <= 0) return "";
+        String cCoords = sanitize(coords);
+        String cBiome = sanitize(biome);
+        String cClock = sanitize(clock);
+        String cCompass = sanitize(compass);
+        String cArmor = sanitize(armor);
+
+        List<String> all = new ArrayList<>(5);
+        if (!cCoords.isEmpty()) all.add(cCoords);
+        if (!cBiome.isEmpty()) all.add(cBiome);
+        if (!cClock.isEmpty()) all.add(cClock);
+        if (!cCompass.isEmpty()) all.add(cCompass);
+        if (!cArmor.isEmpty()) all.add(cArmor);
+        if (all.isEmpty()) return "";
+
+        String full = String.join(SEPARATOR, all);
+        if (full.codePointCount(0, full.length()) <= maxCodePoints) {
+            return capCompactLine(full, maxCodePoints);
+        }
+
+        List<String> priority = new ArrayList<>(4);
+        if (!cCoords.isEmpty()) priority.add(cCoords);
+        if (!cClock.isEmpty()) priority.add(cClock);
+        if (!cCompass.isEmpty()) priority.add(cCompass);
+        if (!cArmor.isEmpty()) priority.add(cArmor);
+
+        if (priority.isEmpty()) {
+            return capCompactLine(cBiome, maxCodePoints);
+        }
+
+        String base = String.join(SEPARATOR, priority);
+        int baseLen = base.codePointCount(0, base.length());
+        if (baseLen <= maxCodePoints) {
+            if (!cBiome.isEmpty()) {
+                int avail = maxCodePoints - baseLen - SEPARATOR.codePointCount(0, SEPARATOR.length());
+                if (avail >= 4) {
+                    String shortBiome = capCompactLine(cBiome, avail);
+                    if (!shortBiome.isEmpty()) {
+                        return base + SEPARATOR + shortBiome;
+                    }
+                }
+            }
+            return base;
+        }
+
+        while (priority.size() > 1) {
+            priority.remove(priority.size() - 1);
+            String candidate = String.join(SEPARATOR, priority);
+            if (candidate.codePointCount(0, candidate.length()) <= maxCodePoints) {
+                return candidate;
+            }
+        }
+        return capCompactLine(priority.get(0), maxCodePoints);
+    }
+
     private static String renderModulesLine(ServerPlayer p, Settings s) {
         boolean reduced = isReducedDebugInfo(p);
         boolean compact = s.compact();
         int cap = compact ? MAX_COMPACT_CODE_POINTS : MAX_OVERLAY_CODE_POINTS;
-        List<String> parts = new ArrayList<>(5);
+        String coords = "";
+        String biome = "";
+        String clock = "";
+        String compass = "";
+        String armor = "";
         int requested = 0;
 
         if (s.coords()) {
             requested++;
             if (!reduced) {
                 BlockPos pos = p.blockPosition();
-                parts.add(compact
+                coords = compact
                     ? pos.getX() + "," + pos.getY() + "," + pos.getZ()
-                    : "XYZ " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ());
+                    : "XYZ " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
             }
         }
         if (s.biome()) {
             requested++;
             if (!reduced) {
-                String biome = readBiomeSafe(p);
-                if (!biome.isEmpty()) parts.add(biome);
+                biome = readBiomeSafe(p);
             }
         }
         if (s.clock()) {
             requested++;
-            parts.add(formatClock(p.level().getDefaultClockTime()));
+            clock = formatWorldClock(p.level());
         }
         if (s.compass()) {
             requested++;
-            parts.add(formatFacing(p.getYRot()));
+            compass = formatFacing(p.getYRot());
         }
         if (s.armor()) {
             requested++;
             String pct = computeArmorPercent(p);
-            parts.add(compact ? "A" + pct : "Armor " + pct);
+            armor = compact ? "A" + pct : "Armor " + pct;
         }
-        if (parts.isEmpty()) {
+        if (coords.isEmpty() && biome.isEmpty() && clock.isEmpty() && compass.isEmpty() && armor.isEmpty()) {
             if (requested > 0 && reduced) {
                 return capOverlay(compact ? "HUD: restricted" : "HUD: hidden (reduced debug)", cap);
             }
             return capOverlay(compact ? "HUD: none (/hud)" : "HUD: no modules (/hud)", cap);
         }
-        String joined = String.join(SEPARATOR, parts);
-        return compact ? capCompactLine(joined, cap) : capOverlay(joined, cap);
+        if (compact) {
+            return formatCompactLine(coords, biome, clock, compass, armor, cap);
+        }
+        List<String> parts = new ArrayList<>(5);
+        if (!coords.isEmpty()) parts.add(coords);
+        if (!biome.isEmpty()) parts.add(biome);
+        if (!clock.isEmpty()) parts.add(clock);
+        if (!compass.isEmpty()) parts.add(compass);
+        if (!armor.isEmpty()) parts.add(armor);
+        return capOverlay(String.join(SEPARATOR, parts), cap);
     }
 
     static String renderHudLine(ServerPlayer p, Settings s) {
@@ -814,6 +900,13 @@ final class QuickHudPanel {
         applyYield(id, prev, prev != null ? prev.lastMode() : safeMode(p), server, now, ticks);
     }
 
+    private static boolean isWorldInspectActive(ServerPlayer p) {
+        return WorldInspect.isEnabled(p)
+            && WorldInspect.inspectAllowed(p)
+            && InfinityJourney.emptyScreen(p)
+            && WorldInspect.inspectTarget(p) != null;
+    }
+
     private static void clearHudAndStaleOverlay(ServerPlayer p) {
         if (p == null) return;
         RuntimeState prev = RUNTIME.remove(p.getUUID());
@@ -821,7 +914,10 @@ final class QuickHudPanel {
             MinecraftServer server = p.level().getServer();
             long now = currentClock(server);
             if (server == prev.lastServer()
-                && !isWithinWindow(now, prev.yieldStartTick(), prev.yieldDurationTicks())) {
+                && !isWithinWindow(now, prev.yieldStartTick(), prev.yieldDurationTicks())
+                && isWithinWindow(now, prev.lastSentTick(), OVERLAY_OWNERSHIP_WINDOW_TICKS)
+                && ConcertStage.current(p) == null
+                && !isWorldInspectActive(p)) {
                 p.sendOverlayMessage(Component.empty());
             }
         }
@@ -850,7 +946,8 @@ final class QuickHudPanel {
                 && server.getPlayerList().getPlayer(entry.getKey()) == null);
         LAST_REFUSAL.entrySet().removeIf(entry ->
             entry.getValue().server() == server
-                && server.getPlayerList().getPlayer(entry.getKey()) == null);
+                && (server.getPlayerList().getPlayer(entry.getKey()) == null
+                    || !isWithinWindow(now, entry.getValue().tick(), REFUSAL_COOLDOWN_TICKS)));
         PENDING_SAVES.entrySet().removeIf(entry ->
             entry.getValue().server() == server
                 && !entry.getValue().dirty()
@@ -878,12 +975,16 @@ final class QuickHudPanel {
 
             RuntimeState prev = RUNTIME.get(id);
             if (prev != null && (prev.lastServer() != server || prev.lastMode() != mode)) {
+                if (prev.lastMode() != mode) {
+                    LAST_REFUSAL.remove(id);
+                }
                 prev = null;
                 RUNTIME.remove(id);
             }
 
-            // Pause HUD sends while any menu screen is open; resume cleanly once closed.
-            if (p.containerMenu != p.inventoryMenu) {
+            // Pause HUD sends while any menu screen is open or the inventory cursor holds an item;
+            // resume cleanly once empty.
+            if (!InfinityJourney.emptyScreen(p)) {
                 if (prev != null && prev.hasSent()) {
                     RUNTIME.put(id, new RuntimeState(
                         false,
@@ -905,7 +1006,7 @@ final class QuickHudPanel {
             }
 
             // Yield cleanly to WorldInspect on its 5-tick poll cadence without per-tick raycasts.
-            if (inspectPollTick && WorldInspect.isEnabled(p) && WorldInspect.inspectTarget(p) != null) {
+            if (inspectPollTick && isWorldInspectActive(p)) {
                 applyYield(id, prev, mode, server, now, YIELD_TICKS);
                 continue;
             }
@@ -928,13 +1029,17 @@ final class QuickHudPanel {
                 continue;
             }
 
-            if (!inspectPollTick && WorldInspect.isEnabled(p) && WorldInspect.inspectTarget(p) != null) {
+            if (!inspectPollTick && isWorldInspectActive(p)) {
                 applyYield(id, prev, mode, server, now, YIELD_TICKS);
                 continue;
             }
 
             long yieldStart = prev != null ? prev.yieldStartTick() : -1L;
             long yieldDuration = prev != null ? prev.yieldDurationTicks() : 0L;
+            if (!isWithinWindow(now, yieldStart, yieldDuration)) {
+                yieldStart = -1L;
+                yieldDuration = 0L;
+            }
             RUNTIME.put(id, new RuntimeState(true, now, mode, server, line, yieldStart, yieldDuration));
             p.sendOverlayMessage(Component.literal(line));
         }
@@ -1008,6 +1113,7 @@ final class QuickHudPanel {
         } else {
             markDirtyForResend(p.getUUID());
         }
+        refreshOpenMenuIfPresent(p, mode);
         playToggleSound(p, enabled);
         say(p, enabled
             ? "Quick HUD [" + mode.name() + "] ON (" + enabledModuleCount(next) + "/5 modules, compact="
@@ -1037,6 +1143,7 @@ final class QuickHudPanel {
             return 1;
         }
         markDirtyForResend(p.getUUID());
+        refreshOpenMenuIfPresent(p, mode);
         playToggleSound(p, true);
         say(p, "Quick HUD [" + mode.name() + "] ON with all 5 modules enabled (compact="
             + (next.compact() ? "ON" : "OFF") + ").");
@@ -1067,6 +1174,7 @@ final class QuickHudPanel {
             return 1;
         }
         markDirtyForResend(p.getUUID());
+        refreshOpenMenuIfPresent(p, mode);
         playToggleSound(p, true);
         say(p, "Quick HUD [" + mode.name() + "] preset set to " + normalized
             + " (" + enabledModuleCount(next) + "/5 modules, compact=" + (next.compact() ? "ON" : "OFF") + ").");
@@ -1088,6 +1196,7 @@ final class QuickHudPanel {
             return 1;
         }
         markDirtyForResend(p.getUUID());
+        refreshOpenMenuIfPresent(p, mode);
         playToggleSound(p, compact);
         say(p, "Quick HUD compact mode [" + mode.name() + "] set to " + (compact ? "ON (<=45 chars)" : "OFF (<=120 chars)")
             + " (master HUD is " + (next.enabled() ? "ON" : "OFF") + ").");
@@ -1124,6 +1233,7 @@ final class QuickHudPanel {
             return 1;
         }
         markDirtyForResend(p.getUUID());
+        refreshOpenMenuIfPresent(p, mode);
         playToggleSound(p, value);
         say(p, "HUD module " + module.label + " set to " + (value ? "ON" : "OFF")
             + " (master HUD is " + (next.enabled() ? "ON" : "OFF") + ").");
@@ -1159,6 +1269,7 @@ final class QuickHudPanel {
         }
         clearHudAndStaleOverlay(p);
         if (result == SaveResult.SAVED) {
+            refreshOpenMenuIfPresent(p, mode);
             playToggleSound(p, false);
         }
         say(p, result == SaveResult.UNCHANGED
@@ -1182,6 +1293,15 @@ final class QuickHudPanel {
             if (s.isEnabled(module)) count++;
         }
         return count;
+    }
+
+    private static void refreshOpenMenuIfPresent(ServerPlayer p, GameModes.Mode mode) {
+        if (p != null && p.containerMenu instanceof Handler handler
+            && handler.owner == p && handler.connection == p.connection && handler.mode == mode) {
+            handler.lastReducedDebug = isReducedDebugInfo(p);
+            handler.refreshView();
+            handler.sendAllDataToRemote();
+        }
     }
 
     // ---- Guarded 27-slot Chest Menu -------------------------------------------------------------
@@ -1210,7 +1330,7 @@ final class QuickHudPanel {
             "HUD Master: " + (s.enabled() ? "ON" : "OFF"),
             "Mode: " + mode.name(),
             "Click to turn your action-bar HUD " + (s.enabled() ? "OFF." : "ON."),
-            "Opt-in by default; refreshes on change or every 25 ticks.");
+            "Opt-in by default; refreshes on change (10t min) or every 25 ticks.");
 
         boolean reduced = isReducedDebugInfo(owner);
         for (Module module : Module.values()) {
@@ -1265,6 +1385,7 @@ final class QuickHudPanel {
         final GameModes.Mode mode;
         final GameType openGameType;
         final SimpleContainer chest;
+        private boolean lastReducedDebug;
 
         Handler(int sync, Inventory inv, SimpleContainer chest, ServerPlayer owner,
                 GameModes.Mode mode, GameType openGameType) {
@@ -1275,10 +1396,20 @@ final class QuickHudPanel {
             this.mode = mode;
             this.openGameType = openGameType;
             this.chest = chest;
+            this.lastReducedDebug = isReducedDebugInfo(owner);
         }
 
         private void refreshView() {
             populateView(chest, owner, settings(owner, mode), mode);
+        }
+
+        private void syncPrivacyIfChanged() {
+            boolean reducedNow = isReducedDebugInfo(owner);
+            if (reducedNow != lastReducedDebug) {
+                lastReducedDebug = reducedNow;
+                refreshView();
+                sendAllDataToRemote();
+            }
         }
 
         private void finishClick(SaveResult result, boolean positive, boolean clearOverlay) {
@@ -1298,7 +1429,7 @@ final class QuickHudPanel {
         }
 
         @Override public boolean stillValid(Player p) {
-            return p == owner
+            boolean valid = p == owner
                 && owner.connection == connection
                 && connection.isAcceptingMessages()
                 && owner.containerMenu == this
@@ -1308,6 +1439,10 @@ final class QuickHudPanel {
                 && owner.level() == world
                 && safeMode(owner) == mode
                 && owner.gameMode.getGameModeForPlayer() == openGameType;
+            if (valid) {
+                syncPrivacyIfChanged();
+            }
+            return valid;
         }
 
         @Override public void removed(Player p) {
@@ -1335,6 +1470,7 @@ final class QuickHudPanel {
                 owner.closeContainer();
                 return;
             }
+            syncPrivacyIfChanged();
             if ((action != ContainerInput.PICKUP && action != ContainerInput.QUICK_MOVE)
                 || (button != 0 && button != 1)
                 || !getCarried().isEmpty()
