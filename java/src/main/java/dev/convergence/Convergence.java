@@ -341,6 +341,7 @@ public class Convergence implements ModInitializer {
       QoLPolishPack.register();
       GearTomeVault.register();
       StonecutterCraft.register();
+      PetRecallWhistle.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()
