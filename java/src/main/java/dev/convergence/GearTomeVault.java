@@ -332,6 +332,7 @@ final class GearTomeVault {
         if (!isCurrentPlayer(p) || p.isSpectator()) return;
         String clean = sanitize(message);
         CommunityServer.say(p, clean);
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(clean)));
     }
 
@@ -345,6 +346,7 @@ final class GearTomeVault {
         LAST_REFUSAL_TICK.put(p.getUUID(), now);
         String clean = sanitize(message);
         CommunityServer.say(p, clean);
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(clean)));
         return 0;
     }
@@ -1050,6 +1052,7 @@ final class GearTomeVault {
             + " · cost " + costText + curseNote + ". Run /tome confirm or /tome cancel.");
         String overlayMsg = "Preview · " + chosen.size() + " enchant(s) · " + costText + " · /tome confirm";
         CommunityServer.say(p, chatMsg);
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(overlayMsg)));
         return 1;
     }
@@ -1609,6 +1612,7 @@ final class GearTomeVault {
                 requireRefreshAfterConfirm = true;
                 rebuildView();
                 sendAllDataToRemote();
+                QuickHudPanel.yieldHud(owner);
                 owner.sendOverlayMessage(Component.literal(capOverlay(outcome.message())));
                 return;
             }

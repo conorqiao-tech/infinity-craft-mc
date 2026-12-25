@@ -22,6 +22,7 @@ record PrismCrossing(InlayPrism prism, boolean reverse, boolean second) {
     static void register() {
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+            if (world.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null) return InteractionResult.PASS;
             var station = world.getBlockState(hit.getBlockPos());
             if (!station.is(Blocks.AMETHYST_BLOCK) && !station.is(Blocks.LANTERN) && !station.is(Blocks.GLASS)
                     && !(station.getBlock() instanceof StainedGlassBlock))

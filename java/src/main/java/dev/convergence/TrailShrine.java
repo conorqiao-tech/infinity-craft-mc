@@ -593,6 +593,7 @@ final class TrailShrine {
             return;
         }
         if (overlay) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal(capOverlay(message)));
         } else {
             player.sendSystemMessage(Component.literal(capChat(message)));
@@ -1787,6 +1788,7 @@ final class TrailShrine {
             writeClaimState(player, mode, shrine.id(), now);
             PlayerPersistence.save(player);
             playClaimEffects(level, origin);
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal(capOverlay("Shrine logged · " + shrine.id() + " (Creative)")));
             sendChat(player, "TrailShrine discovered · " + shrine.id() + " (" + shrine.label() + ") · Creative log saved.");
             return true;
@@ -1863,6 +1865,7 @@ final class TrailShrine {
         }
 
         playClaimEffects(level, origin);
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal(capOverlay(
             "Shrine claimed · +" + REWARD_BREAD + " Bread · +" + REWARD_EMERALD + " Emerald · +" + REWARD_XP + " XP"
         )));
@@ -2111,11 +2114,13 @@ final class TrailShrine {
         }
         Optional<ShrineRecord> near = findNearestUnclaimedLoaded(level, player, mode);
         if (near.isEmpty()) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal(capOverlay("Near shrine · none loaded")));
             sendChat(player, "TrailShrine near · no unclaimed intact shrine loaded.");
             return 1;
         }
         String summary = formatNearSummary(player, near.get());
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal(capOverlay("Near shrine · " + summary)));
         sendChat(player, "TrailShrine near · " + near.get().id() + " · " + summary + ".");
         return 1;

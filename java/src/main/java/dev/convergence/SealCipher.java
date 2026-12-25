@@ -27,6 +27,7 @@ record SealCipher(ChordSeal seal, int solved, boolean retry, CipherRefrain refra
     static void register() {
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND || p.isSpectator()
+                || world.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null
                 || !world.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;
             var seal = ChordSeal.read(p.getMainHandItem());
             if (seal == null) return InteractionResult.PASS;

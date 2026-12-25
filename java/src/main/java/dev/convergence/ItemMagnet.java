@@ -23,6 +23,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.AABB;
@@ -269,31 +270,40 @@ final class ItemMagnet {
         int count = stack.getCount();
         if (count <= 0 || count > stack.getMaxStackSize()) return false;
         var inv = p.getInventory();
+        boolean creative = p.hasInfiniteMaterials();
+        int free = 0;
         for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
             ItemStack slot = inv.getItem(i);
-            if (slot.isEmpty()) return true;
-            if (slot.getCount() < slot.getMaxStackSize() && ItemStack.isSameItemSameComponents(slot, stack)) {
-                return true;
+            if (slot.isEmpty()) {
+                if (!creative) return true;
+                free += stack.getMaxStackSize();
+            } else if (slot.getCount() < slot.getMaxStackSize() && ItemStack.isSameItemSameComponents(slot, stack)) {
+                if (!creative) return true;
+                free += slot.getMaxStackSize() - slot.getCount();
             }
+            if (creative && free >= count) return true;
         }
-        return false;
+        return creative && free >= count;
     }
 
     static boolean allChunksLoaded(ServerLevel level, Vec3 from, Vec3 to) {
-        double sx = Mth.lerp(-1.0E-7, from.x, to.x);
-        double sz = Mth.lerp(-1.0E-7, from.z, to.z);
-        double ex = Mth.lerp(-1.0E-7, to.x, from.x);
-        double ez = Mth.lerp(-1.0E-7, to.z, from.z);
-        int minCx = Math.min(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int maxCx = Math.max(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int minCz = Math.min(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        int maxCz = Math.max(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        for (int cx = minCx; cx <= maxCx; cx++) {
-            for (int cz = minCz; cz <= maxCz; cz++) {
-                if (level.getChunkSource().getChunkNow(cx, cz) == null) return false;
-            }
+        if (!Double.isFinite(from.x) || !Double.isFinite(from.y) || !Double.isFinite(from.z)
+            || !Double.isFinite(to.x) || !Double.isFinite(to.y) || !Double.isFinite(to.z)) {
+            return false;
         }
-        return true;
+        if (level.getChunkSource().getChunkNow(Mth.floor(from.x) >> 4, Mth.floor(from.z) >> 4) == null
+            || level.getChunkSource().getChunkNow(Mth.floor(to.x) >> 4, Mth.floor(to.z) >> 4) == null) {
+            return false;
+        }
+        boolean[] missing = {false};
+        BlockGetter.traverseBlocks(from, to, level, (world, pos) -> {
+            if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+                missing[0] = true;
+                return Boolean.FALSE;
+            }
+            return null;
+        }, world -> Boolean.TRUE);
+        return !missing[0];
     }
 
     static boolean hasClearLineOfSight(ServerPlayer p, ServerLevel level, Vec3 from, Vec3 to) {

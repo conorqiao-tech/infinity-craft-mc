@@ -431,17 +431,20 @@ final class BuilderTorchAssist {
         if (isSpectatorSilent(p)) return;
         String clean = capOverlay(message);
         CommunityServer.say(p, clean);
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(clean));
     }
 
     private static void notifyPlayerSplit(ServerPlayer p, String chatMessage, String overlayMessage) {
         if (isSpectatorSilent(p)) return;
         CommunityServer.say(p, capOverlay(chatMessage));
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(overlayMessage)));
     }
 
     private static void notifyOverlay(ServerPlayer p, String message) {
         if (isSpectatorSilent(p)) return;
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(message)));
     }
 

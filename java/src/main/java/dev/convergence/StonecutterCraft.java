@@ -932,6 +932,7 @@ final class StonecutterCraft {
         String clean = "Cutter · " + message;
         p.sendSystemMessage(Component.literal(capChat(clean)));
         if (overlay) {
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal(capOverlay(clean)));
         }
     }

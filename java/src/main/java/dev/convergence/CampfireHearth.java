@@ -314,6 +314,7 @@ final class CampfireHearth {
 
     private static void notifyOverlay(ServerPlayer p, String message) {
         if (!isCurrentPlayer(p) || p.isSpectator()) return;
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(message)));
     }
 
@@ -321,6 +322,7 @@ final class CampfireHearth {
         if (!isCurrentPlayer(p) || p.isSpectator()) return;
         String clean = capOverlay(message);
         CommunityServer.say(p, clean);
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(clean));
     }
 
@@ -1135,6 +1137,7 @@ final class CampfireHearth {
                 + "for Regen I (6s, 60s cooldown/mode). "
                 + "Commands: /hearth · status · rest · on · off · toggle · help.");
         CommunityServer.say(p, clean);
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(
             "Campfire Hearth: /hearth status · rest · on · off · toggle · help")));
         return 1;

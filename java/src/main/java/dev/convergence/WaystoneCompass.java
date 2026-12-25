@@ -299,6 +299,7 @@ final class WaystoneCompass {
             pruneExpiredYields(now);
         }
         OVERLAY_YIELD_UNTIL.put(p.getUUID(), now + OVERLAY_YIELD_TICKS);
+        QuickHudPanel.yieldHud(p);
     }
 
     static boolean isGuideYielding(ServerPlayer p) {
@@ -717,6 +718,7 @@ final class WaystoneCompass {
             LastGuide last = LAST_GUIDE_TEXT.get(id);
             long elapsed = last == null ? GUIDE_REFRESH_TICKS : (tick - last.sentTick());
             if (last == null || !bar.equals(last.text()) || elapsed < 0L || elapsed >= GUIDE_REFRESH_TICKS) {
+                QuickHudPanel.yieldHud(p);
                 p.sendOverlayMessage(Component.literal(bar));
                 LAST_GUIDE_TEXT.put(id, new LastGuide(bar, tick));
             }

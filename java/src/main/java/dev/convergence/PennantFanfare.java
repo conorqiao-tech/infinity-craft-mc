@@ -198,6 +198,7 @@ final class PennantFanfare {
             boolean dust = held.is(Items.GLOWSTONE_DUST);
             boolean quartz = held.is(Items.QUARTZ);
             if ((!paper && !stick && !shard && !dust && !quartz && !held.is(Items.FEATHER))
+                    || world.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null
                     || !(world.getBlockEntity(hit.getBlockPos()) instanceof BannerBlockEntity banner)) return InteractionResult.PASS;
             var score = CadencePennant.read(banner);
             var previous = p.getAttached(PENDING);

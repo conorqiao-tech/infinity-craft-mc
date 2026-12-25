@@ -960,6 +960,7 @@ final class CommunityEssentials {
             }
             if (hit == null || hit.getType() != HitResult.Type.BLOCK) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
+            if (serverLevel.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return InteractionResult.PASS;
             InteractionResult cropResult = handleCropHarvest(serverPlayer, serverLevel, hand, pos);
             if (cropResult != InteractionResult.PASS) return cropResult;
             return handleDoubleDoor(serverPlayer, serverLevel, hand, pos);

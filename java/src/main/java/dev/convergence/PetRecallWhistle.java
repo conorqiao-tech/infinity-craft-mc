@@ -293,6 +293,7 @@ final class PetRecallWhistle {
         String clean = capOverlay(message);
         CommunityServer.say(p, clean);
         if (!(p.containerMenu instanceof PetRecallMenu)) {
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal(clean));
         }
     }

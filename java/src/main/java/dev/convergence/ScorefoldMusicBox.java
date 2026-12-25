@@ -26,6 +26,7 @@ record ScorefoldMusicBox(WeakReference<JukeboxBlockEntity> box, CodaScorefold sc
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND
                 || !p.getMainHandItem().is(Items.PAPER)
+                || level.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null
                 || !(level.getBlockEntity(hit.getBlockPos()) instanceof JukeboxBlockEntity target))
                 return InteractionResult.PASS;
             var sheet = p.getMainHandItem();

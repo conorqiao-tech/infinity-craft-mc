@@ -216,6 +216,7 @@ final class CourseSelector {
     static InteractionResult useLantern(ServerPlayer player, BlockPos pos) {
         var mode = GameModes.current(player);
         if (!supports(mode)) return InteractionResult.PASS;
+        if (player.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return InteractionResult.PASS;
         for (var spec : courses(mode)) {
             if (pos.equals(signPos(spec)) && selectorSign(player.level(), pos)) {
                 open(player, mode); return InteractionResult.SUCCESS;

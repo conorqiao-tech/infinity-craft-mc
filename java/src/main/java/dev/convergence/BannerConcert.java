@@ -127,6 +127,7 @@ final class BannerConcert {
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND
                     || !p.getMainHandItem().is(Items.AMETHYST_SHARD) || !InfinityJourney.emptyScreen(p)
+                    || world.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null
                     || !(world.getBlockEntity(hit.getBlockPos()) instanceof BannerBlockEntity banner)) return InteractionResult.PASS;
             var chart = identify(p, banner);
             if (chart == null) return InteractionResult.PASS;

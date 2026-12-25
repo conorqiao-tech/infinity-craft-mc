@@ -322,7 +322,8 @@ final class LobbyServer {
     }
 
     static boolean isMenuSign(ServerLevel world, BlockPos pos) {
-        return world.getBlockEntity(pos) instanceof SignBlockEntity sign
+        return world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null
+            && world.getBlockEntity(pos) instanceof SignBlockEntity sign
             && sign.getText(SignTextSlot.FRONT).getMessages(false).get(0).getString().equals("INFINITY MENU");
     }
 

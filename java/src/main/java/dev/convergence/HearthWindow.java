@@ -28,6 +28,8 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND
                 || hit.getDirection() == Direction.DOWN)
                 return InteractionResult.PASS;
+            if (level.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null)
+                return InteractionResult.PASS;
             var held = p.getMainHandItem();
             var material = held.getItem();
             if ((material == Items.COPPER_INGOT || material == Items.GOLD_NUGGET || material == Items.IRON_NUGGET) && held.getComponentsPatch().isEmpty() && hit.getDirection() == Direction.UP)

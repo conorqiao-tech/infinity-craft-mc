@@ -278,6 +278,7 @@ final class QoLPolishPack {
 
     private static void overlay(ServerPlayer p, String message) {
         if (p == null || p.isSpectator() || !isCurrentPlayer(p)) return;
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(capOverlay(message)));
     }
 
