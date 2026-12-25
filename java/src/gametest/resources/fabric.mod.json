@@ -137,7 +137,8 @@
       "dev.convergence.CampfireHearthGameTests",
       "dev.convergence.TrailShrineGameTests",
       "dev.convergence.BuilderTorchAssistGameTests",
-      "dev.convergence.WaystoneCompassGameTests"
+      "dev.convergence.WaystoneCompassGameTests",
+      "dev.convergence.QuickHudPanelGameTests"
     ]
   },
   "mixins": [
@@ -251,7 +252,8 @@
       "dev.convergence.CampfireHearthGameTests",
       "dev.convergence.TrailShrineGameTests",
       "dev.convergence.BuilderTorchAssistGameTests",
-      "dev.convergence.WaystoneCompassGameTests"
+      "dev.convergence.WaystoneCompassGameTests",
+      "dev.convergence.QuickHudPanelGameTests"
     ]
   },
   "depends": {
