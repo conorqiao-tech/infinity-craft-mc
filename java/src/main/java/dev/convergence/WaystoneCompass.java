@@ -302,11 +302,14 @@ final class WaystoneCompass {
     }
 
     static boolean isGuideActive(ServerPlayer p) {
-        if (p == null || !usable(p) || !writable(p) || !InfinityJourney.emptyScreen(p)) return false;
+        if (p == null || !usable(p) || !InfinityJourney.emptyScreen(p)) return false;
         GameModes.Mode mode = safeMode(p);
-        if (!eligibleMode(mode) || !isGuideEnabled(p, mode)) return false;
-        String active = activeGuide(p, mode);
-        return !active.isEmpty() && waypoints(p, mode).containsKey(active);
+        if (!eligibleMode(mode)) return false;
+        CompoundTag modeTag = modeTagOrNull(p, mode);
+        if (modeTag == null || !modeTag.getBooleanOr("guide_enabled", false)) return false;
+        String active = modeTag.getStringOr("active_guide", "");
+        if (active.isEmpty()) return false;
+        return modeTag.get("waypoints") instanceof CompoundTag wpMap && wpMap.contains(active);
     }
 
     private static void markTransientOverlay(ServerPlayer p) {

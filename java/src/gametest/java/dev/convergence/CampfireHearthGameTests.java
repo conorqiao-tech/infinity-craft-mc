@@ -1643,7 +1643,7 @@ public class CampfireHearthGameTests {
         run(c, s -> {
             s.ensureNormalDifficulty();
 
-            // [ChatGPT R2 P2-09] Vertical radius rejection (dy = -3 <= 4.5m Euclidean) vs dy = -2 allowed.
+            // [Gemini R2 P2-09] Vertical radius rejection (dy = -3 <= 4.5m Euclidean) vs dy = -2 allowed.
             var jVert = s.joinSurvivor("hr-vert", 8);
             ServerPlayer vp = jVert.player;
             BlockPos origin = c.absolutePos(BlockPos.ZERO);
@@ -1713,7 +1713,7 @@ public class CampfireHearthGameTests {
                 && !statusChat.contains("ready"),
                 "Protected showStatus reports protected area & campfire without ready, got: " + statusChat);
 
-            // [ChatGPT R2 P2-05] recordCombat safety under mode/world mismatch & wrong-type active NBT.
+            // [Gemini R2 P2-05] recordCombat safety under mode/world mismatch & wrong-type active NBT.
             String prevActive = GameModes.state(pp).getStringOr("active", GameModes.Mode.SURVIVAL.name());
             try {
                 CampfireHearth.clearTransientState(pp.getUUID());

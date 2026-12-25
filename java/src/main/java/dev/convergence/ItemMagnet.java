@@ -462,6 +462,18 @@ final class ItemMagnet {
         item.needsSync = true;
     }
 
+    private static boolean creativeImminentCompetitor(ServerPlayer p, ItemEntity item) {
+        if (item == null || item.isRemoved() || !item.isAlive() || item.level() != p.level()) return false;
+        var access = (ItemEntityAccess) item;
+        int delay = access.infinity$getPickUpDelay();
+        if (delay < 0 || delay == INFINITE_PICKUP_DELAY) return false;
+        UUID target = access.infinity$getTarget();
+        if (target != null && !target.equals(p.getUUID())) return false;
+        ItemStack stack = item.getItem();
+        if (stack.isEmpty() || stack.getCount() <= 0 || stack.getCount() > stack.getMaxStackSize()) return false;
+        return !isProtectedItem(stack);
+    }
+
     private static void enforceCreativeInFlight(MinecraftServer server) {
         if (CREATIVE_PULLED.isEmpty()) return;
         Iterator<Map.Entry<UUID, Set<UUID>>> it = CREATIVE_PULLED.entrySet().iterator();
@@ -488,8 +500,8 @@ final class ItemMagnet {
             ServerLevel level = p.level();
             Vec3 chest = playerChestCenter(p);
             ItemStack[] virtualInv = snapshotMainInventory(p);
-            AABB imminentBox = p.getBoundingBox().inflate(1.0, 0.5, 1.0);
-            for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, imminentBox, e -> eligibleItem(p, e))) {
+            AABB imminentBox = p.getBoundingBox().inflate(1.5, 1.0, 1.5);
+            for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, imminentBox, e -> creativeImminentCompetitor(p, e))) {
                 reserveCreativeGreedy(virtualInv, imminent.getItem());
             }
             List<ItemEntity> alive = new ArrayList<>();
@@ -536,8 +548,8 @@ final class ItemMagnet {
                 UUID playerId = p.getUUID();
                 Set<UUID> tracked = CREATIVE_PULLED.get(playerId);
                 ItemStack[] virtualInv = snapshotMainInventory(p);
-                AABB imminentBox = p.getBoundingBox().inflate(1.0, 0.5, 1.0);
-                for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, imminentBox, e -> eligibleItem(p, e))) {
+                AABB imminentBox = p.getBoundingBox().inflate(1.5, 1.0, 1.5);
+                for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, imminentBox, e -> creativeImminentCompetitor(p, e))) {
                     reserveCreativeGreedy(virtualInv, imminent.getItem());
                 }
                 List<ItemEntity> candidates = new ArrayList<>();
@@ -546,7 +558,6 @@ final class ItemMagnet {
                     Vec3 center = item.getBoundingBox().getCenter();
                     if (center.distanceToSqr(chest) > rangeSqr) continue;
                     if (!entityAllowedAt(p, level, item)) continue;
-                    if (!hasClearLineOfSight(p, level, eye, center)) continue;
                     candidates.add(item);
                 }
                 Set<UUID> priorTracked = tracked;
@@ -556,6 +567,13 @@ final class ItemMagnet {
                 Set<UUID> accepted = new HashSet<>();
                 for (ItemEntity item : candidates) {
                     if (pulled >= MAX_PULL_PER_TICK) break;
+                    Vec3 center = item.getBoundingBox().getCenter();
+                    if (!hasClearLineOfSight(p, level, eye, center)) {
+                        if (tracked != null && tracked.contains(item.getUUID())) {
+                            haltEntity(item);
+                        }
+                        continue;
+                    }
                     if (!reserveCreativeExact(virtualInv, item.getItem())) {
                         if (tracked != null && tracked.contains(item.getUUID())) {
                             haltEntity(item);

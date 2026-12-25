@@ -78,7 +78,8 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
         var window = p.getAttached(ACTIVE);
         var level = p.level();
         if (window == null || window.fitted != 4 || !window.dimension.equals(level.dimension())
-            || !level.hasChunkAt(window.desk) || !level.getBlockState(window.desk).is(Blocks.NOTE_BLOCK))
+            || level.getChunkSource().getChunkNow(window.desk.getX() >> 4, window.desk.getZ() >> 4) == null
+            || !level.getBlockState(window.desk).is(Blocks.NOTE_BLOCK))
             return InteractionResult.PASS;
         if (material != Items.GOLD_NUGGET && (window.mosaic == null || window.mosaic.lit() != 4)) return InteractionResult.PASS;
         boolean atDesk = window.desk.equals(pos);

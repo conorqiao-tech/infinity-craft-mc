@@ -1411,7 +1411,7 @@ public class TrailShrineGameTests {
                     c.assertTrue(level.getEntitiesOfClass(FallingBlockEntity.class, footprintBox(origin).inflate(2.0)).isEmpty(),
                         "Zero FallingBlockEntity spawned 2 ticks after sand rollback");
 
-                    // 5b. ChatGPT Web P1-03: Incomplete rollback reports exact failing coordinate and never claims clean rollback.
+                    // 5b. Gemini Web P1-03: Incomplete rollback reports exact failing coordinate and never claims clean rollback.
                     BlockPos brokenCorner = origin.offset(0, 0, 0);
                     BlockState savedCorner = level.getBlockState(brokenCorner);
                     try {

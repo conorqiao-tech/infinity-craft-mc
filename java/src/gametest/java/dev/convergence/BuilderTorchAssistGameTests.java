@@ -1799,7 +1799,7 @@ public class BuilderTorchAssistGameTests {
                     c.assertValueEqual(p.getStats().getValue(Stats.ITEM_USED.get(Items.TORCH)), usedBefore,
                         "Zero Stats.ITEM_USED increments across all P1-02/P1-03 refusals");
 
-                    // ChatGPT Web P1-02: Denied supportPos outside WorldBorder must NOT trigger cooldown;
+                    // Gemini Web P1-02: Denied supportPos outside WorldBorder must NOT trigger cooldown;
                     // immediately subsequent valid placement succeeds WITHOUT resetCooldown!
                     s.setAbs(feet.below(), Blocks.GRASS_BLOCK.defaultBlockState());
                     s.setAbs(feet, Blocks.SHORT_GRASS.defaultBlockState());
@@ -2310,13 +2310,14 @@ public class BuilderTorchAssistGameTests {
             BlockPos darkSpot = c.absolutePos(new BlockPos(4, 2, 4));
             ServerPlayer p = joined.player;
             s.placeAt(p, s.level, darkSpot);
-            p.getInventory().setItem(0, new ItemStack(Items.TORCH, 3));
-            s.runCmd(p, "torchassist auto on");
 
             s.await("dark room settles for P1-02 ROLLBACK_INCOMPLETE test", 60,
                 () -> s.level.getBrightness(LightLayer.BLOCK, darkSpot) == 0
                     && s.level.getBrightness(LightLayer.SKY, darkSpot) == 0,
                 () -> {
+                    // Enable auto AFTER dark room settles so END_SERVER_TICK cannot light it before await finishes.
+                    p.getInventory().setItem(0, new ItemStack(Items.TORCH, 3));
+                    s.runCmd(p, "torchassist auto on");
                     // Populate LAST_REFUSAL_TICK via an ordinary refusal first (within 20L window).
                     ItemStack savedTorches = p.getInventory().getItem(0).copy();
                     p.getInventory().clearContent();

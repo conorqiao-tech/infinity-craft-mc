@@ -1116,7 +1116,7 @@ public class QuickHudPanelGameTests {
                                                     "Resumed overlay shows updated facing N: " + resumed.get(0));
                                                 String settledLine = resumed.get(0);
 
-                                                // 5b. ChatGPT Web P2-08: standing still with identical text (ADVANCE_TIME=false),
+                                                // 5b. Gemini Web P2-08: standing still with identical text (ADVANCE_TIME=false),
                                                 //     yieldHud(p, 40) immediately re-sends on tick +40 (dedup invalidated).
                                                 long yieldSameStart = QuickHudPanel.currentClock(s.server);
                                                 QuickHudPanel.yieldHud(p, QuickHudPanel.YIELD_TICKS);

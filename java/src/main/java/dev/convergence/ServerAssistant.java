@@ -90,7 +90,7 @@ public final class ServerAssistant {
         String q=Normalizer.normalize(question,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).strip();
         var w=words(q);boolean op=owner(source);
         if(q.isEmpty()||any(w,"hello","hi","help","overview"))return overview();
-        if(any(w,"chatgpt","llm","api","apikey","openai","codex")||q.contains("are you ai")||q.contains("real ai")||q.contains("connect ai"))
+        if(any(w,"gemini","llm","api","apikey","openai","codex")||q.contains("are you ai")||q.contains("real ai")||q.contains("connect ai"))
             return bounded("This answer uses the built-in server guide. An owner can enable Codex using the host’s existing login, or the OpenAI API. /ai status identifies the configured provider.",
                 "I do not execute commands, build structures, or access accounts. External answers are labeled Codex or OpenAI for the provider actually used. Use /ai for supported server topics.");
         if(any(w,"agent","agents","helper","helpers","golem","golems","npc","hive","hivemind","ceasefire"))return agents(op);

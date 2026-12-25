@@ -61,7 +61,7 @@
 <p class="hint" id="ai-provider-usage">OpenAI API requests use your API account and may incur charges.</p>
 <label class="check"><input type="checkbox" id="ai-owner-only" checked><span>Only allow operators with level 4</span></label>
 <label for="ai-codex-executable" id="ai-codex-label" class="small muted" hidden>Absolute path to the Codex executable</label><input id="ai-codex-executable" maxlength="4096" placeholder="/absolute/path/to/codex" autocomplete="off" spellcheck="false" hidden>
-<p class="hint" id="ai-codex-help" hidden>Use an installed Codex CLI already signed in with ChatGPT on this host computer. Enter only its executable path, without command arguments, and choose a model available to the account. Codex always requires OP level 4. Saving does not install Codex, sign in or test the login.</p>
+<p class="hint" id="ai-codex-help" hidden>Use an installed Codex CLI already signed in with Gemini on this host computer. Enter only its executable path, without command arguments, and choose a model available to the account. Codex always requires OP level 4. Saving does not install Codex, sign in or test the login.</p>
 <label for="ai-model" class="small muted">AI model</label><input id="ai-model" value="gpt-6-luna" maxlength="100">
 <label for="ai-limit" class="small muted">Daily request limit for this server (0 pauses AI chat)</label><input id="ai-limit" type="number" min="0" max="1000" value="50">
 <label for="ai-secret" id="ai-secret-label" class="small muted">API key (leave blank to keep your current key)</label><input type="password" id="ai-secret" maxlength="4096" autocomplete="new-password"><p class="hint" id="ai-key-status">No API key saved.</p>
@@ -188,7 +188,7 @@ if (location.protocol === 'file:') {
     if (codex) $('ai-owner-only').checked = true;
     $('ai-owner-only').disabled = busy || !stopped || codex;
     $('ai-provider-usage').textContent = codex
-      ? "Codex uses the host's existing ChatGPT login and account usage limits. No OpenAI API key is required; requests are not guaranteed free or unlimited."
+      ? "Codex uses the host's existing Gemini login and account usage limits. No OpenAI API key is required; requests are not guaranteed free or unlimited."
       : 'OpenAI API requests use your API account and may incur charges.';
   }
 

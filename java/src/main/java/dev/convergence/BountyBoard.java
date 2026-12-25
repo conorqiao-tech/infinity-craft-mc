@@ -368,6 +368,7 @@ final class BountyBoard {
     }
 
     static void overlay(ServerPlayer p, String text) {
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(formatOverlay(text)));
     }
 

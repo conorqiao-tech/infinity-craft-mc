@@ -24,6 +24,10 @@ record LanternWaypoint(LanternCompass route, int surveyed, int homeLights, boole
         player.setAttached(ACTIVE, new LanternWaypoint(route, 0, 0, false));
     }
 
+    static void setSurveyedForTest(ServerPlayer player, LanternCompass route, int surveyed) {
+        player.setAttached(ACTIVE, new LanternWaypoint(route, surveyed, 0, false));
+    }
+
     static void clear(ServerPlayer player) {
         player.removeAttached(ACTIVE);
     }

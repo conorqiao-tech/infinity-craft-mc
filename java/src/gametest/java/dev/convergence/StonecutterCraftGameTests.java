@@ -1651,7 +1651,7 @@ public final class StonecutterCraftGameTests {
     }
 
     // -------------------------------------------------------------------------
-    // 15. Round 3: Claude P2-2/P2-3 & ChatGPT P2-02 (Touch 64x, InventorySummary, Slot Order)
+    // 15. Round 3: Claude P2-2/P2-3 & Gemini P2-02 (Touch 64x, InventorySummary, Slot Order)
     // -------------------------------------------------------------------------
 
     private static int readReadyFromLore(AbstractContainerMenu menu, int slot) {
@@ -1741,7 +1741,7 @@ public final class StonecutterCraftGameTests {
             c.assertValueEqual(StonecutterCraft.maxBatchCraftableForTest(p, oak, 64), 0,
                 "Claude P2-3: oversized stack returns 0");
 
-            // ChatGPT P2-02: Smallest-stack-first slot-order sensitivity
+            // Gemini P2-02: Smallest-stack-first slot-order sensitivity
             // [slot 0 = 64 BAMBOO_BLOCK, slot 1 = 1 BAMBOO_BLOCK, slots 2..35 = 64 STONE]
             p.getInventory().clearContent();
             p.getInventory().setItem(0, new ItemStack(Items.BAMBOO_BLOCK, 64));
@@ -1752,27 +1752,27 @@ public final class StonecutterCraftGameTests {
             p.getInventory().setSelectedSlot(0);
             c.assertValueEqual(
                 StonecutterCraft.maxBatchCraftableForTest(p, bamboo, 64), 32,
-                "ChatGPT P2-02: smallest-stack-first frees slot 1 so exact max batch is 32 (64 planks in slot 1)"
+                "Gemini P2-02: smallest-stack-first frees slot 1 so exact max batch is 32 (64 planks in slot 1)"
             );
             c.assertTrue(StonecutterCraft.openMenu(p, "hand"), "Open Hand tab for lore Ready parity");
             int slotOrderIdx = findSlotWithRecipe(p.containerMenu, bamboo.id());
             c.assertTrue(slotOrderIdx >= 0, "Bamboo recipe visible on Hand tab");
             c.assertValueEqual(readReadyFromLore(p.containerMenu, slotOrderIdx), 32,
-                "ChatGPT P2-02: CutterMenu lore Ready matches maxBatchCraftableForTest (32)");
+                "Gemini P2-02: CutterMenu lore Ready matches maxBatchCraftableForTest (32)");
             p.closeContainer();
 
             c.assertValueEqual(
                 StonecutterCraft.craft(p, bamboo.id(), 1, false),
                 StonecutterCraft.Outcome.CRAFTED,
-                "ChatGPT P2-02: craft(1) succeeds via smallest-stack-first slot 1"
+                "Gemini P2-02: craft(1) succeeds via smallest-stack-first slot 1"
             );
             c.assertTrue(p.getInventory().getItem(0).is(Items.BAMBOO_BLOCK)
                 && p.getInventory().getItem(0).getCount() == 64,
-                "ChatGPT P2-02: slot 0 stays untouched at 64 BAMBOO_BLOCK");
+                "Gemini P2-02: slot 0 stays untouched at 64 BAMBOO_BLOCK");
             c.assertTrue(p.getInventory().getItem(1).is(Items.BAMBOO_PLANKS)
                 && p.getInventory().getItem(1).getCount() == 2,
-                "ChatGPT P2-02: slot 1 freed and holds 2 BAMBOO_PLANKS");
-            c.assertTrue(s.nearbyDrops(p).isEmpty(), "ChatGPT P2-02: zero drops");
+                "Gemini P2-02: slot 1 freed and holds 2 BAMBOO_PLANKS");
+            c.assertTrue(s.nearbyDrops(p).isEmpty(), "Gemini P2-02: zero drops");
 
             s.succeed();
         });

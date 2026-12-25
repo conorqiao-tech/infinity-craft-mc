@@ -164,6 +164,7 @@ final class EnderPouch {
 
     static void sayOverlay(ServerPlayer p, String raw) {
         if (!isCurrentPlayer(p)) return;
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(sanitize(raw, MAX_OVERLAY_CODE_POINTS)));
     }
 

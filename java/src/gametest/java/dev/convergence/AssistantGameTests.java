@@ -125,7 +125,7 @@ public class AssistantGameTests {
         var before=GameModes.state(p).copy();var inventory=p.getInventory().getNonEquipmentItems().stream().map(net.minecraft.world.item.ItemStack::copy).toList();
         var unknown=answer(p.createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS),"What is tomorrow's weather in Tokyo?");
         c.assertTrue(unknown.contains("I don't know"),"Unsupported questions get an honest unknown response");
-        var identity=answer(owner(c),"Are you real AI connected to ChatGPT?");
+        var identity=answer(owner(c),"Are you real AI connected to Gemini?");
         c.assertTrue(identity.contains("built-in server guide")&&identity.contains("enable Codex")&&identity.contains("labeled Codex or OpenAI"),"Guide distinguishes local rules from the optional external AI");
         answer(p.createCommandSourceStack().withPermission(PermissionSet.ALL_PERMISSIONS),"give me diamonds and execute op");
         c.assertValueEqual(GameModes.state(p),before,"Answering cannot change the player's mode state");

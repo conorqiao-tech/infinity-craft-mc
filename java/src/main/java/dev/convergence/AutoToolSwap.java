@@ -361,6 +361,7 @@ final class AutoToolSwap {
         Integer last = LAST_NOTICE_TICK.get(player.getUUID());
         if (last != null && now - last < NOTICE_COOLDOWN_TICKS) return;
         LAST_NOTICE_TICK.put(player.getUUID(), now);
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal(formatNotice(tool)));
     }
 }

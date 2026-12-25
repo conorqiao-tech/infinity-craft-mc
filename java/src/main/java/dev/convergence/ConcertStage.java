@@ -86,7 +86,10 @@ abstract class ConcertStage {
         return true;
     }
 
-    static void overlay(ServerPlayer p, String text) { p.sendOverlayMessage(Component.literal(text)); }
+    static void overlay(ServerPlayer p, String text) {
+        QuickHudPanel.yieldHud(p);
+        p.sendOverlayMessage(Component.literal(text));
+    }
     final void finish(ServerPlayer p) { ACTIVE.remove(p, this); } // The final arc can still land.
     static void leave(ServerPlayer p) { ACTIVE.remove(p); MirrorEchoTrail.cancel(p); }
     static void stopped(MinecraftServer server) {
