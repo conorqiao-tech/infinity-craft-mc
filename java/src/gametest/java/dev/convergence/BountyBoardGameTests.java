@@ -32,6 +32,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
@@ -960,6 +961,170 @@ public class BountyBoardGameTests {
                     s.succeed();
                 });
             });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void rerollClockShowsClaimFirstDuringCooldownWhenAllContractsComplete(GameTestHelper c) {
+        run(c, s -> {
+            s.ensureNonPeacefulAndDrops();
+            ServerPlayer p = s.survivor("bounty-clock", 2);
+
+            BountyBoard.ensureBoard(p, GameModes.Mode.SURVIVAL);
+            // Trigger a real reroll so lastRerollTick / active cooldown are set normally.
+            c.assertValueEqual(command(p, "bounty reroll"), 1, "Initial /bounty reroll starts cooldown");
+
+            BountyBoard.Board board = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+            c.assertTrue(board != null && board.hasLastReroll, "Reroll cooldown timestamp recorded");
+            for (BountyBoard.Category cat : BountyBoard.Category.values()) {
+                BountyBoard.Contract cur = board.get(cat);
+                board.set(cat, cur.withProgress(cur.target()));
+            }
+            BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, board);
+            long remainAll = BountyBoard.remainingRerollTicks(board, BountyBoard.currentTick(p));
+            c.assertTrue(remainAll > 0L, "Reroll cooldown is still active while all 3 contracts are complete");
+
+            // Case 1: All 3 complete + active cooldown -> Claim First, no glint.
+            c.assertValueEqual(command(p, "bounty"), 1, "/bounty opens Chest Menu while all complete on cooldown");
+            c.assertTrue(p.containerMenu instanceof BountyBoard.Handler, "Opened screen is BountyBoard.Handler");
+            try {
+                BountyBoard.Handler menu = (BountyBoard.Handler) p.containerMenu;
+                ItemStack clock = menu.getSlot(BountyBoard.REROLL_SLOT).getItem();
+                c.assertTrue(clock.is(Items.CLOCK), "Reroll slot shows Clock icon");
+                Component titleComp = clock.get(DataComponents.CUSTOM_NAME);
+                c.assertTrue(titleComp != null, "Reroll Clock has custom name");
+                c.assertValueEqual(titleComp.getString(), "Reroll Contracts (Claim First)",
+                    "All-complete takes precedence over active cooldown in Reroll Clock title");
+                ItemLore lore = clock.get(DataComponents.LORE);
+                c.assertTrue(lore != null && !lore.lines().isEmpty(), "Reroll Clock has lore");
+                c.assertTrue(lore.lines().stream().anyMatch(line ->
+                    line.getString().contains("Claim completed contracts before rerolling.")),
+                    "All-complete lore warns player to claim completed contracts first");
+                c.assertFalse(Boolean.TRUE.equals(clock.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "Claim-first Clock has no enchantment glint");
+
+                // Clicking during claim-first state must not reroll or consume/reset cooldown.
+                long tickBeforeClick = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL).lastRerollTick;
+                menu.clicked(BountyBoard.REROLL_SLOT, 0, ContainerInput.PICKUP, p);
+                BountyBoard.Board afterClick = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+                c.assertValueEqual(afterClick.readyCount(), 3, "Clicking Claim-First Clock preserves all 3 completed contracts");
+                c.assertValueEqual(afterClick.lastRerollTick, tickBeforeClick,
+                    "Clicking Claim-First Clock does not reset cooldown");
+            } finally {
+                if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+            }
+
+            // Case 2: Fewer than 3 complete + active cooldown -> cooldown timer still displayed, no glint.
+            BountyBoard.Board partial = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+            BountyBoard.Contract harv = partial.get(BountyBoard.Category.HARVESTER);
+            partial.set(BountyBoard.Category.HARVESTER, harv.withProgress(0));
+            BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, partial);
+            c.assertTrue(BountyBoard.remainingRerollTicks(partial, BountyBoard.currentTick(p)) > 0L,
+                "Reroll cooldown is still active for partial-completion check");
+
+            c.assertValueEqual(command(p, "bounty"), 1, "/bounty opens Chest Menu with 2/3 complete on cooldown");
+            c.assertTrue(p.containerMenu instanceof BountyBoard.Handler, "Reopened screen is BountyBoard.Handler");
+            try {
+                BountyBoard.Handler menu = (BountyBoard.Handler) p.containerMenu;
+                ItemStack clock = menu.getSlot(BountyBoard.REROLL_SLOT).getItem();
+                c.assertTrue(clock.is(Items.CLOCK), "Reroll slot shows Clock icon during cooldown");
+                Component titleComp = clock.get(DataComponents.CUSTOM_NAME);
+                c.assertTrue(titleComp != null, "Cooldown Clock has custom name");
+                String title = titleComp.getString();
+                c.assertTrue(title.startsWith("Reroll Contracts (") && title.endsWith(")"),
+                    "Cooldown Clock title uses timer format, got: " + title);
+                c.assertFalse(title.equals("Reroll Contracts (Claim First)"),
+                    "Partial-completion cooldown Clock does not show Claim First");
+                c.assertFalse(title.equals("Reroll Contracts (Ready)"),
+                    "Active cooldown Clock does not show Ready");
+                ItemLore lore = clock.get(DataComponents.LORE);
+                c.assertTrue(lore != null && lore.lines().stream().anyMatch(line ->
+                    line.getString().startsWith("Cooldown: ") && line.getString().contains(" remaining.")),
+                    "Cooldown Clock lore displays remaining cooldown time");
+                c.assertFalse(Boolean.TRUE.equals(clock.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "Cooldown Clock has no enchantment glint");
+            } finally {
+                if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+            }
+
+            s.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void staleCooldownClockRefreshesOnFirstClickBeforeAllowingReroll(GameTestHelper c) {
+        run(c, s -> {
+            s.ensureNonPeacefulAndDrops();
+            ServerPlayer p = s.survivor("bounty-stale", 2);
+
+            BountyBoard.ensureBoard(p, GameModes.Mode.SURVIVAL);
+            c.assertValueEqual(command(p, "bounty reroll"), 1, "Initial /bounty reroll starts cooldown");
+
+            BountyBoard.Board seeded = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+            c.assertTrue(seeded != null && seeded.hasLastReroll, "Reroll cooldown recorded");
+            int seqBefore = seeded.rollSeq;
+            String slayerBefore = seeded.get(BountyBoard.Category.SLAYER).def().id;
+            String minerBefore = seeded.get(BountyBoard.Category.MINER).def().id;
+            String harvBefore = seeded.get(BountyBoard.Category.HARVESTER).def().id;
+
+            c.assertValueEqual(command(p, "bounty"), 1, "/bounty opens Chest Menu while cooldown is active");
+            c.assertTrue(p.containerMenu instanceof BountyBoard.Handler, "Opened screen is BountyBoard.Handler");
+            BountyBoard.Handler menu = (BountyBoard.Handler) p.containerMenu;
+            try {
+                ItemStack initialClock = menu.getSlot(BountyBoard.REROLL_SLOT).getItem();
+                Component initialName = initialClock.get(DataComponents.CUSTOM_NAME);
+                c.assertTrue(initialName != null && !initialName.getString().equals("Reroll Contracts (Ready)"),
+                    "Clock initially displays active cooldown, not Ready");
+                c.assertFalse(Boolean.TRUE.equals(initialClock.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "Cooldown Clock initially has no glint");
+
+                // Expire the persisted cooldown behind the open menu without re-rendering it.
+                BountyBoard.Board expired = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+                long expiredTick = BountyBoard.currentTick(p) - BountyBoard.REROLL_COOLDOWN_TICKS - 10L;
+                expired.lastRerollTick = expiredTick;
+                expired.hasLastReroll = true;
+                BountyBoard.saveBoard(p, GameModes.Mode.SURVIVAL, expired);
+                c.assertValueEqual(BountyBoard.remainingRerollTicks(
+                    BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL), BountyBoard.currentTick(p)), 0L,
+                    "Persisted cooldown has expired while menu remains open");
+
+                // First click on stale cooldown Clock must ONLY refresh to Ready (no reroll executed!).
+                menu.clicked(BountyBoard.REROLL_SLOT, 0, ContainerInput.PICKUP, p);
+                c.assertTrue(p.containerMenu == menu, "First click keeps menu open");
+                BountyBoard.Board afterFirstClick = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+                c.assertValueEqual(afterFirstClick.rollSeq, seqBefore,
+                    "First click on stale Clock does NOT reroll (rollSeq unchanged)");
+                c.assertValueEqual(afterFirstClick.get(BountyBoard.Category.SLAYER).def().id, slayerBefore,
+                    "First click preserves Slayer contract");
+                c.assertValueEqual(afterFirstClick.get(BountyBoard.Category.MINER).def().id, minerBefore,
+                    "First click preserves Miner contract");
+                c.assertValueEqual(afterFirstClick.get(BountyBoard.Category.HARVESTER).def().id, harvBefore,
+                    "First click preserves Harvester contract");
+                c.assertValueEqual(afterFirstClick.lastRerollTick, expiredTick,
+                    "First click does NOT consume cooldown timestamp");
+
+                ItemStack refreshedClock = menu.getSlot(BountyBoard.REROLL_SLOT).getItem();
+                Component refreshedName = refreshedClock.get(DataComponents.CUSTOM_NAME);
+                c.assertTrue(refreshedName != null && refreshedName.getString().equals("Reroll Contracts (Ready)"),
+                    "First click refreshes Clock title to Reroll Contracts (Ready)");
+                c.assertTrue(Boolean.TRUE.equals(refreshedClock.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "Refreshed Ready Clock shows enchantment glint");
+
+                // Second click now executes the reroll cleanly.
+                menu.clicked(BountyBoard.REROLL_SLOT, 0, ContainerInput.PICKUP, p);
+                BountyBoard.Board afterSecondClick = BountyBoard.readBoard(p, GameModes.Mode.SURVIVAL);
+                c.assertTrue(afterSecondClick.rollSeq != seqBefore,
+                    "Second click executes reroll cleanly and advances rollSeq");
+                c.assertFalse(afterSecondClick.get(BountyBoard.Category.SLAYER).def().id.equals(slayerBefore),
+                    "Second click rolls a new Slayer contract");
+                ItemStack postRerollClock = menu.getSlot(BountyBoard.REROLL_SLOT).getItem();
+                c.assertFalse(Boolean.TRUE.equals(postRerollClock.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "Post-reroll Clock returns to cooldown state without glint");
+            } finally {
+                if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+            }
+
+            s.succeed();
         });
     }
 }

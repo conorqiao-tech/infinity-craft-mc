@@ -429,7 +429,7 @@ def main():
         "ASTRAL_WILDS.md", "INFINI_ECONOMY.md", "ADMIN_ROLE_LIFECYCLE.md",
         "COMMUNITY_ESSENTIALS.md", "RECOMMENDED_MODS.md", "DEEPSLATE_ILLAGER_BASE.md",
         "VANILLA_PLUS_CRAFT.md", "WORLDGEN_DATAPACKS.md", "WORLD_INSPECT.md", "DISPLAY_CRAFT.md",
-        "BOUNTY_BOARD.md", "SCYTHE_HARVEST.md", "AUTO_TOOL_SWAP.md", "VILLAGER_CYCLE.md", "ENDER_POUCH.md", "ITEM_MAGNET.md"]}
+        "BOUNTY_BOARD.md", "SCYTHE_HARVEST.md", "AUTO_TOOL_SWAP.md", "VILLAGER_CYCLE.md", "ENDER_POUCH.md", "ITEM_MAGNET.md", "QOL_POLISH_PACK.md"]}
     for pin in sorted((server / "setup").glob("*.txt")):
         entries["setup/" + pin.name] = pin.read_bytes()
     for file in lock["bundled"]:

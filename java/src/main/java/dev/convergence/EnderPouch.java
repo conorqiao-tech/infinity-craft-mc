@@ -23,6 +23,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -37,6 +38,7 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.gamerules.GameRules;
 
 /**
  * Portable access to a player's genuine 27-slot vanilla Ender Chest via Sneak + Right-Click while
@@ -287,7 +289,7 @@ final class EnderPouch {
         if (mode != GameModes.Mode.SURVIVAL && mode != GameModes.Mode.HARDCORE && mode != GameModes.Mode.CREATIVE) {
             return false;
         }
-        if (mode != GameModes.of(level)) return false;
+        if (!QoLPolishPack.modeMatchesLevel(mode, level)) return false;
         BlockPos pos = p.blockPosition();
         if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return false;
         return level.getWorldBorder().isWithinBounds(pos);
@@ -305,6 +307,12 @@ final class EnderPouch {
         int fromDamage = until != null && now < until ? until - now : 0;
         int hurt = Math.max(0, p.hurtTime);
         return Math.max(fromDamage, hurt);
+    }
+
+    /** Pure read-only check whether the player is currently combat-locked (never mutates state). */
+    static boolean isCombatLocked(ServerPlayer p) {
+        if (p == null || p.level() == null || p.level().getServer() == null) return false;
+        return combatLockRemaining(p, p.level().getServer().getTickCount()) > 0;
     }
 
     private static String secondsText(int ticks) {
@@ -449,7 +457,7 @@ final class EnderPouch {
             if (owner.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) return false;
             if (owner.level() != world) return false;
             GameModes.Mode currentMode = safeMode(owner);
-            if (currentMode == null || currentMode != mode || currentMode != GameModes.of(world)) return false;
+            if (currentMode == null || currentMode != mode || !QoLPolishPack.modeMatchesLevel(currentMode, world)) return false;
             if (!isEnabled(owner)) return false;
             if ((currentMode == GameModes.Mode.SURVIVAL || currentMode == GameModes.Mode.HARDCORE)
                 && combatLockRemaining(owner, world.getServer().getTickCount()) > 0) {
@@ -596,32 +604,55 @@ final class EnderPouch {
             }
         }
 
+        private static boolean mergeIntoSlot(ServerPlayer owner, Inventory inv, int index, ItemStack remaining) {
+            ItemStack slot = inv.getItem(index);
+            if (slot.isEmpty() || !slot.isStackable() || slot.getCount() >= slot.getMaxStackSize()
+                || !ItemStack.isSameItemSameComponents(slot, remaining)) {
+                return false;
+            }
+            int move = Math.min(remaining.getCount(), slot.getMaxStackSize() - slot.getCount());
+            if (move <= 0) return false;
+            slot.grow(move);
+            remaining.shrink(move);
+            if (!owner.hasDisconnected() && owner.connection != null) {
+                owner.connection.send(inv.createInventoryUpdatePacket(index));
+            }
+            return true;
+        }
+
         private static ItemStack returnCarriedToInventory(ServerPlayer owner, ItemStack carried) {
             if (carried.isEmpty()) return ItemStack.EMPTY;
             ItemStack remaining = carried.copy();
             Inventory inv = owner.getInventory();
             boolean changed = false;
-            for (int pass = 0; pass < 2 && !remaining.isEmpty(); pass++) {
-                for (int i = 0; i < 36 && !remaining.isEmpty(); i++) {
-                    ItemStack slot = inv.getItem(i);
-                    if (pass == 0) {
-                        if (slot.isEmpty() || slot.getCount() >= slot.getMaxStackSize()
-                            || !ItemStack.isSameItemSameComponents(slot, remaining)) {
-                            continue;
-                        }
-                        int move = Math.min(remaining.getCount(), slot.getMaxStackSize() - slot.getCount());
-                        if (move <= 0) continue;
-                        slot.grow(move);
-                        remaining.shrink(move);
-                    } else {
-                        if (!slot.isEmpty()) continue;
-                        int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
-                        inv.setItem(i, remaining.split(move));
-                    }
+            int selected = inv.getSelectedSlot();
+            boolean validSelected = selected >= 0 && selected < Inventory.SELECTION_SIZE;
+
+            // Pass 0: merge into existing compatible partial stacks in vanilla priority order
+            // (selected hotbar slot -> offhand slot 40 -> remaining main inventory 0..35).
+            if (remaining.isStackable()) {
+                if (validSelected && !remaining.isEmpty() && mergeIntoSlot(owner, inv, selected, remaining)) {
                     changed = true;
-                    if (!owner.hasDisconnected() && owner.connection != null) {
-                        owner.connection.send(inv.createInventoryUpdatePacket(i));
+                }
+                if (!remaining.isEmpty() && mergeIntoSlot(owner, inv, Inventory.SLOT_OFFHAND, remaining)) {
+                    changed = true;
+                }
+                for (int i = 0; i < Inventory.INVENTORY_SIZE && !remaining.isEmpty(); i++) {
+                    if (validSelected && i == selected) continue;
+                    if (mergeIntoSlot(owner, inv, i, remaining)) {
+                        changed = true;
                     }
+                }
+            }
+
+            // Pass 1: place into empty main inventory slots only (0..35), never auto-filling empty offhand.
+            for (int i = 0; i < Inventory.INVENTORY_SIZE && !remaining.isEmpty(); i++) {
+                if (!inv.getItem(i).isEmpty()) continue;
+                int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
+                inv.setItem(i, remaining.split(move));
+                changed = true;
+                if (!owner.hasDisconnected() && owner.connection != null) {
+                    owner.connection.send(inv.createInventoryUpdatePacket(i));
                 }
             }
             if (changed) inv.setChanged();
@@ -630,8 +661,22 @@ final class EnderPouch {
 
         @Override
         public void removed(Player player) {
-            if (!closed && player == owner && owner.isAlive() && !getCarried().isEmpty()) {
-                setCarried(returnCarriedToInventory(owner, getCarried()));
+            if (!closed && player == owner && !getCarried().isEmpty()) {
+                if (owner.isAlive()) {
+                    setCarried(returnCarriedToInventory(owner, getCarried()));
+                } else {
+                    boolean keepInventory = owner.level() != null
+                        && Boolean.TRUE.equals(owner.level().getGameRules().get(GameRules.KEEP_INVENTORY));
+                    if (keepInventory) {
+                        ItemStack rem = returnCarriedToInventory(owner, getCarried());
+                        setCarried(ItemStack.EMPTY);
+                        if (!rem.isEmpty()) owner.drop(rem, false, Prediction.SERVER_ONLY);
+                    } else {
+                        ItemStack drop = getCarried().copy();
+                        setCarried(ItemStack.EMPTY);
+                        owner.drop(drop, false, Prediction.SERVER_ONLY);
+                    }
+                }
             }
             super.removed(player);
             if (closed) return;
