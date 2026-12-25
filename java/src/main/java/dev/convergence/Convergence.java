@@ -345,6 +345,7 @@ public class Convergence implements ModInitializer {
       CampfireHearth.register();
       TrailShrine.register();
       BuilderTorchAssist.register();
+      WaystoneCompass.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()

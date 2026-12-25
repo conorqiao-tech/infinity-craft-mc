@@ -136,7 +136,8 @@
       "dev.convergence.PetRecallWhistleGameTests",
       "dev.convergence.CampfireHearthGameTests",
       "dev.convergence.TrailShrineGameTests",
-      "dev.convergence.BuilderTorchAssistGameTests"
+      "dev.convergence.BuilderTorchAssistGameTests",
+      "dev.convergence.WaystoneCompassGameTests"
     ]
   },
   "mixins": [
@@ -249,7 +250,8 @@
       "dev.convergence.PetRecallWhistleGameTests",
       "dev.convergence.CampfireHearthGameTests",
       "dev.convergence.TrailShrineGameTests",
-      "dev.convergence.BuilderTorchAssistGameTests"
+      "dev.convergence.BuilderTorchAssistGameTests",
+      "dev.convergence.WaystoneCompassGameTests"
     ]
   },
   "depends": {
