@@ -26,10 +26,10 @@ record StripCountermelody(ResourceKey<Level> dimension, BlockPos desk, ReelStrip
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND
                 || hit.getDirection() != Direction.UP) return InteractionResult.PASS;
+            if (level.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null) return InteractionResult.PASS;
             var held = p.getMainHandItem();
             if (held.is(Items.SPYGLASS) || held.is(Items.BRUSH) || held.is(Items.GLOWSTONE_DUST))
                 return LanternWaypoint.tap(p, hit.getBlockPos());
-            if (level.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null) return InteractionResult.PASS;
             var block = level.getBlockState(hit.getBlockPos());
             if (block.is(Blocks.STONE)) return LanternCompass.tapStone(p, hit.getBlockPos());
             if (!block.is(Blocks.NOTE_BLOCK)) return InteractionResult.PASS;

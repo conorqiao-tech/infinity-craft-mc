@@ -36,6 +36,8 @@ record RosetteWeave(PostmarkTrail trail, boolean sun, int stitch) {
         var weave = looms.get(reader);
         if (weave == null || weave.stitch > 3 || !weave.trail.dimension().equals(reader.level().dimension())
             || !pos.equals(weave.trail.stoneAt(weave.bearing(weave.stitch)))) return InteractionResult.PASS;
+        if (reader.level().getChunkSource().getChunkNow(weave.trail.table().getX() >> 4, weave.trail.table().getZ() >> 4) == null)
+            return InteractionResult.PASS;
         if (!reader.level().getBlockState(weave.trail.table()).is(Blocks.CARTOGRAPHY_TABLE)) {
             clear(reader);
             return InteractionResult.PASS;
@@ -48,6 +50,8 @@ record RosetteWeave(PostmarkTrail trail, boolean sun, int stitch) {
         var weave = looms.get(reader);
         if (weave == null || weave.stitch != 4 || !weave.trail.dimension().equals(reader.level().dimension())
             || !pos.equals(weave.trail.stoneAt(weave.bearing(0)))) return InteractionResult.PASS;
+        if (reader.level().getChunkSource().getChunkNow(weave.trail.table().getX() >> 4, weave.trail.table().getZ() >> 4) == null)
+            return InteractionResult.PASS;
         if (!reader.level().getBlockState(weave.trail.table()).is(Blocks.CARTOGRAPHY_TABLE)) {
             clear(reader);
             return InteractionResult.PASS;

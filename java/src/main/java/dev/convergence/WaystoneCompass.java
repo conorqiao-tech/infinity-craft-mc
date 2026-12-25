@@ -292,14 +292,27 @@ final class WaystoneCompass {
         OVERLAY_YIELD_UNTIL.values().removeIf(until -> until == null || (now - until) >= 0L);
     }
 
-    private static void markTransientOverlay(ServerPlayer p) {
-        if (p == null) return;
+    static void yieldGuide(ServerPlayer p, int ticks) {
+        if (p == null || ticks <= 0 || !isCurrentPlayer(p)) return;
         long now = gameTime(p);
         if (OVERLAY_YIELD_UNTIL.size() >= PRUNE_THRESHOLD) {
             pruneExpiredYields(now);
         }
-        OVERLAY_YIELD_UNTIL.put(p.getUUID(), now + OVERLAY_YIELD_TICKS);
-        QuickHudPanel.yieldHud(p);
+        OVERLAY_YIELD_UNTIL.merge(p.getUUID(), now + ticks, Math::max);
+    }
+
+    static boolean isGuideActive(ServerPlayer p) {
+        if (p == null || !usable(p) || !writable(p) || !InfinityJourney.emptyScreen(p)) return false;
+        GameModes.Mode mode = safeMode(p);
+        if (!eligibleMode(mode) || !isGuideEnabled(p, mode)) return false;
+        String active = activeGuide(p, mode);
+        return !active.isEmpty() && waypoints(p, mode).containsKey(active);
+    }
+
+    private static void markTransientOverlay(ServerPlayer p) {
+        if (p == null) return;
+        yieldGuide(p, (int) OVERLAY_YIELD_TICKS);
+        QuickHudPanel.yieldHudOnly(p, QuickHudPanel.YIELD_TICKS);
     }
 
     static boolean isGuideYielding(ServerPlayer p) {
@@ -718,7 +731,7 @@ final class WaystoneCompass {
             LastGuide last = LAST_GUIDE_TEXT.get(id);
             long elapsed = last == null ? GUIDE_REFRESH_TICKS : (tick - last.sentTick());
             if (last == null || !bar.equals(last.text()) || elapsed < 0L || elapsed >= GUIDE_REFRESH_TICKS) {
-                QuickHudPanel.yieldHud(p);
+                QuickHudPanel.yieldHudOnly(p, QuickHudPanel.YIELD_TICKS);
                 p.sendOverlayMessage(Component.literal(bar));
                 LAST_GUIDE_TEXT.put(id, new LastGuide(bar, tick));
             }
@@ -934,7 +947,8 @@ final class WaystoneCompass {
         CommunityServer.say(p, sanitize((alreadyOn ? "Guide already ON · " : "Guide ON · ") + wp.name() + " (" + formatShortOffset(p, wp) + ")"));
         p.sendOverlayMessage(Component.literal(bar));
         LAST_GUIDE_TEXT.put(p.getUUID(), new LastGuide(bar, gameTime(p)));
-        markTransientOverlay(p);
+        OVERLAY_YIELD_UNTIL.remove(p.getUUID());
+        QuickHudPanel.yieldHudOnly(p, QuickHudPanel.YIELD_TICKS);
         return 1;
     }
 
@@ -975,7 +989,8 @@ final class WaystoneCompass {
         CommunityServer.say(p, sanitize((alreadySet ? "Guide already ON · " : "Guide ON · ") + wp.name() + " (" + formatShortOffset(p, wp) + ")"));
         p.sendOverlayMessage(Component.literal(bar));
         LAST_GUIDE_TEXT.put(p.getUUID(), new LastGuide(bar, gameTime(p)));
-        markTransientOverlay(p);
+        OVERLAY_YIELD_UNTIL.remove(p.getUUID());
+        QuickHudPanel.yieldHudOnly(p, QuickHudPanel.YIELD_TICKS);
         return 1;
     }
 
@@ -1321,6 +1336,7 @@ final class WaystoneCompass {
                 }
                 String active = activeGuide(owner, mode);
                 boolean guideOn = isGuideEnabled(owner, mode);
+                boolean activatedGuide = false;
                 if (guideOn) {
                     if (setGuideEnabledOnly(owner, mode, false)) {
                         LAST_GUIDE_TEXT.remove(owner.getUUID());
@@ -1336,6 +1352,7 @@ final class WaystoneCompass {
                         notice = bar;
                         LAST_GUIDE_TEXT.put(owner.getUUID(), new LastGuide(bar, gameTime(owner)));
                         recordMenuMutation(owner);
+                        activatedGuide = true;
                     } else {
                         notice = "Saved data preserved; guide unchanged.";
                     }
@@ -1345,7 +1362,12 @@ final class WaystoneCompass {
                         : "Guide: OFF (missing target).";
                 }
                 owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
-                markTransientOverlay(owner);
+                if (activatedGuide) {
+                    OVERLAY_YIELD_UNTIL.remove(owner.getUUID());
+                    QuickHudPanel.yieldHudOnly(owner, QuickHudPanel.YIELD_TICKS);
+                } else {
+                    markTransientOverlay(owner);
+                }
                 refreshView();
                 sendAllDataToRemote();
                 return;
@@ -1466,16 +1488,23 @@ final class WaystoneCompass {
                     owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
                     markTransientOverlay(owner);
                 } else {
+                    boolean activatedGuide = false;
                     if (setGuideState(owner, mode, wp.name(), true)) {
                         String bar = formatGuideLine(owner, wp);
                         notice = bar;
                         LAST_GUIDE_TEXT.put(owner.getUUID(), new LastGuide(bar, gameTime(owner)));
                         recordMenuMutation(owner);
+                        activatedGuide = true;
                     } else {
                         notice = "Saved data preserved; guide unchanged.";
                     }
                     owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
-                    markTransientOverlay(owner);
+                    if (activatedGuide) {
+                        OVERLAY_YIELD_UNTIL.remove(owner.getUUID());
+                        QuickHudPanel.yieldHudOnly(owner, QuickHudPanel.YIELD_TICKS);
+                    } else {
+                        markTransientOverlay(owner);
+                    }
                 }
                 refreshView();
                 sendAllDataToRemote();

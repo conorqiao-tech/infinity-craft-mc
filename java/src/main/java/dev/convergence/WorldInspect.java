@@ -239,12 +239,17 @@ final class WorldInspect {
         return !missing[0];
     }
 
-    private static BlockHitResult clipLava(ServerLevel level, Vec3 start, Vec3 end) {
-        return BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+    private static BlockHitResult clipLava(ServerLevel level, Vec3 start, Vec3 end, boolean[] unloaded) {
+        BlockHitResult hit = BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+            if (world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+                unloaded[0] = true;
+                return BlockHitResult.miss(end, Direction.UP, pos);
+            }
             FluidState fluid = world.getFluidState(pos);
             if (!fluid.is(FluidTags.LAVA)) return null;
             return fluid.getShape(world, pos).clip(start, end, pos);
         }, world -> null);
+        return unloaded[0] ? null : hit;
     }
 
     static boolean spatialAllowed(ServerPlayer player, ServerLevel level, BlockPos pos) {
@@ -269,7 +274,14 @@ final class WorldInspect {
             ? Math.min(INSPECT_REACH, eye.distanceTo(blockHit.getLocation()))
             : INSPECT_REACH;
         Vec3 blockEnd = blockHit.getType() == HitResult.Type.BLOCK ? blockHit.getLocation() : maxEnd;
-        BlockHitResult lavaHit = clipLava(level, eye, blockEnd);
+        if (blockHit.getType() == HitResult.Type.BLOCK && !rayChunksLoaded(level, eye, blockEnd)) {
+            return null;
+        }
+        boolean[] lavaUnloaded = {false};
+        BlockHitResult lavaHit = clipLava(level, eye, blockEnd, lavaUnloaded);
+        if (lavaUnloaded[0]) {
+            return null;
+        }
         if (lavaHit != null) {
             double lavaDist = Math.min(INSPECT_REACH, eye.distanceTo(lavaHit.getLocation()));
             if (lavaDist <= maxDist) {

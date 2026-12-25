@@ -1495,7 +1495,8 @@ final class BuilderTorchAssist {
         BlockState supportState = level.getBlockState(supportPos);
         if (supportState.isAir()
             || supportState.canBeReplaced()
-            || isProtectedSupportBlock(level, supportPos, supportState)) {
+            || isProtectedSupportBlock(level, supportPos, supportState)
+            || TrailShrine.findShrineAt(level, pos).isPresent()) {
             clearGhostTorch(p, level, pos, -1);
             return PlaceResult.INVALID_TARGET;
         }
@@ -1869,6 +1870,7 @@ final class BuilderTorchAssist {
         if (belowState.isAir()
             || belowState.canBeReplaced()
             || isProtectedSupportBlock(level, below, belowState)
+            || TrailShrine.findShrineAt(level, feet).isPresent()
             || !isReplaceableForTorch(level.getBlockState(feet))
             || !floorTorch.canSurvive(level, feet)) {
             return PlaceResult.INVALID_TARGET;

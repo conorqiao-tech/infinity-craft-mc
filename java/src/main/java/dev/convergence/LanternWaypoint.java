@@ -34,7 +34,9 @@ record LanternWaypoint(LanternCompass route, int surveyed, int homeLights, boole
             return InteractionResult.PASS;
         var desk = survey.route.canon().score().desk();
         if (desk.getY() != pos.getY() || Math.abs(pos.getX() - desk.getX()) > 2
-            || Math.abs(pos.getZ() - desk.getZ()) > 2 || !player.level().hasChunkAt(desk))
+            || Math.abs(pos.getZ() - desk.getZ()) > 2
+            || player.level().getChunkSource().getChunkNow(desk.getX() >> 4, desk.getZ() >> 4) == null
+            || player.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null)
             return InteractionResult.PASS;
         if (!player.level().getBlockState(desk).is(Blocks.NOTE_BLOCK)) {
             CanonLanterns.clear(player);

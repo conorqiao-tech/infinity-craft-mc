@@ -32,12 +32,14 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -58,6 +60,7 @@ public class CrossFeatureIntegrationGameTests {
     private static long ticketSeq = 9100L;
 
     private record LeasedChunk(ServerLevel level, ChunkPos pos) {}
+    private record BlockKey(ServerLevel level, BlockPos pos) {}
 
     private static List<String> drainMessages(NativeSessionFixture.Joined j, boolean overlayOnly) {
         List<String> out = new ArrayList<>();
@@ -109,10 +112,11 @@ public class CrossFeatureIntegrationGameTests {
             TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION | TicketType.FLAG_KEEP_DIMENSION_ACTIVE
         );
         private final List<LeasedChunk> leased = new ArrayList<>();
-        private final Map<BlockPos, BlockState> savedBlocks = new LinkedHashMap<>();
+        private final Map<BlockKey, BlockState> savedBlocks = new LinkedHashMap<>();
         private final List<Entity> spawned = new ArrayList<>();
         private final List<Runnable> undo = new ArrayList<>();
         private final Set<String> priorShrines = new HashSet<>();
+        private boolean scenarioClosed;
 
         Scenario(GameTestHelper c, Consumer<Scenario> body) {
             super(c);
@@ -142,13 +146,17 @@ public class CrossFeatureIntegrationGameTests {
         }
 
         boolean entitiesLoaded(BlockPos origin) {
+            return entitiesLoaded(level, origin);
+        }
+
+        boolean entitiesLoaded(ServerLevel target, BlockPos origin) {
             int minCx = SectionPos.posToSectionCoord(origin.getX() - 2.0);
             int maxCx = SectionPos.posToSectionCoord(origin.getX() + TrailShrine.WIDTH + 2.0);
             int minCz = SectionPos.posToSectionCoord(origin.getZ() - 2.0);
             int maxCz = SectionPos.posToSectionCoord(origin.getZ() + TrailShrine.DEPTH + 2.0);
             for (int cx = minCx; cx <= maxCx; cx++) {
                 for (int cz = minCz; cz <= maxCz; cz++) {
-                    if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
+                    if (!target.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
                         return false;
                     }
                 }
@@ -156,34 +164,66 @@ public class CrossFeatureIntegrationGameTests {
             return true;
         }
 
-        void await(String label, int maxTicks, BooleanSupplier ready, Runnable then) {
-            if (ready.getAsBoolean()) {
-                then.run();
-                return;
-            }
-            c.assertTrue(maxTicks > 0, "Timed out waiting for: " + label);
-            later(1, () -> await(label, maxTicks - 1, ready, then));
+        /** Delays without calling {@code player.drain()}, preserving outbound overlay packets for inspection. */
+        void afterRaw(int ticks, Runnable action) {
+            c.runAfterDelay(ticks, () -> {
+                if (scenarioClosed) return;
+                try {
+                    action.run();
+                } catch (RuntimeException | Error failure) {
+                    try { close(); } catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+                    throw failure;
+                }
+            });
         }
 
-        void saveArea(BlockPos origin, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        void awaitRaw(String label, int remaining, BooleanSupplier ready, Runnable next) {
+            if (ready.getAsBoolean()) {
+                next.run();
+                return;
+            }
+            c.assertTrue(remaining > 0, "Timed out waiting for: " + label);
+            afterRaw(1, () -> awaitRaw(label, remaining - 1, ready, next));
+        }
+
+        void collectRaw(NativeSessionFixture.Joined j, int ticks, List<String> sink, Runnable next) {
+            if (ticks <= 0) {
+                next.run();
+                return;
+            }
+            afterRaw(1, () -> {
+                sink.addAll(drainOverlays(j));
+                collectRaw(j, ticks - 1, sink, next);
+            });
+        }
+
+        void saveBlock(ServerLevel target, BlockPos pos) {
+            BlockPos imm = pos.immutable();
+            savedBlocks.putIfAbsent(new BlockKey(target, imm), target.getBlockState(imm));
+        }
+
+        void saveArea(ServerLevel target, BlockPos origin, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     for (int x = minX; x <= maxX; x++) {
-                        BlockPos pos = origin.offset(x, y, z).immutable();
-                        savedBlocks.putIfAbsent(pos, level.getBlockState(pos));
+                        saveBlock(target, origin.offset(x, y, z));
                     }
                 }
             }
         }
 
         void clearAndFloor(BlockPos origin, int radius) {
-            saveArea(origin, -radius, radius, -2, 6, -radius, radius);
+            clearAndFloor(level, origin, radius);
+        }
+
+        void clearAndFloor(ServerLevel target, BlockPos origin, int radius) {
+            saveArea(target, origin, -radius, radius, -2, 6, -radius, radius);
             for (int z = -radius; z <= radius; z++) {
                 for (int x = -radius; x <= radius; x++) {
-                    level.setBlock(origin.offset(x, -1, z), Blocks.GRASS_BLOCK.defaultBlockState(), QUIET);
-                    level.setBlock(origin.offset(x, -2, z), Blocks.DIRT.defaultBlockState(), QUIET);
+                    target.setBlock(origin.offset(x, -1, z), Blocks.GRASS_BLOCK.defaultBlockState(), QUIET);
+                    target.setBlock(origin.offset(x, -2, z), Blocks.DIRT.defaultBlockState(), QUIET);
                     for (int y = 0; y <= 6; y++) {
-                        level.setBlock(origin.offset(x, y, z), Blocks.AIR.defaultBlockState(), QUIET);
+                        target.setBlock(origin.offset(x, y, z), Blocks.AIR.defaultBlockState(), QUIET);
                     }
                 }
             }
@@ -195,6 +235,7 @@ public class CrossFeatureIntegrationGameTests {
         }
 
         @Override void cleanup() {
+            scenarioClosed = true;
             Throwable first = null;
             for (Entity e : spawned) {
                 try {
@@ -219,10 +260,11 @@ public class CrossFeatureIntegrationGameTests {
                     if (first == null) first = t; else first.addSuppressed(t);
                 }
             }
-            List<Map.Entry<BlockPos, BlockState>> entries = new ArrayList<>(savedBlocks.entrySet());
+            List<Map.Entry<BlockKey, BlockState>> entries = new ArrayList<>(savedBlocks.entrySet());
             for (int i = entries.size() - 1; i >= 0; i--) {
                 try {
-                    level.setBlock(entries.get(i).getKey(), entries.get(i).getValue(), QUIET);
+                    BlockKey key = entries.get(i).getKey();
+                    key.level().setBlock(key.pos(), entries.get(i).getValue(), QUIET);
                 } catch (Throwable t) {
                     if (first == null) first = t; else first.addSuppressed(t);
                 }
@@ -253,59 +295,88 @@ public class CrossFeatureIntegrationGameTests {
             s.lease(base, 1);
             s.clearAndFloor(base, 4);
             p.setGameMode(GameType.SURVIVAL);
-            p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+            GameModes.state(p).putString("active", GameModes.of(s.level).name());
+            p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 90F, false);
 
             s.undo.add(() -> {
                 QuickHudPanel.clearRuntimeState(p.getUUID());
                 WaystoneCompass.clearRuntimeStateFor(p.getUUID());
+                ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                WorldInspect.setEnabled(p, false);
                 GameModes.state(p).remove(QuickHudPanel.STATE_KEY);
                 GameModes.state(p).remove(WaystoneCompass.STATE_KEY);
+                GameModes.state(p).remove(ItemMagnet.STATE_KEY);
+                GameModes.state(p).remove(WorldInspect.STATE_KEY);
             });
 
             c.assertValueEqual(QuickHudPanel.setEnabled(p, true), 1, "HUD enabled");
+            c.assertValueEqual(WorldInspect.setEnabled(p, false), 1, "Live WorldInspect disabled");
             c.assertValueEqual(WaystoneCompass.bindCommand(p, "camp"), 1, "Waypoint bound");
             j.drain();
 
-            // Yield QuickHudPanel for 40 ticks, then verify across 26 real server ticks (> 25-tick refresh cadence).
-            QuickHudPanel.yieldHud(p);
-            List<String> duringYield = new ArrayList<>();
-            int[] tickHolder = {0};
-            Runnable[] step = new Runnable[1];
-            step[0] = () -> {
-                duringYield.addAll(drainOverlays(j));
-                tickHolder[0]++;
-                if (tickHolder[0] < 26) {
-                    s.later(1, step[0]);
-                    return;
-                }
-                c.assertTrue(duringYield.isEmpty(),
-                    "QuickHudPanel stayed silent across 26 real ticks during 40-tick yield, saw: " + duringYield);
+            // 1. Positive baseline: wait past bindCommand's 40-tick yield and prove raw capture observes Quick HUD.
+            List<String> baseline = new ArrayList<>();
+            s.collectRaw(j, 50, baseline, () -> {
+                c.assertTrue(!baseline.isEmpty(), "QuickHudPanel baseline emitted overlay via raw capture");
 
-                // Activate Waystone guide — guide send emits immediately and extends QuickHudPanel yield.
-                c.assertValueEqual(WaystoneCompass.guideCommand(p, "camp"), 1, "Waystone guide started");
-                List<String> guideOverlays = drainOverlays(j);
-                c.assertTrue(guideOverlays.stream().anyMatch(msg -> msg.contains("camp")),
-                    "Waystone guide emitted overlay containing 'camp', saw: " + guideOverlays);
+                // 2. Real transient producer (ItemMagnet) yields Quick HUD for 40 ticks with zero manual yieldHud call.
+                c.assertValueEqual(ItemMagnet.setEnabled(p, true), 1, "ItemMagnet enabled");
+                List<String> magnetImmediate = drainOverlays(j);
+                c.assertTrue(magnetImmediate.stream().anyMatch(m -> m.contains("Magnet ON")),
+                    "ItemMagnet emitted immediate overlay, saw: " + magnetImmediate);
 
-                // Advance 16 more real server ticks (total t=42, past the initial 40-tick yield).
-                List<String> afterOriginalYield = new ArrayList<>();
-                int[] follow = {0};
-                Runnable[] followStep = new Runnable[1];
-                followStep[0] = () -> {
-                    afterOriginalYield.addAll(drainOverlays(j));
-                    follow[0]++;
-                    if (follow[0] < 16) {
-                        s.later(1, followStep[0]);
-                        return;
-                    }
-                    c.assertTrue(afterOriginalYield.stream().allMatch(msg -> msg.contains("camp")),
-                        "QuickHudPanel yielded cleanly to active Waystone guide past initial yield, saw: " + afterOriginalYield);
-                    c.assertValueEqual(QuickHudPanel.setEnabled(p, false), 1, "HUD disabled cleanly");
-                    s.succeed();
-                };
-                s.later(1, followStep[0]);
-            };
-            s.later(1, step[0]);
+                List<String> duringMagnetYield = new ArrayList<>();
+                s.collectRaw(j, 30, duringMagnetYield, () -> {
+                    c.assertTrue(duringMagnetYield.isEmpty(),
+                        "QuickHudPanel stayed silent during real ItemMagnet transient yield, saw: " + duringMagnetYield);
+
+                    // 3. Off-phase Waystone guide activation (gameTime % 20 == 1) across 65 ticks (> 41 and > 60).
+                    s.awaitRaw("off-phase tick % 20 == 1", 40,
+                        () -> (s.server.overworld().getGameTime() % 20L) == 1L,
+                        () -> {
+                            drainOverlays(j);
+                            c.assertValueEqual(WaystoneCompass.guideCommand(p, "camp"), 1, "Waystone guide started");
+                            List<String> guideImmediate = drainOverlays(j);
+                            c.assertTrue(guideImmediate.stream().anyMatch(m -> m.contains("camp")),
+                                "Waystone guide emitted immediate overlay, saw: " + guideImmediate);
+
+                            List<String> duringGuide = new ArrayList<>();
+                            s.collectRaw(j, 65, duringGuide, () -> {
+                                c.assertTrue(!duringGuide.isEmpty(),
+                                    "Waystone guide actually refreshed during 65 ticks");
+                                c.assertTrue(duringGuide.stream().allMatch(m -> m.contains("camp")),
+                                    "QuickHudPanel never interrupted Waystone guide across tick phases, saw: " + duringGuide);
+
+                                // 4. One-shot /inspect now while live inspect is OFF yields Waystone guide and Quick HUD.
+                                p.setXRot(90F);
+                                c.assertValueEqual(WorldInspect.inspectNow(p), 1, "/inspect now succeeded on floor block");
+                                List<String> inspectImmediate = drainOverlays(j);
+                                c.assertTrue(!inspectImmediate.isEmpty(),
+                                    "WorldInspect.inspectNow emitted overlay");
+
+                                List<String> duringInspectYield = new ArrayList<>();
+                                s.collectRaw(j, 25, duringInspectYield, () -> {
+                                    c.assertTrue(duringInspectYield.isEmpty(),
+                                        "Waystone guide and QuickHudPanel both yielded to /inspect now, saw: " + duringInspectYield);
+
+                                    // 5. Disable guide and confirm Quick HUD genuinely recovers after transient yield expires.
+                                    c.assertValueEqual(WaystoneCompass.guideOffCommand(p), 1, "Waystone guide disabled");
+                                    List<String> offImmediate = drainOverlays(j);
+                                    c.assertTrue(offImmediate.stream().anyMatch(m -> m.contains("Guide OFF")),
+                                        "Waystone guide off emitted overlay, saw: " + offImmediate);
+
+                                    List<String> recovery = new ArrayList<>();
+                                    s.collectRaw(j, 55, recovery, () -> {
+                                        c.assertTrue(!recovery.isEmpty(),
+                                            "QuickHudPanel recovered and emitted overlay after guide OFF");
+                                        c.assertValueEqual(QuickHudPanel.setEnabled(p, false), 1, "HUD disabled cleanly");
+                                        s.succeed();
+                                    });
+                                });
+                            });
+                        });
+                });
+            });
         });
     }
 
@@ -331,7 +402,7 @@ public class CrossFeatureIntegrationGameTests {
                 GameModes.state(p).remove(TrailShrine.STATE_KEY);
             });
 
-            s.await("shrine entity chunks load", 120, () -> s.entitiesLoaded(base), () -> {
+            s.awaitRaw("shrine entity chunks load", 120, () -> s.entitiesLoaded(base), () -> {
                 j.drain();
                 boolean placed = TrailShrine.place(p.createCommandSourceStack(), p, base, "IntShrine", null);
                 List<String> placeMsgs = drainMessages(j, false);
@@ -339,6 +410,8 @@ public class CrossFeatureIntegrationGameTests {
                 c.assertTrue(TrailShrine.isIntact(s.level, base), "Shrine starts intact");
                 c.assertValueEqual(BuilderTorchAssist.setEnabled(p, true), 1, "TorchAssist enabled");
                 c.assertValueEqual(BuilderTorchAssist.setAutoPlace(p, true), 1, "TorchAssist auto enabled");
+                c.assertValueEqual(BuilderTorchAssist.setThreshold(p, 13), 1, "TorchAssist threshold set to max 13");
+                c.assertValueEqual(BuilderTorchAssist.setSkipOpenSky(p, false), 1, "TorchAssist open-sky skip disabled");
 
                 p.getInventory().setItem(0, new ItemStack(Items.IRON_PICKAXE));
                 p.getInventory().setSelectedSlot(0);
@@ -364,7 +437,19 @@ public class CrossFeatureIntegrationGameTests {
                 InteractionResult repeatMain = UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, hit);
                 c.assertValueEqual(repeatMain, InteractionResult.FAIL, "Already-claimed intact shrine returns FAIL");
                 c.assertTrue(TrailShrine.isIntact(s.level, base), "Shrine still intact after repeat click");
-                s.succeed();
+
+                // P2-07: Standing directly on the solid shrine corner with auto-place ON & threshold 13 must NEVER place a torch.
+                p.setShiftKeyDown(false);
+                p.teleportTo(s.level, base.getX() + 0.5, base.getY() + 1.0, base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                BuilderTorchAssist.resetCooldown(p.getUUID());
+                c.assertValueEqual(BuilderTorchAssist.tickPlayer(p), BuilderTorchAssist.PlaceResult.INVALID_TARGET,
+                    "Auto-place refuses shrine corner interior");
+                s.afterRaw(8, () -> {
+                    c.assertTrue(s.level.getBlockState(base.above()).isAir(), "No auto-placed torch above shrine corner");
+                    c.assertValueEqual(p.getInventory().getItem(40).getCount(), 8, "Zero off-hand torches consumed by auto-place tick");
+                    c.assertTrue(TrailShrine.isIntact(s.level, base), "Shrine remains intact after auto-place ticks");
+                    s.succeed();
+                });
             });
         });
     }
@@ -378,6 +463,7 @@ public class CrossFeatureIntegrationGameTests {
             s.lease(base, 1);
             s.clearAndFloor(base, 4);
             p.setGameMode(GameType.SURVIVAL);
+            GameModes.state(p).putString("active", GameModes.of(s.level).name());
             p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
 
             s.undo.add(() -> {
@@ -387,23 +473,49 @@ public class CrossFeatureIntegrationGameTests {
             });
 
             c.assertValueEqual(CampfireHearth.setEnabled(p, true), 1, "CampfireHearth enabled");
-            c.assertValueEqual(PetRecallWhistle.setProtect(p, true), 1, "Pet protection enabled");
-            c.assertTrue(!CampfireHearth.isCombatLocked(p), "Starts unlocked");
-
             Wolf wolf = EntityTypes.WOLF.create(s.level, EntitySpawnReason.COMMAND);
             c.assertTrue(wolf != null, "Wolf created");
             wolf.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 0.5);
             wolf.tame(p);
-            s.level.addFreshEntity(wolf);
+            c.assertTrue(s.level.addFreshEntity(wolf), "Wolf inserted into level");
             s.spawned.add(wolf);
 
+            DamageSource ownerMelee = s.level.damageSources().playerAttack(p);
             float hpBefore = wolf.getHealth();
+
+            // Control 1 (protection OFF): real hurtServer actually damages the wolf.
+            c.assertValueEqual(PetRecallWhistle.setProtect(p, false), 1, "Pet protection OFF");
+            wolf.hurtServer(s.level, ownerMelee, 2.0F);
+            c.assertTrue(wolf.getHealth() < hpBefore, "Unprotected owner melee actually damaged wolf");
+
+            // Control 2 (protection ON): fresh wolf — AttackEntityCallback + real hurtServer block damage and never lock Hearth.
+            Wolf wolf2 = EntityTypes.WOLF.create(s.level, EntitySpawnReason.COMMAND);
+            c.assertTrue(wolf2 != null, "Second wolf created");
+            wolf2.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 1.5);
+            wolf2.tame(p);
+            c.assertTrue(s.level.addFreshEntity(wolf2), "Second wolf inserted into level");
+            s.spawned.add(wolf2);
+            float wolf2HpBefore = wolf2.getHealth();
+            CampfireHearth.clearTransientState(p.getUUID());
+            c.assertValueEqual(PetRecallWhistle.setProtect(p, true), 1, "Pet protection ON");
+            c.assertTrue(!CampfireHearth.isCombatLocked(p), "Starts unlocked before protected hit");
             AttackEntityCallback.EVENT.invoker().interact(
-                p, s.level, InteractionHand.MAIN_HAND, wolf, new EntityHitResult(wolf));
-            boolean allowed = PetRecallWhistle.allowDamage(wolf, s.level.damageSources().playerAttack(p), 4.0F);
-            c.assertTrue(!allowed, "PetRecallWhistle blocked owner melee damage");
-            c.assertValueEqual(wolf.getHealth(), hpBefore, "Wolf HP unchanged");
+                p, s.level, InteractionHand.MAIN_HAND, wolf2, new EntityHitResult(wolf2));
+            wolf2.hurtServer(s.level, ownerMelee, 4.0F);
+            c.assertValueEqual(wolf2.getHealth(), wolf2HpBefore, "Protected wolf HP unchanged after real hurtServer");
+            c.assertTrue(!wolf2.isInvulnerable(), "Protected wolf remains non-invulnerable");
             c.assertTrue(!CampfireHearth.isCombatLocked(p), "Attacking own protected wolf never triggers Hearth combat lock");
+
+            // Control 3 (positive combat-lock control): attacking a hostile zombie DOES trigger Hearth combat lock.
+            Zombie zombie = EntityTypes.ZOMBIE.create(s.level, EntitySpawnReason.COMMAND);
+            c.assertTrue(zombie != null, "Zombie created");
+            zombie.setPos(base.getX() - 1.5, base.getY(), base.getZ() + 0.5);
+            c.assertTrue(s.level.addFreshEntity(zombie), "Zombie inserted into level");
+            s.spawned.add(zombie);
+            AttackEntityCallback.EVENT.invoker().interact(
+                p, s.level, InteractionHand.MAIN_HAND, zombie, new EntityHitResult(zombie));
+            zombie.hurtServer(s.level, ownerMelee, 2.0F);
+            c.assertTrue(CampfireHearth.isCombatLocked(p), "Hostile zombie attack triggers Hearth combat lock");
             s.succeed();
         });
     }
@@ -421,70 +533,218 @@ public class CrossFeatureIntegrationGameTests {
             ServerLevel creative = GameModes.world(s.server, GameModes.Mode.CREATIVE);
             c.assertTrue(creative != null, "Creative dimension available");
             s.lease(creative, base, 1);
+            s.clearAndFloor(creative, base, 6);
             s.undo.add(() -> {
                 p.getInventory().clearContent();
+                ItemMagnet.clearRuntimeStateFor(p.getUUID());
                 GameModes.state(p).remove(ItemMagnet.STATE_KEY);
                 GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
                 p.setGameMode(GameType.SURVIVAL);
                 p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
             });
 
-            // 1. Creative partial-stack overflow guard on ItemMagnet.
-            p.setGameMode(GameType.CREATIVE);
-            GameModes.state(p).putString("active", GameModes.Mode.CREATIVE.name());
-            p.teleportTo(creative, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
-            for (int i = 0; i < 34; i++) {
-                p.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
-            }
-            p.getInventory().setItem(34, new ItemStack(Items.BAMBOO_PLANKS, 63));
-            p.getInventory().setItem(35, new ItemStack(Items.DIAMOND, 1));
+            // Wait for Creative chunk entities to finish loading before spawning drops.
+            s.awaitRaw("creative entity chunks load", 120, () -> s.entitiesLoaded(creative, base), () -> {
+                // 1. Creative single-stack capacity, competing multi-stack conservation, and mid-flight halt.
+                p.setGameMode(GameType.CREATIVE);
+                GameModes.state(p).putString("active", GameModes.Mode.CREATIVE.name());
+                p.teleportTo(creative, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                for (int i = 0; i < 34; i++) {
+                    p.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+                }
+                p.getInventory().setItem(34, new ItemStack(Items.BAMBOO_PLANKS, 63));
+                p.getInventory().setItem(35, new ItemStack(Items.DIAMOND, 1));
 
-            c.assertTrue(ItemMagnet.hasInventoryRoom(p, new ItemStack(Items.BAMBOO_PLANKS, 1)),
-                "Creative accepts 1 plank when 1 space fits");
-            c.assertTrue(!ItemMagnet.hasInventoryRoom(p, new ItemStack(Items.BAMBOO_PLANKS, 2)),
-                "Creative refuses 2 planks when only 1 space fits (prevents partial-stack deletion)");
+                c.assertValueEqual(ItemMagnet.setEnabled(p, true), 1, "Magnet enabled");
+                c.assertValueEqual(ItemMagnet.setMode(p, ItemMagnet.MODE_ALL), 1, "Magnet set to all");
 
-            c.assertValueEqual(ItemMagnet.setEnabled(p, true), 1, "Magnet enabled");
-            c.assertValueEqual(ItemMagnet.setMode(p, ItemMagnet.MODE_ALL), 1, "Magnet set to all");
-            ItemEntity drop = new ItemEntity(
-                creative, p.getX() + 2.0, p.getY(), p.getZ(), new ItemStack(Items.BAMBOO_PLANKS, 2));
-            drop.setDefaultPickUpDelay();
-            creative.addFreshEntity(drop);
-            s.spawned.add(drop);
+                // 1a. Positive control: 1 plank fits and IS pulled (no pickup delay!).
+                ItemEntity fitsOne = new ItemEntity(
+                    creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.BAMBOO_PLANKS, 1));
+                fitsOne.setNoPickUpDelay();
+                fitsOne.setDeltaMovement(Vec3.ZERO);
+                c.assertTrue(creative.addFreshEntity(fitsOne), "Positive control drop inserted");
+                s.spawned.add(fitsOne);
+                c.assertValueEqual(ItemMagnet.tickPlayer(p), 1,
+                    "Creative magnet pulls 1 plank when 1 space fits (canPull=" + ItemMagnet.canPull(p)
+                        + ", eligible=" + ItemMagnet.eligibleItem(p, fitsOne)
+                        + ", los=" + ItemMagnet.hasClearLineOfSight(p, creative, p.getEyePosition(), fitsOne.getBoundingBox().getCenter()) + ")");
+                c.assertTrue(fitsOne.getDeltaMovement().lengthSqr() > 1e-4, "Pulled 1 plank gained velocity");
+                fitsOne.discard();
 
-            c.assertValueEqual(ItemMagnet.tickPlayer(p), 0, "Magnet refuses pulling 2 planks with only 1 slot space in Creative");
-            c.assertValueEqual(drop.getItem().getCount(), 2, "Dropped plank stack conserved completely");
+                // 1b. Overflow guard: 2 planks when only 1 space fits remain completely stationary & alive.
+                ItemEntity overflowTwo = new ItemEntity(
+                    creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.BAMBOO_PLANKS, 2));
+                overflowTwo.setNoPickUpDelay();
+                overflowTwo.setDeltaMovement(Vec3.ZERO);
+                c.assertTrue(creative.addFreshEntity(overflowTwo), "Overflow drop inserted");
+                s.spawned.add(overflowTwo);
+                c.assertValueEqual(ItemMagnet.tickPlayer(p), 0, "Creative magnet refuses pulling 2 planks with 1 space");
+                c.assertTrue(overflowTwo.getDeltaMovement().lengthSqr() < 1e-6, "Overflow drop stayed stationary");
+                c.assertTrue(!overflowTwo.isRemoved() && overflowTwo.getItem().getCount() == 2,
+                    "Overflow drop remained alive with count 2");
+                overflowTwo.discard();
 
-            // Restore Survival for negative-X exact t=1.0 raycast cold-chunk check.
-            GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
-            p.setGameMode(GameType.SURVIVAL);
-            p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                // 1c. Competing multi-stack conservation: 1 empty slot, diamond + emerald both eligible.
+                p.getInventory().setItem(34, new ItemStack(Items.COBBLESTONE, 64));
+                p.getInventory().setItem(35, ItemStack.EMPTY);
+                ItemEntity diamond = new ItemEntity(
+                    creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                ItemEntity emerald = new ItemEntity(
+                    creative, p.getX() + 3.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                diamond.setNoPickUpDelay();
+                emerald.setNoPickUpDelay();
+                diamond.setDeltaMovement(Vec3.ZERO);
+                emerald.setDeltaMovement(Vec3.ZERO);
+                c.assertTrue(creative.addFreshEntity(diamond), "Diamond drop inserted");
+                c.assertTrue(creative.addFreshEntity(emerald), "Emerald drop inserted");
+                s.spawned.add(diamond);
+                s.spawned.add(emerald);
 
-            int coldCx = 4000;
-            int warmCz = 4000;
-            int boundaryX = (coldCx + 1) << 4;
-            int z = (warmCz << 4) + 8;
-            // Ensure warm start chunk is loaded and cold adjacent chunk is NOT loaded.
-            s.level.getChunk(coldCx + 1, warmCz);
-            c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null, "Cold chunk starts unloaded");
+                c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "Only 1 of 2 competing drops reserved the single empty slot");
+                c.assertTrue(diamond.getDeltaMovement().lengthSqr() > 1e-4, "Closer diamond was pulled");
+                c.assertTrue(emerald.getDeltaMovement().lengthSqr() < 1e-6, "Competing emerald stayed stationary");
+                diamond.playerTouch(p);
+                c.assertValueEqual(ItemMagnet.tickPlayer(p), 0, "No further Creative pull after slot filled");
+                c.assertTrue(diamond.isRemoved(), "Diamond was picked up cleanly");
+                c.assertTrue(p.getInventory().getItem(35).is(Items.DIAMOND) && p.getInventory().getItem(35).getCount() == 1,
+                    "Inventory holds picked-up diamond");
+                c.assertTrue(!emerald.isRemoved() && emerald.getItem().getCount() == 1,
+                    "Emerald conserved alive outside inventory");
+                emerald.discard();
 
-            Vec3 from = new Vec3(boundaryX + 5.0000005, 64.5, z + 0.5);
-            Vec3 to = new Vec3(boundaryX + 0.0000005, 64.5, z + 0.5);
-            c.assertTrue(!ItemMagnet.allChunksLoaded(s.level, from, to),
-                "ItemMagnet.allChunksLoaded catches exact negative t=1.0 boundary");
-            c.assertTrue(!WorldInspect.rayChunksLoaded(s.level, from, to),
-                "WorldInspect.rayChunksLoaded catches exact negative t=1.0 boundary");
-            c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null,
-                "Cold chunk stayed unloaded after both preflights");
+                // 1d. Mid-flight halt: fill the reserved slot on the next tick and verify ItemMagnet.tick stops velocity.
+                p.getInventory().setItem(35, ItemStack.EMPTY);
+                ItemEntity gold = new ItemEntity(
+                    creative, p.getX() + 2.5, p.getY() + 0.2, p.getZ(), new ItemStack(Items.GOLD_INGOT, 1));
+                gold.setNoPickUpDelay();
+                gold.setDeltaMovement(Vec3.ZERO);
+                c.assertTrue(creative.addFreshEntity(gold), "Gold drop inserted");
+                s.spawned.add(gold);
+                c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "Gold initially pulled into empty slot");
+                c.assertTrue(gold.getDeltaMovement().lengthSqr() > 1e-4, "Gold gained velocity");
+                p.getInventory().setItem(35, new ItemStack(Items.COBBLESTONE, 64));
+                ItemMagnet.tick(s.server);
+                c.assertTrue(gold.getDeltaMovement().lengthSqr() < 1e-6, "In-flight gold halted once slot filled");
+                c.assertTrue(!gold.isRemoved() && gold.getItem().getCount() == 1, "Gold conserved alive");
+                gold.discard();
 
-            // Also verify the 7 upstream UseBlockCallback listeners stay cold-chunk safe.
-            BlockPos coldPos = new BlockPos((coldCx << 4) + 8, 64, z);
-            BlockHitResult coldHit = new BlockHitResult(Vec3.atCenterOf(coldPos), Direction.UP, coldPos, false);
-            UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, coldHit);
-            c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null,
-                "Global UseBlockCallback chain leaves cold chunk unloaded");
+                // Restore Survival for raycast and UseBlockCallback cold-chunk checks.
+                ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
+                p.setGameMode(GameType.SURVIVAL);
+                p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
 
-            s.succeed();
+                // 2. Negative-X exact t=1.0 boundary ray.
+                int coldCx = 4000;
+                int warmCz = 4000;
+                int boundaryX = (coldCx + 1) << 4;
+                int z = (warmCz << 4) + 8;
+                s.level.getChunk(coldCx + 1, warmCz);
+                c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null, "Cold chunk starts unloaded");
+
+                Vec3 from = new Vec3(boundaryX + 5.0000005, 64.5, z + 0.5);
+                Vec3 to = new Vec3(boundaryX + 0.0000005, 64.5, z + 0.5);
+                c.assertTrue(!ItemMagnet.allChunksLoaded(s.level, from, to),
+                    "ItemMagnet.allChunksLoaded catches exact negative t=1.0 boundary");
+                c.assertTrue(!WorldInspect.rayChunksLoaded(s.level, from, to),
+                    "WorldInspect.rayChunksLoaded catches exact negative t=1.0 boundary");
+                c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null,
+                    "Cold chunk stayed unloaded after both preflights");
+
+                // 3. P1-02 diagonal shortened-ray regression: (4020,4021) -> (4021,4021) -> (4021,4022), while (4020,4022) is COLD.
+                int diagBaseCx = 4020;
+                int diagBaseCz = 4020;
+                int dx0 = diagBaseCx << 4;
+                int dz0 = diagBaseCz << 4;
+                s.level.getChunk(diagBaseCx, diagBaseCz + 1);
+                s.level.getChunk(diagBaseCx + 1, diagBaseCz + 1);
+                s.level.getChunk(diagBaseCx + 1, diagBaseCz + 2);
+                c.assertTrue(s.level.getChunkSource().getChunkNow(diagBaseCx, diagBaseCz + 2) == null,
+                    "Diagonal corner chunk (4020,4022) starts unloaded");
+                BlockPos stonePos = new BlockPos(dx0 + 17, 64, dz0 + 33);
+                s.saveBlock(s.level, stonePos);
+                s.level.setBlock(stonePos, Blocks.STONE.defaultBlockState(), QUIET);
+                double eyeX = dx0 + 14.5;
+                double eyeY = 64.5;
+                double eyeZ = dz0 + 30.5;
+                p.teleportTo(s.level, eyeX, eyeY - p.getEyeHeight(), eyeZ, Set.of(), -45F, 0F, false);
+                c.assertTrue(WorldInspect.inspectTarget(p) == null,
+                    "WorldInspect refuses diagonal shortened ray crossing unloaded corner chunk");
+                c.assertTrue(s.level.getChunkSource().getChunkNow(diagBaseCx, diagBaseCz + 2) == null,
+                    "Diagonal corner chunk (4020,4022) stayed unloaded after WorldInspect.inspectTarget");
+
+                // 4. P3-02 held-item table across global UseBlockCallback on unloaded chunk (4040,4040).
+                int cbCx = 4040;
+                int cbCz = 4040;
+                c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null, "Callback test chunk starts unloaded");
+                BlockPos coldPos = new BlockPos((cbCx << 4) + 8, 64, (cbCz << 4) + 8);
+                BlockHitResult coldHit = new BlockHitResult(Vec3.atCenterOf(coldPos), Direction.UP, coldPos, false);
+                List<ItemStack> items = List.of(
+                    ItemStack.EMPTY,
+                    new ItemStack(Items.AMETHYST_SHARD),
+                    new ItemStack(Items.PAPER),
+                    new ItemStack(Items.SPYGLASS),
+                    new ItemStack(Items.BRUSH),
+                    new ItemStack(Items.GLOWSTONE_DUST),
+                    new ItemStack(Items.STICK),
+                    new ItemStack(Items.COMPASS),
+                    new ItemStack(Items.IRON_PICKAXE),
+                    new ItemStack(Items.GOLD_NUGGET)
+                );
+                for (ItemStack held : items) {
+                    p.getInventory().setItem(0, held.copy());
+                    p.getInventory().setSelectedSlot(0);
+                    InteractionResult res = UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, coldHit);
+                    c.assertValueEqual(res, InteractionResult.PASS,
+                        "UseBlockCallback returned PASS on cold chunk with " + held.getItem());
+                    c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                        "UseBlockCallback left cold chunk unloaded with " + held.getItem());
+                }
+                c.assertTrue(!LobbyServer.isMenuSign(s.level, coldPos), "LobbyServer.isMenuSign returns false on cold chunk");
+                c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                    "LobbyServer.isMenuSign left cold chunk unloaded");
+
+                // 4b. Warm-click / cold-anchor checks across chunk boundary (4040,4040 cold vs 4041,4040 warm).
+                s.level.getChunk(cbCx + 1, cbCz);
+                BlockPos coldTable = new BlockPos((cbCx << 4) + 15, 64, (cbCz << 4) + 8);
+                s.undo.add(() -> {
+                    RosetteWeave.clear(p);
+                    LanternWaypoint.clear(p);
+                });
+
+                PostmarkTrail coldTrail = new PostmarkTrail(
+                    s.level.dimension(), coldTable, new DriftPostmark(null, 0), PostmarkTrail.Phase.CROSSWIND);
+                BlockPos warmStone = coldTrail.stoneAt(coldTrail.windBearing(true));
+                s.saveBlock(s.level, warmStone);
+                s.level.setBlock(warmStone, Blocks.STONE.defaultBlockState(), QUIET);
+                RosetteWeave.open(p, coldTrail, true);
+                p.getInventory().setItem(0, new ItemStack(Items.STICK));
+                p.getInventory().setSelectedSlot(0);
+                InteractionResult weaveRes = UseBlockCallback.EVENT.invoker().interact(
+                    p, s.level, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(warmStone), Direction.UP, warmStone, false));
+                c.assertValueEqual(weaveRes, InteractionResult.PASS,
+                    "RosetteWeave returned PASS for warm click with cold anchor table");
+                c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                    "Cold anchor chunk stayed unloaded after RosetteWeave warm click");
+
+                StripCountermelody coldStrip = new StripCountermelody(s.level.dimension(), coldTable, null, 0);
+                LanternCompass coldCompass = new LanternCompass(new CanonLanterns(coldStrip, 0), 0, Direction.NORTH);
+                LanternWaypoint.unlock(p, coldCompass);
+                BlockPos warmMarker = coldTable.east(2);
+                p.getInventory().setItem(0, new ItemStack(Items.BRUSH));
+                p.getInventory().setSelectedSlot(0);
+                InteractionResult wpRes = UseBlockCallback.EVENT.invoker().interact(
+                    p, s.level, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(warmMarker), Direction.UP, warmMarker, false));
+                c.assertValueEqual(wpRes, InteractionResult.PASS,
+                    "LanternWaypoint returned PASS for warm click with cold anchor desk");
+                c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                    "Cold anchor chunk stayed unloaded after LanternWaypoint warm click");
+
+                s.succeed();
+            });
         });
     }
 }

@@ -886,8 +886,15 @@ final class QuickHudPanel {
         yieldHud(p, YIELD_TICKS);
     }
 
-    /** Yields the action bar to another overlay notice for the given number of ticks. */
+    /** Yields both Quick HUD and Waystone guide to a transient overlay notice for the given ticks. */
     static void yieldHud(ServerPlayer p, int ticks) {
+        if (p == null || ticks <= 0 || !isCurrentPlayer(p)) return;
+        yieldHudOnly(p, ticks);
+        WaystoneCompass.yieldGuide(p, ticks);
+    }
+
+    /** Yields only Quick HUD (used by WaystoneCompass so persistent guides do not self-suppress). */
+    static void yieldHudOnly(ServerPlayer p, int ticks) {
         if (p == null || ticks <= 0 || !isCurrentPlayer(p)) return;
         MinecraftServer server = p.level().getServer();
         long now = currentClock(server);
@@ -917,6 +924,7 @@ final class QuickHudPanel {
                 && !isWithinWindow(now, prev.yieldStartTick(), prev.yieldDurationTicks())
                 && isWithinWindow(now, prev.lastSentTick(), OVERLAY_OWNERSHIP_WINDOW_TICKS)
                 && ConcertStage.current(p) == null
+                && !WaystoneCompass.isGuideActive(p)
                 && !isWorldInspectActive(p)) {
                 p.sendOverlayMessage(Component.empty());
             }
@@ -1001,6 +1009,12 @@ final class QuickHudPanel {
 
             // Yield cleanly to active ConcertStage cues without editing ConcertStage.java.
             if (ConcertStage.current(p) != null) {
+                applyYield(id, prev, mode, server, now, YIELD_TICKS);
+                continue;
+            }
+
+            // Yield cleanly to an active WaystoneCompass guide across all tick phases.
+            if (WaystoneCompass.isGuideActive(p)) {
                 applyYield(id, prev, mode, server, now, YIELD_TICKS);
                 continue;
             }
