@@ -131,7 +131,8 @@
       "dev.convergence.EnderPouchGameTests",
       "dev.convergence.ItemMagnetGameTests",
       "dev.convergence.QoLPolishPackGameTests",
-      "dev.convergence.GearTomeVaultGameTests"
+      "dev.convergence.GearTomeVaultGameTests",
+      "dev.convergence.StonecutterCraftGameTests"
     ]
   },
   "mixins": [
@@ -239,7 +240,8 @@
       "dev.convergence.EnderPouchGameTests",
       "dev.convergence.ItemMagnetGameTests",
       "dev.convergence.QoLPolishPackGameTests",
-      "dev.convergence.GearTomeVaultGameTests"
+      "dev.convergence.GearTomeVaultGameTests",
+      "dev.convergence.StonecutterCraftGameTests"
     ]
   },
   "depends": {
