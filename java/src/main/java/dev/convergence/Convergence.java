@@ -339,6 +339,7 @@ public class Convergence implements ModInitializer {
       EnderPouch.register();
       ItemMagnet.register();
       QoLPolishPack.register();
+      GearTomeVault.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()
