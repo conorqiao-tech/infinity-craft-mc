@@ -133,7 +133,8 @@
       "dev.convergence.QoLPolishPackGameTests",
       "dev.convergence.GearTomeVaultGameTests",
       "dev.convergence.StonecutterCraftGameTests",
-      "dev.convergence.PetRecallWhistleGameTests"
+      "dev.convergence.PetRecallWhistleGameTests",
+      "dev.convergence.CampfireHearthGameTests"
     ]
   },
   "mixins": [
@@ -243,7 +244,8 @@
       "dev.convergence.QoLPolishPackGameTests",
       "dev.convergence.GearTomeVaultGameTests",
       "dev.convergence.StonecutterCraftGameTests",
-      "dev.convergence.PetRecallWhistleGameTests"
+      "dev.convergence.PetRecallWhistleGameTests",
+      "dev.convergence.CampfireHearthGameTests"
     ]
   },
   "depends": {
