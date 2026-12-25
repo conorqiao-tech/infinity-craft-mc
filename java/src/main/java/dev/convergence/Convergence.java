@@ -343,6 +343,7 @@ public class Convergence implements ModInitializer {
       StonecutterCraft.register();
       PetRecallWhistle.register();
       CampfireHearth.register();
+      TrailShrine.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()

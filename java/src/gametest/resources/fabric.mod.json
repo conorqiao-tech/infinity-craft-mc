@@ -134,7 +134,8 @@
       "dev.convergence.GearTomeVaultGameTests",
       "dev.convergence.StonecutterCraftGameTests",
       "dev.convergence.PetRecallWhistleGameTests",
-      "dev.convergence.CampfireHearthGameTests"
+      "dev.convergence.CampfireHearthGameTests",
+      "dev.convergence.TrailShrineGameTests"
     ]
   },
   "mixins": [
@@ -245,7 +246,8 @@
       "dev.convergence.GearTomeVaultGameTests",
       "dev.convergence.StonecutterCraftGameTests",
       "dev.convergence.PetRecallWhistleGameTests",
-      "dev.convergence.CampfireHearthGameTests"
+      "dev.convergence.CampfireHearthGameTests",
+      "dev.convergence.TrailShrineGameTests"
     ]
   },
   "depends": {
