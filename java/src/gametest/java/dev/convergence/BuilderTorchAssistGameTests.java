@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -296,20 +297,38 @@ public class BuilderTorchAssistGameTests {
                     }
                 }
                 for (Entity e : spawned) {
-                    if (!e.isRemoved()) e.discard();
+                    try {
+                        if (!e.isRemoved()) e.discard();
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
+                    }
                 }
                 spawned.clear();
                 var keys = new ArrayList<>(savedStateByKey.keySet());
                 for (int i = keys.size() - 1; i >= 0; i--) {
                     String key = keys.get(i);
-                    ServerLevel targetLevel = savedLevelByKey.get(key);
-                    BlockPos pos = savedPosByKey.get(key);
-                    if (targetLevel.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null) {
-                        BlockEntity be = targetLevel.getBlockEntity(pos);
-                        if (be instanceof net.minecraft.world.Container container) {
-                            container.clearContent();
+                    try {
+                        ServerLevel targetLevel = savedLevelByKey.get(key);
+                        BlockPos pos = savedPosByKey.get(key);
+                        BlockState original = savedStateByKey.get(key);
+                        if (targetLevel.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null) {
+                            BlockEntity be = targetLevel.getBlockEntity(pos);
+                            if (be instanceof net.minecraft.world.Container container) {
+                                container.clearContent();
+                            }
+                            if (!targetLevel.getBlockState(pos).equals(original)) {
+                                boolean ok = targetLevel.setBlock(pos, original, RESTORE)
+                                    && targetLevel.getBlockState(pos).equals(original);
+                                if (!ok) {
+                                    throw new IllegalStateException("Cleanup failed to restore " + pos
+                                        + " to " + original + " (actual=" + targetLevel.getBlockState(pos) + ")");
+                                }
+                            }
                         }
-                        targetLevel.setBlock(pos, savedStateByKey.get(key), RESTORE);
+                    } catch (RuntimeException failure) {
+                        if (problem == null) problem = failure;
+                        else problem.addSuppressed(failure);
                     }
                 }
             } finally {
@@ -453,8 +472,9 @@ public class BuilderTorchAssistGameTests {
                                     c.assertValueEqual(s.totalConservedTorches(p, s.level, farOpen, 6), 7,
                                         "No torch consumed when open sky skipped");
 
-                                    // Enclosed dark room still places even with skipsky ON.
+                                    // Enclosed dark room still places even with skipSky ON.
                                     s.moveRaw(p, darkSpot);
+                                    BuilderTorchAssist.clearRuntimeState();
                                     var placedDark = BuilderTorchAssist.placeTorchInternal(
                                         p, s.level, darkSpot, Blocks.TORCH.defaultBlockState(), null, null);
                                     c.assertValueEqual(placedDark, BuilderTorchAssist.PlaceResult.PLACED,
@@ -603,7 +623,7 @@ public class BuilderTorchAssistGameTests {
                             s.await("dark room resets to 0 for wall torch", 40,
                                 () -> s.level.getBrightness(LightLayer.BLOCK, wallTorchPos) == 0,
                                 () -> {
-                                    BuilderTorchAssist.resetCooldown(p.getUUID());
+                                    BuilderTorchAssist.clearRuntimeState();
                                     int usedBeforeWall = p.getStats().getValue(Stats.ITEM_USED.get(Items.TORCH));
                                     Vec3 hitVec = Vec3.atCenterOf(wallBlock).add(0.5, 0.0, 0.0);
                                     BlockHitResult hit = new BlockHitResult(hitVec, Direction.EAST, wallBlock, false);
@@ -635,7 +655,7 @@ public class BuilderTorchAssistGameTests {
                                         () -> {
                                             c.assertValueEqual(BuilderTorchAssist.findVanillaTorchSlot(p), 7,
                                                 "findVanillaTorchSlot locates torches in slot 7 while slot 0 holds pickaxe");
-                                            BuilderTorchAssist.resetCooldown(p.getUUID());
+                                            BuilderTorchAssist.clearRuntimeState();
                                             var slotRes = BuilderTorchAssist.placeTorchInternal(
                                                 p, s.level, relookupSpot, Blocks.TORCH.defaultBlockState(), null, null);
                                             c.assertValueEqual(slotRes, BuilderTorchAssist.PlaceResult.PLACED,
@@ -654,7 +674,7 @@ public class BuilderTorchAssistGameTests {
                                                     c.assertValueEqual(BuilderTorchAssist.findVanillaTorchSlot(p),
                                                         Inventory.SLOT_OFFHAND,
                                                         "findVanillaTorchSlot locates torches in offhand");
-                                                    BuilderTorchAssist.resetCooldown(p.getUUID());
+                                                    BuilderTorchAssist.clearRuntimeState();
                                                     var offRes = BuilderTorchAssist.placeTorchInternal(
                                                         p, s.level, offhandSpot, Blocks.TORCH.defaultBlockState(), null, null);
                                                     c.assertValueEqual(offRes, BuilderTorchAssist.PlaceResult.PLACED,
@@ -806,24 +826,24 @@ public class BuilderTorchAssistGameTests {
                         },
                         (pl, slot) -> false);
                     c.assertTrue(placerCalled.get(), "Placer ran before consumer failed");
-                    c.assertValueEqual(rolledBack, BuilderTorchAssist.PlaceResult.ROLLBACK_FAILED,
-                        "Failing consumer returns ROLLBACK_FAILED");
+                    c.assertValueEqual(rolledBack, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Failing consumer returns ROLLED_BACK");
                     c.assertTrue(s.level.getBlockState(darkSpot).isAir(),
                         "Placed torch rolled back cleanly to AIR");
                     c.assertValueEqual(p.getInventory().getItem(0).getCount(), 5,
                         "Torch stock untouched after rollback");
                     var rollbackPkts = s.drainRaw(joined);
                     c.assertTrue(rollbackPkts.stream().anyMatch(ClientboundBlockUpdatePacket.class::isInstance),
-                        "Ghost-torch resync sends ClientboundBlockUpdatePacket on ROLLBACK_FAILED");
+                        "Ghost-torch resync sends ClientboundBlockUpdatePacket on ROLLED_BACK");
 
                     // Direction 2b: rollback restores non-AIR replaceable previousState (SHORT_GRASS).
-                    BuilderTorchAssist.resetCooldown(p.getUUID());
+                    BuilderTorchAssist.clearRuntimeState();
                     var rolledBackGrass = BuilderTorchAssist.placeTorchInternal(
                         p, s.level, grassSpot, Blocks.TORCH.defaultBlockState(),
                         (lvl, pos, st) -> lvl.setBlock(pos, st, Block.UPDATE_ALL),
                         (pl, slot) -> false);
-                    c.assertValueEqual(rolledBackGrass, BuilderTorchAssist.PlaceResult.ROLLBACK_FAILED,
-                        "Failing consumer on grass returns ROLLBACK_FAILED");
+                    c.assertValueEqual(rolledBackGrass, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Failing consumer on grass returns ROLLED_BACK");
                     c.assertTrue(s.level.getBlockState(grassSpot).is(Blocks.SHORT_GRASS),
                         "Placed torch rolled back cleanly to previous SHORT_GRASS state");
                     c.assertValueEqual(p.getInventory().getItem(0).getCount(), 5,
@@ -831,7 +851,7 @@ public class BuilderTorchAssistGameTests {
 
                     // Direction 3: verified rollback via placeTorchInternalWithRollback reports ROLLBACK_INCOMPLETE
                     // when restorer returns false or leaves the wrong block state behind.
-                    BuilderTorchAssist.resetCooldown(p.getUUID());
+                    BuilderTorchAssist.clearRuntimeState();
                     try {
                         s.drainRaw(joined);
                         var incompleteFalse = BuilderTorchAssist.placeTorchInternalWithRollback(
@@ -849,7 +869,7 @@ public class BuilderTorchAssistGameTests {
                         s.level.setBlock(darkSpot, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
                     }
 
-                    BuilderTorchAssist.resetCooldown(p.getUUID());
+                    BuilderTorchAssist.clearRuntimeState();
                     try {
                         s.drainRaw(joined);
                         var incompleteWrong = BuilderTorchAssist.placeTorchInternalWithRollback(
@@ -913,7 +933,7 @@ public class BuilderTorchAssistGameTests {
                     }
 
                     // Case B: 4 torches in Creative places without consuming stock.
-                    BuilderTorchAssist.resetCooldown(p.getUUID());
+                    BuilderTorchAssist.clearRuntimeState();
                     p.getInventory().setItem(0, new ItemStack(Items.TORCH, 4));
                     var resB = BuilderTorchAssist.placeTorchInternal(
                         p, s.level, darkB, Blocks.TORCH.defaultBlockState(), null, null);
@@ -1915,7 +1935,7 @@ public class BuilderTorchAssistGameTests {
                     s.await("dark room resets for /torchassist place grass test", 40,
                         () -> s.level.getBrightness(LightLayer.BLOCK, grassPos2) == 0,
                         () -> {
-                            BuilderTorchAssist.resetCooldown(p.getUUID());
+                            BuilderTorchAssist.clearRuntimeState();
                             c.assertValueEqual(BuilderTorchAssist.placeCommand(p), 1,
                                 "/torchassist place on SHORT_GRASS succeeds");
                             c.assertTrue(s.level.getBlockState(grassPos2).is(Blocks.TORCH),
@@ -2133,6 +2153,445 @@ public class BuilderTorchAssistGameTests {
                             s.succeed();
                         });
                     });
+                });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void exceptionSafetyOwnershipVerificationAndTickIsolation(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined j1 = s.joinSurvivor("ta-r3-tx1", 3, 4);
+            NativeSessionFixture.Joined j2 = s.joinSurvivor("ta-r3-tx2", 7, 4);
+            s.buildDarkRoom(1, 1, 11, 7, 1, 5);
+            BlockPos darkA = c.absolutePos(new BlockPos(3, 2, 4));
+            BlockPos darkB = c.absolutePos(new BlockPos(7, 2, 4));
+            ServerPlayer p1 = j1.player;
+            ServerPlayer p2 = j2.player;
+            s.placeAt(p1, s.level, darkA);
+            s.placeAt(p2, s.level, darkB);
+            p1.getInventory().setItem(0, new ItemStack(Items.TORCH, 5));
+            p2.getInventory().setItem(0, new ItemStack(Items.TORCH, 5));
+
+            s.await("dark room settles for Round 3 P1-01/P2-01/P2-03 tests", 60,
+                () -> s.level.getBrightness(LightLayer.BLOCK, darkA) == 0
+                    && s.level.getBrightness(LightLayer.BLOCK, darkB) == 0
+                    && s.level.getBrightness(LightLayer.SKY, darkA) == 0,
+                () -> {
+                    // 1. Real useOn (placer==null) followed by failing consumer -> ROLLED_BACK, world & inv restored.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var realUseFail = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(), null, (pl, slot) -> false);
+                    c.assertValueEqual(realUseFail, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Real useOn + failing consumer returns ROLLED_BACK");
+                    c.assertTrue(s.level.getBlockState(darkA).isAir(), "Real useOn block rolled back to AIR");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5, "Stock intact after real useOn rollback");
+
+                    // 2. Placer returns false AFTER mutating world to torch -> rolled back cleanly, stock untouched.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var falseAfterMutate = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(),
+                        (lvl, pos, st) -> {
+                            lvl.setBlock(pos, st, Block.UPDATE_ALL);
+                            return false;
+                        }, null);
+                    c.assertValueEqual(falseAfterMutate, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Placer returning false after torch mutation rolls back");
+                    c.assertTrue(s.level.getBlockState(darkA).isAir(), "Torch mutation cleaned up");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5, "Stock untouched");
+
+                    // 3. Placer throws RuntimeException after mutating world to torch -> ROLLED_BACK cleanly.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var placerThrow = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(),
+                        (lvl, pos, st) -> {
+                            lvl.setBlock(pos, st, Block.UPDATE_ALL);
+                            throw new RuntimeException("boom-placer");
+                        }, null);
+                    c.assertValueEqual(placerThrow, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Placer throwing after torch mutation returns ROLLED_BACK");
+                    c.assertTrue(s.level.getBlockState(darkA).isAir(), "Thrown placer torch rolled back to AIR");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5, "Stock untouched after placer throw");
+
+                    // 4. Consumer throws RuntimeException after shrinking stock -> ROLLED_BACK, world & stock restored.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var consumerThrow = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(),
+                        (lvl, pos, st) -> lvl.setBlock(pos, st, Block.UPDATE_ALL),
+                        (pl, slot) -> {
+                            pl.getInventory().getItem(slot).shrink(1);
+                            throw new RuntimeException("boom-consumer");
+                        });
+                    c.assertValueEqual(consumerThrow, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Consumer throwing after shrink returns ROLLED_BACK");
+                    c.assertTrue(s.level.getBlockState(darkA).isAir(), "Torch rolled back after consumer throw");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5,
+                        "Inventory stock restored after consumer throw");
+
+                    // 5. Ownership: placer writes unrelated COBBLESTONE and returns false -> MUST NOT destroy it!
+                    BuilderTorchAssist.clearRuntimeState();
+                    try {
+                        var unrelated = BuilderTorchAssist.placeTorchInternal(
+                            p1, s.level, darkA, Blocks.TORCH.defaultBlockState(),
+                            (lvl, pos, st) -> {
+                                lvl.setBlock(pos, Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
+                                return false;
+                            }, null);
+                        c.assertValueEqual(unrelated, BuilderTorchAssist.PlaceResult.BLOCKED,
+                            "Unrelated block mutation returns BLOCKED");
+                        c.assertTrue(s.level.getBlockState(darkA).is(Blocks.COBBLESTONE),
+                            "TorchAssist did NOT destroy unrelated COBBLESTONE");
+                        c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5, "Stock untouched");
+                    } finally {
+                        s.level.setBlock(darkA, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    }
+
+                    // 6. P2-01a: Injected placer returning true WITHOUT placing expected torch -> BLOCKED, 0 consumed.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var fakePlacer = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(),
+                        (lvl, pos, st) -> true, null);
+                    c.assertValueEqual(fakePlacer, BuilderTorchAssist.PlaceResult.BLOCKED,
+                        "Placer returning true without placing torch rejected as BLOCKED");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5, "0 stock consumed on fake placer");
+
+                    // 7. P2-01b: Injected consumer returning true WITHOUT shrinking stock -> ROLLED_BACK, block restored.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var fakeConsumer = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(),
+                        (lvl, pos, st) -> lvl.setBlock(pos, st, Block.UPDATE_ALL),
+                        (pl, slot) -> true);
+                    c.assertValueEqual(fakeConsumer, BuilderTorchAssist.PlaceResult.ROLLED_BACK,
+                        "Consumer returning true without shrinking stock rolls back torch");
+                    c.assertTrue(s.level.getBlockState(darkA).isAir(), "Torch rolled back on fake consumer");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 5, "Stock stays 5");
+
+                    // 8. P2-03: Two nearby players -> p1 places torch -> p2 immediately sees PENDING_LIGHT -> ALREADY_LIT.
+                    BuilderTorchAssist.clearRuntimeState();
+                    var p1Placed = BuilderTorchAssist.placeTorchInternal(
+                        p1, s.level, darkA, Blocks.TORCH.defaultBlockState(), null, null);
+                    c.assertValueEqual(p1Placed, BuilderTorchAssist.PlaceResult.PLACED, "p1 places torch");
+                    c.assertValueEqual(p1.getInventory().getItem(0).getCount(), 4, "p1 consumed 1 torch");
+                    var p2Pending = BuilderTorchAssist.placeTorchInternal(
+                        p2, s.level, darkB, Blocks.TORCH.defaultBlockState(), null, null);
+                    c.assertValueEqual(p2Pending, BuilderTorchAssist.PlaceResult.ALREADY_LIT,
+                        "p2 sees ALREADY_LIT via PENDING_LIGHT within Manhattan <= 13");
+                    c.assertValueEqual(p2.getInventory().getItem(0).getCount(), 5, "p2 consumed 0 torches");
+
+                    // 9. Tick isolation: suspended p1 does not prevent healthy p2 from auto-placing.
+                    BuilderTorchAssist.clearRuntimeState();
+                    s.level.setBlock(darkA, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    s.runCmd(p1, "torchassist auto on");
+                    s.runCmd(p2, "torchassist auto on");
+                    try {
+                        BuilderTorchAssist.placeTorchInternalWithRollback(
+                            p1, s.level, darkA, Blocks.TORCH.defaultBlockState(), null, null,
+                            (lvl, pos, st) -> lvl.setBlock(pos, st, Block.UPDATE_ALL),
+                            (pl, slot) -> false,
+                            (lvl, pos, prev) -> false);
+                    } finally {
+                        s.level.setBlock(darkA, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    }
+                    c.assertTrue(BuilderTorchAssist.isAutoSuspended(p1, GameModes.current(p1)), "p1 suspended");
+                    s.await("p2 still auto-places while p1 is suspended", 40,
+                        () -> s.level.getBlockState(darkB).is(Blocks.TORCH),
+                        () -> {
+                            c.assertTrue(s.level.getBlockState(darkA).isAir(), "Suspended p1 did not place");
+                            s.succeed();
+                        });
+                });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void rollbackIncompleteUnthrottledAlertAndAutoSuspend(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined joined = s.joinSurvivor("ta-r3-p102", 4, 4);
+            s.buildDarkRoom(1, 1, 7, 7, 1, 5);
+            BlockPos darkSpot = c.absolutePos(new BlockPos(4, 2, 4));
+            ServerPlayer p = joined.player;
+            s.placeAt(p, s.level, darkSpot);
+            p.getInventory().setItem(0, new ItemStack(Items.TORCH, 3));
+            s.runCmd(p, "torchassist auto on");
+
+            s.await("dark room settles for P1-02 ROLLBACK_INCOMPLETE test", 60,
+                () -> s.level.getBrightness(LightLayer.BLOCK, darkSpot) == 0
+                    && s.level.getBrightness(LightLayer.SKY, darkSpot) == 0,
+                () -> {
+                    // Populate LAST_REFUSAL_TICK via an ordinary refusal first (within 20L window).
+                    ItemStack savedTorches = p.getInventory().getItem(0).copy();
+                    p.getInventory().clearContent();
+                    s.drainRaw(joined);
+                    c.assertValueEqual(BuilderTorchAssist.placeCommand(p), 0, "Ordinary refusal sets throttle");
+                    c.assertTrue(!s.extractMessages(s.drainRaw(joined)).isEmpty(), "Ordinary refusal sent");
+                    p.getInventory().setItem(0, savedTorches);
+
+                    // Immediately trigger ROLLBACK_INCOMPLETE -> MUST emit unthrottled warning & suspend auto!
+                    try {
+                        s.drainRaw(joined);
+                        var inc = BuilderTorchAssist.placeTorchInternalWithRollback(
+                            p, s.level, darkSpot, Blocks.TORCH.defaultBlockState(), null, null,
+                            (lvl, pos, st) -> lvl.setBlock(pos, st, Block.UPDATE_ALL),
+                            (pl, slot) -> false,
+                            (lvl, pos, prev) -> false);
+                        c.assertValueEqual(inc, BuilderTorchAssist.PlaceResult.ROLLBACK_INCOMPLETE,
+                            "Incomplete rollback returned ROLLBACK_INCOMPLETE");
+                        String alert = String.join(" | ", s.extractMessages(s.drainRaw(joined)));
+                        c.assertTrue(alert.toLowerCase().contains("rollback incomplete"),
+                            "Unthrottled ROLLBACK_INCOMPLETE warning delivered despite active refusal throttle, got: " + alert);
+                    } finally {
+                        s.level.setBlock(darkSpot, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    }
+
+                    GameModes.Mode mode = BuilderTorchAssist.safeMode(p);
+                    c.assertTrue(BuilderTorchAssist.isAutoSuspended(p, mode), "Auto suspended after ROLLBACK_INCOMPLETE");
+                    s.drainRaw(joined);
+                    c.assertValueEqual(BuilderTorchAssist.tickPlayer(p), BuilderTorchAssist.PlaceResult.GUARD_DENIED,
+                        "Suspended tickPlayer returns GUARD_DENIED");
+                    c.assertTrue(s.extractMessages(s.drainRaw(joined)).isEmpty(), "Suspended tickPlayer stays silent");
+
+                    // Re-enabling /torchassist auto on clears suspension.
+                    s.runCmd(p, "torchassist auto on");
+                    c.assertFalse(BuilderTorchAssist.isAutoSuspended(p, mode),
+                        "/torchassist auto on clears auto suspension");
+
+                    // Spectator receives ZERO messages even on ROLLBACK_INCOMPLETE.
+                    p.setGameMode(GameType.SPECTATOR);
+                    s.drainRaw(joined);
+                    BuilderTorchAssist.placeTorchInternalWithRollback(
+                        p, s.level, darkSpot, Blocks.TORCH.defaultBlockState(), null, null,
+                        (lvl, pos, st) -> lvl.setBlock(pos, st, Block.UPDATE_ALL),
+                        (pl, slot) -> false,
+                        (lvl, pos, prev) -> false);
+                    c.assertTrue(s.extractMessages(s.drainRaw(joined)).isEmpty(),
+                        "Spectator receives zero messages even on incomplete rollback path");
+                    p.setGameMode(GameType.SURVIVAL);
+                    s.succeed();
+                });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void noUnintendedFeetFallbackExplicitFeetCheckParityAndDepletionLatch(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined joined = s.joinSurvivor("ta-r3-p202", 4, 4);
+            s.buildDarkRoom(1, 1, 9, 9, 1, 5);
+            BlockPos feet = c.absolutePos(new BlockPos(4, 2, 4));
+            BlockPos craftPos = c.absolutePos(new BlockPos(6, 3, 4));
+            BlockPos grassPos = c.absolutePos(new BlockPos(6, 2, 6));
+            s.setAbs(craftPos, Blocks.CRAFTING_TABLE.defaultBlockState());
+            s.setAbs(grassPos.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+            s.setAbs(grassPos, Blocks.SHORT_GRASS.defaultBlockState());
+            ServerPlayer p = joined.player;
+            s.placeAt(p, s.level, feet);
+            p.getInventory().setItem(0, new ItemStack(Items.TORCH, 4));
+
+            s.await("dark room settles for P2-02/P2-04/P3-01 tests", 60,
+                () -> s.level.getBrightness(LightLayer.BLOCK, feet) == 0
+                    && s.level.getBrightness(LightLayer.SKY, feet) == 0,
+                () -> {
+                    // 1. P2-02: Aiming at protected CRAFTING_TABLE refuses WITHOUT placing at feet!
+                    // LivingEntity.getViewYRot(1.0F) reads yHeadRot, so set both yRot and yHeadRot.
+                    p.setYRot(-90.0f);
+                    p.setYHeadRot(-90.0f);
+                    p.setXRot(0.0f);
+                    c.assertValueEqual(BuilderTorchAssist.placeCommand(p), 0,
+                        "Aiming at protected CRAFTING_TABLE refuses");
+                    c.assertTrue(s.level.getBlockState(feet).isAir(),
+                        "Did NOT fall back to feet when aiming at CRAFTING_TABLE");
+                    c.assertValueEqual(p.getInventory().getItem(0).getCount(), 4, "0 torches spent");
+
+                    // 2. P2-02: Aiming at ceiling (Direction.DOWN) refuses WITHOUT placing at feet!
+                    p.setXRot(-90.0f);
+                    c.assertValueEqual(BuilderTorchAssist.placeCommand(p), 0,
+                        "Aiming at ceiling (DOWN) refuses");
+                    c.assertTrue(s.level.getBlockState(feet).isAir(),
+                        "Did NOT fall back to feet when aiming at ceiling");
+                    c.assertValueEqual(p.getInventory().getItem(0).getCount(), 4, "0 torches spent");
+
+                    // 3. P3-01: checkLight reports honest wording and skipSky label.
+                    s.drainRaw(joined);
+                    c.assertValueEqual(BuilderTorchAssist.showStatus(p), 1, "showStatus succeeds");
+                    String statusMsg = String.join(" | ", s.extractMessages(s.drainRaw(joined)));
+                    c.assertTrue(statusMsg.contains("skipSky="), "Status uses clear skipSky= label, got: " + statusMsg);
+                    s.placeAt(p, s.level, grassPos);
+                    p.setXRot(90.0f);
+                    s.drainRaw(joined);
+                    c.assertValueEqual(BuilderTorchAssist.checkLight(p), 1, "checkLight succeeds on grass");
+                    String checkMsg = String.join(" | ", s.extractMessages(s.drainRaw(joined)));
+                    c.assertTrue(checkMsg.contains("potential night spawn risk"),
+                        "checkLight uses honest night spawn risk wording, got: " + checkMsg);
+
+                    // 4. P2-02: Explicit /torchassist place feet places directly at feet!
+                    s.placeAt(p, s.level, feet);
+                    p.setXRot(-90.0f); // even while looking at ceiling!
+                    c.assertValueEqual(BuilderTorchAssist.placeFeetCommand(p), 1,
+                        "Explicit /torchassist place feet succeeds even when looking at ceiling");
+                    c.assertTrue(s.level.getBlockState(feet).is(Blocks.TORCH), "Floor torch placed at feet");
+                    c.assertValueEqual(p.getInventory().getItem(0).getCount(), 3, "Consumed exactly 1 torch");
+
+                    // 5. P2-04: Independent depletion latch survives prior unrelated refusal at T -> T+4!
+                    s.level.setBlock(feet, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    BuilderTorchAssist.clearRuntimeState();
+                    s.await("dark room resets for P2-04 latch test", 40,
+                        () -> s.level.getBrightness(LightLayer.BLOCK, feet) == 0,
+                        () -> {
+                            s.runCmd(p, "torchassist auto on");
+                            // Trigger unrelated refusal at T (ceiling click -> sets LAST_REFUSAL_TICK).
+                            p.setXRot(-90.0f);
+                            s.drainRaw(joined);
+                            c.assertValueEqual(BuilderTorchAssist.placeCommand(p), 0, "Unrelated refusal at T");
+                            c.assertTrue(!s.extractMessages(s.drainRaw(joined)).isEmpty(), "Unrelated refusal delivered");
+                            // Now empty inventory -> capture EVERY chat/overlay packet across T..T+4 using afterRaw
+                            // (so NativeSessionFixture.guard() does not swallow the live END_SERVER_TICK notice!).
+                            p.getInventory().clearContent();
+                            s.afterRaw(4, () -> {
+                                List<String> duringFirst = s.extractMessages(s.drainRaw(joined));
+                                s.guard(() -> {
+                                    var r = BuilderTorchAssist.tickPlayer(p);
+                                    c.assertValueEqual(r, BuilderTorchAssist.PlaceResult.NO_TORCH_STOCK,
+                                        "tickPlayer at T+4 returns NO_TORCH_STOCK");
+                                    List<String> allFirst = new ArrayList<>(duringFirst);
+                                    allFirst.addAll(s.extractMessages(s.drainRaw(joined)));
+                                    long pausedCount = allFirst.stream().filter(m -> m.contains("Auto paused")).count();
+                                    c.assertTrue(pausedCount >= 1,
+                                        "Independent depletion latch delivered Auto paused despite active refusal throttle, got: "
+                                            + allFirst);
+                                    // Stays completely silent across > 44 ticks (no repeat Auto paused notices).
+                                    List<String> duringQuiet = new ArrayList<>();
+                                    for (int tickOffset = 4; tickOffset <= 44; tickOffset += 4) {
+                                        s.afterRaw(tickOffset, () -> duringQuiet.addAll(s.extractMessages(s.drainRaw(joined))));
+                                    }
+                                    s.afterRaw(48, () -> {
+                                        duringQuiet.addAll(s.extractMessages(s.drainRaw(joined)));
+                                        s.guard(() -> {
+                                            c.assertValueEqual(BuilderTorchAssist.tickPlayer(p),
+                                                BuilderTorchAssist.PlaceResult.NO_TORCH_STOCK, "Still NO_TORCH_STOCK");
+                                            duringQuiet.addAll(s.extractMessages(s.drainRaw(joined)));
+                                            c.assertTrue(duringQuiet.stream().noneMatch(m -> m.contains("Auto paused")),
+                                                "Depletion latch stays silent across >44 ticks, got: " + duringQuiet);
+                                            s.succeed();
+                                        });
+                                    });
+                                });
+                            });
+                        });
+                });
+        });
+    }
+
+    @GameTest(maxTicks = 1200)
+    public void autoToolSwapSlotDedupBedrockFormNegRayAndTimberAfter(GameTestHelper c) {
+        run(c, s -> {
+            NativeSessionFixture.Joined joined = s.joinSurvivor("ta-r3-cross", 4, 4);
+            s.buildDarkRoom(1, 1, 9, 9, 1, 5);
+            BlockPos darkSpot = c.absolutePos(new BlockPos(4, 2, 4));
+            BlockPos stoneBlock = c.absolutePos(new BlockPos(2, 2, 4));
+            ServerPlayer p = joined.player;
+            s.placeAt(p, s.level, darkSpot);
+            p.getInventory().setItem(0, new ItemStack(Items.STICK));
+            p.getInventory().setItem(2, new ItemStack(Items.IRON_PICKAXE));
+            p.getInventory().setItem(7, new ItemStack(Items.TORCH, 3));
+            p.getInventory().setItem(Inventory.SLOT_OFFHAND, new ItemStack(Items.TORCH, 2));
+            p.getInventory().setSelectedSlot(0);
+            s.runCmd(p, "torchassist on");
+
+            s.await("dark room settles for P2-05/P2-06/negRay/Timber tests", 60,
+                () -> s.level.getBrightness(LightLayer.BLOCK, darkSpot) == 0
+                    && s.level.getBrightness(LightLayer.SKY, darkSpot) == 0,
+                () -> {
+                    // 1. P2-05: Real AutoToolSwap.trySwap + forced failure -> deduplicated slots {selected, 43, 45}.
+                    AutoToolSwap.setEnabled(p, true);
+                    AutoToolSwap.trySwap(p, s.level, stoneBlock);
+                    int selMenu = 36 + p.getInventory().getSelectedSlot();
+                    s.drainRaw(joined);
+                    var failed = BuilderTorchAssist.placeTorchInternal(
+                        p, s.level, darkSpot, Blocks.TORCH.defaultBlockState(),
+                        (lvl, pos, st) -> false, null);
+                    c.assertValueEqual(failed, BuilderTorchAssist.PlaceResult.BLOCKED, "Forced failure returns BLOCKED");
+                    var pkts = s.drainRaw(joined);
+                    c.assertTrue(pkts.stream().anyMatch(ClientboundBlockUpdatePacket.class::isInstance),
+                        "Ghost-torch resync sent ClientboundBlockUpdatePacket");
+                    List<Integer> slotIds = new ArrayList<>();
+                    for (Packet<?> pkt : pkts) {
+                        if (pkt instanceof ClientboundContainerSetSlotPacket sp) {
+                            slotIds.add(sp.getSlot());
+                        }
+                    }
+                    c.assertTrue(slotIds.contains(selMenu) && slotIds.contains(43) && slotIds.contains(45),
+                        "Resync includes selected(" + selMenu + "), source(43), and offhand(45), got: " + slotIds);
+                    c.assertValueEqual(slotIds.size(), new LinkedHashSet<>(slotIds).size(),
+                        "Slot resync packets are deduplicated (no duplicates), got: " + slotIds);
+
+                    // 2. P2-05: Offhand-only stock works cleanly via UseBlockCallback (uses OFF_HAND).
+                    p.getInventory().setItem(7, ItemStack.EMPTY);
+                    p.getInventory().setItem(0, new ItemStack(Items.IRON_PICKAXE));
+                    p.getInventory().setSelectedSlot(0);
+                    p.setShiftKeyDown(true);
+                    BlockHitResult stoneHit = new BlockHitResult(
+                        Vec3.atCenterOf(darkSpot.below()).add(0, 0.5, 0), Direction.UP, darkSpot.below(), false);
+                    BuilderTorchAssist.clearRuntimeState();
+                    c.assertValueEqual(
+                        UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, stoneHit),
+                        InteractionResult.SUCCESS, "Offhand-only torch stock works via UseBlockCallback");
+                    c.assertValueEqual(p.getInventory().getItem(Inventory.SLOT_OFFHAND).getCount(), 1,
+                        "Consumed exactly 1 torch from offhand");
+
+                    // 3. P2-06: Active native Bedrock form ticket suspends auto-place cleanly.
+                    s.level.setBlock(darkSpot, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    p.setShiftKeyDown(false);
+                    s.runCmd(p, "torchassist auto on");
+                    BuilderTorchAssist.clearRuntimeState();
+                    var ticket = new InfinityJourney.Ticket(
+                        UUID.randomUUID(), p, p.connection, s.level,
+                        GameModes.current(p), p.gameMode.getGameModeForPlayer(),
+                        ((ScreenEpochAccess) p).infinity$screenEpoch(), s.server.getTickCount() + 200);
+                    try {
+                        InfinityJourney.ACTIVE.put(p.getUUID(), ticket);
+                        c.assertTrue(BuilderTorchAssist.hasActiveBedrockForm(p),
+                            "hasActiveBedrockForm detects live InfinityJourney.Ticket");
+                        c.assertValueEqual(BuilderTorchAssist.tickPlayer(p),
+                            BuilderTorchAssist.PlaceResult.GUARD_DENIED,
+                            "tickPlayer suspended while native Bedrock form ticket is active");
+                    } finally {
+                        InfinityJourney.ACTIVE.remove(p.getUUID());
+                    }
+                    c.assertFalse(BuilderTorchAssist.hasActiveBedrockForm(p),
+                        "hasActiveBedrockForm clears after removing ticket");
+
+                    // 4. Negative-X exact t=1.0 raycast boundary (boundary + 6.0000006 -> boundary + 0.0000006).
+                    int cz = darkSpot.getZ() >> 4;
+                    int startCx = darkSpot.getX() >> 4;
+                    int coldCx = startCx;
+                    boolean found = false;
+                    for (int step = 1; step <= 64; step++) {
+                        if (s.level.getChunkSource().getChunkNow(startCx - step, cz) == null) {
+                            coldCx = startCx - step;
+                            found = true;
+                            break;
+                        }
+                    }
+                    c.assertTrue(found, "Found cold chunk boundary along -X");
+                    double boundary = (coldCx + 1) * 16.0;
+                    Vec3 fromNeg = new Vec3(boundary + 6.0000006, 2.5, cz * 16.0 + 8.5);
+                    Vec3 toNeg = new Vec3(boundary + 0.0000006, 2.5, cz * 16.0 + 8.5);
+                    c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, cz) == null,
+                        "Negative-X cold chunk starts null");
+                    c.assertFalse(BuilderTorchAssist.allChunksLoaded(s.level, fromNeg, toNeg),
+                        "Negative-X t=1.0 raycast crossing cold boundary returns false");
+                    c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, cz) == null,
+                        "Negative-X cold chunk stayed null after allChunksLoaded");
+
+                    // 5. Real VanillaPlusCraft Timber AFTER recursion produces zero runaway torch placements.
+                    BlockPos logBase = c.absolutePos(new BlockPos(7, 2, 4));
+                    s.setAbs(logBase, Blocks.OAK_LOG.defaultBlockState());
+                    s.setAbs(logBase.above(), Blocks.OAK_LOG.defaultBlockState());
+                    s.setAbs(logBase.above(2), Blocks.OAK_LEAVES.defaultBlockState());
+                    int torchesBefore = BuilderTorchAssist.countVanillaTorches(p);
+                    PlayerBlockBreakEvents.AFTER.invoker().afterBlockBreak(
+                        s.level, p, logBase, Blocks.OAK_LOG.defaultBlockState(), null);
+                    c.assertValueEqual(BuilderTorchAssist.countVanillaTorches(p), torchesBefore,
+                        "Timber AFTER recursion triggers zero extra torch placements");
+                    s.succeed();
                 });
         });
     }
