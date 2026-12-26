@@ -259,6 +259,7 @@ final class MobLantern {
     }
 
     private static void overlay(ServerPlayer p, String message) {
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(clampOverlay(message)));
     }
 
@@ -358,7 +359,11 @@ final class MobLantern {
             return InteractionResult.PASS;
         }
         // CanonLanterns uses Lantern / Soul Lantern on Note Blocks; never steal that click.
-        if (world.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) {
+        BlockPos pos = hit.getBlockPos();
+        if (!world.isInWorldBounds(pos) || world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+            return InteractionResult.PASS;
+        }
+        if (world.getBlockState(pos).is(Blocks.NOTE_BLOCK)) {
             return InteractionResult.PASS;
         }
         if (!isCurrentPlayer(p) || !ServerMenu.allowed(p) || !p.isAlive() || p.isSpectator()

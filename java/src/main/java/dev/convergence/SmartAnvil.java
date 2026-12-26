@@ -328,6 +328,7 @@ final class SmartAnvil {
     static void overlay(ServerPlayer player, String rawText) {
         String clean = truncateCodePoints(sanitizeText(rawText), MAX_OVERLAY_CODE_POINTS);
         if (!clean.isEmpty()) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal(clean));
         }
     }

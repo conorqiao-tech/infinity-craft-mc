@@ -140,6 +140,7 @@ final class WarpElevators {
     static void overlay(ServerPlayer player, String text) {
         String clean = sanitizeText(text, MAX_OVERLAY_CODE_POINTS);
         if (!clean.isEmpty()) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal(clean));
         }
     }

@@ -333,6 +333,7 @@ final class VeinMiner {
         if (mined > 0) {
             level.playSound(null, origin, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.5f, 1.25f);
             int total = mined + 1;
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal(sanitizeOverlay("Vein Miner • Mined " + total + " " + family.label)));
         }
         return mined;

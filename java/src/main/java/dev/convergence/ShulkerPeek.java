@@ -128,7 +128,10 @@ final class ShulkerPeek {
 
     private static void overlay(ServerPlayer player, String message) {
         String clean = sanitizeText(message, MAX_OVERLAY_CODE_POINTS);
-        if (!clean.isEmpty()) player.sendOverlayMessage(Component.literal(clean));
+        if (!clean.isEmpty()) {
+            QuickHudPanel.yieldHud(player);
+            player.sendOverlayMessage(Component.literal(clean));
+        }
     }
 
     private static void chat(ServerPlayer player, String message) {

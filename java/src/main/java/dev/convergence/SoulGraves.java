@@ -177,6 +177,7 @@ final class SoulGraves {
             int end = clean.offsetByCodePoints(0, MAX_OVERLAY_CODE_POINTS);
             clean = clean.substring(0, end);
         }
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal(clean));
     }
 
@@ -534,6 +535,7 @@ final class SoulGraves {
         BlockPos pos = hit.getBlockPos();
         MarkerOwner marker = ACTIVE_MARKERS.get(new MarkerKey(level.dimension(), pos));
         if (marker == null) return InteractionResult.PASS;
+        if (!isLoaded(level, pos)) return InteractionResult.PASS;
         if (!level.getBlockState(pos).is(Blocks.SOUL_LANTERN)) return InteractionResult.PASS;
 
         if (!marker.ownerId().equals(player.getUUID())) {

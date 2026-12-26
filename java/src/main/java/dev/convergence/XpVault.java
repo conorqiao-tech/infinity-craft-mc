@@ -271,10 +271,16 @@ final class XpVault {
             || !p.isShiftKeyDown()
             || !p.getMainHandItem().isEmpty()
             || !p.getOffhandItem().isEmpty()
-            || !world.getBlockState(hit.getBlockPos()).is(Blocks.ENCHANTING_TABLE)) {
+            || hit == null) {
             return InteractionResult.PASS;
         }
-        return open(p, hit.getBlockPos()) ? InteractionResult.SUCCESS_SERVER : InteractionResult.PASS;
+        BlockPos pos = hit.getBlockPos();
+        if (!world.isInWorldBounds(pos)
+            || world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
+            || !world.getBlockState(pos).is(Blocks.ENCHANTING_TABLE)) {
+            return InteractionResult.PASS;
+        }
+        return open(p, pos) ? InteractionResult.SUCCESS_SERVER : InteractionResult.PASS;
     }
 
     static boolean open(ServerPlayer p, BlockPos table) {
@@ -286,8 +292,8 @@ final class XpVault {
         BlockPos anchor = null;
         if (table != null) {
             var level = p.level();
-            if (!level.getBlockState(table).is(Blocks.ENCHANTING_TABLE)
-                || !editable(p, level, table)
+            if (!editable(p, level, table)
+                || !level.getBlockState(table).is(Blocks.ENCHANTING_TABLE)
                 || !p.isWithinBlockInteractionRange(table, 1.0)) {
                 return false;
             }

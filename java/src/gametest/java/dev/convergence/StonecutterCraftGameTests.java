@@ -1651,7 +1651,7 @@ public final class StonecutterCraftGameTests {
     }
 
     // -------------------------------------------------------------------------
-    // 15. Round 3: Claude P2-2/P2-3 & Gemini P2-02 (Touch 64x, InventorySummary, Slot Order)
+    // 15. Touch 64x, InventorySummary, and Slot Order regressions
     // -------------------------------------------------------------------------
 
     private static int readReadyFromLore(AbstractContainerMenu menu, int slot) {
