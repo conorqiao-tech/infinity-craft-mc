@@ -11,6 +11,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -58,10 +59,13 @@ final class ItemMagnet {
     static final int MAIN_INVENTORY_SIZE = 36;
     static final int MAX_OVERLAY_CODE_POINTS = 120;
     static final int MAX_PULL_PER_TICK = 24;
+    static final int MAX_LOS_CHECKS_PER_TICK = MAX_PULL_PER_TICK * 2;
+    static final int MAX_IMMINENT_PICKUP_DELAY = 20;
     static final String MODE_ALL = "all";
     static final String MODE_XP_ONLY = "xp_only";
 
     record Settings(boolean enabled, int range, String mode) {}
+    private record ScoredItem(ItemEntity item, double distSqr) {}
 
     private static final Settings DEFAULT_SETTINGS = new Settings(false, DEFAULT_RANGE, MODE_ALL);
     private static final Map<UUID, Set<UUID>> CREATIVE_PULLED = new HashMap<>();
@@ -83,6 +87,7 @@ final class ItemMagnet {
                 CREATIVE_PULLED.remove(id);
             }
         });
+        ServerTickEvents.START_SERVER_TICK.register(ItemMagnet::enforceCreativeInFlight);
         ServerTickEvents.END_SERVER_TICK.register(ItemMagnet::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
             Commands.literal("magnet")
@@ -395,6 +400,29 @@ final class ItemMagnet {
     }
 
     /**
+     * Checks whether {@code incoming} fits entirely into {@code virtualInv} without mutating it.
+     */
+    private static boolean canFitCreativeExact(ItemStack[] virtualInv, ItemStack incoming) {
+        if (incoming == null || incoming.isEmpty()) return false;
+        int remaining = incoming.getCount();
+        int maxStack = incoming.getMaxStackSize();
+        if (remaining <= 0 || remaining > maxStack) return false;
+        for (int i = 0; i < MAIN_INVENTORY_SIZE && remaining > 0; i++) {
+            ItemStack slot = virtualInv[i];
+            if (!slot.isEmpty() && slot.getCount() < slot.getMaxStackSize()
+                && ItemStack.isSameItemSameComponents(slot, incoming)) {
+                remaining -= Math.min(remaining, slot.getMaxStackSize() - slot.getCount());
+            }
+        }
+        for (int i = 0; i < MAIN_INVENTORY_SIZE && remaining > 0; i++) {
+            if (virtualInv[i].isEmpty()) {
+                remaining -= Math.min(remaining, maxStack);
+            }
+        }
+        return remaining <= 0;
+    }
+
+    /**
      * Simulates exact insertion of {@code incoming} into {@code virtualInv}. Commits mutations and
      * returns {@code true} only when the entire stack fits; otherwise leaves {@code virtualInv}
      * unchanged and returns {@code false}.
@@ -462,20 +490,40 @@ final class ItemMagnet {
         item.needsSync = true;
     }
 
-    private static boolean creativeImminentCompetitor(ServerPlayer p, ItemEntity item) {
+    private static AABB vanillaPickupBox(ServerPlayer p) {
+        return p.getBoundingBox().inflate(1.0, 0.5, 1.0);
+    }
+
+    private static AABB competitorReserveBox(ServerPlayer p) {
+        return p.getBoundingBox().inflate(3.0, 1.5, 3.0);
+    }
+
+    private static boolean movingToward(ItemEntity item, Vec3 target) {
+        return item.getDeltaMovement().dot(target.subtract(item.getBoundingBox().getCenter())) > 1.0E-4;
+    }
+
+    private static boolean creativeImminentCompetitor(
+        ServerPlayer p,
+        ItemEntity item,
+        AABB pickupBox,
+        Vec3 chest,
+        Set<UUID> trackedIds
+    ) {
         if (item == null || item.isRemoved() || !item.isAlive() || item.level() != p.level()) return false;
+        if (trackedIds != null && trackedIds.contains(item.getUUID())) return false;
         var access = (ItemEntityAccess) item;
         int delay = access.infinity$getPickUpDelay();
-        if (delay < 0 || delay == INFINITE_PICKUP_DELAY) return false;
+        if (delay < 0 || delay > MAX_IMMINENT_PICKUP_DELAY) return false;
         UUID target = access.infinity$getTarget();
         if (target != null && !target.equals(p.getUUID())) return false;
         ItemStack stack = item.getItem();
         if (stack.isEmpty() || stack.getCount() <= 0 || stack.getCount() > stack.getMaxStackSize()) return false;
-        return !isProtectedItem(stack);
+        if (isProtectedItem(stack)) return false;
+        return pickupBox.intersects(item.getBoundingBox()) || movingToward(item, chest);
     }
 
-    private static void enforceCreativeInFlight(MinecraftServer server) {
-        if (CREATIVE_PULLED.isEmpty()) return;
+    static void enforceCreativeInFlight(MinecraftServer server) {
+        if (server == null || CREATIVE_PULLED.isEmpty()) return;
         Iterator<Map.Entry<UUID, Set<UUID>>> it = CREATIVE_PULLED.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, Set<UUID>> entry = it.next();
@@ -500,8 +548,10 @@ final class ItemMagnet {
             ServerLevel level = p.level();
             Vec3 chest = playerChestCenter(p);
             ItemStack[] virtualInv = snapshotMainInventory(p);
-            AABB imminentBox = p.getBoundingBox().inflate(1.5, 1.0, 1.5);
-            for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, imminentBox, e -> creativeImminentCompetitor(p, e))) {
+            AABB pickupBox = vanillaPickupBox(p);
+            AABB competitorBox = competitorReserveBox(p);
+            for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
+                e -> creativeImminentCompetitor(p, e, pickupBox, chest, trackedIds))) {
                 reserveCreativeGreedy(virtualInv, imminent.getItem());
             }
             List<ItemEntity> alive = new ArrayList<>();
@@ -509,10 +559,6 @@ final class ItemMagnet {
             while (idIt.hasNext()) {
                 UUID entityId = idIt.next();
                 if (!(level.getEntity(entityId) instanceof ItemEntity item) || !item.isAlive() || item.isRemoved()) {
-                    idIt.remove();
-                    continue;
-                }
-                if (imminentBox.intersects(item.getBoundingBox())) {
                     idIt.remove();
                     continue;
                 }
@@ -542,48 +588,95 @@ final class ItemMagnet {
         Vec3 chest = playerChestCenter(p);
         AABB box = p.getBoundingBox().inflate(range);
         int pulled = 0;
+        int losChecks = 0;
 
         if (MODE_ALL.equals(cfg.mode())) {
             if (p.hasInfiniteMaterials()) {
                 UUID playerId = p.getUUID();
                 Set<UUID> tracked = CREATIVE_PULLED.get(playerId);
                 ItemStack[] virtualInv = snapshotMainInventory(p);
-                AABB imminentBox = p.getBoundingBox().inflate(1.5, 1.0, 1.5);
-                for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, imminentBox, e -> creativeImminentCompetitor(p, e))) {
+                AABB pickupBox = vanillaPickupBox(p);
+                AABB competitorBox = competitorReserveBox(p);
+                // Phase A: reserve capacity for non-tracked imminent or inward-moving competitors first.
+                for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
+                    e -> creativeImminentCompetitor(p, e, pickupBox, chest, tracked))) {
                     reserveCreativeGreedy(virtualInv, imminent.getItem());
                 }
-                List<ItemEntity> candidates = new ArrayList<>();
-                for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box, e -> eligibleItem(p, e))) {
-                    if (imminentBox.intersects(item.getBoundingBox())) continue;
-                    Vec3 center = item.getBoundingBox().getCenter();
-                    if (center.distanceToSqr(chest) > rangeSqr) continue;
-                    if (!entityAllowedAt(p, level, item)) continue;
-                    candidates.add(item);
-                }
-                Set<UUID> priorTracked = tracked;
-                candidates.sort(Comparator
-                    .comparing((ItemEntity e) -> priorTracked == null || !priorTracked.contains(e.getUUID()))
-                    .thenComparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
+                // Phase B: keep already-tracked items inside vanilla pickup range reserved until collected or halted.
                 Set<UUID> accepted = new HashSet<>();
-                for (ItemEntity item : candidates) {
-                    if (pulled >= MAX_PULL_PER_TICK) break;
-                    Vec3 center = item.getBoundingBox().getCenter();
-                    if (!hasClearLineOfSight(p, level, eye, center)) {
-                        if (tracked != null && tracked.contains(item.getUUID())) {
+                if (tracked != null && !tracked.isEmpty()) {
+                    List<ItemEntity> trackedInPickup = new ArrayList<>();
+                    for (UUID prevId : tracked) {
+                        if (level.getEntity(prevId) instanceof ItemEntity item && item.isAlive() && !item.isRemoved()
+                            && pickupBox.intersects(item.getBoundingBox())) {
+                            trackedInPickup.add(item);
+                        }
+                    }
+                    trackedInPickup.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
+                    for (ItemEntity item : trackedInPickup) {
+                        if (eligibleItem(p, item) && reserveCreativeExact(virtualInv, item.getItem())) {
+                            accepted.add(item.getUUID());
+                        } else {
                             haltEntity(item);
                         }
+                    }
+                }
+                // Phase C: scan eligible drops outside vanilla pickup range (no dead zone above 1.425m).
+                // Keep untracked items in a bounded top-K heap so worst-case sort and LOS stay O(1) <= MAX_LOS_CHECKS_PER_TICK.
+                List<ItemEntity> trackedCandidates = new ArrayList<>();
+                PriorityQueue<ScoredItem> nearestUntracked = new PriorityQueue<>(
+                    MAX_LOS_CHECKS_PER_TICK + 1,
+                    (a, b) -> Double.compare(b.distSqr(), a.distSqr())
+                );
+                for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box, e -> eligibleItem(p, e))) {
+                    if (pickupBox.intersects(item.getBoundingBox())) continue;
+                    Vec3 center = item.getBoundingBox().getCenter();
+                    double distSqr = center.distanceToSqr(chest);
+                    if (distSqr > rangeSqr) continue;
+                    if (!entityAllowedAt(p, level, item)) continue;
+                    if (tracked != null && tracked.contains(item.getUUID())) {
+                        trackedCandidates.add(item);
+                    } else {
+                        if (!canFitCreativeExact(virtualInv, item.getItem())) continue;
+                        if (nearestUntracked.size() < MAX_LOS_CHECKS_PER_TICK) {
+                            nearestUntracked.offer(new ScoredItem(item, distSqr));
+                        } else if (distSqr < nearestUntracked.peek().distSqr()) {
+                            nearestUntracked.poll();
+                            nearestUntracked.offer(new ScoredItem(item, distSqr));
+                        }
+                    }
+                }
+                trackedCandidates.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
+                List<ItemEntity> untrackedCandidates = new ArrayList<>(nearestUntracked.size());
+                while (!nearestUntracked.isEmpty()) {
+                    untrackedCandidates.add(nearestUntracked.poll().item());
+                }
+                java.util.Collections.reverse(untrackedCandidates);
+                List<ItemEntity> ordered = new ArrayList<>(trackedCandidates.size() + untrackedCandidates.size());
+                ordered.addAll(trackedCandidates);
+                ordered.addAll(untrackedCandidates);
+                for (ItemEntity item : ordered) {
+                    if (pulled >= MAX_PULL_PER_TICK || losChecks >= MAX_LOS_CHECKS_PER_TICK) break;
+                    boolean wasTracked = tracked != null && tracked.contains(item.getUUID());
+                    if (!canFitCreativeExact(virtualInv, item.getItem())) {
+                        if (wasTracked) haltEntity(item);
+                        continue;
+                    }
+                    Vec3 center = item.getBoundingBox().getCenter();
+                    losChecks++;
+                    if (!hasClearLineOfSight(p, level, eye, center)) {
+                        if (wasTracked) haltEntity(item);
                         continue;
                     }
                     if (!reserveCreativeExact(virtualInv, item.getItem())) {
-                        if (tracked != null && tracked.contains(item.getUUID())) {
-                            haltEntity(item);
-                        }
+                        if (wasTracked) haltEntity(item);
                         continue;
                     }
                     pullToward(item, chest);
                     accepted.add(item.getUUID());
                     pulled++;
                 }
+                // Phase D: halt any previously tracked item that was not accepted into this tick's plan.
                 if (tracked != null) {
                     for (UUID prevId : tracked) {
                         if (accepted.contains(prevId)) continue;
@@ -599,10 +692,11 @@ final class ItemMagnet {
                 }
             } else {
                 for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box, e -> eligibleItem(p, e))) {
-                    if (pulled >= MAX_PULL_PER_TICK) break;
+                    if (pulled >= MAX_PULL_PER_TICK || losChecks >= MAX_LOS_CHECKS_PER_TICK) break;
                     Vec3 center = item.getBoundingBox().getCenter();
                     if (center.distanceToSqr(chest) > rangeSqr) continue;
                     if (!entityAllowedAt(p, level, item)) continue;
+                    losChecks++;
                     if (!hasClearLineOfSight(p, level, eye, center)) continue;
                     pullToward(item, chest);
                     pulled++;
@@ -612,10 +706,11 @@ final class ItemMagnet {
 
         for (ExperienceOrb orb : level.getEntitiesOfClass(ExperienceOrb.class, box,
             e -> e != null && !e.isRemoved() && e.isAlive() && e.level() == level)) {
-            if (pulled >= MAX_PULL_PER_TICK) break;
+            if (pulled >= MAX_PULL_PER_TICK || losChecks >= MAX_LOS_CHECKS_PER_TICK) break;
             Vec3 center = orb.getBoundingBox().getCenter();
             if (center.distanceToSqr(chest) > rangeSqr) continue;
             if (!entityAllowedAt(p, level, orb)) continue;
+            losChecks++;
             if (!hasClearLineOfSight(p, level, eye, center)) continue;
             pullToward(orb, chest);
             pulled++;

@@ -23,6 +23,10 @@ record LanternCompass(CanonLanterns canon, int steps, Direction heading) {
         new LanternCompass(canon, 0, Direction.NORTH).show(player, "");
     }
 
+    static void setActiveForTest(ServerPlayer player, LanternCompass route) {
+        player.setAttached(ACTIVE, route);
+    }
+
     static void clear(ServerPlayer player) {
         player.removeAttached(ACTIVE);
         LanternWaypoint.clear(player);

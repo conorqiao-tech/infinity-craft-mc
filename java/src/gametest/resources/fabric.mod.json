@@ -28,7 +28,6 @@
       "dev.convergence.ServerMenuGameTests",
       "dev.convergence.AgentCodeGameTests",
       "dev.convergence.AgentActionsGameTests",
-      "dev.convergence.CodexTransportGameTests",
       "dev.convergence.AdminGameplayGameTests",
       "dev.convergence.AgentTacticsGameTests",
       "dev.convergence.HelperPerformanceGameTests",

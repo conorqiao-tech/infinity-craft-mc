@@ -381,7 +381,7 @@ final class CreativeStudio {
                 else if(slot==CANCEL){PREVIEWS.remove(owner.getUUID());reopen();}return;
             }
             if(slot==CREATIVE){owner.closeContainer();GameModes.request(owner,GameModes.Mode.CREATIVE,null);return;}
-            if(!allowed(owner)){owner.sendOverlayMessage(Component.literal("Studio requires Creative-world access or Admin/OP4 build permission."));return;}
+            if(!allowed(owner)){QuickHudPanel.yieldHud(owner);owner.sendOverlayMessage(Component.literal("Studio requires Creative-world access or Admin/OP4 build permission."));return;}
             String key=switch(slot){case BRUSH->"brush";case RADIUS->"radius";case PALETTE->"palette";case STAMP->"stamp";case SPEED->"speed";default->null;};
             if(key!=null){int size=key.equals("brush")?Brush.values().length:key.equals("palette")?PALETTES.size():key.equals("stamp")?Stamp.values().length:3;settings(owner).putInt(key,(option(owner,key,size)+1)%size);reopen();return;}
             if(slot==TRAIL){settings(owner).putBoolean("trail",!settings(owner).getBooleanOr("trail",false));reopen();return;}

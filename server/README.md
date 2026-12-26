@@ -30,14 +30,14 @@ candidate's exact evidence. Preparing or merging source does not install it.
   formation** on iPad. A blocked member waits instead of sharing the owner's
   position; formation following does not automatically teleport helpers or load
   distant chunks. Explicit **Bring loaded squad here** remains a separate action.
-- **Explicit GPT planning:** **AI Helpers → Ask GPT for a squad plan** opens Java
+- **Explicit Gemini planning:** **AI Helpers → Ask Gemini for a squad plan** opens Java
   goal presets or an iPad goal field. `/agent plan <goal>` is an optional text
   shortcut. Only submitting a goal requests a plan. It shares the existing
-  configured GPT route and AI request budget/usage limits, sending the goal and
+  Google Gemini API route and AI request budget/usage limits, sending the goal and
   limited squad counts/settings. Opening status or following/combat ticks sends
-  no GPT request. A supported result becomes an exact squad proposal in
+  no Gemini request. A supported result becomes an exact squad proposal in
   **Orders**, requiring owner approval and separate live Codex approval before
-  application. GPT cannot issue arbitrary commands, target players, change
+  application. Gemini cannot issue arbitrary commands, target players, change
   stats, edit worlds or approve its own proposal. This feature does not change
   the host's account, model or provider settings.
 
@@ -260,15 +260,13 @@ Six new building textures, two Creative building wands, two wearable cosmetic ar
 
 ## Helpers and operator controls
 
-Operators at level 4 can select **Infinity Menu → AI Helpers • open your squad → Create your first helper**. Stand on clear solid ground: the menu closes and a named AI player avatar appears nearby, with a visible success or failure message. Helpers do not appear until you create them. Reopen **AI Helpers** to manage up to fifty named helpers across paginated menus, select six profiles and control the squad. The whole server also has a fifty-helper limit, including unloaded helpers. Choose a helper to see **Status • profile, location, and health**, **Ask Codex** when connected, and **Back to your squad**. The squad screen has **Back to Infinity Menu**. The Ask button explains the selected helper's state and suggests a next step; `/agent ask <name> <question>` accepts your own question.
+Operators at level 4 can select **Infinity Menu → AI Helpers • open your squad → Create your first helper**. Stand on clear solid ground: the menu closes and a named AI player avatar appears nearby, with a visible success or failure message. Helpers do not appear until you create them. Reopen **AI Helpers** to manage up to fifty named helpers across paginated menus, select six profiles and control the squad. The whole server also has a fifty-helper limit, including unloaded helpers. Choose a helper to see **Status • profile, location, and health**, **Ask Gemini** when connected, and **Back to your squad**. The squad screen has **Back to Infinity Menu**. The Ask button explains the selected helper's state and suggests a next step; `/agent ask <name> <question>` accepts your own question.
 
 Ultimate Finals squads share targets, flank and predict short movements. On clear, loaded terrain they rotate a spear charge, a short native elytra glide and a mace switch before a falling smash. Low ceilings, walls or unsuitable landings use ordinary ground pursuit. Attacks retain reach, line of sight, target eligibility and cooldown checks. The gear uses vanilla weapon and gliding mechanics. Helpers now use native player avatars that show equipped weapons and elytra. Their server AI remains golem-based, with a player-sized default collision box for narrow passages; they are not authenticated Minecraft player accounts. Damage immunity remains; no totem bypass is promised.
 
-In the stopped-world panel's **Owner: AI chat**, choose **Codex CLI · signed-in account** and enter the absolute path to an installed Codex executable already signed in with Gemini on this host. Enable AI chat and save, then start the world. No API key is required for this provider, and it always requires OP4. Codex uses the host account's usage allowance; this does not promise unlimited or free requests. When enabled, an OP4 player's `/ai <question>` and questions to **all six helper profiles** use Codex. `/ai help` stays local, ordinary players retain built-in help for known server topics, and `/ai status` shows the provider and request count to an OP4 player. The OpenAI API provider remains available with a private API key; a fresh download contains no key or login.
+In the stopped-world panel's **Owner: Google Gemini AI chat**, enter a Google Gemini API key (saved privately in `fabric/config/infinity-ai-key.txt`, mode 0600) and keep the default model `gemini-helium`. Enable AI chat and save, then start the world. External requests are OP4-only by default and share the server's daily request limit (50 per UTC day). When enabled, an OP4 player's `/ai <question>` and questions to **all six helper profiles** use the Google Gemini API. `/ai help` stays local, ordinary players retain built-in help for known server topics, and `/ai status` shows the provider and request count to an OP4 player. A fresh download contains no API key.
 
-Questions and bounded server facts go to OpenAI. The integration requests text answers using those supplied facts, without giving a helper a server-command or environment-access interface. Its Codex replies are separate from this live Codex chat and cannot approve actions here. Server-changing proposals and exact player targets still need the OP4 owner's approval and a separate live Codex review before local-console dispatch. See [AGENTS_GUIDE.md](AGENTS_GUIDE.md) for setup, data sharing, limits and optional commands.
-
-The Codex connection currently requires the audited native **CLI 0.155.1**; other versions stop pending compatibility review. Use its native executable rather than a Node-dependent launcher shim. Saving checks the executable path, while login/version readiness is checked when asking a question.
+Questions and bounded server facts go to Google Gemini. The integration requests text answers using those supplied facts, without giving a helper a server-command or environment-access interface. Gemini replies cannot approve or run commands. Server-changing proposals and exact player targets still need the OP4 owner's approval and a separate live Codex review before local-console dispatch. See [AGENTS_GUIDE.md](AGENTS_GUIDE.md) for setup, data sharing, limits and optional commands.
 
 ## Three steps to play
 
@@ -437,7 +435,7 @@ All gear has a literal human-readable item name on the server and client wire st
 
 ## Helper robot skin in explore.15
 
-Helpers share a charcoal and cyan robot skin with a silver face. The chest carries a small white Gemini knot and the blue-purple Codex cloud containing a tiny terminal prompt. Both are pixel approximations within Minecraft’s 8 by 12 pixel chest, rather than official OpenAI avatars. Native signed Minecraft texture data is sent to Java clients and Geyser; clients download the skin from Minecraft’s texture host. The server does not need a MineSkin account or API key at runtime. Reconnect after the update to refresh tracked helper profiles. Your saved helpers, owners, names, stats, equipment and orders are preserved. A chestplate can cover the chest emblems while equipped.
+Helpers share a charcoal and silver-faced robot skin (`gemini-helper.png`) featuring a centered four-pointed Google Gemini sparkle star (sky cyan, Gemini blue, indigo/violet, and starlight white center) and matching side ear trim. It is a community robot appearance, not an official Google avatar or endorsement. Native Mojang-signed Minecraft texture data (`gemini-helper.json`) is sent to Java clients and Geyser; clients download the skin from Minecraft’s texture host. The server does not need a MineSkin account or API key at runtime. Reconnect after the update to refresh tracked helper profiles. Your saved helpers, owners, names, stats, equipment and orders are preserved. A chestplate can cover the chest emblem while equipped.
 
 ## Playground and Circuit Keepers — explore.25
 

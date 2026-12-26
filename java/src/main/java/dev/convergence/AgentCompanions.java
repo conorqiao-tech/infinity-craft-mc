@@ -1122,7 +1122,7 @@ public final class AgentCompanions {
         };
     }
     private static int batchNotice(ServerPlayer owner, String text, int result) {
-        owner.sendSystemMessage(Component.literal(text)); owner.sendOverlayMessage(Component.literal(text));
+        owner.sendSystemMessage(Component.literal(text)); QuickHudPanel.yieldHud(owner); owner.sendOverlayMessage(Component.literal(text));
         return result;
     }
     int mode(ServerPlayer owner, String name, Mode mode) {

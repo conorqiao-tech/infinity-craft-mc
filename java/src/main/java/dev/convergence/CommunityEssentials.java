@@ -200,7 +200,10 @@ final class CommunityEssentials {
             return false;
         }
         if (mode != GameModes.of(level)) return false;
-        return level.isLoaded(pos) && level.getWorldBorder().isWithinBounds(pos) && level.mayInteract(player, pos);
+        return level.isInWorldBounds(pos)
+            && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null
+            && level.getWorldBorder().isWithinBounds(pos)
+            && level.mayInteract(player, pos);
     }
 
     static boolean inventoryCommandAllowed(ServerPlayer player) {

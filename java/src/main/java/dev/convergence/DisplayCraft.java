@@ -171,12 +171,12 @@ public final class DisplayCraft {
                         return unwaxFrame(sp, frame, sp.getMainHandItem(), hand, isCreative(sp), false);
                     }
                     if (!sp.isSpectator()) {
-                        sp.sendOverlayMessage(Component.literal("Cannot unwax that Item Frame from here."));
+                        overlay(sp, "Cannot unwax that Item Frame from here.");
                     }
                     return InteractionResult.FAIL;
                 }
                 if (player instanceof ServerPlayer sp && hand == InteractionHand.MAIN_HAND && !sp.isSpectator()) {
-                    sp.sendOverlayMessage(Component.literal("Item Frame is waxed — sneak-use an Axe to unwax."));
+                    overlay(sp, "Item Frame is waxed — sneak-use an Axe to unwax.");
                 }
                 return InteractionResult.FAIL;
             }
@@ -227,7 +227,7 @@ public final class DisplayCraft {
             }
             if (isWaxProtected(frame)) {
                 if (player instanceof ServerPlayer sp && !sp.isSpectator()) {
-                    sp.sendOverlayMessage(Component.literal("Item Frame is waxed — sneak-use an Axe to unwax."));
+                    overlay(sp, "Item Frame is waxed — sneak-use an Axe to unwax.");
                 }
                 return InteractionResult.FAIL;
             }
@@ -244,7 +244,7 @@ public final class DisplayCraft {
                 frame -> isWaxProtected(frame) && frame.blockPosition().relative(frame.getDirection().getOpposite()).equals(pos));
             if (!attached.isEmpty()) {
                 if (player instanceof ServerPlayer sp && !sp.isSpectator()) {
-                    sp.sendOverlayMessage(Component.literal("Break blocked — unwax the attached Item Frame with an Axe first."));
+                    overlay(sp, "Break blocked — unwax the attached Item Frame with an Axe first.");
                 }
                 return false;
             }
@@ -552,9 +552,14 @@ public final class DisplayCraft {
         level.playSound(null, entity.blockPosition(), sound, SoundSource.BLOCKS, 0.85F, 1.0F);
     }
 
+    private static void overlay(ServerPlayer sp, String message) {
+        QuickHudPanel.yieldHud(sp);
+        sp.sendOverlayMessage(Component.literal(message));
+    }
+
     private static void feedback(ServerPlayer sp, String message, boolean chatToo) {
         if (!sp.isSpectator()) {
-            sp.sendOverlayMessage(Component.literal(message));
+            overlay(sp, message);
         }
         if (chatToo && !sp.isSpectator()) {
             CommunityServer.say(sp, message);

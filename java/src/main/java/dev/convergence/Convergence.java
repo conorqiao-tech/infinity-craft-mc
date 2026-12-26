@@ -117,6 +117,7 @@ public class Convergence implements ModInitializer {
    }
 
    static void say(Player p, String s) {
+      if (p instanceof ServerPlayer sp) QuickHudPanel.yieldHud(sp);
       p.sendOverlayMessage(Component.literal(s));
    }
 

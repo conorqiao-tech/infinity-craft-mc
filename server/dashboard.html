@@ -53,20 +53,18 @@
 <div class="bottom"><div class="note"><strong>Your progress stays here.</strong><p>Use Save &amp; Stop before closing the launcher. Open the same launcher next time to return to your world. Keep this server folder and its <code>fabric/world</code> folder.</p></div><div class="note"><strong>Touch-friendly powers</strong><p>Hold your Infinity gear, select the Infinity Menu recovery compass, then choose Use held power, Use alternate power, or Swap main hand and offhand. Every /convergence feature has a menu button.</p></div></div>
 <details class="logs"><summary>Setup progress &amp; host commands</summary><form id="console-form" class="buttons"><input id="command" aria-label="Server command" placeholder="Server command, e.g. op YourPlayerName" style="flex:1;min-width:200px" disabled><button id="send-command" disabled>Send command</button></form><p class="hint">Select the Infinity Menu recovery compass for weapons, tools, powers, worlds and AI Helpers. A lobby INFINITY MENU sign also opens it. In Creative, choose Weapons, tools and blocks to equip gear. To grant full operator access, enter <code>op YourPlayerName</code>. Only grant operator rights to players you trust.</p><pre id="logs" tabindex="0">No server has been started.</pre></details>
 <details class="logs"><summary>Owner: private Admin code</summary><p class="hint">Fresh server packages start with code redemption disabled. Save &amp; Stop before changing this setting. Existing private codes remain in your server folder during upgrades.</p><form id="admin-code-form" class="actions-form"><label class="check"><input type="checkbox" id="admin-enabled"><span>Enable private-code Admin redemption</span></label><label for="admin-secret" class="small muted">New private code (leave blank to keep your current code)</label><input type="password" id="admin-secret" minlength="8" maxlength="128" autocomplete="new-password"><button id="admin-save">Save Admin settings</button></form><p class="hint">The code is stored as a hash and is never shown in the panel log. Disabling redemption does not remove existing Admin roles; revoke them separately.</p></details>
-<details class="logs"><summary>Owner: AI chat</summary>
-<p class="hint">Enable Codex for <code>/ai &lt;question&gt;</code> and questions to all six helper profiles. Select a helper in Infinity Menu → AI Helpers, then tap Ask Codex for guidance or Status for its location and health. Back to your squad and Back to Infinity Menu return to the previous screens. <code>/ai help</code> always stays local. Save &amp; Stop before changing provider settings.</p>
+<details class="logs"><summary>Owner: Google Gemini AI chat</summary>
+<p class="hint">Enable Google Gemini for <code>/ai &lt;question&gt;</code> and questions to all six helper profiles. Select a helper in Infinity Menu → AI Helpers, then tap Ask Gemini for guidance or Status for its location and health. <code>/ai help</code> always stays local. Save &amp; Stop before changing provider settings.</p>
 <form id="ai-config-form" class="actions-form">
-<label class="check"><input type="checkbox" id="ai-enabled"><span>Enable AI chat</span></label>
-<label for="ai-provider" class="small muted">AI provider</label><select id="ai-provider"><option value="openai">OpenAI API</option><option value="codex">Codex CLI · signed-in account</option></select>
-<p class="hint" id="ai-provider-usage">OpenAI API requests use your API account and may incur charges.</p>
+<label class="check"><input type="checkbox" id="ai-enabled"><span>Enable Google Gemini AI chat</span></label>
+<label for="ai-provider" class="small muted">AI provider</label><select id="ai-provider"><option value="gemini">Google Gemini API</option></select>
+<p class="hint" id="ai-provider-usage">Google Gemini API requests use your saved Google API key and may incur charges.</p>
 <label class="check"><input type="checkbox" id="ai-owner-only" checked><span>Only allow operators with level 4</span></label>
-<label for="ai-codex-executable" id="ai-codex-label" class="small muted" hidden>Absolute path to the Codex executable</label><input id="ai-codex-executable" maxlength="4096" placeholder="/absolute/path/to/codex" autocomplete="off" spellcheck="false" hidden>
-<p class="hint" id="ai-codex-help" hidden>Use an installed Codex CLI already signed in with Gemini on this host computer. Enter only its executable path, without command arguments, and choose a model available to the account. Codex always requires OP level 4. Saving does not install Codex, sign in or test the login.</p>
-<label for="ai-model" class="small muted">AI model</label><input id="ai-model" value="gpt-6-luna" maxlength="100">
+<label for="ai-model" class="small muted">Gemini model</label><input id="ai-model" value="gemini-helium" maxlength="100">
 <label for="ai-limit" class="small muted">Daily request limit for this server (0 pauses AI chat)</label><input id="ai-limit" type="number" min="0" max="1000" value="50">
-<label for="ai-secret" id="ai-secret-label" class="small muted">API key (leave blank to keep your current key)</label><input type="password" id="ai-secret" maxlength="4096" autocomplete="new-password"><p class="hint" id="ai-key-status">No API key saved.</p>
+<label for="ai-secret" id="ai-secret-label" class="small muted">Google API key (leave blank to keep your current key)</label><input type="password" id="ai-secret" maxlength="4096" autocomplete="new-password"><p class="hint" id="ai-key-status">No API key saved.</p>
 <button id="ai-save">Save AI settings</button></form>
-<p class="hint">Questions and bounded supplied game facts go to OpenAI for text answers. These replies have no helper interface for host-environment access or server commands, are separate from this live Codex chat, and cannot approve changes. Both owner approval and live Codex review remain required. The OpenAI API provider is still available; it sends API-profile helper questions and /ai questions outside the local guide. API keys stay private and are kept when switching providers. Settings apply next start.</p></details>
+<p class="hint">Questions and bounded supplied game facts go to Google Gemini for text answers. Replies cannot run server commands or approve changes. Your Google API key stays private in <code>fabric/config/infinity-ai-key.txt</code>. Settings apply next start.</p></details>
 <footer><span>Java and Bedrock friends share one world.</span><button id="quit" disabled>Close launcher</button></footer>
 </main><script>
 const $ = id => document.getElementById(id);
@@ -178,18 +176,10 @@ if (location.protocol === 'file:') {
   }
 
   function updateAiProvider() {
-    const codex = $('ai-provider').value === 'codex';
     const stopped = snapshot && ['stopped','error'].includes(snapshot.state);
-    for (const id of ['ai-codex-label','ai-codex-executable','ai-codex-help']) $(id).hidden = !codex;
-    for (const id of ['ai-secret-label','ai-secret','ai-key-status']) $(id).hidden = codex;
-    $('ai-codex-executable').disabled = busy || !stopped || !codex;
-    $('ai-codex-executable').required = codex && $('ai-enabled').checked;
-    $('ai-secret').disabled = busy || !stopped || codex;
-    if (codex) $('ai-owner-only').checked = true;
-    $('ai-owner-only').disabled = busy || !stopped || codex;
-    $('ai-provider-usage').textContent = codex
-      ? "Codex uses the host's existing Gemini login and account usage limits. No OpenAI API key is required; requests are not guaranteed free or unlimited."
-      : 'OpenAI API requests use your API account and may incur charges.';
+    $('ai-secret').disabled = busy || !stopped;
+    $('ai-owner-only').disabled = busy || !stopped;
+    $('ai-provider-usage').textContent = 'Google Gemini API requests use your saved Google API key and may incur charges.';
   }
 
   function render(data) {
@@ -210,7 +200,7 @@ if (location.protocol === 'file:') {
     $('backup').disabled = busy || !stopped;
     $('quit').disabled = busy || !stopped;
     for (const id of ['moderation-player','moderation-action','moderate','member-player','member-action','member-tier','member-days','member-apply','command','send-command']) $(id).disabled = busy || !running;
-    for (const id of ['admin-enabled','admin-secret','admin-save','ai-enabled','ai-provider','ai-codex-executable','ai-owner-only','ai-model','ai-limit','ai-secret','ai-save']) $(id).disabled = busy || !stopped;
+    for (const id of ['admin-enabled','admin-secret','admin-save','ai-enabled','ai-provider','ai-owner-only','ai-model','ai-limit','ai-secret','ai-save']) $(id).disabled = busy || !stopped;
     const error = formError || data.error || '';
     $('error').hidden = !error;
     $('error').textContent = error;
@@ -223,10 +213,9 @@ if (location.protocol === 'file:') {
     if (!aiLoaded) {
       const ai = data.ai || {};
       $('ai-enabled').checked = !!ai.enabled;
-      $('ai-provider').value = ai.provider || 'openai';
-      $('ai-codex-executable').value = ai.codexExecutable || '';
+      $('ai-provider').value = ai.provider || 'gemini';
       $('ai-owner-only').checked = ai.ownerOnly !== false;
-      $('ai-model').value = ai.model || 'gpt-6-luna';
+      $('ai-model').value = ai.model || 'gemini-helium';
       $('ai-limit').value = ai.dailyRequestLimit ?? 50;
       aiLoaded = true;
     }
@@ -265,7 +254,7 @@ if (location.protocol === 'file:') {
   $('admin-code-form').onsubmit = async event => { event.preventDefault(); await action('admin-code',{enabled:$('admin-enabled').checked,code:$('admin-secret').value}); $('admin-secret').value = ''; };
   $('ai-provider').addEventListener('change', updateAiProvider);
   $('ai-enabled').addEventListener('change', updateAiProvider);
-  $('ai-config-form').onsubmit = async event => { event.preventDefault(); const provider = $('ai-provider').value; await action('ai-config',{enabled:$('ai-enabled').checked,provider,codexExecutable:$('ai-codex-executable').value,ownerOnly:provider === 'codex' || $('ai-owner-only').checked,model:$('ai-model').value,dailyRequestLimit:Number($('ai-limit').value),apiKey:provider === 'openai' ? $('ai-secret').value : ''}); $('ai-secret').value = ''; };
+  $('ai-config-form').onsubmit = async event => { event.preventDefault(); await action('ai-config',{enabled:$('ai-enabled').checked,provider:'gemini',ownerOnly:$('ai-owner-only').checked,model:$('ai-model').value,dailyRequestLimit:Number($('ai-limit').value),apiKey:$('ai-secret').value}); $('ai-secret').value = ''; };
   $('eula').addEventListener('change', () => { if (snapshot) render(snapshot); });
   $('start').onclick = () => action('start',{accept_eula:$('eula').checked,settings:{memory:$('memory').value,bind:$('bind').value,java_port:Number($('java-port').value),bedrock_port:Number($('bedrock-port').value),server_name:$('server-name').value,max_players:Number($('max-players').value),difficulty:$('difficulty').value,whitelist:$('whitelist').value === 'on',rules:$('rules').value}});
   $('stop').onclick = () => action('stop',{});

@@ -641,7 +641,10 @@ final class VanillaPlusCraft {
 
     private static void announce(SleepVote vote, Tally tally, String text) {
         vote.message = text;
-        for (var p : tally.eligible()) p.sendOverlayMessage(Component.literal(text));
+        for (var p : tally.eligible()) {
+            QuickHudPanel.yieldHud(p);
+            p.sendOverlayMessage(Component.literal(text));
+        }
     }
 
     /** Mirrors vanilla's own night skip, reporting accurately whether time, weather, or both changed. */

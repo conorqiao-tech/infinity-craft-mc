@@ -88,7 +88,7 @@ def configure_admin_code(root, enabled, code):
         temporary.unlink(missing_ok=True)
 
 
-AI_DEFAULTS = {"enabled": False, "provider": "openai", "codexExecutable": "", "model": "gpt-6-luna", "ownerOnly": True, "dailyRequestLimit": 50}
+AI_DEFAULTS = {"enabled": False, "provider": "gemini", "model": "gemini-helium", "ownerOnly": True, "dailyRequestLimit": 50}
 
 
 def ai_values(data):
@@ -97,18 +97,11 @@ def ai_values(data):
     values = {key: data.get(key, default) for key, default in AI_DEFAULTS.items()}
     if type(values["enabled"]) is not bool or type(values["ownerOnly"]) is not bool:
         raise ValueError("Choose who can use AI chat and whether it is enabled.")
-    if not isinstance(values["provider"], str) or values["provider"] not in ("openai", "codex"):
-        raise ValueError("Choose OpenAI API or Codex CLI as the AI provider.")
-    executable = values["codexExecutable"]
-    if not isinstance(executable, str) or len(executable) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in executable):
-        raise ValueError("Enter one absolute Codex executable path without control characters or command arguments.")
-    if executable and not Path(executable).is_absolute():
-        raise ValueError("The Codex executable must be an absolute file path, without command arguments.")
-    if values["provider"] == "codex" and not values["ownerOnly"]:
-        raise ValueError("Codex uses the host's signed-in account and must be restricted to operators with level 4.")
+    if not isinstance(values["provider"], str) or values["provider"] != "gemini":
+        raise ValueError("Only the Google Gemini API provider is supported.")
     model = values["model"]
-    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", model):
-        raise ValueError("Enter a valid AI model name.")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", model) or ".." in model:
+        raise ValueError("Enter a valid Google Gemini model name.")
     limit = values["dailyRequestLimit"]
     if type(limit) is not int or not 0 <= limit <= 1000:
         raise ValueError("Daily AI requests must be a whole number from 0 to 1000.")
@@ -140,9 +133,7 @@ def configure_ai(root, data):
     values = ai_values(data)
     secret = data.get("apiKey", "")
     if not isinstance(secret, str) or (secret and (not 16 <= len(secret) <= 4096 or any(not 33 <= ord(c) <= 126 for c in secret))):
-        raise ValueError("Enter a valid API key without spaces or control characters.")
-    if values["provider"] == "codex" and secret:
-        raise ValueError("Codex uses its existing CLI login. Leave the API key blank; your saved API key will be kept.")
+        raise ValueError("Enter a valid Google Gemini API key without spaces or control characters.")
     config = root / "fabric/config/infinity-ai.json"
     key = root / "fabric/config/infinity-ai-key.txt"
     existing = {}
@@ -152,16 +143,13 @@ def configure_ai(root, data):
             ai_values(existing)
         except (ValueError, TypeError):
             raise ValueError("Invalid private AI configuration; original file kept.") from None
-    if values["enabled"]:
-        if values["provider"] == "codex":
-            executable = Path(values["codexExecutable"])
-            if not values["codexExecutable"] or not executable.is_file() or not os.access(executable, os.X_OK):
-                raise ValueError("Choose an existing executable Codex file by its absolute path before enabling Codex chat. Do not include command arguments.")
-        elif not secret and not (key.is_file() and key.stat().st_size > 0):
-            raise ValueError("Enter an API key before enabling OpenAI API chat.")
+    if values["enabled"] and not secret and not (key.is_file() and key.stat().st_size > 0):
+        raise ValueError("Enter a Google Gemini API key before enabling AI chat.")
     if secret:
         private_write(key, secret)
-    private_write(config, json.dumps({**existing, **values}, indent=2) + "\n")
+    merged = {**existing, **values}
+    merged.pop("codexExecutable", None)
+    private_write(config, json.dumps(merged, indent=2) + "\n")
 
 
 def settings(data):

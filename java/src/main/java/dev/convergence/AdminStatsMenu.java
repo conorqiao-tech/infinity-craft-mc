@@ -479,7 +479,7 @@ final class AdminStatsMenu {
 
         private void reviewReset(boolean all) {
             var preview = restorations(all);
-            if (preview.isEmpty()) { owner.sendOverlayMessage(Component.literal("No saved admin edits to restore.")); return; }
+            if (preview.isEmpty()) { QuickHudPanel.yieldHud(owner); owner.sendOverlayMessage(Component.literal("No saved admin edits to restore.")); return; }
             review(all ? Operation.RESET_ALL : Operation.RESET, preview);
         }
 

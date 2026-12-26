@@ -373,6 +373,7 @@ final class CropHarvesterHoe {
         world.playSound(null, cx, cy, cz, lastPlantSound, SoundSource.BLOCKS, 0.75F, 1.0F);
         PENDING_OFFHAND_SUPPRESS.put(p.getUUID(), new HarvestSuppress(p, world.dimension(), center, nowTick));
         String summary = sanitizeOverlay("Scythe • Harvested " + harvested + " crop" + (harvested == 1 ? "" : "s"));
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(summary));
         return InteractionResult.SUCCESS_SERVER;
     }

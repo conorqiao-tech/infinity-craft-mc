@@ -85,6 +85,7 @@ public final class RcPlanes {
                 plane.hover=true;int tick=plane.world.getServer().getTickCount();
                 if(!plane.obstacleWarning||tick-plane.lastObstacleNotice>=10){
                     plane.obstacleWarning=true;plane.lastObstacleNotice=tick;
+                    QuickHudPanel.yieldHud(plane.owner);
                     plane.owner.sendOverlayMessage(net.minecraft.network.chat.Component.literal("Plane hovering: obstacle ahead."));
                 }
                 continue;

@@ -193,7 +193,7 @@ final class AgentEntityTargetMenu {
             } else if (AgentEntityTargets.select(owner, selected.target())) {
                 var text = Component.literal("Squad target: " + selected.name() + " • " + selected.id()
                     + ". Active Primitive/Ultimate Finals helpers will pursue this exact target. Ceasefire stops the order.");
-                owner.sendSystemMessage(text); owner.sendOverlayMessage(text);
+                owner.sendSystemMessage(text); QuickHudPanel.yieldHud(owner); owner.sendOverlayMessage(text);
             } else owner.sendSystemMessage(Component.literal("The target is no longer available. No new mob target was set."));
         } catch (IllegalStateException failure) {
             owner.sendSystemMessage(Component.literal("The prior target order could not be safely retired. No new target was set. Review pending orders."));

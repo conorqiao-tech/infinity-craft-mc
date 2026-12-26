@@ -374,6 +374,7 @@ final class TradeCycle {
         long until = Math.max(playerUntil, villagerUntil);
         if (now < until) {
             long remaining = until - now;
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal(sanitizeOverlay(
                 "TradeCycle • Cooldown (" + remaining + " ticks)")));
             return RerollOutcome.COOLDOWN;
@@ -399,6 +400,7 @@ final class TradeCycle {
             8, 0.35, 0.35, 0.35, 0.02);
 
         String preview = formatOfferPreview(fresh.getFirst());
+        QuickHudPanel.yieldHud(p);
         p.sendOverlayMessage(Component.literal(preview));
         return RerollOutcome.SUCCESS;
     }

@@ -887,6 +887,13 @@ final class QuickHudPanel {
     }
 
     /** Yields both Quick HUD and Waystone guide to a transient overlay notice for the given ticks. */
+    /**
+     * Yields both Quick HUD and any active WaystoneCompass guide for transient notices.
+     * Intentional exceptions that bypass {@code yieldHud}: QuickHudPanel itself,
+     * WaystoneCompass persistent guide (uses {@link #yieldHudOnly}), WorldInspect live inspect
+     * loop (handled on its poll cadence), and ModeMaps (runs only in MINIGAMES/ADVENTURE where
+     * neither QuickHudPanel nor WaystoneCompass runs).
+     */
     static void yieldHud(ServerPlayer p, int ticks) {
         if (p == null || ticks <= 0 || !isCurrentPlayer(p)) return;
         yieldHudOnly(p, ticks);

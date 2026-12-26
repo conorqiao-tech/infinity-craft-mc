@@ -359,7 +359,7 @@ public class AgentTacticsGameTests {
             c.assertTrue(profile.entries().getFirst().profile().name().length()<=16,"Native profile has a legal bounded name");
             var texture=profile.entries().getFirst().profile().properties().get("textures").iterator().next();
             c.assertTrue(texture.hasSignature(),"Custom helper skin carries a signed Minecraft texture");
-            try(var imageStream=AgentSkin.class.getResourceAsStream("/assets/convergence/helpers/codex-gemini.png")) {
+            try(var imageStream=AgentSkin.class.getResourceAsStream("/assets/convergence/helpers/gemini-helper.png")) {
                 var skin=javax.imageio.ImageIO.read(imageStream);
                 c.assertTrue(skin.getWidth()==64&&skin.getHeight()==64,"Playable helper skin has native classic dimensions");
                 c.assertTrue((skin.getRGB(12,12)>>>24)==255&&(skin.getRGB(24,24)>>>24)==255,"Base face and chest are opaque");

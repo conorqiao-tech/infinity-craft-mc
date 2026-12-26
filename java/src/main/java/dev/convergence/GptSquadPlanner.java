@@ -12,7 +12,7 @@ import java.util.UUID;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 
-/** GPT proposes bounded orders. Native controls, both approval gates and combat remain authoritative. */
+/** Gemini proposes bounded orders. Native controls, both approval gates and combat remain authoritative. */
 final class GptSquadPlanner {
     private GptSquadPlanner() {}
     record Plan(AgentCompanions.Mode mode, AgentCompanions.Profile profile,
@@ -92,7 +92,7 @@ final class GptSquadPlanner {
         }
         String reviewDescription() {
             if (reviewed == null) return describe();
-            return "GPT squad plan: " + records.size() + " exact helpers. Formation " + originalFormation + " → " + reviewed.formation()
+            return "Gemini squad plan: " + records.size() + " exact helpers. Formation " + originalFormation + " → " + reviewed.formation()
                 + ". " + reviewed.reason() + "\n"
                 + ids().stream().map(id -> {
                     var before = records.get(UUID.fromString(id));
@@ -124,7 +124,7 @@ final class GptSquadPlanner {
 
     /** Strict strings only, no extra/duplicate fields, prose, fences, arrays or executable output. */
     static Plan parse(String text) {
-        if (text == null || text.length() > 4096) throw new IllegalArgumentException("Invalid GPT plan size");
+        if (text == null || text.length() > 4096) throw new IllegalArgumentException("Invalid Gemini plan size");
         try (var reader = new JsonReader(new StringReader(text))) {
             reader.setStrictness(Strictness.STRICT);
             var fields = new LinkedHashMap<String, String>();
@@ -133,21 +133,21 @@ final class GptSquadPlanner {
                 String key = reader.nextName();
                 if (!Set.of("action", "mode", "profile", "formation", "reason").contains(key)
                     || fields.containsKey(key) || reader.peek() != JsonToken.STRING)
-                    throw new IllegalArgumentException("Invalid GPT plan field");
+                    throw new IllegalArgumentException("Invalid Gemini plan field");
                 fields.put(key, reader.nextString());
             }
             reader.endObject();
             if (reader.peek() != JsonToken.END_DOCUMENT || !safeReason(fields.get("reason")))
-                throw new IllegalArgumentException("Invalid GPT plan reason or trailing data");
+                throw new IllegalArgumentException("Invalid Gemini plan reason or trailing data");
             if ("NONE".equals(fields.get("action")) && fields.keySet().equals(Set.of("action", "reason")))
                 return new Plan(null, null, null, fields.get("reason"));
             if (!"SQUAD_PLAN".equals(fields.get("action")) || fields.size() != 5)
-                throw new IllegalArgumentException("Unsupported GPT plan action");
+                throw new IllegalArgumentException("Unsupported Gemini plan action");
             var plan = new Plan(AgentCompanions.Mode.valueOf(fields.get("mode")),
                 AgentCompanions.Profile.valueOf(fields.get("profile")), AgentCompanions.Formation.valueOf(fields.get("formation")), fields.get("reason"));
-            if (!plan.actionable()) throw new IllegalArgumentException("Unsupported GPT plan settings");
+            if (!plan.actionable()) throw new IllegalArgumentException("Unsupported Gemini plan settings");
             return plan;
-        } catch (Exception error) { throw new IllegalArgumentException("GPT returned an invalid bounded plan", error); }
+        } catch (Exception error) { throw new IllegalArgumentException("Gemini returned an invalid bounded plan", error); }
     }
 
     static String instructions(Scope scope) {
@@ -170,14 +170,14 @@ final class GptSquadPlanner {
         var scope = Scope.capture(owner); String problem = scope.problem();
         if (problem != null) return AgentCompanions.reply(owner, problem);
         var server = owner.level().getServer(); var service = ServerAssistant.AI.get(server);
-        if (service == null || !service.config.model.startsWith("gpt-"))
-            return AgentCompanions.reply(owner, "A configured GPT connection is required. The host can inspect /ai status; no request was sent.");
+        if (service == null || !service.config.model.startsWith("gemini-"))
+            return AgentCompanions.reply(owner, "A configured Google Gemini connection is required. The host can inspect /ai status; no request was sent.");
         var queue = AgentActions.get(server); queue.expire();
         if (queue.queueFull(owner)) return AgentCompanions.reply(owner, "Your action review queue is full. Cancel or finish an existing proposal first.");
         if (!ServerAssistant.take(owner.createCommandSourceStack())) return 0;
         var pending = service.ask(owner.getUUID(), true, goal, instructions(scope), owner.connection);
         if (pending.future() == null) return AgentCompanions.reply(owner, pending.reason());
-        AgentCompanions.reply(owner, "Asking GPT (" + service.config.model + ") for one squad plan. Your goal and squad counts/settings go to OpenAI. "
+        AgentCompanions.reply(owner, "Asking Gemini (" + service.config.model + ") for one squad plan. Your goal and squad counts/settings go to Google Gemini. "
             + "This shares /ai usage limits and does not change helper orders or approve anything.");
         pending.future().whenComplete((text, error) -> {
             if (service.closed) return;
@@ -186,16 +186,16 @@ final class GptSquadPlanner {
                 if (service.closed || pending.future().isCancelled() || ServerAssistant.AI.get(server) != service || !server.isRunning()) return;
                 if (!scope.session.valid() || !AgentMenu.allowed(owner)) return;
                 String changed = scope.problem();
-                if (changed != null) { AgentCompanions.reply(owner, "GPT plan discarded: " + changed); return; }
-                if (error != null) { AgentCompanions.reply(owner, "GPT could not return a plan. No helper order changed; inspect /ai status before trying later."); return; }
+                if (changed != null) { AgentCompanions.reply(owner, "Gemini plan discarded: " + changed); return; }
+                if (error != null) { AgentCompanions.reply(owner, "Gemini could not return a plan. No helper order changed; inspect /ai status before trying later."); return; }
                 try {
                     var plan = parse(text);
-                    if (!plan.actionable()) { AgentCompanions.reply(owner, "GPT proposed no order: " + plan.reason()); return; }
+                    if (!plan.actionable()) { AgentCompanions.reply(owner, "Gemini proposed no order: " + plan.reason()); return; }
                     queue.proposeSquad(owner, scope, plan);
                 } catch (IllegalArgumentException malformed) {
-                    AgentCompanions.reply(owner, "GPT returned an unsupported plan. It was discarded without changing helper orders.");
+                    AgentCompanions.reply(owner, "Gemini returned an unsupported plan. It was discarded without changing helper orders.");
                 } catch (IllegalStateException storage) {
-                    AgentCompanions.reply(owner, "The GPT plan could not be saved for review. No helper order changed.");
+                    AgentCompanions.reply(owner, "The Gemini plan could not be saved for review. No helper order changed.");
                 }
             }); } catch (RuntimeException closing) { /* Never deliver into a stopped server. */ }
         });

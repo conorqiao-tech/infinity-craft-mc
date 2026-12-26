@@ -358,25 +358,38 @@ public class CrossFeatureIntegrationGameTests {
                                     "WorldInspect.inspectNow emitted overlay");
 
                                 List<String> duringInspectYield = new ArrayList<>();
-                                s.collectRaw(j, 40, duringInspectYield, () -> {
+                                s.collectRaw(j, 39, duringInspectYield, () -> {
                                     c.assertTrue(duringInspectYield.isEmpty(),
-                                        "Waystone guide and QuickHudPanel both yielded across full 40-tick /inspect now window, saw: " + duringInspectYield);
+                                        "Waystone guide and QuickHudPanel both yielded through tick +39 of /inspect now window, saw: " + duringInspectYield);
+                                    c.assertTrue(WaystoneCompass.isGuideYielding(p),
+                                        "Waystone guide backoff remained active at exact offset +39");
+                                    s.afterRaw(1, () -> {
+                                        duringInspectYield.addAll(drainOverlays(j));
+                                        c.assertTrue(duringInspectYield.isEmpty(),
+                                            "Waystone guide and QuickHudPanel stayed silent across full 40-tick /inspect now window, saw: " + duringInspectYield);
+                                        c.assertTrue(!WaystoneCompass.isGuideYielding(p),
+                                            "Waystone guide backoff expired at exact offset +40");
 
-                                    // 5. Disable guide and confirm Quick HUD (not a leaked guide!) genuinely recovers.
-                                    c.assertValueEqual(WaystoneCompass.guideOffCommand(p), 1, "Waystone guide disabled");
-                                    c.assertTrue(!WaystoneCompass.isGuideActive(p), "Waystone guide reports inactive after guideOff");
-                                    List<String> offImmediate = drainOverlays(j);
-                                    c.assertTrue(offImmediate.stream().anyMatch(m -> m.contains("Guide OFF")),
-                                        "Waystone guide off emitted overlay, saw: " + offImmediate);
+                                        // 5. Disable guide and confirm Quick HUD (not a leaked guide!) genuinely recovers.
+                                        c.assertValueEqual(WaystoneCompass.guideOffCommand(p), 1, "Waystone guide disabled");
+                                        c.assertTrue(!WaystoneCompass.isGuideActive(p), "Waystone guide reports inactive after guideOff");
+                                        List<String> offImmediate = drainOverlays(j);
+                                        c.assertTrue(offImmediate.stream().anyMatch(m -> m.contains("Guide OFF")),
+                                            "Waystone guide off emitted overlay, saw: " + offImmediate);
 
-                                    List<String> recovery = new ArrayList<>();
-                                    s.collectRaw(j, 55, recovery, () -> {
-                                        c.assertTrue(recovery.stream().anyMatch(m -> m.contains("Armor ")),
-                                            "QuickHudPanel itself recovered after guide OFF, saw: " + recovery);
-                                        c.assertTrue(recovery.stream().noneMatch(m -> m.contains("camp")),
-                                            "Disabled Waystone guide did not leak into recovery window, saw: " + recovery);
-                                        c.assertValueEqual(QuickHudPanel.setEnabled(p, false), 1, "HUD disabled cleanly");
-                                        s.succeed();
+                                        List<String> recovery = new ArrayList<>();
+                                        s.collectRaw(j, 55, recovery, () -> {
+                                            c.assertTrue(recovery.stream().anyMatch(m -> m.contains("Armor ")),
+                                                "QuickHudPanel itself recovered after guide OFF, saw: " + recovery);
+                                            c.assertTrue(recovery.stream().noneMatch(m -> m.contains("camp")),
+                                                "Disabled Waystone guide did not leak into recovery window, saw: " + recovery);
+                                            // Verify P2-03 Convergence.say yields HUD/Waystone.
+                                            Convergence.say(p, "arb-check");
+                                            c.assertTrue(WaystoneCompass.isGuideYielding(p),
+                                                "Convergence.say routed through shared QuickHudPanel.yieldHud arbitration");
+                                            c.assertValueEqual(QuickHudPanel.setEnabled(p, false), 1, "HUD disabled cleanly");
+                                            s.succeed();
+                                        });
                                     });
                                 });
                             });
@@ -635,10 +648,7 @@ public class CrossFeatureIntegrationGameTests {
                 c.assertTrue(!gold.isRemoved() && gold.getItem().getCount() == 1, "Gold conserved alive");
                 gold.discard();
 
-                // 1e. R2-P1-01 natural-tick expiring pickup-delay competitor race:
-                //     keep the player's normal Infinity Menu navigator intact so ServerMenu.tick does not
-                //     inject it into the sole empty slot 35 during afterRaw(3); spawn emerald at +0.70 (delay=1)
-                //     and diamond at +2.0 (delay=0).
+                // 1e. R2-P1-01 / P2-01 aligned-tick expiring pickup-delay competitor race with positive pull control.
                 p.getInventory().setSelectedSlot(1);
                 p.getInventory().setItem(0, ItemStack.EMPTY);
                 p.getInventory().setItem(8, CreativeGearPicker.picker());
@@ -651,173 +661,378 @@ public class CrossFeatureIntegrationGameTests {
                 }
                 p.getInventory().setItem(35, ItemStack.EMPTY);
                 c.assertTrue(p.getInventory().getItem(35).isEmpty(), "Sole empty slot 35 ready with control items intact");
-                ItemEntity delayedEmerald = new ItemEntity(
-                    creative, p.getX() + 0.70, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
-                ItemEntity raceDiamond = new ItemEntity(
-                    creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
-                delayedEmerald.setPickUpDelay(1);
-                raceDiamond.setNoPickUpDelay();
-                delayedEmerald.setDeltaMovement(Vec3.ZERO);
-                raceDiamond.setDeltaMovement(Vec3.ZERO);
-                c.assertTrue(creative.addFreshEntity(delayedEmerald), "Delayed emerald inserted");
-                c.assertTrue(creative.addFreshEntity(raceDiamond), "Race diamond inserted");
-                s.spawned.add(delayedEmerald);
-                s.spawned.add(raceDiamond);
 
-                ItemMagnet.tick(s.server);
-                c.assertTrue(raceDiamond.getDeltaMovement().lengthSqr() < 1e-6,
-                    "Race diamond stayed stationary while delay=1 emerald reserved the sole empty slot");
+                s.awaitRaw("aligned ItemMagnet pull tick", 8,
+                    () -> (s.server.getTickCount() % ItemMagnet.TICK_INTERVAL) == 0,
+                    () -> {
+                        // Positive pull control on aligned tick: without competitor, diamond IS pulled.
+                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                        ItemEntity controlDiamond = new ItemEntity(
+                            creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                        controlDiamond.setNoPickUpDelay();
+                        controlDiamond.setDeltaMovement(Vec3.ZERO);
+                        c.assertTrue(creative.addFreshEntity(controlDiamond), "Positive control diamond inserted");
+                        s.spawned.add(controlDiamond);
+                        ItemMagnet.tick(s.server);
+                        c.assertTrue(controlDiamond.getDeltaMovement().lengthSqr() > 1e-4,
+                            "Positive control: diamond pulled on aligned tick when no competitor is present");
+                        controlDiamond.discard();
+                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
 
-                s.afterRaw(3, () -> {
-                    int invDiamonds = p.getInventory().countItem(Items.DIAMOND);
-                    int invEmeralds = p.getInventory().countItem(Items.EMERALD);
-                    int groundDiamonds = raceDiamond.isRemoved() ? 0 : raceDiamond.getItem().getCount();
-                    int groundEmeralds = delayedEmerald.isRemoved() ? 0 : delayedEmerald.getItem().getCount();
-                    c.assertValueEqual(invDiamonds + groundDiamonds, 1,
-                        "Exact 1 diamond conserved after natural ticks (inv=" + invDiamonds + ", ground=" + groundDiamonds + ")");
-                    c.assertValueEqual(invEmeralds + groundEmeralds, 1,
-                        "Exact 1 emerald conserved after natural ticks (inv=" + invEmeralds + ", ground=" + groundEmeralds
-                            + ", slot35=" + p.getInventory().getItem(35).getItem() + ")");
-                    delayedEmerald.discard();
-                    raceDiamond.discard();
+                        ItemEntity delayedEmerald = new ItemEntity(
+                            creative, p.getX() + 0.70, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                        ItemEntity raceDiamond = new ItemEntity(
+                            creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                        delayedEmerald.setPickUpDelay(1);
+                        raceDiamond.setNoPickUpDelay();
+                        delayedEmerald.setDeltaMovement(Vec3.ZERO);
+                        raceDiamond.setDeltaMovement(Vec3.ZERO);
+                        c.assertTrue(creative.addFreshEntity(delayedEmerald), "Delayed emerald inserted");
+                        c.assertTrue(creative.addFreshEntity(raceDiamond), "Race diamond inserted");
+                        s.spawned.add(delayedEmerald);
+                        s.spawned.add(raceDiamond);
 
-                    // Restore Survival for raycast and UseBlockCallback cold-chunk checks.
-                    ItemMagnet.clearRuntimeStateFor(p.getUUID());
-                    GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
-                    p.setGameMode(GameType.SURVIVAL);
-                    p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                        ItemMagnet.tick(s.server);
+                        c.assertTrue(raceDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                            "Race diamond stayed stationary while delay=1 emerald reserved the sole empty slot");
 
-                    // 2. Negative-X exact t=1.0 boundary ray.
-                    int coldCx = 4000;
-                    int warmCz = 4000;
-                    int boundaryX = (coldCx + 1) << 4;
-                    int z = (warmCz << 4) + 8;
-                    s.level.getChunk(coldCx + 1, warmCz);
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null, "Cold chunk starts unloaded");
+                        s.afterRaw(3, () -> {
+                            int invDiamonds = p.getInventory().countItem(Items.DIAMOND);
+                            int invEmeralds = p.getInventory().countItem(Items.EMERALD);
+                            int groundDiamonds = raceDiamond.isRemoved() ? 0 : raceDiamond.getItem().getCount();
+                            int groundEmeralds = delayedEmerald.isRemoved() ? 0 : delayedEmerald.getItem().getCount();
+                            c.assertValueEqual(invEmeralds, 1,
+                                "Delayed emerald actually entered Creative inventory (slot35=" + p.getInventory().getItem(35).getItem() + ")");
+                            c.assertValueEqual(invDiamonds + groundDiamonds, 1,
+                                "Exact 1 diamond conserved after natural ticks (inv=" + invDiamonds + ", ground=" + groundDiamonds + ")");
+                            c.assertValueEqual(invEmeralds + groundEmeralds, 1,
+                                "Exact 1 emerald conserved after natural ticks (inv=" + invEmeralds + ", ground=" + groundEmeralds + ")");
+                            delayedEmerald.discard();
+                            raceDiamond.discard();
 
-                    Vec3 from = new Vec3(boundaryX + 5.0000005, 64.5, z + 0.5);
-                    Vec3 to = new Vec3(boundaryX + 0.0000005, 64.5, z + 0.5);
-                    c.assertTrue(!ItemMagnet.allChunksLoaded(s.level, from, to),
-                        "ItemMagnet.allChunksLoaded catches exact negative t=1.0 boundary");
-                    c.assertTrue(!WorldInspect.rayChunksLoaded(s.level, from, to),
-                        "WorldInspect.rayChunksLoaded catches exact negative t=1.0 boundary");
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null,
-                        "Cold chunk stayed unloaded after both preflights");
+                            // 1f. P1-01 moving-competitor counterexample & late-arriving competitor halt.
+                            p.getInventory().setItem(35, ItemStack.EMPTY);
+                            ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                            s.awaitRaw("aligned ItemMagnet pull tick for P1-01", 8,
+                                () -> (s.server.getTickCount() % ItemMagnet.TICK_INTERVAL) == 0,
+                                () -> {
+                                    // 1f-a: diamond at +1.95 (delay=0, vel=0), emerald at +2.05 (delay=2, inward vel=0.34/tick).
+                                    ItemEntity mvDiamond = new ItemEntity(
+                                        creative, p.getX() + 1.95, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                    ItemEntity mvEmerald = new ItemEntity(
+                                        creative, p.getX() + 2.05, p.getY() + 0.5, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                    mvDiamond.setNoPickUpDelay();
+                                    mvEmerald.setPickUpDelay(2);
+                                    mvDiamond.setDeltaMovement(Vec3.ZERO);
+                                    mvEmerald.setDeltaMovement(new Vec3(-0.34, 0.0, 0.0));
+                                    c.assertTrue(creative.addFreshEntity(mvDiamond), "P1-01 diamond inserted");
+                                    c.assertTrue(creative.addFreshEntity(mvEmerald), "P1-01 moving emerald inserted");
+                                    s.spawned.add(mvDiamond);
+                                    s.spawned.add(mvEmerald);
 
-                    // 3. R2-P2-01 diagonal shortened-ray regression at z=65536*16:
-                    //    Full ray hits (4020,65537) -> (4021,65537) -> (4021,65538); shortened hits COLD (4020,65538).
-                    int diagBaseCx = 4020;
-                    int diagBaseCz = 65536;
-                    int dx0 = diagBaseCx << 4;
-                    int dz0 = diagBaseCz << 4;
-                    s.level.getChunk(diagBaseCx, diagBaseCz + 1);
-                    s.level.getChunk(diagBaseCx + 1, diagBaseCz + 1);
-                    s.level.getChunk(diagBaseCx + 1, diagBaseCz + 2);
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(diagBaseCx, diagBaseCz + 2) == null,
-                        "Diagonal corner chunk (4020,65538) starts unloaded");
-                    BlockPos stonePos = new BlockPos(dx0 + 17, 64, dz0 + 33);
-                    s.saveBlock(s.level, stonePos);
-                    s.level.setBlock(stonePos, Blocks.STONE.defaultBlockState(), QUIET);
-                    Vec3 diagEye = new Vec3(dx0 + 14.5, 64.5, dz0 + 30.5);
-                    p.teleportTo(s.level, diagEye.x, diagEye.y - p.getEyeHeight(), diagEye.z, Set.of(), -45F, 0F, false);
-                    Vec3 diagMaxEnd = diagEye.add(p.getViewVector(1.0F).scale(WorldInspect.INSPECT_REACH));
-                    c.assertTrue(WorldInspect.rayChunksLoaded(s.level, diagEye, diagMaxEnd),
-                        "Full-length diagonal ray misses cold corner chunk (4020,65538)");
-                    BlockHitResult diagBlockHit = s.level.clip(new ClipContext(
-                        diagEye, diagMaxEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
-                    c.assertValueEqual(diagBlockHit.getType(), HitResult.Type.BLOCK,
-                        "Diagonal ray clips stone block at (dx0+17,64,dz0+33)");
-                    c.assertTrue(!WorldInspect.rayChunksLoaded(s.level, diagEye, diagBlockHit.getLocation()),
-                        "Shortened diagonal ray crosses cold corner chunk (4020,65538)");
-                    c.assertTrue(WorldInspect.inspectTarget(p) == null,
-                        "WorldInspect refuses diagonal shortened ray crossing unloaded corner chunk");
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(diagBaseCx, diagBaseCz + 2) == null,
-                        "Diagonal corner chunk (4020,65538) stayed unloaded after WorldInspect.inspectTarget");
+                                    ItemMagnet.tick(s.server);
+                                    c.assertTrue(mvDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                        "P1-01: diamond stayed stationary while moving delay=2 emerald reserved sole empty slot");
 
-                    // 4. P3-02 held-item table across global UseBlockCallback on unloaded chunk (4040,4040).
-                    int cbCx = 4040;
-                    int cbCz = 4040;
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null, "Callback test chunk starts unloaded");
-                    BlockPos coldPos = new BlockPos((cbCx << 4) + 8, 64, (cbCz << 4) + 8);
-                    BlockHitResult coldHit = new BlockHitResult(Vec3.atCenterOf(coldPos), Direction.UP, coldPos, false);
-                    List<ItemStack> items = List.of(
-                        ItemStack.EMPTY,
-                        new ItemStack(Items.AMETHYST_SHARD),
-                        new ItemStack(Items.PAPER),
-                        new ItemStack(Items.SPYGLASS),
-                        new ItemStack(Items.BRUSH),
-                        new ItemStack(Items.GLOWSTONE_DUST),
-                        new ItemStack(Items.STICK),
-                        new ItemStack(Items.COMPASS),
-                        new ItemStack(Items.IRON_PICKAXE),
-                        new ItemStack(Items.GOLD_NUGGET)
-                    );
-                    for (ItemStack held : items) {
-                        p.getInventory().setItem(0, held.copy());
-                        p.getInventory().setSelectedSlot(0);
-                        InteractionResult res = UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, coldHit);
-                        c.assertValueEqual(res, InteractionResult.PASS,
-                            "UseBlockCallback returned PASS on cold chunk with " + held.getItem());
-                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
-                            "UseBlockCallback left cold chunk unloaded with " + held.getItem());
-                    }
-                    c.assertTrue(!LobbyServer.isMenuSign(s.level, coldPos), "LobbyServer.isMenuSign returns false on cold chunk");
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
-                        "LobbyServer.isMenuSign left cold chunk unloaded");
+                                    s.afterRaw(6, () -> {
+                                        int mInvD = p.getInventory().countItem(Items.DIAMOND);
+                                        int mInvE = p.getInventory().countItem(Items.EMERALD);
+                                        int mGroundD = mvDiamond.isRemoved() ? 0 : mvDiamond.getItem().getCount();
+                                        c.assertValueEqual(mInvE, 1, "P1-01: moving emerald occupied the sole empty slot (dx="
+                                            + (mvEmerald.getX() - p.getX()) + ", dy=" + (mvEmerald.getY() - p.getY())
+                                            + ", vel=" + mvEmerald.getDeltaMovement()
+                                            + ", removed=" + mvEmerald.isRemoved()
+                                            + ", slot35=" + p.getInventory().getItem(35).getItem()
+                                            + ", mInvD=" + mInvD + ")");
+                                        c.assertValueEqual(mGroundD, 1, "P1-01: diamond stayed alive on the ground");
+                                        c.assertTrue(!mvDiamond.isRemoved(), "P1-01: diamond was never lost");
+                                        c.assertValueEqual(mInvD + mGroundD, 1, "P1-01: exact 1 diamond conserved");
+                                        mvEmerald.discard();
+                                        mvDiamond.discard();
 
-                    // 4a. Hub-mode cold-chunk callback check.
-                    GameModes.state(p).putString("active", GameModes.Mode.HUB.name());
-                    p.getInventory().setItem(0, ItemStack.EMPTY);
-                    InteractionResult hubRes = UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, coldHit);
-                    c.assertValueEqual(hubRes, InteractionResult.PASS, "Hub-mode UseBlockCallback returned PASS on cold chunk");
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
-                        "Hub-mode UseBlockCallback left cold chunk unloaded");
-                    GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
+                                        // 1f-b: late-arriving moving competitor halts an already-tracked diamond.
+                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemEntity trackedDiamond = new ItemEntity(
+                                            creative, p.getX() + 1.85, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        trackedDiamond.setNoPickUpDelay();
+                                        trackedDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(trackedDiamond), "Late-competitor diamond inserted");
+                                        s.spawned.add(trackedDiamond);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "Diamond initially tracked and pulled");
+                                        c.assertTrue(trackedDiamond.getDeltaMovement().lengthSqr() > 1e-4, "Tracked diamond gained velocity");
 
-                    // 4b. Warm-click / cold-anchor checks across chunk boundary (4040,4040 cold vs 4041,4040 warm).
-                    s.level.getChunk(cbCx + 1, cbCz);
-                    BlockPos coldTable = new BlockPos((cbCx << 4) + 15, 64, (cbCz << 4) + 8);
-                    s.undo.add(() -> {
-                        RosetteWeave.clear(p);
-                        LanternWaypoint.clear(p);
+                                        ItemEntity lateEmerald = new ItemEntity(
+                                            creative, p.getX() + 2.30, p.getY() + 0.5, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                        lateEmerald.setPickUpDelay(1);
+                                        lateEmerald.setDeltaMovement(new Vec3(-0.34, 0.0, 0.0));
+                                        c.assertTrue(creative.addFreshEntity(lateEmerald), "Late moving emerald inserted");
+                                        s.spawned.add(lateEmerald);
+                                        ItemMagnet.enforceCreativeInFlight(s.server);
+                                        c.assertTrue(trackedDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                            "P1-01: late-arriving moving competitor halted tracked diamond immediately");
+                                        trackedDiamond.discard();
+                                        lateEmerald.discard();
+
+                                        // 1g. P2-02: no dead zone at 1.50m and long-delayed drop (delay=200) does not reserve slots.
+                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemEntity nearDrop = new ItemEntity(
+                                            creative, p.getX() + 1.50, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        nearDrop.setNoPickUpDelay();
+                                        nearDrop.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(nearDrop), "1.50m drop inserted");
+                                        s.spawned.add(nearDrop);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "P2-02: stationary 1.50m drop pulled (no dead zone)");
+                                        c.assertTrue(nearDrop.getDeltaMovement().lengthSqr() > 1e-4, "P2-02: 1.50m drop gained velocity");
+                                        nearDrop.discard();
+
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemEntity longDelayed = new ItemEntity(
+                                            creative, p.getX() + 0.70, p.getY() + 0.5, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                        ItemEntity eligibleDiamond = new ItemEntity(
+                                            creative, p.getX() + 2.0, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        longDelayed.setPickUpDelay(200);
+                                        eligibleDiamond.setNoPickUpDelay();
+                                        longDelayed.setDeltaMovement(Vec3.ZERO);
+                                        eligibleDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(longDelayed), "Long-delayed emerald inserted");
+                                        c.assertTrue(creative.addFreshEntity(eligibleDiamond), "Eligible diamond inserted");
+                                        s.spawned.add(longDelayed);
+                                        s.spawned.add(eligibleDiamond);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "P2-02: delay=200 drop did not block eligible pull");
+                                        c.assertTrue(eligibleDiamond.getDeltaMovement().lengthSqr() > 1e-4, "P2-02: diamond pulled past delay=200 drop");
+                                        longDelayed.discard();
+                                        eligibleDiamond.discard();
+
+                                        // Restore Survival for raycast and UseBlockCallback cold-chunk checks.
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
+                                        p.setGameMode(GameType.SURVIVAL);
+                                        p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+
+                                        // 2. Negative-X exact t=1.0 boundary ray.
+                                        int coldCx = 4000;
+                                        int warmCz = 4000;
+                                        int boundaryX = (coldCx + 1) << 4;
+                                        int z = (warmCz << 4) + 8;
+                                        s.level.getChunk(coldCx + 1, warmCz);
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null, "Cold chunk starts unloaded");
+
+                                        Vec3 from = new Vec3(boundaryX + 5.0000005, 64.5, z + 0.5);
+                                        Vec3 to = new Vec3(boundaryX + 0.0000005, 64.5, z + 0.5);
+                                        c.assertTrue(!ItemMagnet.allChunksLoaded(s.level, from, to),
+                                            "ItemMagnet.allChunksLoaded catches exact negative t=1.0 boundary");
+                                        c.assertTrue(!WorldInspect.rayChunksLoaded(s.level, from, to),
+                                            "WorldInspect.rayChunksLoaded catches exact negative t=1.0 boundary");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null,
+                                            "Cold chunk stayed unloaded after both preflights");
+
+                                        // 3. R2-P2-01 diagonal shortened-ray regression at z=65536*16:
+                                        int diagBaseCx = 4020;
+                                        int diagBaseCz = 65536;
+                                        int dx0 = diagBaseCx << 4;
+                                        int dz0 = diagBaseCz << 4;
+                                        s.level.getChunk(diagBaseCx, diagBaseCz + 1);
+                                        s.level.getChunk(diagBaseCx + 1, diagBaseCz + 1);
+                                        s.level.getChunk(diagBaseCx + 1, diagBaseCz + 2);
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(diagBaseCx, diagBaseCz + 2) == null,
+                                            "Diagonal corner chunk (4020,65538) starts unloaded");
+                                        BlockPos stonePos = new BlockPos(dx0 + 17, 64, dz0 + 33);
+                                        s.saveBlock(s.level, stonePos);
+                                        s.level.setBlock(stonePos, Blocks.STONE.defaultBlockState(), QUIET);
+                                        Vec3 diagEye = new Vec3(dx0 + 14.5, 64.5, dz0 + 30.5);
+                                        p.teleportTo(s.level, diagEye.x, diagEye.y - p.getEyeHeight(), diagEye.z, Set.of(), -45F, 0F, false);
+                                        Vec3 diagMaxEnd = diagEye.add(p.getViewVector(1.0F).scale(WorldInspect.INSPECT_REACH));
+                                        c.assertTrue(WorldInspect.rayChunksLoaded(s.level, diagEye, diagMaxEnd),
+                                            "Full-length diagonal ray misses cold corner chunk (4020,65538)");
+                                        BlockHitResult diagBlockHit = s.level.clip(new ClipContext(
+                                            diagEye, diagMaxEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+                                        c.assertValueEqual(diagBlockHit.getType(), HitResult.Type.BLOCK,
+                                            "Diagonal ray clips stone block at (dx0+17,64,dz0+33)");
+                                        c.assertTrue(!WorldInspect.rayChunksLoaded(s.level, diagEye, diagBlockHit.getLocation()),
+                                            "Shortened diagonal ray crosses cold corner chunk (4020,65538)");
+                                        c.assertTrue(WorldInspect.inspectTarget(p) == null,
+                                            "WorldInspect refuses diagonal shortened ray crossing unloaded corner chunk");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(diagBaseCx, diagBaseCz + 2) == null,
+                                            "Diagonal corner chunk (4020,65538) stayed unloaded after WorldInspect.inspectTarget");
+
+                                        // 4. P3-02/P3-03 held-item table & cold-click branches across unloaded chunk (4040,4040).
+                                        int cbCx = 4040;
+                                        int cbCz = 4040;
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null, "Callback test chunk starts unloaded");
+                                        BlockPos coldPos = new BlockPos((cbCx << 4) + 8, 64, (cbCz << 4) + 8);
+                                        BlockHitResult coldHit = new BlockHitResult(Vec3.atCenterOf(coldPos), Direction.UP, coldPos, false);
+                                        List<ItemStack> items = List.of(
+                                            ItemStack.EMPTY,
+                                            new ItemStack(Items.AMETHYST_SHARD),
+                                            new ItemStack(Items.PAPER),
+                                            new ItemStack(Items.SPYGLASS),
+                                            new ItemStack(Items.BRUSH),
+                                            new ItemStack(Items.GLOWSTONE_DUST),
+                                            new ItemStack(Items.STICK),
+                                            new ItemStack(Items.COMPASS),
+                                            new ItemStack(Items.IRON_PICKAXE),
+                                            new ItemStack(Items.GOLD_NUGGET)
+                                        );
+                                        for (ItemStack held : items) {
+                                            p.getInventory().setItem(0, held.copy());
+                                            p.getInventory().setSelectedSlot(0);
+                                            InteractionResult res = UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, coldHit);
+                                            c.assertValueEqual(res, InteractionResult.PASS,
+                                                "UseBlockCallback returned PASS on cold chunk with " + held.getItem());
+                                            c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                                "UseBlockCallback left cold chunk unloaded with " + held.getItem());
+                                        }
+                                        c.assertTrue(!LobbyServer.isMenuSign(s.level, coldPos), "LobbyServer.isMenuSign returns false on cold chunk");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "LobbyServer.isMenuSign left cold chunk unloaded");
+
+                                        // 4a. Real LobbyServer.MENU_SIGNS coordinate + CourseSelector in ADVENTURE and MINIGAMES.
+                                        ServerLevel hubLevel = GameModes.world(s.server, GameModes.Mode.HUB);
+                                        BlockPos unloadedMenuSign = null;
+                                        if (hubLevel != null) {
+                                            for (BlockPos candidate : LobbyServer.MENU_SIGNS) {
+                                                if (hubLevel.getChunkSource().getChunkNow(candidate.getX() >> 4, candidate.getZ() >> 4) == null) {
+                                                    unloadedMenuSign = candidate;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if (unloadedMenuSign != null) {
+                                            GameModes.state(p).putString("active", GameModes.Mode.HUB.name());
+                                            p.teleportTo(hubLevel, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                                            c.assertTrue(!LobbyServer.isMenuSign(hubLevel, unloadedMenuSign),
+                                                "Real MENU_SIGNS coordinate returns false when chunk unloaded");
+                                            c.assertValueEqual(LobbyServer.useSign(p, unloadedMenuSign), InteractionResult.PASS,
+                                                "LobbyServer.useSign returned PASS on real unloaded MENU_SIGNS pos");
+                                            c.assertTrue(hubLevel.getChunkSource().getChunkNow(unloadedMenuSign.getX() >> 4, unloadedMenuSign.getZ() >> 4) == null,
+                                                "Real MENU_SIGNS cold chunk stayed unloaded");
+                                            p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                                        } else {
+                                            BlockPos fallbackSign = LobbyServer.MENU_SIGNS.iterator().next();
+                                            c.assertTrue(s.level.getChunkSource().getChunkNow(fallbackSign.getX() >> 4, fallbackSign.getZ() >> 4) == null,
+                                                "Fallback MENU_SIGNS chunk unloaded in test level");
+                                            GameModes.state(p).putString("active", GameModes.Mode.HUB.name());
+                                            c.assertValueEqual(LobbyServer.useSign(p, fallbackSign), InteractionResult.PASS,
+                                                "LobbyServer.useSign returned PASS on unloaded MENU_SIGNS pos");
+                                            c.assertTrue(s.level.getChunkSource().getChunkNow(fallbackSign.getX() >> 4, fallbackSign.getZ() >> 4) == null,
+                                                "Fallback MENU_SIGNS cold chunk stayed unloaded");
+                                        }
+                                        for (GameModes.Mode courseMode : List.of(GameModes.Mode.ADVENTURE, GameModes.Mode.MINIGAMES)) {
+                                            GameModes.state(p).putString("active", courseMode.name());
+                                            p.getInventory().setItem(0, ItemStack.EMPTY);
+                                            c.assertValueEqual(CourseSelector.useLantern(p, coldPos), InteractionResult.PASS,
+                                                "CourseSelector.useLantern returned PASS on cold chunk in " + courseMode);
+                                            c.assertValueEqual(UseBlockCallback.EVENT.invoker().interact(p, s.level, InteractionHand.MAIN_HAND, coldHit),
+                                                InteractionResult.PASS, "UseBlockCallback returned PASS on cold chunk in " + courseMode);
+                                            c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                                "Cold chunk stayed unloaded in " + courseMode);
+                                        }
+                                        GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
+
+                                        // 4b. Warm-click / cold-anchor checks across chunk boundary (4040,4040 cold vs 4041,4040 warm).
+                                        s.level.getChunk(cbCx + 1, cbCz);
+                                        BlockPos coldTable = new BlockPos((cbCx << 4) + 15, 64, (cbCz << 4) + 8);
+                                        s.undo.add(() -> {
+                                            RosetteWeave.clear(p);
+                                            LanternWaypoint.clear(p);
+                                            LanternCompass.clear(p);
+                                            LanternWalk.clear(p);
+                                        });
+
+                                        PostmarkTrail coldTrail = new PostmarkTrail(
+                                            s.level.dimension(), coldTable, new DriftPostmark(null, 0), PostmarkTrail.Phase.CROSSWIND);
+                                        BlockPos warmStone = coldTrail.stoneAt(coldTrail.windBearing(true));
+                                        s.saveBlock(s.level, warmStone);
+                                        s.level.setBlock(warmStone, Blocks.STONE.defaultBlockState(), QUIET);
+                                        RosetteWeave.open(p, coldTrail, true);
+                                        p.getInventory().setItem(0, new ItemStack(Items.STICK));
+                                        p.getInventory().setSelectedSlot(0);
+                                        InteractionResult weaveRes = UseBlockCallback.EVENT.invoker().interact(
+                                            p, s.level, InteractionHand.MAIN_HAND,
+                                            new BlockHitResult(Vec3.atCenterOf(warmStone), Direction.UP, warmStone, false));
+                                        c.assertValueEqual(weaveRes, InteractionResult.PASS,
+                                            "RosetteWeave.tap returned PASS for warm click with cold anchor table");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "Cold anchor chunk stayed unloaded after RosetteWeave.tap warm click");
+
+                                        // 4c. Completed RosetteWeave.press (stitch=4) warm stone + cold cartography table.
+                                        RosetteWeave.openAtStitchForTest(p, coldTrail, true, 4);
+                                        p.getInventory().setItem(0, new ItemStack(Items.PAPER));
+                                        p.getInventory().setSelectedSlot(0);
+                                        c.assertValueEqual(RosetteWeave.press(p, warmStone), InteractionResult.PASS,
+                                            "RosetteWeave.press returned PASS for cold anchor table");
+                                        c.assertValueEqual(UseBlockCallback.EVENT.invoker().interact(
+                                            p, s.level, InteractionHand.MAIN_HAND,
+                                            new BlockHitResult(Vec3.atCenterOf(warmStone), Direction.UP, warmStone, false)),
+                                            InteractionResult.PASS, "UseBlockCallback reached RosetteWeave.press cold anchor guard");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "Cold anchor chunk stayed unloaded after RosetteWeave.press");
+                                        RosetteWeave.clear(p);
+
+                                        // 4d. Direct LanternWaypoint.tap cold marker + reverse warm-marker / cold-desk survey.
+                                        BlockPos warmDesk = new BlockPos((cbCx + 1) << 4, 64, (cbCz << 4) + 8);
+                                        s.saveBlock(s.level, warmDesk);
+                                        s.level.setBlock(warmDesk, Blocks.NOTE_BLOCK.defaultBlockState(), QUIET);
+                                        StripCountermelody warmStrip = new StripCountermelody(s.level.dimension(), warmDesk, null, 0);
+                                        LanternCompass warmCompass = new LanternCompass(new CanonLanterns(warmStrip, 0), 0, Direction.NORTH);
+                                        LanternWaypoint.setSurveyedForTest(p, warmCompass, 4);
+                                        BlockPos coldMarker = warmDesk.west(2);
+                                        p.getInventory().setItem(0, new ItemStack(Items.BRUSH));
+                                        p.getInventory().setSelectedSlot(0);
+                                        c.assertValueEqual(LanternWaypoint.tap(p, coldMarker), InteractionResult.PASS,
+                                            "Direct LanternWaypoint.tap returned PASS for cold marker with completed 4-step survey");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "Cold marker chunk stayed unloaded after direct LanternWaypoint.tap");
+
+                                        BlockPos coldDesk = new BlockPos((cbCx << 4) + 15, 64, (cbCz << 4) + 8);
+                                        StripCountermelody coldStrip = new StripCountermelody(s.level.dimension(), coldDesk, null, 0);
+                                        LanternCompass coldCompass = new LanternCompass(new CanonLanterns(coldStrip, 0), 0, Direction.NORTH);
+                                        LanternWaypoint.setSurveyedForTest(p, coldCompass, 4);
+                                        BlockPos warmMarker = coldDesk.east(2);
+                                        s.saveBlock(s.level, warmMarker);
+                                        s.level.setBlock(warmMarker, Blocks.STONE.defaultBlockState(), QUIET);
+                                        c.assertValueEqual(UseBlockCallback.EVENT.invoker().interact(
+                                            p, s.level, InteractionHand.MAIN_HAND,
+                                            new BlockHitResult(Vec3.atCenterOf(warmMarker), Direction.UP, warmMarker, false)),
+                                            InteractionResult.PASS, "UseBlockCallback reached LanternWaypoint.tap cold desk guard");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "Cold desk chunk stayed unloaded after LanternWaypoint.tap warm marker click");
+                                        LanternWaypoint.clear(p);
+
+                                        // 4e. Active LanternCompass.tapStone: warm stone + cold desk.
+                                        LanternCompass.setActiveForTest(p, coldCompass);
+                                        BlockPos warmAdjStone = coldDesk.east();
+                                        s.saveBlock(s.level, warmAdjStone);
+                                        s.level.setBlock(warmAdjStone, Blocks.STONE.defaultBlockState(), QUIET);
+                                        p.getInventory().setItem(0, new ItemStack(Items.COMPASS));
+                                        p.getInventory().setSelectedSlot(0);
+                                        c.assertValueEqual(UseBlockCallback.EVENT.invoker().interact(
+                                            p, s.level, InteractionHand.MAIN_HAND,
+                                            new BlockHitResult(Vec3.atCenterOf(warmAdjStone), Direction.UP, warmAdjStone, false)),
+                                            InteractionResult.PASS, "UseBlockCallback reached LanternCompass.tapStone cold desk guard");
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "Cold desk chunk stayed unloaded after LanternCompass.tapStone");
+                                        LanternCompass.clear(p);
+
+                                        // 4f. Projected LanternWalk traceColumn: warm lantern + cold clear glass.
+                                        ChordSeal seal = new ChordSeal(List.of(StarLoom.Chart.KITE, StarLoom.Chart.HALF_MOON, StarLoom.Chart.EMBER_PEAKS), 0, 1);
+                                        InlayPrism prism = new InlayPrism(seal);
+                                        BlockPos warmLantern = new BlockPos((cbCx + 1) << 4, 64, (cbCz << 4) + 8);
+                                        List<BlockPos> stops = List.of(warmLantern, warmLantern.east(2), warmLantern.east(4));
+                                        BlockPos coldGlass = new BlockPos((cbCx << 4) + 8, 64, (cbCz << 4) + 8);
+                                        LanternWalk.setProjectedForTest(p, prism, stops, 0, coldGlass);
+                                        LanternWalk.visit(p, prism, warmLantern);
+                                        c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
+                                            "Cold clear glass chunk stayed unloaded after projected LanternWalk traceColumn");
+                                        LanternWalk.clear(p);
+
+                                        s.succeed();
+                                    });
+                                });
+                        });
                     });
-
-                    PostmarkTrail coldTrail = new PostmarkTrail(
-                        s.level.dimension(), coldTable, new DriftPostmark(null, 0), PostmarkTrail.Phase.CROSSWIND);
-                    BlockPos warmStone = coldTrail.stoneAt(coldTrail.windBearing(true));
-                    s.saveBlock(s.level, warmStone);
-                    s.level.setBlock(warmStone, Blocks.STONE.defaultBlockState(), QUIET);
-                    RosetteWeave.open(p, coldTrail, true);
-                    p.getInventory().setItem(0, new ItemStack(Items.STICK));
-                    p.getInventory().setSelectedSlot(0);
-                    InteractionResult weaveRes = UseBlockCallback.EVENT.invoker().interact(
-                        p, s.level, InteractionHand.MAIN_HAND,
-                        new BlockHitResult(Vec3.atCenterOf(warmStone), Direction.UP, warmStone, false));
-                    c.assertValueEqual(weaveRes, InteractionResult.PASS,
-                        "RosetteWeave returned PASS for warm click with cold anchor table");
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
-                        "Cold anchor chunk stayed unloaded after RosetteWeave warm click");
-
-                    // 4c. R2-P3-01 completed 4-step survey: warm desk (4041,4040) + cold marker (4040,4040).
-                    BlockPos warmDesk = new BlockPos((cbCx + 1) << 4, 64, (cbCz << 4) + 8);
-                    s.saveBlock(s.level, warmDesk);
-                    s.level.setBlock(warmDesk, Blocks.NOTE_BLOCK.defaultBlockState(), QUIET);
-                    StripCountermelody warmStrip = new StripCountermelody(s.level.dimension(), warmDesk, null, 0);
-                    LanternCompass warmCompass = new LanternCompass(new CanonLanterns(warmStrip, 0), 0, Direction.NORTH);
-                    LanternWaypoint.setSurveyedForTest(p, warmCompass, 4);
-                    BlockPos coldMarker = warmDesk.west(2);
-                    p.getInventory().setItem(0, new ItemStack(Items.BRUSH));
-                    p.getInventory().setSelectedSlot(0);
-                    InteractionResult wpRes = UseBlockCallback.EVENT.invoker().interact(
-                        p, s.level, InteractionHand.MAIN_HAND,
-                        new BlockHitResult(Vec3.atCenterOf(coldMarker), Direction.UP, coldMarker, false));
-                    c.assertValueEqual(wpRes, InteractionResult.PASS,
-                        "LanternWaypoint returned PASS for cold marker with completed 4-step survey on warm desk");
-                    c.assertTrue(s.level.getChunkSource().getChunkNow(cbCx, cbCz) == null,
-                        "Cold marker chunk stayed unloaded during completed 4-step survey brush click");
-
-                    s.succeed();
-                });
             });
         });
     }

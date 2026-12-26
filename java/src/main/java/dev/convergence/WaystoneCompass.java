@@ -236,8 +236,14 @@ final class WaystoneCompass {
             case SURVIVAL -> level.dimension().equals(Level.OVERWORLD)
                 || level.dimension().equals(Level.NETHER)
                 || level.dimension().equals(Level.END);
-            case HARDCORE -> "convergence:hardcore".equals(level.dimension().identifier().toString());
-            case CREATIVE -> "convergence:creative".equals(level.dimension().identifier().toString());
+            case HARDCORE -> {
+                Identifier id = level.dimension().identifier();
+                yield "convergence".equals(id.getNamespace()) && "hardcore".equals(id.getPath());
+            }
+            case CREATIVE -> {
+                Identifier id = level.dimension().identifier();
+                yield "convergence".equals(id.getNamespace()) && "creative".equals(id.getPath());
+            }
             default -> false;
         };
     }
@@ -305,11 +311,17 @@ final class WaystoneCompass {
         if (p == null || !usable(p) || !InfinityJourney.emptyScreen(p)) return false;
         GameModes.Mode mode = safeMode(p);
         if (!eligibleMode(mode)) return false;
-        CompoundTag modeTag = modeTagOrNull(p, mode);
-        if (modeTag == null || !modeTag.getBooleanOr("guide_enabled", false)) return false;
-        String active = modeTag.getStringOr("active_guide", "");
+        CompoundTag root = GameModes.state(p);
+        if (!(root.get(STATE_KEY) instanceof CompoundTag saved)) return false;
+        if (!(saved.get("format") instanceof IntTag fmt) || fmt.value() != FORMAT_VERSION) return false;
+        if (!(saved.get("modes") instanceof CompoundTag modes)) return false;
+        if (!(modes.get(mode.name()) instanceof CompoundTag modeTag)) return false;
+        if (!(modeTag.get("guide_enabled") instanceof ByteTag enabledTag) || enabledTag.value() != 1) return false;
+        if (!(modeTag.get("active_guide") instanceof StringTag activeTag)) return false;
+        String active = activeTag.value();
         if (active.isEmpty()) return false;
-        return modeTag.get("waypoints") instanceof CompoundTag wpMap && wpMap.contains(active);
+        if (!(modeTag.get("waypoints") instanceof CompoundTag wpMap) || !wpMap.contains(active)) return false;
+        return VALIDATOR.get().validateSaved(saved);
     }
 
     private static void markTransientOverlay(ServerPlayer p) {
@@ -444,80 +456,173 @@ final class WaystoneCompass {
 
     // ---- Versioned fail-closed NBT persistence ------------------------------------------------
 
+    static boolean isNormalizedName(String s) {
+        if (s == null || s.isEmpty() || s.length() > MAX_NAME_LENGTH) return false;
+        if (RESERVED_NAMES.contains(s)) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    static boolean isCanonicalIdentifier(String dim) {
+        if (dim == null || dim.length() < 3) return false;
+        int colon = dim.indexOf(':');
+        if (colon <= 0 || colon >= dim.length() - 1) return false;
+        for (int i = 0; i < colon; i++) {
+            char c = dim.charAt(i);
+            boolean valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+            if (!valid) return false;
+        }
+        for (int i = colon + 1; i < dim.length(); i++) {
+            char c = dim.charAt(i);
+            boolean valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '/' || c == '-';
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    /** Zero-allocation validator reusing pre-allocated BiConsumers with CompoundTag.forEach. */
+    private static final class FastValidator {
+        boolean rootOk;
+        boolean hasFormat;
+        CompoundTag modesTag;
+        boolean modesOk;
+        boolean modeOk;
+        boolean modeEnabled;
+        String modeActive;
+        CompoundTag modeWpMap;
+        boolean wpOk;
+        boolean entryOk;
+
+        final java.util.function.BiConsumer<String, net.minecraft.nbt.Tag> checkRoot = (key, tag) -> {
+            if (!rootOk) return;
+            if ("format".equals(key)) {
+                if (tag instanceof IntTag formatTag && formatTag.value() == FORMAT_VERSION) {
+                    hasFormat = true;
+                } else {
+                    rootOk = false;
+                }
+            } else if ("modes".equals(key)) {
+                if (tag instanceof CompoundTag mt) {
+                    modesTag = mt;
+                } else {
+                    rootOk = false;
+                }
+            } else {
+                rootOk = false;
+            }
+        };
+
+        final java.util.function.BiConsumer<String, net.minecraft.nbt.Tag> checkModes = (modeKey, tag) -> {
+            if (!modesOk) return;
+            if (!ALLOWED_MODE_KEYS.contains(modeKey) || !(tag instanceof CompoundTag modeTag) || !validateMode(modeTag)) {
+                modesOk = false;
+            }
+        };
+
+        final java.util.function.BiConsumer<String, net.minecraft.nbt.Tag> checkModeTag = (key, tag) -> {
+            if (!modeOk) return;
+            if ("guide_enabled".equals(key)) {
+                if (tag instanceof ByteTag b && (b.value() == 0 || b.value() == 1)) {
+                    modeEnabled = b.value() == 1;
+                } else {
+                    modeOk = false;
+                }
+            } else if ("active_guide".equals(key)) {
+                if (tag instanceof StringTag s) {
+                    String active = s.value();
+                    if (active.isEmpty() || isNormalizedName(active)) {
+                        modeActive = active;
+                    } else {
+                        modeOk = false;
+                    }
+                } else {
+                    modeOk = false;
+                }
+            } else if ("waypoints".equals(key)) {
+                if (tag instanceof CompoundTag wp && wp.size() <= MAX_WAYPOINTS) {
+                    modeWpMap = wp;
+                } else {
+                    modeOk = false;
+                }
+            } else {
+                modeOk = false;
+            }
+        };
+
+        final java.util.function.BiConsumer<String, net.minecraft.nbt.Tag> checkWaypoints = (key, tag) -> {
+            if (!wpOk) return;
+            if (!isNormalizedName(key) || !(tag instanceof CompoundTag entry) || !validateEntry(entry)) {
+                wpOk = false;
+            }
+        };
+
+        final java.util.function.BiConsumer<String, net.minecraft.nbt.Tag> checkEntry = (key, tag) -> {
+            if (!entryOk) return;
+            if ("dim".equals(key)) {
+                if (!(tag instanceof StringTag s) || !isCanonicalIdentifier(s.value())) {
+                    entryOk = false;
+                }
+            } else if ("x".equals(key) || "z".equals(key)) {
+                if (!(tag instanceof IntTag i) || i.value() < MIN_XZ || i.value() > MAX_XZ) {
+                    entryOk = false;
+                }
+            } else if ("y".equals(key)) {
+                if (!(tag instanceof IntTag i) || i.value() < MIN_Y || i.value() > MAX_Y) {
+                    entryOk = false;
+                }
+            } else {
+                entryOk = false;
+            }
+        };
+
+        boolean validateSaved(CompoundTag saved) {
+            rootOk = true;
+            hasFormat = false;
+            modesTag = null;
+            saved.forEach(checkRoot);
+            if (!rootOk || !hasFormat) return false;
+            if (modesTag == null) return true;
+            modesOk = true;
+            modesTag.forEach(checkModes);
+            return modesOk;
+        }
+
+        private boolean validateMode(CompoundTag modeTag) {
+            modeOk = true;
+            modeEnabled = false;
+            modeActive = "";
+            modeWpMap = null;
+            modeTag.forEach(checkModeTag);
+            if (!modeOk) return false;
+            if (modeWpMap != null) {
+                wpOk = true;
+                modeWpMap.forEach(checkWaypoints);
+                if (!wpOk) return false;
+            }
+            if (!modeActive.isEmpty() && (modeWpMap == null || !modeWpMap.contains(modeActive))) return false;
+            return !modeEnabled || !modeActive.isEmpty();
+        }
+
+        private boolean validateEntry(CompoundTag entry) {
+            if (entry.size() != 4) return false;
+            entryOk = true;
+            entry.forEach(checkEntry);
+            return entryOk;
+        }
+    }
+
+    private static final ThreadLocal<FastValidator> VALIDATOR = ThreadLocal.withInitial(FastValidator::new);
+
     static boolean writable(ServerPlayer p) {
         if (p == null) return false;
         CompoundTag root = GameModes.state(p);
         if (!root.contains(STATE_KEY)) return true;
         if (!(root.get(STATE_KEY) instanceof CompoundTag saved)) return false;
-        for (String key : saved.keySet()) {
-            if (!ALLOWED_SAVED_KEYS.contains(key)) return false;
-        }
-        if (!(saved.get("format") instanceof IntTag formatTag) || formatTag.value() != FORMAT_VERSION) {
-            return false;
-        }
-        if (saved.contains("modes")) {
-            if (!(saved.get("modes") instanceof CompoundTag modesTag)) return false;
-            for (String modeKey : modesTag.keySet()) {
-                if (!ALLOWED_MODE_KEYS.contains(modeKey)) return false;
-                if (!(modesTag.get(modeKey) instanceof CompoundTag modeTag)) return false;
-                if (!validateModeTag(modeTag)) return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean validateModeTag(CompoundTag modeTag) {
-        for (String key : modeTag.keySet()) {
-            if (!ALLOWED_MODE_TAG_KEYS.contains(key)) return false;
-        }
-        if (modeTag.contains("guide_enabled")) {
-            if (!(modeTag.get("guide_enabled") instanceof ByteTag enabledTag)) return false;
-            byte val = enabledTag.value();
-            if (val != 0 && val != 1) return false;
-        }
-        if (modeTag.contains("active_guide")) {
-            if (!(modeTag.get("active_guide") instanceof StringTag activeTag)) return false;
-            String active = activeTag.value();
-            if (!active.isEmpty() && !active.equals(normalizeName(active))) return false;
-        }
-        if (modeTag.contains("waypoints")) {
-            if (!(modeTag.get("waypoints") instanceof CompoundTag wpMap)) return false;
-            if (wpMap.size() > MAX_WAYPOINTS) return false;
-            for (String key : wpMap.keySet()) {
-                String norm = normalizeName(key);
-                if (norm == null || !norm.equals(key)) return false;
-                if (!(wpMap.get(key) instanceof CompoundTag entry)) return false;
-                if (!validateWaypointTag(entry)) return false;
-            }
-        }
-        CompoundTag wpMap = modeTag.get("waypoints") instanceof CompoundTag w ? w : null;
-        String active = modeTag.getStringOr("active_guide", "");
-        boolean enabled = modeTag.getBooleanOr("guide_enabled", false);
-        if (!active.isEmpty() && (wpMap == null || !wpMap.contains(active))) return false;
-        if (enabled && active.isEmpty()) return false;
-        return true;
-    }
-
-    private static boolean validateWaypointTag(CompoundTag entry) {
-        if (entry.size() != 4) return false;
-        for (String key : entry.keySet()) {
-            if (!ALLOWED_WAYPOINT_KEYS.contains(key)) return false;
-        }
-        if (!(entry.get("dim") instanceof StringTag dimTag)) return false;
-        String dim = dimTag.value();
-        Identifier parsed = Identifier.tryParse(dim);
-        if (dim.isEmpty() || parsed == null || parsed.getPath().isEmpty() || !parsed.toString().equals(dim)) {
-            return false;
-        }
-        if (!(entry.get("x") instanceof IntTag xTag)) return false;
-        if (!(entry.get("y") instanceof IntTag yTag)) return false;
-        if (!(entry.get("z") instanceof IntTag zTag)) return false;
-        int x = xTag.value();
-        int y = yTag.value();
-        int z = zTag.value();
-        return x >= MIN_XZ && x <= MAX_XZ
-            && y >= MIN_Y && y <= MAX_Y
-            && z >= MIN_XZ && z <= MAX_XZ;
+        return VALIDATOR.get().validateSaved(saved);
     }
 
     private static CompoundTag modeTagOrNull(ServerPlayer p, GameModes.Mode mode) {

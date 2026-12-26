@@ -18,6 +18,10 @@ record RosetteWeave(PostmarkTrail trail, boolean sun, int stitch) {
         looms.put(reader, new RosetteWeave(trail, sun, 0));
     }
 
+    static void openAtStitchForTest(ServerPlayer reader, PostmarkTrail trail, boolean sun, int stitch) {
+        looms.put(reader, new RosetteWeave(trail, sun, stitch));
+    }
+
     static void clear(ServerPlayer reader) { looms.remove(reader); }
 
     private int bearing(int stop) {

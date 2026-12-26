@@ -331,6 +331,7 @@ final class ServerMenu {
             icon.set(DataComponents.LORE, new ItemLore(lines));
             getSlot(slot).setByPlayer(icon);
             broadcastChanges();
+            QuickHudPanel.yieldHud(owner);
             owner.sendOverlayMessage(Component.literal(reason));
         }
 

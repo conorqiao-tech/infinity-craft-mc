@@ -25,6 +25,11 @@ record LanternWalk(InlayPrism prism, boolean reverse, ResourceKey<Level> dimensi
         p.setAttached(WALK, new LanternWalk(prism, reverse, p.level().dimension(), List.of(), -1, null));
     }
 
+    static void setProjectedForTest(ServerPlayer p, InlayPrism prism, List<BlockPos> stops, int surveyedFrom, BlockPos glass) {
+        var relay = new BeaconRelay(glass.immutable(), stops.getFirst().immutable(), BeaconRelay.Phase.PROJECTED, -1);
+        p.setAttached(WALK, new LanternWalk(prism, false, p.level().dimension(), List.copyOf(stops), surveyedFrom, relay));
+    }
+
     static void clear(ServerPlayer p) { p.removeAttached(WALK); }
 
     static void visit(ServerPlayer p, InlayPrism held, BlockPos pos) {

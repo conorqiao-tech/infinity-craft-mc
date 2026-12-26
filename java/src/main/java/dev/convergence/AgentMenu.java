@@ -182,8 +182,8 @@ final class AgentMenu {
             icon(view, 4, Items.IRON_GOLEM_SPAWN_EGG,
                 "Helpers: " + helpers.count(player) + "/" + AgentCompanions.LIMIT);
             batchButton(view, helpers, player);
-            icon(view,GPT_PLAN,Items.WRITABLE_BOOK,"Ask GPT for a squad plan");
-            description(view,GPT_PLAN,"Choose a goal to send explicitly through the configured GPT planner. Plans enter Orders for your approval and separate live Codex review. Opening this screen sends nothing.");
+            icon(view,GPT_PLAN,Items.WRITABLE_BOOK,"Ask Gemini for a squad plan");
+            description(view,GPT_PLAN,"Choose a goal to send explicitly through the configured Google Gemini planner. Plans enter Orders for your approval and separate live Codex review. Opening this screen sends nothing.");
             var entries = java.util.List.copyOf(savedRoster.entrySet());
             if (entries.isEmpty()) description(view, 4, helpers.remaining(player) > 0
                 ? "No helpers yet. Tap the green Create your first helper button."
@@ -273,10 +273,10 @@ final class AgentMenu {
     }
 
     private static void askButton(SimpleContainer view, ServerPlayer owner) {
-        boolean codex = ServerAssistant.codexEnabled(owner.level().getServer());
-        icon(view, ASK, Items.WRITABLE_BOOK, codex ? "Ask Codex" : "Ask helper");
-        description(view, ASK, (codex ? "Sends limited Minecraft facts to Codex using the host's signed-in account. "
-            : "Uses the configured AI or local helper. Configured AI receives limited Minecraft facts. ")
+        boolean gemini = ServerAssistant.geminiEnabled(owner.level().getServer());
+        icon(view, ASK, Items.WRITABLE_BOOK, gemini ? "Ask Gemini" : "Ask helper");
+        description(view, ASK, (gemini ? "Sends limited Minecraft facts to Google Gemini using the host's configured API key. "
+            : "Uses the local helper guide until a Google Gemini API key is configured. ")
             + "Explains this helper's state and suggests a next step. Answers cannot execute commands.");
     }
 
@@ -472,7 +472,7 @@ final class AgentMenu {
                 var message = Component.literal(helpers.remaining(owner) > 0
                     ? "Your roster is empty. Reopen AI Helpers and choose Create your first helper."
                     : "Your roster is empty and the server's helper capacity is full, including saved unloaded helpers.");
-                owner.sendSystemMessage(message); owner.sendOverlayMessage(message);
+                owner.sendSystemMessage(message); QuickHudPanel.yieldHud(owner); owner.sendOverlayMessage(message);
                 return;
             }
             if(clicked==FORMATION&&page!=Page.DISMISS){AgentCompanions.cycleFormation(owner);refresh();return;}
@@ -520,6 +520,7 @@ final class AgentMenu {
                             if (helpers.spawn(owner, name) == 1 && helpers.owned(owner, name) != null) {
                                 var message = Component.literal(name + " appeared beside you. Look for the named player avatar.");
                                 owner.sendSystemMessage(message);
+                                QuickHudPanel.yieldHud(owner);
                                 owner.sendOverlayMessage(message);
                             }
                         } else owner.sendSystemMessage(Component.literal("All helper slots are in use. Dismiss a helper to free one."));
@@ -536,7 +537,7 @@ final class AgentMenu {
                 if (clicked == INFO) {
                     owner.closeContainer();
                     owner.sendSystemMessage(Component.literal(
-                        "Choose a helper and its profile, then tap Ask Codex or Ask helper for guidance. "
+                        "Choose a helper and its profile, then tap Ask Gemini or Ask helper for guidance. "
                         + "/agent ask <name> <message> lets you write your own question. "
                         + "Player targeting: /agent target <player>; /agent ceasefire stops it. "
                         + "CLI proposals: /agent pending, /agent approve <id>, /agent cancel <id>. "
@@ -557,7 +558,7 @@ final class AgentMenu {
                         else {
                             owner.closeContainer();
                             var message = Component.literal("Combos need this existing helper loaded in your current world. Its saved identity and stats were kept.");
-                            owner.sendSystemMessage(message); owner.sendOverlayMessage(message);
+                            owner.sendSystemMessage(message); QuickHudPanel.yieldHud(owner); owner.sendOverlayMessage(message);
                         }
                         return;
                     }
