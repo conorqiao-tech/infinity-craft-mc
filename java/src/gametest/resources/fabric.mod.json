@@ -140,7 +140,8 @@
       "dev.convergence.QuickHudPanelGameTests",
       "dev.convergence.CrossFeatureIntegrationGameTests",
       "dev.convergence.MobLanternGameTests",
-      "dev.convergence.ShulkerPeekGameTests"
+      "dev.convergence.ShulkerPeekGameTests",
+      "dev.convergence.SmartAnvilGameTests"
     ]
   },
   "mixins": [
@@ -258,7 +259,8 @@
       "dev.convergence.QuickHudPanelGameTests",
       "dev.convergence.CrossFeatureIntegrationGameTests",
       "dev.convergence.MobLanternGameTests",
-      "dev.convergence.ShulkerPeekGameTests"
+      "dev.convergence.ShulkerPeekGameTests",
+      "dev.convergence.SmartAnvilGameTests"
     ]
   },
   "depends": {
