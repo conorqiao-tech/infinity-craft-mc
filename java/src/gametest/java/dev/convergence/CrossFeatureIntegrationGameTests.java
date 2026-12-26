@@ -557,6 +557,9 @@ public class CrossFeatureIntegrationGameTests {
                 p.getInventory().clearContent();
                 ItemMagnet.clearRuntimeStateFor(p.getUUID());
                 GameModes.state(p).remove(ItemMagnet.STATE_KEY);
+                GameModes.state(p).remove("direct_gear27_creative");
+                GameModes.state(p).remove("gear_crates27_creative");
+                GameModes.state(p).remove("admin_blocks_CREATIVE");
                 GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
                 p.setGameMode(GameType.SURVIVAL);
                 p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
@@ -565,6 +568,10 @@ public class CrossFeatureIntegrationGameTests {
             // Wait for Creative chunk entities to finish loading before spawning drops.
             s.awaitRaw("creative entity chunks load", 120, () -> s.entitiesLoaded(creative, base), () -> {
                 // 1. Creative single-stack capacity, competing multi-stack conservation, and mid-flight halt.
+                // Mark GearCrates starter delivery done so its 20-tick sweep does not fill slot 35 mid-test.
+                GameModes.state(p).putBoolean("direct_gear27_creative", true);
+                GameModes.state(p).putBoolean("gear_crates27_creative", true);
+                GameModes.state(p).putBoolean("admin_blocks_CREATIVE", true);
                 p.setGameMode(GameType.CREATIVE);
                 GameModes.state(p).putString("active", GameModes.Mode.CREATIVE.name());
                 p.teleportTo(creative, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
@@ -771,8 +778,76 @@ public class CrossFeatureIntegrationGameTests {
                                         ItemMagnet.enforceCreativeInFlight(s.server);
                                         c.assertTrue(trackedDiamond.getDeltaMovement().lengthSqr() < 1e-6,
                                             "P1-01: late-arriving moving competitor halted tracked diamond immediately");
-                                        trackedDiamond.discard();
-                                        lateEmerald.discard();
+
+                                        s.afterRaw(6, () -> {
+                                            int lateInvE = p.getInventory().countItem(Items.EMERALD);
+                                            int lateInvD = p.getInventory().countItem(Items.DIAMOND);
+                                            int lateGroundD = trackedDiamond.isRemoved() ? 0 : trackedDiamond.getItem().getCount();
+                                            c.assertValueEqual(lateInvE, 1,
+                                                "R4-P2: late-arriving emerald actually entered Creative inventory (slot35="
+                                                    + p.getInventory().getItem(35).getItem() + ")");
+                                            c.assertTrue(!trackedDiamond.isRemoved() && lateGroundD == 1,
+                                                "R4-P2: halted tracked diamond survived natural collection ticks");
+                                            c.assertValueEqual(lateInvD + lateGroundD, 1, "R4-P2: exact 1 diamond conserved");
+                                            trackedDiamond.discard();
+                                            lateEmerald.discard();
+
+                                            // 1f-c (R4-P1 Gap A): protected/custom drop inside vanilla pickup box reserves the sole slot.
+                                            p.getInventory().setItem(35, ItemStack.EMPTY);
+                                            ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                            ItemStack customStack = new ItemStack(Convergence.ITEMS.values().iterator().next(), 1);
+                                            c.assertTrue(ItemMagnet.isProtectedItem(customStack), "Test item is a protected custom item");
+                                            ItemEntity protectedDrop = new ItemEntity(
+                                                creative, p.getX() + 0.70, p.getY() + 0.2, p.getZ(), customStack.copy());
+                                            ItemEntity guardedDiamond = new ItemEntity(
+                                                creative, p.getX() + 2.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                            protectedDrop.setPickUpDelay(1);
+                                            guardedDiamond.setNoPickUpDelay();
+                                            protectedDrop.setDeltaMovement(Vec3.ZERO);
+                                            guardedDiamond.setDeltaMovement(Vec3.ZERO);
+                                            c.assertTrue(creative.addFreshEntity(protectedDrop), "Protected custom competitor inserted");
+                                            c.assertTrue(creative.addFreshEntity(guardedDiamond), "Diamond next to protected drop inserted");
+                                            s.spawned.add(protectedDrop);
+                                            s.spawned.add(guardedDiamond);
+                                            c.assertValueEqual(ItemMagnet.tickPlayer(p), 0,
+                                                "R4-P1: protected/custom competitor reserved the sole empty slot");
+                                            c.assertTrue(guardedDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                                "R4-P1: diamond stayed stationary while protected custom drop occupied pickup box");
+
+                                            s.afterRaw(3, () -> {
+                                                c.assertTrue(protectedDrop.isRemoved()
+                                                    && p.getInventory().getItem(35).is(customStack.getItem()),
+                                                    "R4-P1: protected custom competitor actually entered Creative inventory slot 35 (slot35="
+                                                        + p.getInventory().getItem(35).getItem() + ")");
+                                                c.assertTrue(!guardedDiamond.isRemoved() && guardedDiamond.getItem().getCount() == 1,
+                                                    "R4-P1: diamond stayed conserved on ground after protected drop took last slot");
+                                                protectedDrop.discard();
+                                                guardedDiamond.discard();
+
+                                                // 1f-d (R4-P1 Gap B): tracked diamond already overlapping vanillaPickupBox when capacity
+                                                // disappears is braked across natural ticks without loss, and collects cleanly once a slot frees.
+                                                p.getInventory().setItem(35, ItemStack.EMPTY);
+                                                ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                                ItemEntity overlapDiamond = new ItemEntity(
+                                                    creative, p.getX() + 1.55, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                                overlapDiamond.setNoPickUpDelay();
+                                                overlapDiamond.setDeltaMovement(Vec3.ZERO);
+                                                c.assertTrue(creative.addFreshEntity(overlapDiamond), "Overlap diamond inserted");
+                                                s.spawned.add(overlapDiamond);
+                                                c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "Overlap diamond tracked by magnet");
+                                                overlapDiamond.setPos(p.getX() + 0.60, p.getY() + 0.2, p.getZ());
+                                                overlapDiamond.setDeltaMovement(Vec3.ZERO);
+                                                p.getInventory().setItem(35, new ItemStack(Items.COBBLESTONE, 64));
+
+                                                s.afterRaw(4, () -> {
+                                                    c.assertTrue(!overlapDiamond.isRemoved() && overlapDiamond.getItem().getCount() == 1,
+                                                        "R4-P1: pickup brake conserved overlapping tracked diamond across 4 full-inventory ticks");
+                                                    p.getInventory().setItem(35, ItemStack.EMPTY);
+                                                    s.afterRaw(4, () -> {
+                                                        c.assertTrue(overlapDiamond.isRemoved()
+                                                            && p.getInventory().countItem(Items.DIAMOND) == 1,
+                                                            "R4-P1: braked overlapping diamond collected cleanly once capacity returned");
+                                                        overlapDiamond.discard();
 
                                         // 1g. P2-02: no dead zone at 1.50m and long-delayed drop (delay=200) does not reserve slots.
                                         p.getInventory().setItem(35, ItemStack.EMPTY);
@@ -1029,6 +1104,10 @@ public class CrossFeatureIntegrationGameTests {
                                         LanternWalk.clear(p);
 
                                         s.succeed();
+                                                    });
+                                                });
+                                            });
+                                        });
                                     });
                                 });
                         });
