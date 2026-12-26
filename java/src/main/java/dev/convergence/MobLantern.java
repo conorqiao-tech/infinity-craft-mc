@@ -1,0 +1,665 @@
+package dev.convergence;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Leashable;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.animal.allay.Allay;
+import net.minecraft.world.entity.animal.camel.Camel;
+import net.minecraft.world.entity.animal.equine.AbstractChestedHorse;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.animal.equine.Donkey;
+import net.minecraft.world.entity.animal.equine.Horse;
+import net.minecraft.world.entity.animal.equine.Llama;
+import net.minecraft.world.entity.animal.equine.Mule;
+import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.entity.animal.parrot.Parrot;
+import net.minecraft.world.entity.animal.wolf.Wolf;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Safe, anti-dupe passive-mob and own-pet carrier using a plain vanilla Lantern and /carrier commands.
+ * Preserves full entity NBT in the player's mode-scoped save state with a fresh UUID on release.
+ */
+final class MobLantern {
+    static final String STATE_KEY = "mob_lantern_v1";
+    static final int FORMAT_VERSION = 1;
+    static final int MAX_DISPLAY_NAME = 28;
+    static final int MAX_OVERLAY_LENGTH = 120;
+    static final double MAX_CAPTURE_DIST_SQR = 4.5 * 4.5;
+    static final String HELPER_FRIEND_TAG = "convergence_friend";
+
+    private static final List<String> TRANSIENT_TAGS = List.of(
+        "Pos", "Motion", "Rotation", "UUID", "Leash", "Passengers", "FallDistance", "PortalCooldown");
+
+    private static final Set<EntityType<?>> ALLOWED_TYPES = Set.of(
+        EntityTypes.VILLAGER,
+        EntityTypes.COW,
+        EntityTypes.MOOSHROOM,
+        EntityTypes.SHEEP,
+        EntityTypes.PIG,
+        EntityTypes.CHICKEN,
+        EntityTypes.BEE,
+        EntityTypes.RABBIT,
+        EntityTypes.FOX,
+        EntityTypes.FROG,
+        EntityTypes.TURTLE,
+        EntityTypes.AXOLOTL,
+        EntityTypes.GOAT,
+        EntityTypes.PANDA,
+        EntityTypes.SNIFFER,
+        EntityTypes.ARMADILLO,
+        EntityTypes.ALLAY,
+        EntityTypes.HORSE,
+        EntityTypes.DONKEY,
+        EntityTypes.MULE,
+        EntityTypes.LLAMA,
+        EntityTypes.TRADER_LLAMA,
+        EntityTypes.CAMEL,
+        EntityTypes.WOLF,
+        EntityTypes.CAT,
+        EntityTypes.PARROT);
+
+    private MobLantern() {}
+
+    record CarriedInfo(String mode, String type, String displayName, CompoundTag entityTag) {}
+
+    static void register() {
+        UseEntityCallback.EVENT.register(MobLantern::useEntity);
+        UseBlockCallback.EVENT.register(MobLantern::useBlock);
+        CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
+            Commands.literal("carrier")
+                .executes(ctx -> statusCommand(ctx.getSource().getPlayerOrException()))
+                .then(Commands.literal("status").executes(ctx -> statusCommand(ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("release").executes(ctx -> releaseCommand(ctx.getSource().getPlayerOrException())))));
+    }
+
+    // ---- Shared security & world gates ---------------------------------------------------------
+
+    static boolean isCurrentPlayer(ServerPlayer p) {
+        return p != null && !p.isRemoved() && !p.hasDisconnected() && p.connection != null
+            && p.level().getServer() != null
+            && p.level().getServer().getPlayerList().getPlayer(p.getUUID()) == p;
+    }
+
+    static boolean isAllowedMode(GameModes.Mode mode) {
+        return mode == GameModes.Mode.SURVIVAL || mode == GameModes.Mode.HARDCORE || mode == GameModes.Mode.CREATIVE;
+    }
+
+    static boolean usable(ServerPlayer p) {
+        if (!isCurrentPlayer(p) || !ServerMenu.allowed(p) || !p.isAlive() || p.isSpectator()
+            || p.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) return false;
+        GameModes.Mode mode = safeCurrentMode(p);
+        return mode != null && isAllowedMode(mode) && GameModes.of(p.level()) == mode;
+    }
+
+    private static GameModes.Mode safeCurrentMode(ServerPlayer p) {
+        try {
+            return GameModes.current(p);
+        } catch (IllegalStateException ex) {
+            return null;
+        }
+    }
+
+    static boolean isPlainLantern(ItemStack stack) {
+        return !stack.isEmpty()
+            && stack.is(Items.LANTERN)
+            && stack.getCount() >= 1
+            && stack.getCount() <= stack.getMaxStackSize()
+            && stack.getComponentsPatch().isEmpty()
+            && !Convergence.custom(stack)
+            && !ServerMenu.isNavigator(stack);
+    }
+
+    static boolean editable(ServerPlayer p, ServerLevel level, BlockPos pos) {
+        return level.isInWorldBounds(pos)
+            && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null
+            && level.getWorldBorder().isWithinBounds(pos)
+            && level.mayInteract(p, pos)
+            && p.mayInteract(level, pos);
+    }
+
+    // ---- Forward-compatible NBT persistence ----------------------------------------------------
+
+    /** True if STATE_KEY is absent or holds a structurally valid format-1 carrier record. */
+    static boolean writable(ServerPlayer p) {
+        CompoundTag root = GameModes.state(p);
+        if (!root.contains(STATE_KEY)) return true;
+        return readCarried(p) != null;
+    }
+
+    static boolean hasSavedEntry(ServerPlayer p) {
+        return GameModes.state(p).contains(STATE_KEY);
+    }
+
+    /** Returns the validated format-1 carried mob, or null if absent or malformed/future format. */
+    static CarriedInfo readCarried(ServerPlayer p) {
+        CompoundTag root = GameModes.state(p);
+        if (!root.contains(STATE_KEY)) return null;
+        CompoundTag saved = root.getCompound(STATE_KEY).orElse(null);
+        if (saved == null
+            || !(saved.get("format") instanceof IntTag)
+            || saved.getIntOr("format", -1) != FORMAT_VERSION
+            || !(saved.get("mode") instanceof StringTag)
+            || !(saved.get("type") instanceof StringTag)
+            || !(saved.get("displayName") instanceof StringTag)
+            || !(saved.get("entityTag") instanceof CompoundTag)) {
+            return null;
+        }
+        String mode = saved.getStringOr("mode", "");
+        String type = saved.getStringOr("type", "");
+        String displayName = sanitize(saved.getStringOr("displayName", ""), MAX_DISPLAY_NAME);
+        CompoundTag entityTag = saved.getCompoundOrEmpty("entityTag");
+        if (mode.isEmpty() || type.isEmpty() || entityTag.isEmpty()) return null;
+        return new CarriedInfo(mode, type, displayName.isEmpty() ? "Mob" : displayName, entityTag);
+    }
+
+    private static boolean isAllowedModeName(String modeName) {
+        return "SURVIVAL".equals(modeName) || "HARDCORE".equals(modeName) || "CREATIVE".equals(modeName);
+    }
+
+    private static EntityType<?> allowedTypeById(String typeId) {
+        Identifier key = Identifier.tryParse(typeId);
+        if (key == null) return null;
+        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(key).orElse(null);
+        return type != null && ALLOWED_TYPES.contains(type) ? type : null;
+    }
+
+    private static void stripTransientTags(CompoundTag tag) {
+        for (String key : TRANSIENT_TAGS) tag.remove(key);
+    }
+
+    // ---- Text sanitization ---------------------------------------------------------------------
+
+    static String sanitize(String raw, int maxCodePoints) {
+        if (raw == null || raw.isEmpty() || maxCodePoints <= 0) return "";
+        StringBuilder out = new StringBuilder(Math.min(raw.length(), maxCodePoints * 2));
+        boolean pendingSpace = false;
+        int written = 0;
+        for (int i = 0; i < raw.length() && written < maxCodePoints; ) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '§') {
+                if (i < raw.length()) i += Character.charCount(raw.codePointAt(i));
+                continue;
+            }
+            if (isUnsafeCodePoint(cp)) continue;
+            if (Character.isWhitespace(cp)) {
+                if (out.length() > 0) pendingSpace = true;
+                continue;
+            }
+            if (pendingSpace) {
+                if (written + 1 >= maxCodePoints) break;
+                out.append(' ');
+                written++;
+                pendingSpace = false;
+            }
+            out.appendCodePoint(cp);
+            written++;
+        }
+        return out.toString().trim();
+    }
+
+    private static boolean isUnsafeCodePoint(int cp) {
+        return cp <= 0x1F
+            || (cp >= 0x7F && cp <= 0x9F)
+            || cp == 0x061C
+            || (cp >= 0x200B && cp <= 0x200F)
+            || (cp >= 0x202A && cp <= 0x202E)
+            || (cp >= 0x2060 && cp <= 0x206F)
+            || cp == 0xFEFF;
+    }
+
+    static String clampOverlay(String raw) {
+        String clean = sanitize(raw, MAX_OVERLAY_LENGTH);
+        return clean.isEmpty() ? "Mob Lantern" : clean;
+    }
+
+    private static void overlay(ServerPlayer p, String message) {
+        p.sendOverlayMessage(Component.literal(clampOverlay(message)));
+    }
+
+    // ---- Eligibility rules ---------------------------------------------------------------------
+
+    /** Returns null if entity can be safely captured by player, or a short refusal reason. */
+    static String checkEligible(ServerPlayer p, Entity entity) {
+        if (entity == null || entity.isRemoved() || !entity.isAlive()) {
+            return "That mob is no longer available.";
+        }
+        if (entity instanceof Player) {
+            return "Players cannot be carried.";
+        }
+        if (entity.entityTags().contains(HELPER_FRIEND_TAG) || entity.entityTags().contains(AgentCompanions.TAG)) {
+            return "Helper companions cannot be carried.";
+        }
+        if (!(entity instanceof Mob mob) || mob.isDeadOrDying()) {
+            return "Only living passive mobs and your pets can be carried.";
+        }
+        if (entity instanceof Enemy) {
+            return "Hostile mobs cannot be carried.";
+        }
+        if (entity.isVehicle()) {
+            return "Dismount passengers before capturing.";
+        }
+        if (entity.isPassenger()) {
+            return "Cannot capture a mob riding something.";
+        }
+        if (entity instanceof Leashable leashable && leashable.isLeashed()) {
+            return "Unleash this mob before capturing.";
+        }
+        EntityType<?> type = entity.getType();
+        if (!ALLOWED_TYPES.contains(type)) {
+            return "This creature cannot be carried in a lantern.";
+        }
+        if (entity instanceof Allay allay) {
+            if (!allay.getMainHandItem().isEmpty() || !allay.getOffhandItem().isEmpty()
+                || !allay.getInventory().isEmpty()) {
+                return "Take all items from this Allay before capturing.";
+            }
+            return null;
+        }
+        if (entity instanceof Horse || entity instanceof Donkey || entity instanceof Mule
+            || entity instanceof Llama || entity instanceof Camel) {
+            if (mob.isSaddled() || !mob.getItemBySlot(EquipmentSlot.SADDLE).isEmpty()) {
+                return "Remove the saddle before capturing.";
+            }
+            if (mob.isWearingBodyArmor() || !mob.getItemBySlot(EquipmentSlot.BODY).isEmpty()) {
+                return "Remove armor or carpet before capturing.";
+            }
+            if (entity instanceof AbstractChestedHorse chested && chested.hasChest()) {
+                return "Remove the chest before capturing.";
+            }
+            if (entity instanceof AbstractHorse horse) {
+                if (horse.isTamed() && horse.getOwnerReference() != null && !horse.getOwnerReference().matches(p)) {
+                    return "You cannot carry another player's mount.";
+                }
+                int size = horse.getInventorySize();
+                for (int i = 0; i < size; i++) {
+                    var access = horse.getSlot(AbstractHorse.INVENTORY_SLOT_OFFSET + i);
+                    if (access != null && !access.get().isEmpty()) {
+                        return "Empty this mount's inventory before capturing.";
+                    }
+                }
+            }
+            return null;
+        }
+        if (entity instanceof Wolf || entity instanceof Cat || entity instanceof Parrot) {
+            TamableAnimal tame = (TamableAnimal) entity;
+            if (tame.isTame() && !tame.isOwnedBy(p)) {
+                return "You cannot carry another player's pet.";
+            }
+            return null;
+        }
+        return null;
+    }
+
+    // ---- Callbacks -----------------------------------------------------------------------------
+
+    static InteractionResult useEntity(Player player, Level level, InteractionHand hand, Entity entity, EntityHitResult hit) {
+        if (!(player instanceof ServerPlayer p) || !(level instanceof ServerLevel world)
+            || hand != InteractionHand.MAIN_HAND || !p.isShiftKeyDown()
+            || !isPlainLantern(p.getMainHandItem())) {
+            return InteractionResult.PASS;
+        }
+        if (!usable(p) || entity == null || entity.level() != world) {
+            return InteractionResult.PASS;
+        }
+        capture(p, entity);
+        return InteractionResult.SUCCESS;
+    }
+
+    static InteractionResult useBlock(Player player, Level level, InteractionHand hand, BlockHitResult hit) {
+        if (!(player instanceof ServerPlayer p) || !(level instanceof ServerLevel world)
+            || hand != InteractionHand.MAIN_HAND || !p.isShiftKeyDown()
+            || !isPlainLantern(p.getMainHandItem())) {
+            return InteractionResult.PASS;
+        }
+        // CanonLanterns uses Lantern / Soul Lantern on Note Blocks; never steal that click.
+        if (world.getBlockState(hit.getBlockPos()).is(Blocks.NOTE_BLOCK)) {
+            return InteractionResult.PASS;
+        }
+        if (!isCurrentPlayer(p) || !ServerMenu.allowed(p) || !p.isAlive() || p.isSpectator()
+            || p.gameMode.getGameModeForPlayer() == GameType.ADVENTURE
+            || !hasSavedEntry(p)) {
+            return InteractionResult.PASS;
+        }
+        if (!usable(p)) {
+            return InteractionResult.PASS;
+        }
+        BlockPos target = hit.getBlockPos().relative(hit.getDirection());
+        releaseAt(p, world, target);
+        return InteractionResult.SUCCESS;
+    }
+
+    // ---- Capture -------------------------------------------------------------------------------
+
+    static boolean capture(ServerPlayer p, Entity entity) {
+        if (!usable(p)) {
+            if (isCurrentPlayer(p)) overlay(p, "Switch to Survival, Hardcore, or Creative to carry mobs.");
+            return false;
+        }
+        if (!isPlainLantern(p.getMainHandItem())) {
+            overlay(p, "Hold a plain Lantern to capture a mob.");
+            return false;
+        }
+        if (hasSavedEntry(p)) {
+            if (!writable(p)) {
+                overlay(p, "Saved carrier data needs host review; data preserved.");
+            } else {
+                CarriedInfo existing = readCarried(p);
+                overlay(p, "Already carrying " + (existing == null ? "a mob" : existing.displayName()) + " • /carrier release");
+            }
+            return false;
+        }
+        ServerLevel level = p.level();
+        if (entity == null || entity.level() != level) {
+            overlay(p, "That mob is no longer available.");
+            return false;
+        }
+        if (p.distanceToSqr(entity) > MAX_CAPTURE_DIST_SQR) {
+            overlay(p, "Move closer to capture that mob.");
+            return false;
+        }
+        BlockPos pos = entity.blockPosition();
+        if (!editable(p, level, pos)) {
+            overlay(p, "You cannot interact with mobs here.");
+            return false;
+        }
+        String refusal = checkEligible(p, entity);
+        if (refusal != null) {
+            overlay(p, refusal);
+            return false;
+        }
+        GameModes.Mode mode = safeCurrentMode(p);
+        if (mode == null || !isAllowedMode(mode)) return false;
+
+        Identifier typeKey = EntityType.getKey(entity.getType());
+        if (typeKey == null) {
+            overlay(p, "Could not identify that mob.");
+            return false;
+        }
+        String typeId = typeKey.toString();
+
+        ProblemReporter.Collector problems = new ProblemReporter.Collector();
+        TagValueOutput output = TagValueOutput.createWithContext(problems, level.registryAccess());
+        boolean savedOk = entity.save(output);
+        if (!savedOk || !problems.isEmpty()) {
+            overlay(p, "Could not safely save that mob; nothing changed.");
+            return false;
+        }
+        CompoundTag entityTag = output.buildResult();
+        String savedId = entityTag.getStringOr("id", "");
+        if (savedId.isEmpty() || !savedId.equals(typeId)) {
+            overlay(p, "Could not verify mob identity; nothing changed.");
+            return false;
+        }
+        stripTransientTags(entityTag);
+
+        String rawName = entity.hasCustomName() && entity.getCustomName() != null
+            ? entity.getCustomName().getString()
+            : entity.getType().getDescription().getString();
+        String displayName = sanitize(rawName, MAX_DISPLAY_NAME);
+        if (displayName.isEmpty()) displayName = "Mob";
+
+        if (entity.isRemoved() || !entity.isAlive() || hasSavedEntry(p)) {
+            overlay(p, "That mob is no longer available.");
+            return false;
+        }
+
+        CompoundTag carrier = new CompoundTag();
+        carrier.putInt("format", FORMAT_VERSION);
+        carrier.putString("mode", mode.name());
+        carrier.putString("type", typeId);
+        carrier.putString("displayName", displayName);
+        carrier.put("entityTag", entityTag);
+
+        GameModes.state(p).put(STATE_KEY, carrier);
+        Vec3 fx = entity.position();
+        entity.discard();
+        PlayerPersistence.save(p);
+
+        playEffects(level, fx, 1.25F);
+        overlay(p, "Captured " + displayName + " • /carrier release");
+        return true;
+    }
+
+    // ---- Release -------------------------------------------------------------------------------
+
+    static boolean isHazardous(BlockState state) {
+        return state.is(Blocks.LAVA)
+            || state.getFluidState().is(FluidTags.LAVA)
+            || state.is(BlockTags.FIRE)
+            || state.is(Blocks.FIRE)
+            || state.is(Blocks.SOUL_FIRE)
+            || state.is(Blocks.MAGMA_BLOCK)
+            || state.is(Blocks.CACTUS)
+            || state.is(Blocks.WITHER_ROSE)
+            || state.is(Blocks.SWEET_BERRY_BUSH)
+            || state.is(Blocks.POWDER_SNOW)
+            || state.is(BlockTags.CAMPFIRES)
+            || state.is(Blocks.CAMPFIRE)
+            || state.is(Blocks.SOUL_CAMPFIRE);
+    }
+
+    static boolean isSafeSpace(ServerPlayer p, ServerLevel level, BlockPos feet) {
+        BlockPos head = feet.above();
+        BlockPos floor = feet.below();
+        if (!editable(p, level, feet) || !editable(p, level, head)) return false;
+        BlockState feetState = level.getBlockState(feet);
+        BlockState headState = level.getBlockState(head);
+        BlockState floorState = level.getBlockState(floor);
+        if (isHazardous(feetState) || isHazardous(headState) || isHazardous(floorState)) return false;
+        return feetState.getCollisionShape(level, feet).isEmpty()
+            && headState.getCollisionShape(level, head).isEmpty();
+    }
+
+    private static boolean boxClearAndSafe(ServerPlayer p, ServerLevel level, Entity entity) {
+        if (!level.noCollision(entity)) return false;
+        AABB box = entity.getBoundingBox().deflate(1.0E-4);
+        int minX = Mth.floor(box.minX);
+        int minY = Mth.floor(box.minY);
+        int minZ = Mth.floor(box.minZ);
+        int maxX = Mth.floor(box.maxX);
+        int maxY = Mth.floor(box.maxY);
+        int maxZ = Mth.floor(box.maxZ);
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    cursor.set(x, y, z);
+                    if (!editable(p, level, cursor) || isHazardous(level.getBlockState(cursor))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    static boolean releaseAt(ServerPlayer p, ServerLevel level, BlockPos feet) {
+        return releaseAt(p, level, feet, false);
+    }
+
+    private static boolean releaseAt(ServerPlayer p, ServerLevel level, BlockPos feet, boolean quietSpaceFailure) {
+        if (!usable(p) || p.level() != level) {
+            if (isCurrentPlayer(p)) overlay(p, "Cannot release a mob in this mode.");
+            return false;
+        }
+        if (!hasSavedEntry(p)) {
+            overlay(p, "You are not carrying a mob.");
+            return false;
+        }
+        CarriedInfo info = readCarried(p);
+        if (info == null) {
+            overlay(p, "Saved carrier data needs host review; data preserved.");
+            return false;
+        }
+        GameModes.Mode currentMode = safeCurrentMode(p);
+        if (currentMode == null || !isAllowedModeName(info.mode()) || !info.mode().equals(currentMode.name())) {
+            overlay(p, "Captured in " + info.mode() + "; switch back to release.");
+            return false;
+        }
+        if (!isSafeSpace(p, level, feet)) {
+            if (!quietSpaceFailure) overlay(p, "No safe, clear space there to release " + info.displayName() + ".");
+            return false;
+        }
+
+        EntityType<?> expectedType = allowedTypeById(info.type());
+        if (expectedType == null) {
+            overlay(p, "Saved mob type cannot be released; data preserved.");
+            return false;
+        }
+        CompoundTag copy = info.entityTag().copy();
+        stripTransientTags(copy);
+        if (!info.type().equals(copy.getStringOr("id", ""))) {
+            overlay(p, "Saved mob data mismatch; data preserved.");
+            return false;
+        }
+
+        ProblemReporter.Collector problems = new ProblemReporter.Collector();
+        Entity rebuilt = EntityType.loadEntityRecursive(
+            TagValueInput.create(problems, level.registryAccess(), copy),
+            level,
+            EntitySpawnReason.COMMAND,
+            e -> e);
+        if (rebuilt == null || !problems.isEmpty() || rebuilt.getType() != expectedType
+            || rebuilt.isVehicle() || rebuilt.isPassenger()
+            || rebuilt.entityTags().contains(HELPER_FRIEND_TAG)
+            || rebuilt.entityTags().contains(AgentCompanions.TAG)
+            || (rebuilt instanceof Leashable leashable && leashable.isLeashed())) {
+            overlay(p, "Could not restore " + info.displayName() + "; data preserved.");
+            return false;
+        }
+
+        UUID freshId;
+        do {
+            freshId = UUID.randomUUID();
+        } while (level.getEntity(freshId) != null);
+        rebuilt.setUUID(freshId);
+        rebuilt.snapTo(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, p.getYRot(), 0.0F);
+
+        if (!boxClearAndSafe(p, level, rebuilt)) {
+            if (!quietSpaceFailure) overlay(p, "Not enough safe room for " + info.displayName() + ".");
+            return false;
+        }
+
+        if (!level.addFreshEntity(rebuilt)) {
+            overlay(p, "Could not place " + info.displayName() + "; data preserved.");
+            return false;
+        }
+
+        GameModes.state(p).remove(STATE_KEY);
+        PlayerPersistence.save(p);
+
+        playEffects(level, rebuilt.position(), 0.95F);
+        overlay(p, "Released " + info.displayName());
+        return true;
+    }
+
+    static int releaseCommand(ServerPlayer p) {
+        if (!usable(p)) {
+            if (isCurrentPlayer(p)) overlay(p, "Cannot release a mob in this mode.");
+            return 0;
+        }
+        if (!hasSavedEntry(p)) {
+            overlay(p, "You are not carrying a mob.");
+            return 0;
+        }
+        CarriedInfo info = readCarried(p);
+        if (info == null) {
+            overlay(p, "Saved carrier data needs host review; data preserved.");
+            return 0;
+        }
+        GameModes.Mode currentMode = safeCurrentMode(p);
+        if (currentMode == null || !isAllowedModeName(info.mode()) || !info.mode().equals(currentMode.name())) {
+            overlay(p, "Captured in " + info.mode() + "; switch back to release.");
+            return 0;
+        }
+        ServerLevel level = p.level();
+        Direction facing = p.getDirection();
+        BlockPos base = p.blockPosition();
+        BlockPos[] candidates = {
+            base.relative(facing, 1),
+            base.relative(facing, 2),
+            base.relative(facing, 1).above(),
+            base.relative(facing, 2).above()
+        };
+        for (BlockPos candidate : candidates) {
+            if (isSafeSpace(p, level, candidate) && releaseAt(p, level, candidate, true)) {
+                return 1;
+            }
+        }
+        overlay(p, "No safe, clear space in front of you to release " + info.displayName() + ".");
+        return 0;
+    }
+
+    static int statusCommand(ServerPlayer p) {
+        if (!isCurrentPlayer(p)) return 0;
+        if (!hasSavedEntry(p)) {
+            String msg = "Not carrying a mob • Sneak+use a plain Lantern on a passive mob or your pet.";
+            overlay(p, msg);
+            p.sendSystemMessage(Component.literal(msg));
+            return 1;
+        }
+        CarriedInfo info = readCarried(p);
+        if (info == null) {
+            String msg = "Saved carrier data needs host review; existing data was preserved.";
+            overlay(p, msg);
+            p.sendSystemMessage(Component.literal(msg));
+            return 0;
+        }
+        String msg = "Carrying " + info.displayName() + " (" + info.type() + ", " + info.mode() + ") • /carrier release";
+        overlay(p, msg);
+        p.sendSystemMessage(Component.literal(clampOverlay(msg)));
+        return 1;
+    }
+
+    private static void playEffects(ServerLevel level, Vec3 pos, float pitch) {
+        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.9F, pitch);
+        level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, pos.x, pos.y + 0.6, pos.z, 8, 0.25, 0.3, 0.25, 0.02);
+        level.sendParticles(ParticleTypes.ENCHANT, pos.x, pos.y + 0.8, pos.z, 10, 0.3, 0.35, 0.3, 0.05);
+    }
+}

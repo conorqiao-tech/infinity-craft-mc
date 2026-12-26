@@ -138,7 +138,8 @@
       "dev.convergence.BuilderTorchAssistGameTests",
       "dev.convergence.WaystoneCompassGameTests",
       "dev.convergence.QuickHudPanelGameTests",
-      "dev.convergence.CrossFeatureIntegrationGameTests"
+      "dev.convergence.CrossFeatureIntegrationGameTests",
+      "dev.convergence.MobLanternGameTests"
     ]
   },
   "mixins": [
@@ -254,7 +255,8 @@
       "dev.convergence.BuilderTorchAssistGameTests",
       "dev.convergence.WaystoneCompassGameTests",
       "dev.convergence.QuickHudPanelGameTests",
-      "dev.convergence.CrossFeatureIntegrationGameTests"
+      "dev.convergence.CrossFeatureIntegrationGameTests",
+      "dev.convergence.MobLanternGameTests"
     ]
   },
   "depends": {
