@@ -331,6 +331,7 @@ public class Convergence implements ModInitializer {
       AdminStats.setMenuOpener(AdminStatsMenu::open);
       AdminStats.register();
       VanillaPlusCraft.register();
+      ShulkerPeek.register();
       MobLantern.register();
       WorldInspect.register();
       DisplayCraft.register();
