@@ -533,12 +533,16 @@ final class ItemMagnet {
         return !isProtectedItem(stack);
     }
 
-    private static AABB vanillaPickupBox(ServerPlayer p) {
+    static AABB vanillaPickupBox(ServerPlayer p) {
+        Entity vehicle = p.getVehicle();
+        if (p.isPassenger() && vehicle != null && !vehicle.isRemoved()) {
+            return p.getBoundingBox().minmax(vehicle.getBoundingBox()).inflate(1.0, 0.0, 1.0);
+        }
         return p.getBoundingBox().inflate(1.0, 0.5, 1.0);
     }
 
-    private static AABB competitorReserveBox(ServerPlayer p) {
-        return p.getBoundingBox().inflate(3.0, 1.5, 3.0);
+    private static AABB competitorReserveBox(AABB pickupBox) {
+        return pickupBox.inflate(2.0, 1.0, 2.0);
     }
 
     private static boolean movingToward(ItemEntity item, Vec3 target) {
@@ -595,7 +599,7 @@ final class ItemMagnet {
             Vec3 chest = playerChestCenter(p);
             ItemStack[] virtualInv = snapshotMainInventory(p);
             AABB pickupBox = vanillaPickupBox(p);
-            AABB competitorBox = competitorReserveBox(p);
+            AABB competitorBox = competitorReserveBox(pickupBox);
             for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
                 e -> creativeImminentCompetitor(p, e, pickupBox, chest, trackedIds))) {
                 reserveCreativeGreedy(virtualInv, imminent.getItem());
@@ -653,7 +657,7 @@ final class ItemMagnet {
                 Set<UUID> tracked = CREATIVE_PULLED.get(playerId);
                 ItemStack[] virtualInv = snapshotMainInventory(p);
                 AABB pickupBox = vanillaPickupBox(p);
-                AABB competitorBox = competitorReserveBox(p);
+                AABB competitorBox = competitorReserveBox(pickupBox);
                 // Phase A: reserve capacity for non-tracked imminent or inward-moving competitors first.
                 for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
                     e -> creativeImminentCompetitor(p, e, pickupBox, chest, tracked))) {

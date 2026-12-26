@@ -40,6 +40,7 @@ import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.vehicle.boat.Boat;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -48,6 +49,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -554,6 +556,7 @@ public class CrossFeatureIntegrationGameTests {
             s.lease(creative, base, 1);
             s.clearAndFloor(creative, base, 6);
             s.undo.add(() -> {
+                p.stopRiding();
                 p.getInventory().clearContent();
                 ItemMagnet.clearRuntimeStateFor(p.getUUID());
                 GameModes.state(p).remove(ItemMagnet.STATE_KEY);
@@ -849,6 +852,78 @@ public class CrossFeatureIntegrationGameTests {
                                                             "R4-P1: braked overlapping diamond collected cleanly once capacity returned");
                                                         overlapDiamond.discard();
 
+                                                        // 1f-e (R5-P1 Gap A): mounted stationary competitor in vehicle-only pickup region reserves sole slot.
+                                                        Boat boat = EntityTypes.OAK_BOAT.create(creative, EntitySpawnReason.COMMAND);
+                                                        c.assertTrue(boat != null, "Boat created for mounted pickup test");
+                                                        boat.setPos(p.getX(), p.getY(), p.getZ());
+                                                        boat.setDeltaMovement(Vec3.ZERO);
+                                                        c.assertTrue(creative.addFreshEntity(boat), "Boat inserted into Creative level");
+                                                        s.spawned.add(boat);
+                                                        c.assertTrue(p.startRiding(boat, true, false), "Player mounted boat");
+
+                                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                                        AABB onFootBox = p.getBoundingBox().inflate(1.0, 0.5, 1.0);
+                                                        AABB mountedBox = ItemMagnet.vanillaPickupBox(p);
+                                                        ItemEntity mountedEmerald = new ItemEntity(
+                                                            creative, boat.getX() + 1.55, boat.getY() + 0.2, boat.getZ(), new ItemStack(Items.EMERALD, 1));
+                                                        mountedEmerald.setPickUpDelay(1);
+                                                        mountedEmerald.setDeltaMovement(Vec3.ZERO);
+                                                        c.assertTrue(!onFootBox.intersects(mountedEmerald.getBoundingBox())
+                                                            && mountedBox.intersects(mountedEmerald.getBoundingBox()),
+                                                            "R5-P1: mounted competitor is strictly in vehicle-only pickup region");
+                                                        ItemEntity mountedDiamond = new ItemEntity(
+                                                            creative, boat.getX() + 2.50, boat.getY() + 0.2, boat.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                                        mountedDiamond.setNoPickUpDelay();
+                                                        mountedDiamond.setDeltaMovement(Vec3.ZERO);
+                                                        c.assertTrue(creative.addFreshEntity(mountedEmerald), "Mounted emerald competitor inserted");
+                                                        c.assertTrue(creative.addFreshEntity(mountedDiamond), "Mounted diamond candidate inserted");
+                                                        s.spawned.add(mountedEmerald);
+                                                        s.spawned.add(mountedDiamond);
+                                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 0,
+                                                            "R5-P1: mounted vehicle-only competitor reserved sole empty slot");
+                                                        c.assertTrue(mountedDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                                            "R5-P1: diamond stayed stationary while mounted competitor occupied vehicle-only pickup box");
+
+                                                        s.afterRaw(3, () -> {
+                                                            c.assertValueEqual(p.getInventory().countItem(Items.EMERALD), 1,
+                                                                "R5-P1: mounted competitor emerald actually entered Creative inventory");
+                                                            c.assertTrue(mountedEmerald.isRemoved(),
+                                                                "R5-P1: mounted competitor emerald entity was picked up");
+                                                            c.assertTrue(!mountedDiamond.isRemoved() && mountedDiamond.getItem().getCount() == 1,
+                                                                "R5-P1: diamond survived on ground after mounted competitor took sole slot");
+                                                            mountedEmerald.discard();
+                                                            mountedDiamond.discard();
+
+                                                            // 1f-f (R5-P1 Gap B): tracked diamond moved into vehicle-only pickup region when capacity vanishes.
+                                                            p.getInventory().setItem(35, ItemStack.EMPTY);
+                                                            ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                                            ItemEntity mountedOverlapDiamond = new ItemEntity(
+                                                                creative, boat.getX() + 2.20, boat.getY() + 0.2, boat.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                                            mountedOverlapDiamond.setNoPickUpDelay();
+                                                            mountedOverlapDiamond.setDeltaMovement(Vec3.ZERO);
+                                                            c.assertTrue(creative.addFreshEntity(mountedOverlapDiamond), "Mounted overlap diamond inserted");
+                                                            s.spawned.add(mountedOverlapDiamond);
+                                                            c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "Mounted overlap diamond tracked by magnet");
+                                                            mountedOverlapDiamond.setPos(boat.getX() + 1.55, boat.getY() + 0.2, boat.getZ());
+                                                            mountedOverlapDiamond.setDeltaMovement(Vec3.ZERO);
+                                                            c.assertTrue(!p.getBoundingBox().inflate(1.0, 0.5, 1.0).intersects(mountedOverlapDiamond.getBoundingBox())
+                                                                && ItemMagnet.vanillaPickupBox(p).intersects(mountedOverlapDiamond.getBoundingBox()),
+                                                                "R5-P1: tracked diamond is strictly in vehicle-only pickup region");
+                                                            p.getInventory().setItem(35, new ItemStack(Items.COBBLESTONE, 64));
+
+                                                            s.afterRaw(4, () -> {
+                                                                c.assertTrue(!mountedOverlapDiamond.isRemoved() && mountedOverlapDiamond.getItem().getCount() == 1,
+                                                                    "R5-P1: pickup brake conserved mounted overlapping diamond across 4 full-inventory ticks");
+                                                                p.getInventory().setItem(35, ItemStack.EMPTY);
+                                                                s.afterRaw(4, () -> {
+                                                                    c.assertTrue(mountedOverlapDiamond.isRemoved()
+                                                                        && p.getInventory().countItem(Items.DIAMOND) == 1,
+                                                                        "R5-P1: braked mounted diamond collected cleanly once capacity returned");
+                                                                    mountedOverlapDiamond.discard();
+                                                                    p.stopRiding();
+                                                                    boat.discard();
+
                                         // 1g. P2-02: no dead zone at 1.50m and long-delayed drop (delay=200) does not reserve slots.
                                         p.getInventory().setItem(35, ItemStack.EMPTY);
                                         ItemMagnet.clearRuntimeStateFor(p.getUUID());
@@ -1104,6 +1179,9 @@ public class CrossFeatureIntegrationGameTests {
                                         LanternWalk.clear(p);
 
                                         s.succeed();
+                                                                });
+                                                            });
+                                                        });
                                                     });
                                                 });
                                             });
