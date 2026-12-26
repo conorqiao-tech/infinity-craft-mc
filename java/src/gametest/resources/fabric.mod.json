@@ -141,7 +141,8 @@
       "dev.convergence.CrossFeatureIntegrationGameTests",
       "dev.convergence.MobLanternGameTests",
       "dev.convergence.ShulkerPeekGameTests",
-      "dev.convergence.SmartAnvilGameTests"
+      "dev.convergence.SmartAnvilGameTests",
+      "dev.convergence.SoulGravesGameTests"
     ]
   },
   "mixins": [
@@ -260,7 +261,8 @@
       "dev.convergence.CrossFeatureIntegrationGameTests",
       "dev.convergence.MobLanternGameTests",
       "dev.convergence.ShulkerPeekGameTests",
-      "dev.convergence.SmartAnvilGameTests"
+      "dev.convergence.SmartAnvilGameTests",
+      "dev.convergence.SoulGravesGameTests"
     ]
   },
   "depends": {
