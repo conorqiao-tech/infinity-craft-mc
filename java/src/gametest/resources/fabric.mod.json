@@ -144,7 +144,8 @@
       "dev.convergence.SmartAnvilGameTests",
       "dev.convergence.SoulGravesGameTests",
       "dev.convergence.VeinMinerGameTests",
-      "dev.convergence.WarpElevatorsGameTests"
+      "dev.convergence.WarpElevatorsGameTests",
+      "dev.convergence.XpVaultGameTests"
     ]
   },
   "mixins": [
@@ -266,7 +267,8 @@
       "dev.convergence.SmartAnvilGameTests",
       "dev.convergence.SoulGravesGameTests",
       "dev.convergence.VeinMinerGameTests",
-      "dev.convergence.WarpElevatorsGameTests"
+      "dev.convergence.WarpElevatorsGameTests",
+      "dev.convergence.XpVaultGameTests"
     ]
   },
   "depends": {

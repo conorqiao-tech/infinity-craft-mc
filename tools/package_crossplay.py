@@ -428,7 +428,7 @@ def main():
         "Start-Dynu-Mac.command", "DYNU_JOINING.md", "dynu_joining.py",
         "ASTRAL_WILDS.md", "INFINI_ECONOMY.md", "ADMIN_ROLE_LIFECYCLE.md",
         "COMMUNITY_ESSENTIALS.md", "RECOMMENDED_MODS.md", "DEEPSLATE_ILLAGER_BASE.md",
-        "VANILLA_PLUS_CRAFT.md", "WARP_ELEVATORS.md", "VEIN_MINER.md", "SOUL_GRAVES.md", "SMART_ANVIL.md", "SHULKER_PEEK.md", "MOB_LANTERN.md", "WORLDGEN_DATAPACKS.md", "WORLD_INSPECT.md", "DISPLAY_CRAFT.md",
+        "VANILLA_PLUS_CRAFT.md", "XP_VAULT.md", "WARP_ELEVATORS.md", "VEIN_MINER.md", "SOUL_GRAVES.md", "SMART_ANVIL.md", "SHULKER_PEEK.md", "MOB_LANTERN.md", "WORLDGEN_DATAPACKS.md", "WORLD_INSPECT.md", "DISPLAY_CRAFT.md",
         "BOUNTY_BOARD.md", "SCYTHE_HARVEST.md", "AUTO_TOOL_SWAP.md", "VILLAGER_CYCLE.md", "ENDER_POUCH.md", "ITEM_MAGNET.md", "QOL_POLISH_PACK.md", "GEAR_TOME_VAULT.md", "STONECUTTER_CRAFT.md", "PET_RECALL_WHISTLE.md", "CAMPFIRE_HEARTH.md", "TRAIL_SHRINE.md", "BUILDER_TORCH_ASSIST.md", "WAYSTONE_COMPASS.md", "QUICK_HUD_PANEL.md"]}
     for pin in sorted((server / "setup").glob("*.txt")):
         entries["setup/" + pin.name] = pin.read_bytes()
