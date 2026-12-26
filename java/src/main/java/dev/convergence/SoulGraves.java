@@ -247,7 +247,7 @@ final class SoulGraves {
         return result;
     }
 
-    private static void writeState(ServerPlayer player, boolean enabled, int nextId, List<GraveMeta> graves) {
+    private static void putStateInMemory(ServerPlayer player, boolean enabled, int nextId, List<GraveMeta> graves) {
         var next = rawState(player).copy();
         next.putInt(FIELD_FORMAT, FORMAT_VERSION);
         next.putBoolean(FIELD_ENABLED, enabled);
@@ -268,7 +268,22 @@ final class SoulGraves {
         }
         next.put(FIELD_GRAVES, list);
         GameModes.state(player).put(STATE_KEY, next);
+    }
+
+    private static void writeState(ServerPlayer player, boolean enabled, int nextId, List<GraveMeta> graves) {
+        putStateInMemory(player, enabled, nextId, graves);
         PlayerPersistence.save(player);
+    }
+
+    private static CompoundTag serializeItems(ServerPlayer player, List<ItemStack> stacks) {
+        var problems = new ProblemReporter.Collector();
+        var output = TagValueOutput.createWithContext(problems, player.registryAccess());
+        output.store("items", ItemStack.OPTIONAL_CODEC.listOf(), stacks);
+        if (!problems.isEmpty()) {
+            System.err.println("[Infinity SoulGraves] Serialization failed for " + player.getUUID() + ": " + problems.getReport());
+            return null;
+        }
+        return output.buildResult();
     }
 
     private static int nextGraveId(ServerPlayer player, List<GraveMeta> existing) {
@@ -287,7 +302,8 @@ final class SoulGraves {
     }
 
     private static boolean isLoaded(ServerLevel level, BlockPos pos) {
-        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+        return level.isInWorldBounds(pos)
+            && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
     }
 
     private static boolean isHardcoreContext(ServerPlayer player, ServerLevel level) {
@@ -456,15 +472,11 @@ final class SoulGraves {
 
         if (capturedStacks.isEmpty()) return false;
 
-        var problems = new ProblemReporter.Collector();
-        var output = TagValueOutput.createWithContext(problems, player.registryAccess());
-        output.store("items", ItemStack.OPTIONAL_CODEC.listOf(), capturedStacks);
-        if (!problems.isEmpty()) {
-            System.err.println("[Infinity SoulGraves] Serialization failed for " + player.getUUID() + ": " + problems.getReport());
+        CompoundTag payload = serializeItems(player, capturedStacks);
+        if (payload == null) {
             CommunityServer.say(player, "Soul Grave could not be saved safely; your items dropped normally.");
             return false;
         }
-        CompoundTag payload = output.buildResult();
 
         int graveId = nextGraveId(player, existing);
         int clampedY = Math.clamp(player.blockPosition().getY(), level.getMinY() + 1, level.getMaxY() - 2);
@@ -604,31 +616,15 @@ final class SoulGraves {
             return false;
         }
 
-        // Remove persisted grave record + marker atomically BEFORE inserting items into inventory.
-        boolean enabled = isEnabled(player);
-        int nextId = rawState(player).getIntOr(FIELD_NEXT_ID, target.id() + 1);
-        var remaining = new ArrayList<GraveMeta>(graves);
-        remaining.remove(index);
-        writeState(player, enabled, nextId, remaining);
-
-        ResourceKey<Level> dimKey = parseDimension(target.dimension());
-        if (dimKey != null) {
-            unregisterMarker(player.getUUID(), target.id(), new MarkerKey(dimKey, target.pos()));
-            if (target.markerPlaced()) {
-                ServerLevel markerLevel = level.getServer().getLevel(dimKey);
-                if (markerLevel != null && isLoaded(markerLevel, target.pos())
-                    && markerLevel.getBlockState(target.pos()).is(Blocks.SOUL_LANTERN)) {
-                    markerLevel.setBlock(target.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-                }
-            }
-        }
-
+        // Deliver items BEFORE removing the grave, and persist both world drops and player state atomically.
         Inventory inv = player.getInventory();
-        int totalItems = 0;
+        var filledSlots = new ArrayList<Integer>();
+        var undelivered = new ArrayList<ItemStack>();
+        int deliveredItems = 0;
+        int deliveredStacks = 0;
         int overflowStacks = 0;
         int overflowItems = 0;
         for (ItemStack stack : items) {
-            totalItems += stack.getCount();
             int emptySlot = -1;
             for (int slot = 0; slot < MAIN_SLOTS; slot++) {
                 if (inv.getItem(slot).isEmpty()) {
@@ -638,19 +634,69 @@ final class SoulGraves {
             }
             if (emptySlot >= 0) {
                 inv.setItem(emptySlot, stack.copy());
+                filledSlots.add(emptySlot);
+                deliveredStacks++;
+                deliveredItems += stack.getCount();
             } else {
                 var drop = new ItemEntity(level, player.getX(), player.getY() + 0.1, player.getZ(), stack.copy());
                 drop.setDeltaMovement(Vec3.ZERO);
                 drop.setDefaultPickUpDelay();
-                level.addFreshEntity(drop);
-                overflowStacks++;
-                overflowItems += stack.getCount();
+                if (level.addFreshEntity(drop)) {
+                    deliveredStacks++;
+                    deliveredItems += stack.getCount();
+                    overflowStacks++;
+                    overflowItems += stack.getCount();
+                } else {
+                    undelivered.add(stack.copy());
+                }
             }
         }
 
+        boolean enabled = isEnabled(player);
+        int nextId = rawState(player).getIntOr(FIELD_NEXT_ID, target.id() + 1);
+        var remaining = new ArrayList<GraveMeta>(graves);
+        if (undelivered.isEmpty()) {
+            remaining.remove(index);
+        } else {
+            CompoundTag remPayload = serializeItems(player, undelivered);
+            if (remPayload == null) {
+                for (int slot : filledSlots) {
+                    inv.setItem(slot, ItemStack.EMPTY);
+                }
+                inv.setChanged();
+                player.inventoryMenu.broadcastChanges();
+                CommunityServer.say(player,
+                    "Soul Grave #" + target.id() + " could not update remaining items safely; original grave was preserved.");
+                return false;
+            }
+            remaining.set(index, new GraveMeta(
+                target.id(), target.dimension(), target.pos(), target.markerPlaced(),
+                target.createdMs(), target.tick(), remPayload));
+        }
+
+        // Flush dropped overflow entities to disk before deleting or shrinking the player's grave record.
+        if (overflowStacks > 0 && !level.noSave()) {
+            level.save(null, true, false);
+        }
+
+        putStateInMemory(player, enabled, nextId, remaining);
         inv.setChanged();
         player.inventoryMenu.broadcastChanges();
         PlayerPersistence.save(player);
+
+        if (undelivered.isEmpty()) {
+            ResourceKey<Level> dimKey = parseDimension(target.dimension());
+            if (dimKey != null) {
+                unregisterMarker(player.getUUID(), target.id(), new MarkerKey(dimKey, target.pos()));
+                if (target.markerPlaced()) {
+                    ServerLevel markerLevel = level.getServer().getLevel(dimKey);
+                    if (markerLevel != null && isLoaded(markerLevel, target.pos())
+                        && markerLevel.getBlockState(target.pos()).is(Blocks.SOUL_LANTERN)) {
+                        markerLevel.setBlock(target.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    }
+                }
+            }
+        }
 
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
             SoundEvents.SOUL_ESCAPE, SoundSource.PLAYERS, 0.8F, 1.0F);
@@ -661,8 +707,11 @@ final class SoulGraves {
         String overflowNote = overflowStacks > 0
             ? " (" + overflowItems + " items in " + overflowStacks + " overflow stacks dropped at your feet.)"
             : "";
+        String keptNote = !undelivered.isEmpty()
+            ? " (" + undelivered.size() + " stacks could not spawn and remain safely in Soul Grave #" + target.id() + ".)"
+            : "";
         CommunityServer.say(player,
-            "Reclaimed Soul Grave #" + target.id() + ": " + totalItems + " items (" + items.size() + " stacks)." + overflowNote);
+            "Reclaimed Soul Grave #" + target.id() + ": " + deliveredItems + " items (" + deliveredStacks + " stacks)." + overflowNote + keptNote);
         return true;
     }
 

@@ -4,18 +4,23 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -49,6 +54,7 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -67,6 +73,9 @@ import net.minecraft.world.phys.Vec3;
 final class MobLantern {
     static final String STATE_KEY = "mob_lantern_v1";
     static final int FORMAT_VERSION = 1;
+    static final String PHASE_CARRIED = "carried";
+    static final String PHASE_CAPTURING = "capturing";
+    static final String PHASE_RELEASING = "releasing";
     static final int MAX_DISPLAY_NAME = 28;
     static final int MAX_OVERLAY_LENGTH = 120;
     static final double MAX_CAPTURE_DIST_SQR = 4.5 * 4.5;
@@ -105,9 +114,14 @@ final class MobLantern {
 
     private MobLantern() {}
 
-    record CarriedInfo(String mode, String type, String displayName, CompoundTag entityTag) {}
+    record CarriedInfo(
+        String mode, String type, String displayName, CompoundTag entityTag,
+        String phase, String sourceUuid, String sourceDim, int sourceChunkX, int sourceChunkZ,
+        String releaseUuid, String releaseDim, int releaseChunkX, int releaseChunkZ) {}
 
     static void register() {
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> reconcilePending(handler.player));
+        ServerEntityEvents.ENTITY_LOAD.register(MobLantern::onEntityLoad);
         UseEntityCallback.EVENT.register(MobLantern::useEntity);
         UseBlockCallback.EVENT.register(MobLantern::useBlock);
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
@@ -175,6 +189,45 @@ final class MobLantern {
         return GameModes.state(p).contains(STATE_KEY);
     }
 
+    private static UUID parseUuid(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException bad) {
+            return null;
+        }
+    }
+
+    private static ResourceKey<Level> parseDimension(String dim) {
+        Identifier id = Identifier.tryParse(dim);
+        return id == null ? null : ResourceKey.create(Registries.DIMENSION, id);
+    }
+
+    private static boolean hasTransferFields(CompoundTag tag, String prefix) {
+        return tag.get(prefix + "Uuid") instanceof StringTag
+            && parseUuid(tag.getStringOr(prefix + "Uuid", "")) != null
+            && tag.get(prefix + "Dim") instanceof StringTag
+            && parseDimension(tag.getStringOr(prefix + "Dim", "")) != null
+            && tag.get(prefix + "ChunkX") instanceof IntTag
+            && tag.get(prefix + "ChunkZ") instanceof IntTag;
+    }
+
+    private static void clearReleaseFields(CompoundTag tag) {
+        tag.remove("releaseUuid");
+        tag.remove("releaseDim");
+        tag.remove("releaseChunkX");
+        tag.remove("releaseChunkZ");
+    }
+
+    private static Entity findAliveEntity(MinecraftServer server, UUID uuid) {
+        if (server == null || uuid == null) return null;
+        for (ServerLevel lvl : server.getAllLevels()) {
+            Entity entity = lvl.getEntity(uuid);
+            if (entity != null && entity.isAlive() && !entity.isRemoved()) return entity;
+        }
+        return null;
+    }
+
     /** Returns the validated format-1 carried mob, or null if absent or malformed/future format. */
     static CarriedInfo readCarried(ServerPlayer p) {
         CompoundTag root = GameModes.state(p);
@@ -189,12 +242,95 @@ final class MobLantern {
             || !(saved.get("entityTag") instanceof CompoundTag)) {
             return null;
         }
+        String phase = PHASE_CARRIED;
+        if (saved.contains("phase")) {
+            if (!(saved.get("phase") instanceof StringTag)) return null;
+            phase = saved.getStringOr("phase", "");
+            if (!PHASE_CARRIED.equals(phase) && !PHASE_CAPTURING.equals(phase) && !PHASE_RELEASING.equals(phase)) {
+                return null;
+            }
+        }
+        if (PHASE_CAPTURING.equals(phase) && !hasTransferFields(saved, "source")) return null;
+        if (PHASE_RELEASING.equals(phase) && !hasTransferFields(saved, "release")) return null;
+        if (saved.contains("sourceUuid") && (!(saved.get("sourceUuid") instanceof StringTag)
+            || parseUuid(saved.getStringOr("sourceUuid", "")) == null)) {
+            return null;
+        }
         String mode = saved.getStringOr("mode", "");
         String type = saved.getStringOr("type", "");
         String displayName = sanitize(saved.getStringOr("displayName", ""), MAX_DISPLAY_NAME);
         CompoundTag entityTag = saved.getCompoundOrEmpty("entityTag");
         if (mode.isEmpty() || type.isEmpty() || entityTag.isEmpty()) return null;
-        return new CarriedInfo(mode, type, displayName.isEmpty() ? "Mob" : displayName, entityTag);
+        return new CarriedInfo(
+            mode, type, displayName.isEmpty() ? "Mob" : displayName, entityTag, phase,
+            saved.getStringOr("sourceUuid", ""), saved.getStringOr("sourceDim", ""),
+            saved.getIntOr("sourceChunkX", 0), saved.getIntOr("sourceChunkZ", 0),
+            saved.getStringOr("releaseUuid", ""), saved.getStringOr("releaseDim", ""),
+            saved.getIntOr("releaseChunkX", 0), saved.getIntOr("releaseChunkZ", 0));
+    }
+
+    /**
+     * Reconciles interrupted two-phase capture/release records using only already-loaded chunks.
+     * Returns true when no pending phase remains (either reconciled or nothing pending).
+     */
+    static boolean reconcilePending(ServerPlayer p) {
+        if (!isCurrentPlayer(p)) return false;
+        CarriedInfo info = readCarried(p);
+        if (info == null || PHASE_CARRIED.equals(info.phase())) return true;
+        MinecraftServer server = p.level().getServer();
+        if (server == null) return false;
+        if (PHASE_CAPTURING.equals(info.phase())) {
+            UUID sourceUuid = parseUuid(info.sourceUuid());
+            if (findAliveEntity(server, sourceUuid) != null) {
+                GameModes.state(p).remove(STATE_KEY);
+                PlayerPersistence.save(p);
+                return true;
+            }
+            ResourceKey<Level> dimKey = parseDimension(info.sourceDim());
+            ServerLevel sourceLevel = dimKey == null ? null : server.getLevel(dimKey);
+            if (sourceLevel != null && sourceLevel.areEntitiesLoaded(ChunkPos.pack(info.sourceChunkX(), info.sourceChunkZ()))) {
+                CompoundTag committed = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
+                committed.putString("phase", PHASE_CARRIED);
+                clearReleaseFields(committed);
+                GameModes.state(p).put(STATE_KEY, committed);
+                PlayerPersistence.save(p);
+                return true;
+            }
+            return false;
+        }
+        if (PHASE_RELEASING.equals(info.phase())) {
+            UUID releaseUuid = parseUuid(info.releaseUuid());
+            if (findAliveEntity(server, releaseUuid) != null) {
+                GameModes.state(p).remove(STATE_KEY);
+                PlayerPersistence.save(p);
+                return true;
+            }
+            ResourceKey<Level> dimKey = parseDimension(info.releaseDim());
+            ServerLevel releaseLevel = dimKey == null ? null : server.getLevel(dimKey);
+            if (releaseLevel != null && releaseLevel.areEntitiesLoaded(ChunkPos.pack(info.releaseChunkX(), info.releaseChunkZ()))) {
+                CompoundTag reverted = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
+                reverted.putString("phase", PHASE_CARRIED);
+                clearReleaseFields(reverted);
+                GameModes.state(p).put(STATE_KEY, reverted);
+                PlayerPersistence.save(p);
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static void onEntityLoad(Entity entity, ServerLevel world) {
+        if (entity == null || !entity.isAlive() || entity.isRemoved() || world.getServer() == null) return;
+        String idStr = entity.getUUID().toString();
+        for (ServerPlayer player : List.copyOf(world.getServer().getPlayerList().getPlayers())) {
+            CarriedInfo info = readCarried(player);
+            if (info == null) continue;
+            if ((PHASE_CAPTURING.equals(info.phase()) && idStr.equals(info.sourceUuid()))
+                || (PHASE_RELEASING.equals(info.phase()) && idStr.equals(info.releaseUuid()))) {
+                reconcilePending(player);
+            }
+        }
     }
 
     private static boolean isAllowedModeName(String modeName) {
@@ -390,12 +526,17 @@ final class MobLantern {
             overlay(p, "Hold a plain Lantern to capture a mob.");
             return false;
         }
+        reconcilePending(p);
         if (hasSavedEntry(p)) {
             if (!writable(p)) {
                 overlay(p, "Saved carrier data needs host review; data preserved.");
             } else {
                 CarriedInfo existing = readCarried(p);
-                overlay(p, "Already carrying " + (existing == null ? "a mob" : existing.displayName()) + " • /carrier release");
+                if (existing != null && !PHASE_CARRIED.equals(existing.phase())) {
+                    overlay(p, "Previous carrier transfer is finishing; visit that chunk first.");
+                } else {
+                    overlay(p, "Already carrying " + (existing == null ? "a mob" : existing.displayName()) + " • /carrier release");
+                }
             }
             return false;
         }
@@ -456,14 +597,27 @@ final class MobLantern {
 
         CompoundTag carrier = new CompoundTag();
         carrier.putInt("format", FORMAT_VERSION);
+        carrier.putString("phase", PHASE_CAPTURING);
         carrier.putString("mode", mode.name());
         carrier.putString("type", typeId);
         carrier.putString("displayName", displayName);
         carrier.put("entityTag", entityTag);
+        carrier.putString("sourceUuid", entity.getUUID().toString());
+        carrier.putString("sourceDim", level.dimension().identifier().toString());
+        carrier.putInt("sourceChunkX", pos.getX() >> 4);
+        carrier.putInt("sourceChunkZ", pos.getZ() >> 4);
 
+        // Two-phase capture: durably journal intent before discarding, flush world, then commit carried.
         GameModes.state(p).put(STATE_KEY, carrier);
+        PlayerPersistence.save(p);
         Vec3 fx = entity.position();
         entity.discard();
+        if (!level.noSave()) {
+            level.save(null, true, false);
+        }
+        CompoundTag committed = carrier.copy();
+        committed.putString("phase", PHASE_CARRIED);
+        GameModes.state(p).put(STATE_KEY, committed);
         PlayerPersistence.save(p);
 
         playEffects(level, fx, 1.25F);
@@ -537,9 +691,18 @@ final class MobLantern {
             overlay(p, "You are not carrying a mob.");
             return false;
         }
+        reconcilePending(p);
+        if (!hasSavedEntry(p)) {
+            overlay(p, "Previous transfer rolled back; no mob is carried.");
+            return false;
+        }
         CarriedInfo info = readCarried(p);
         if (info == null) {
             overlay(p, "Saved carrier data needs host review; data preserved.");
+            return false;
+        }
+        if (!PHASE_CARRIED.equals(info.phase())) {
+            overlay(p, "Previous carrier transfer is finishing; visit that chunk first.");
             return false;
         }
         GameModes.Mode currentMode = safeCurrentMode(p);
@@ -579,10 +742,12 @@ final class MobLantern {
             return false;
         }
 
+        UUID sourceUuid = parseUuid(info.sourceUuid());
+        MinecraftServer server = level.getServer();
         UUID freshId;
         do {
             freshId = UUID.randomUUID();
-        } while (level.getEntity(freshId) != null);
+        } while (freshId.equals(sourceUuid) || findAliveEntity(server, freshId) != null);
         rebuilt.setUUID(freshId);
         rebuilt.snapTo(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, p.getYRot(), 0.0F);
 
@@ -591,11 +756,29 @@ final class MobLantern {
             return false;
         }
 
+        // Two-phase release: durably journal fresh release UUID before spawning, flush world, then clear.
+        CompoundTag releasing = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
+        releasing.putString("phase", PHASE_RELEASING);
+        releasing.putString("releaseUuid", freshId.toString());
+        releasing.putString("releaseDim", level.dimension().identifier().toString());
+        releasing.putInt("releaseChunkX", feet.getX() >> 4);
+        releasing.putInt("releaseChunkZ", feet.getZ() >> 4);
+        GameModes.state(p).put(STATE_KEY, releasing);
+        PlayerPersistence.save(p);
+
         if (!level.addFreshEntity(rebuilt)) {
+            CompoundTag reverted = releasing.copy();
+            reverted.putString("phase", PHASE_CARRIED);
+            clearReleaseFields(reverted);
+            GameModes.state(p).put(STATE_KEY, reverted);
+            PlayerPersistence.save(p);
             overlay(p, "Could not place " + info.displayName() + "; data preserved.");
             return false;
         }
 
+        if (!level.noSave()) {
+            level.save(null, true, false);
+        }
         GameModes.state(p).remove(STATE_KEY);
         PlayerPersistence.save(p);
 
@@ -613,9 +796,18 @@ final class MobLantern {
             overlay(p, "You are not carrying a mob.");
             return 0;
         }
+        reconcilePending(p);
+        if (!hasSavedEntry(p)) {
+            overlay(p, "Previous transfer rolled back; no mob is carried.");
+            return 0;
+        }
         CarriedInfo info = readCarried(p);
         if (info == null) {
             overlay(p, "Saved carrier data needs host review; data preserved.");
+            return 0;
+        }
+        if (!PHASE_CARRIED.equals(info.phase())) {
+            overlay(p, "Previous carrier transfer is finishing; visit that chunk first.");
             return 0;
         }
         GameModes.Mode currentMode = safeCurrentMode(p);
@@ -643,6 +835,7 @@ final class MobLantern {
 
     static int statusCommand(ServerPlayer p) {
         if (!isCurrentPlayer(p)) return 0;
+        reconcilePending(p);
         if (!hasSavedEntry(p)) {
             String msg = "Not carrying a mob • Sneak+use a plain Lantern on a passive mob or your pet.";
             overlay(p, msg);
@@ -655,6 +848,12 @@ final class MobLantern {
             overlay(p, msg);
             p.sendSystemMessage(Component.literal(msg));
             return 0;
+        }
+        if (!PHASE_CARRIED.equals(info.phase())) {
+            String msg = "Carrier transfer pending (" + info.phase() + ") for " + info.displayName() + "; visit that chunk to reconcile.";
+            overlay(p, msg);
+            p.sendSystemMessage(Component.literal(clampOverlay(msg)));
+            return 1;
         }
         String msg = "Carrying " + info.displayName() + " (" + info.type() + ", " + info.mode() + ") • /carrier release";
         overlay(p, msg);

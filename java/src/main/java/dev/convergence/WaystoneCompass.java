@@ -444,8 +444,8 @@ final class WaystoneCompass {
     private static void notifyPlayer(ServerPlayer p, String message) {
         if (p == null || p.isSpectator()) return;
         CommunityServer.say(p, sanitize(message));
-        p.sendOverlayMessage(Component.literal(capOverlay(message)));
         markTransientOverlay(p);
+        p.sendOverlayMessage(Component.literal(capOverlay(message)));
     }
 
     private static String shortDim(String dim) {
@@ -1545,8 +1545,8 @@ final class WaystoneCompass {
             }
             if (slot == BIND_HINT_SLOT) {
                 notice = "Use /waystone bind <name> or /waystone remove <name>.";
-                owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
                 markTransientOverlay(owner);
+                owner.sendOverlayMessage(Component.literal(capOverlay(notice)));
                 refreshView();
                 sendAllDataToRemote();
                 return;

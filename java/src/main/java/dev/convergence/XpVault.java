@@ -12,6 +12,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -234,7 +235,20 @@ final class XpVault {
         if (!root.contains(NBT_KEY)) return true;
         var tag = root.getCompound(NBT_KEY).orElse(null);
         if (tag == null) return false;
-        return !tag.contains("format") || tag.getIntOr("format", 0) == FORMAT;
+        if (tag.contains("format") && (!(tag.get("format") instanceof IntTag) || tag.getIntOr("format", 0) != FORMAT)) {
+            return false;
+        }
+        if (tag.contains("survival")) {
+            if (!(tag.get("survival") instanceof IntTag)) return false;
+            int val = tag.getIntOr("survival", -1);
+            if (val < 0 || val > MAX_XP) return false;
+        }
+        if (tag.contains("hardcore")) {
+            if (!(tag.get("hardcore") instanceof IntTag)) return false;
+            int val = tag.getIntOr("hardcore", -1);
+            if (val < 0 || val > MAX_XP) return false;
+        }
+        return true;
     }
 
     static int balance(ServerPlayer p, GameModes.Mode mode) {
