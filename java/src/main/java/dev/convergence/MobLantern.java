@@ -339,9 +339,10 @@ final class MobLantern {
     }
 
     private static UUID parseUuid(String raw) {
-        if (raw == null || raw.isEmpty()) return null;
+        if (raw == null || raw.length() != 36) return null;
         try {
-            return UUID.fromString(raw);
+            UUID id = UUID.fromString(raw);
+            return id.toString().equalsIgnoreCase(raw) ? id : null;
         } catch (IllegalArgumentException bad) {
             return null;
         }
