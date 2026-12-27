@@ -14,6 +14,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -119,11 +120,17 @@ final class MobLantern {
     static final class MobLanternLedger {
         static final int LEDGER_FORMAT = 1;
 
+        static final class PostRenameSyncException extends IOException {
+            PostRenameSyncException(String message, Throwable cause) {
+                super(message, cause);
+            }
+        }
+
         private final Path file;
         private final Set<UUID> discarded = new LinkedHashSet<>();
         private final Set<UUID> released = new LinkedHashSet<>();
         private final Set<UUID> pendingReleases = new LinkedHashSet<>();
-        private final boolean corrupt;
+        private boolean corrupt;
 
         private MobLanternLedger(Path file, boolean corrupt) {
             this.file = file;
@@ -154,8 +161,15 @@ final class MobLantern {
             return true;
         }
 
+        private static boolean isConfirmedAbsent(Path p) {
+            if (Files.isSymbolicLink(p)) return false;
+            boolean exists = Files.exists(p, LinkOption.NOFOLLOW_LINKS);
+            boolean notExists = Files.notExists(p, LinkOption.NOFOLLOW_LINKS);
+            return !exists && notExists;
+        }
+
         private static MobLanternLedger loadLegacyAndMigrate(Path file, Path legacy) {
-            if (!Files.isRegularFile(legacy)) return new MobLanternLedger(file, true);
+            if (!Files.isRegularFile(legacy, LinkOption.NOFOLLOW_LINKS)) return new MobLanternLedger(file, true);
             try {
                 CompoundTag root = NbtIo.readCompressed(legacy, NbtAccounter.create(8L * 1024L * 1024L));
                 CompoundTag data = root == null ? null : root.getCompound("data").orElse(null);
@@ -188,26 +202,16 @@ final class MobLantern {
 
         static MobLanternLedger load(Path file) {
             if (file == null) return new MobLanternLedger(null, true);
-            boolean exists = Files.exists(file);
-            boolean notExists = Files.notExists(file);
-            if (!exists && !notExists) {
-                return new MobLanternLedger(file, true);
-            }
-            if (notExists) {
+            if (isConfirmedAbsent(file)) {
                 Path parent = file.toAbsolutePath().getParent();
                 if (parent == null) return new MobLanternLedger(file, true);
                 Path legacy = parent.resolve("convergence").resolve("mob_lantern_ledger.dat");
-                boolean legacyExists = Files.exists(legacy);
-                boolean legacyNotExists = Files.notExists(legacy);
-                if (!legacyExists && !legacyNotExists) {
-                    return new MobLanternLedger(file, true);
-                }
-                if (legacyExists) {
+                if (!isConfirmedAbsent(legacy)) {
                     return loadLegacyAndMigrate(file, legacy);
                 }
                 return new MobLanternLedger(file, false);
             }
-            if (!Files.isRegularFile(file)) {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 return new MobLanternLedger(file, true);
             }
             try {
@@ -308,10 +312,13 @@ final class MobLantern {
                     ch.force(true);
                 }
                 Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+                boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
                 if (!isWindows) {
                     try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
                         dir.force(true);
+                    } catch (IOException dirEx) {
+                        this.corrupt = true;
+                        throw new PostRenameSyncException("Mob lantern ledger renamed but parent directory fsync failed.", dirEx);
                     }
                 }
             } finally {
@@ -359,7 +366,12 @@ final class MobLantern {
             Set<UUID> nextReleased = new LinkedHashSet<>(released);
             Set<UUID> nextPending = new LinkedHashSet<>(pendingReleases);
             nextPending.add(uuid);
-            saveSync(nextDiscarded, nextReleased, nextPending);
+            try {
+                saveSync(nextDiscarded, nextReleased, nextPending);
+            } catch (PostRenameSyncException ex) {
+                commit(nextDiscarded, nextReleased, nextPending);
+                throw ex;
+            }
             commit(nextDiscarded, nextReleased, nextPending);
         }
 
@@ -375,7 +387,12 @@ final class MobLantern {
             Set<UUID> nextPending = new LinkedHashSet<>(pendingReleases);
             nextPending.remove(uuid);
             nextDiscarded.add(uuid);
-            saveSync(nextDiscarded, nextReleased, nextPending);
+            try {
+                saveSync(nextDiscarded, nextReleased, nextPending);
+            } catch (PostRenameSyncException ex) {
+                commit(nextDiscarded, nextReleased, nextPending);
+                throw ex;
+            }
             commit(nextDiscarded, nextReleased, nextPending);
         }
 
@@ -387,7 +404,12 @@ final class MobLantern {
             Set<UUID> nextPending = new LinkedHashSet<>(pendingReleases);
             nextPending.remove(uuid);
             nextReleased.add(uuid);
-            saveSync(nextDiscarded, nextReleased, nextPending);
+            try {
+                saveSync(nextDiscarded, nextReleased, nextPending);
+            } catch (PostRenameSyncException ex) {
+                commit(nextDiscarded, nextReleased, nextPending);
+                throw ex;
+            }
             commit(nextDiscarded, nextReleased, nextPending);
         }
     }
@@ -1034,6 +1056,9 @@ final class MobLantern {
             committed.putString("phase", PHASE_CARRIED);
             GameModes.state(p).put(STATE_KEY, committed);
             PlayerPersistence.save(p);
+        } catch (MobLanternLedger.PostRenameSyncException ex) {
+            overlay(p, "Carrier ledger sync uncertain; paused safely until server restart.");
+            return false;
         } catch (IOException ex) {
             if (!discardedCommitted) {
                 GameModes.state(p).remove(STATE_KEY);
@@ -1230,6 +1255,10 @@ final class MobLantern {
             GameModes.state(p).remove(STATE_KEY);
             PlayerPersistence.save(p);
         } catch (Throwable t) {
+            if (t instanceof MobLanternLedger.PostRenameSyncException) {
+                overlay(p, "Carrier ledger sync uncertain; paused safely until server restart.");
+                return false;
+            }
             if (!releasedCommitted) {
                 if (addAttempted && !rebuilt.isRemoved()) {
                     rebuilt.discard();
