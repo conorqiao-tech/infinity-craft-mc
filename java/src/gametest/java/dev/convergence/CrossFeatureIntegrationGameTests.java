@@ -964,39 +964,113 @@ public class CrossFeatureIntegrationGameTests {
                                         c.assertTrue(!bystanderDiamond.isRemoved() && bystanderDiamond.getItem().getCount() == 1,
                                             "Drop behind Creative bystander remained conserved alive");
 
-                                        // Clear-path drop on the opposite side is not starved by blocked candidate.
+                                        // Clear-path drop strictly farther than MAX_LOS_CHECKS_PER_TICK (48) nearer blocked drops
+                                        // is not starved by blocked candidates filling the bounded nearest-candidate heap.
+                                        List<ItemEntity> extraBlocked = new ArrayList<>(ItemMagnet.MAX_LOS_CHECKS_PER_TICK);
+                                        for (int bi = 0; bi < ItemMagnet.MAX_LOS_CHECKS_PER_TICK; bi++) {
+                                            double bz = p.getZ() + ((bi % 5) - 2) * 0.12;
+                                            ItemEntity blockedDrop = new ItemEntity(
+                                                creative, p.getX() + 4.6, p.getY() + 0.2, bz, new ItemStack(Items.DIAMOND, 1));
+                                            blockedDrop.setNoPickUpDelay();
+                                            blockedDrop.setDeltaMovement(Vec3.ZERO);
+                                            c.assertTrue(creative.addFreshEntity(blockedDrop), "Heap-fill blocked diamond inserted");
+                                            s.spawned.add(blockedDrop);
+                                            extraBlocked.add(blockedDrop);
+                                        }
                                         ItemEntity sideEmerald = new ItemEntity(
-                                            creative, p.getX() - 4.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                            creative, p.getX() - 5.5, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
                                         sideEmerald.setNoPickUpDelay();
                                         sideEmerald.setDeltaMovement(Vec3.ZERO);
                                         c.assertTrue(creative.addFreshEntity(sideEmerald), "Clear-path emerald inserted");
                                         s.spawned.add(sideEmerald);
                                         c.assertValueEqual(ItemMagnet.tickPlayer(p), 1,
-                                            "R8: blocked drop behind bystander does not starve clear-path drop");
+                                            "R9: 48 nearer blocked drops behind bystander do not starve farther clear-path drop");
                                         c.assertTrue(bystanderDiamond.getDeltaMovement().lengthSqr() < 1e-6,
-                                            "R8: blocked diamond remained stationary while clear emerald pulled");
+                                            "R9: blocked diamond remained stationary while clear emerald pulled");
+                                        for (ItemEntity blockedDrop : extraBlocked) {
+                                            c.assertTrue(blockedDrop.getDeltaMovement().lengthSqr() < 1e-6,
+                                                "R9: heap-fill blocked diamond stayed stationary");
+                                            blockedDrop.discard();
+                                        }
                                         c.assertTrue(sideEmerald.getDeltaMovement().lengthSqr() > 1e-4,
-                                            "R8: clear-path emerald gained velocity");
+                                            "R9: farther clear-path emerald gained velocity");
                                         sideEmerald.discard();
 
-                                        // Competing incompatible drops against a 1-slot Creative bystander: only one may pull.
-                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        // Multi-owner simultaneous tickPlayers 1-slot invariant in BOTH owner iteration orders.
+                                        p.getInventory().setItem(35, new ItemStack(Items.DIAMOND, 63));
+                                        ItemMagnet.setRange(p, 8);
                                         bystander.getInventory().setItem(35, ItemStack.EMPTY);
+                                        bystander.setShiftKeyDown(false);
+                                        ItemMagnet.setEnabled(bystander, true);
+                                        ItemMagnet.setMode(bystander, ItemMagnet.MODE_ALL);
+                                        ItemMagnet.setRange(bystander, 3);
+                                        bystander.teleportTo(creative, p.getX() + 4.5, p.getY(), p.getZ(), Set.of(), 0F, 0F, false);
+                                        bystanderDiamond.discard();
+                                        ItemEntity ownerDiamond = new ItemEntity(
+                                            creative, p.getX() + 7.8, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        ownerDiamond.setNoPickUpDelay();
+                                        ownerDiamond.setDeltaMovement(Vec3.ZERO);
                                         ItemEntity bystanderEmerald = new ItemEntity(
-                                            creative, p.getX() + 5.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                            creative, p.getX() + 4.5, p.getY() + 0.2, p.getZ() + 2.2, new ItemStack(Items.EMERALD, 1));
                                         bystanderEmerald.setNoPickUpDelay();
                                         bystanderEmerald.setDeltaMovement(Vec3.ZERO);
-                                        c.assertTrue(creative.addFreshEntity(bystanderEmerald), "Competing emerald inserted");
+                                        c.assertTrue(creative.addFreshEntity(ownerDiamond), "Multi-owner diamond inserted");
+                                        c.assertTrue(creative.addFreshEntity(bystanderEmerald), "Multi-owner emerald inserted");
+                                        s.spawned.add(ownerDiamond);
                                         s.spawned.add(bystanderEmerald);
+
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemMagnet.clearRuntimeStateFor(bystander.getUUID());
+                                        ownerDiamond.setDeltaMovement(Vec3.ZERO);
+                                        bystanderEmerald.setDeltaMovement(Vec3.ZERO);
+                                        ItemMagnet.tickPlayers(List.of(p, bystander));
+                                        boolean o1d = ownerDiamond.getDeltaMovement().lengthSqr() > 1e-4;
+                                        boolean o1e = bystanderEmerald.getDeltaMovement().lengthSqr() > 1e-4;
+                                        c.assertTrue(o1d ^ o1e,
+                                            "R9: multi-owner [p, bystander] spends bystander's last slot at most once (d=" + o1d + ", e=" + o1e + ")");
+
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemMagnet.clearRuntimeStateFor(bystander.getUUID());
+                                        ownerDiamond.setDeltaMovement(Vec3.ZERO);
+                                        bystanderEmerald.setDeltaMovement(Vec3.ZERO);
+                                        ItemMagnet.tickPlayers(List.of(bystander, p));
+                                        boolean o2d = ownerDiamond.getDeltaMovement().lengthSqr() > 1e-4;
+                                        boolean o2e = bystanderEmerald.getDeltaMovement().lengthSqr() > 1e-4;
+                                        c.assertTrue(o2d ^ o2e,
+                                            "R9: multi-owner [bystander, p] spends bystander's last slot at most once (d=" + o2d + ", e=" + o2e + ")");
+
+                                        ownerDiamond.discard();
+                                        bystanderEmerald.discard();
+                                        ItemMagnet.setEnabled(bystander, false);
+                                        ItemMagnet.clearRuntimeStateFor(bystander.getUUID());
+                                        ItemMagnet.setRange(p, ItemMagnet.DEFAULT_RANGE);
+                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                        bystander.teleportTo(creative, p.getX() + 2.5, p.getY(), p.getZ(), Set.of(), 0F, 0F, false);
+
+                                        // Competing incompatible drops against a 1-slot Creative bystander: only one may pull.
+                                        bystanderDiamond = new ItemEntity(
+                                            creative, p.getX() + 5.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        bystanderDiamond.setNoPickUpDelay();
+                                        bystanderDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(bystanderDiamond), "Single-owner competing diamond inserted");
+                                        s.spawned.add(bystanderDiamond);
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        bystander.getInventory().setItem(35, ItemStack.EMPTY);
+                                        ItemEntity bystanderEmeraldSingle = new ItemEntity(
+                                            creative, p.getX() + 5.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                        bystanderEmeraldSingle.setNoPickUpDelay();
+                                        bystanderEmeraldSingle.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(bystanderEmeraldSingle), "Competing emerald inserted");
+                                        s.spawned.add(bystanderEmeraldSingle);
                                         bystanderDiamond.setDeltaMovement(Vec3.ZERO);
                                         c.assertValueEqual(ItemMagnet.tickPlayer(p), 1,
-                                            "R8: only one competing drop may pull past 1-slot Creative bystander");
+                                            "R9: only one competing drop may pull past 1-slot Creative bystander");
                                         boolean dMoved = bystanderDiamond.getDeltaMovement().lengthSqr() > 1e-4;
-                                        boolean eMoved = bystanderEmerald.getDeltaMovement().lengthSqr() > 1e-4;
+                                        boolean eMoved = bystanderEmeraldSingle.getDeltaMovement().lengthSqr() > 1e-4;
                                         c.assertTrue(dMoved ^ eMoved,
-                                            "R8: exactly one competing drop gained velocity while the other stayed halted");
+                                            "R9: exactly one competing drop gained velocity while the other stayed halted");
                                         bystanderDiamond.discard();
-                                        bystanderEmerald.discard();
+                                        bystanderEmeraldSingle.discard();
 
                                         // In-flight tracked drop halted and braked across real vanilla ticks when full bystander enters.
                                         ItemMagnet.clearRuntimeStateFor(p.getUUID());

@@ -67,12 +67,13 @@ final class ItemMagnet {
 
     record Settings(boolean enabled, int range, String mode) {}
     private record ScoredItem(ItemEntity item, double distSqr) {}
-    private record CreativeBystander(
+    private record CreativeBudget(
         ServerPlayer player,
         AABB pickupBox,
         AABB stopBox,
         AABB pathBox,
-        ItemStack[] virtualInv
+        ItemStack[] virtualInv,
+        Set<UUID> reservedIds
     ) {}
 
     private static final Settings DEFAULT_SETTINGS = new Settings(false, DEFAULT_RANGE, MODE_ALL);
@@ -284,9 +285,14 @@ final class ItemMagnet {
         if (server == null) return;
         enforceCreativeInFlight(server);
         if (server.getTickCount() % TICK_INTERVAL != 0) return;
-        Map<ServerLevel, List<CreativeBystander>> bystanderByLevel = new HashMap<>();
-        for (ServerPlayer p : List.copyOf(server.getPlayerList().getPlayers())) {
-            tickPlayer(p, bystanderByLevel);
+        tickPlayers(List.copyOf(server.getPlayerList().getPlayers()));
+    }
+
+    static void tickPlayers(List<ServerPlayer> players) {
+        if (players == null || players.isEmpty()) return;
+        Map<ServerLevel, List<CreativeBudget>> budgetByLevel = new HashMap<>();
+        for (ServerPlayer p : players) {
+            tickPlayer(p, budgetByLevel);
         }
     }
 
@@ -558,70 +564,83 @@ final class ItemMagnet {
         return pickupBox.inflate(0.5, 0.25, 0.5);
     }
 
-    private static Set<UUID> allTrackedCreativeIds() {
-        if (CREATIVE_PULLED.isEmpty()) return Set.of();
-        Set<UUID> all = new HashSet<>();
-        for (Set<UUID> ids : CREATIVE_PULLED.values()) {
-            all.addAll(ids);
-        }
-        return all;
-    }
-
-    private static List<CreativeBystander> buildCreativeBystanders(
-        ServerLevel level,
-        ServerPlayer excludeSingleOwnerOrNull,
-        Set<UUID> allTracked
-    ) {
-        int candidateCount = 0;
-        for (ServerPlayer other : level.players()) {
-            if (other == excludeSingleOwnerOrNull || !other.hasInfiniteMaterials() || !other.isAlive() || other.isSpectator()) {
-                continue;
+    private static CreativeBudget buildSingleBudget(ServerLevel level, ServerPlayer cp) {
+        AABB pickupBox = vanillaPickupBox(cp);
+        AABB stopBox = brakeBox(pickupBox);
+        AABB pathBox = pickupBox.inflate(0.25);
+        AABB compBox = competitorReserveBox(pickupBox);
+        Vec3 chest = playerChestCenter(cp);
+        ItemStack[] inv = snapshotMainInventory(cp);
+        Set<UUID> reserved = new HashSet<>();
+        Set<UUID> ownTracked = CREATIVE_PULLED.get(cp.getUUID());
+        List<ItemEntity> imminent = new ArrayList<>(level.getEntitiesOfClass(ItemEntity.class, compBox,
+            e -> creativeImminentCompetitor(cp, e, pickupBox, chest, ownTracked)));
+        imminent.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
+        for (ItemEntity item : imminent) {
+            if (reserveCreativeExact(inv, item.getItem())) {
+                reserved.add(item.getUUID());
+            } else {
+                reserveCreativeGreedy(inv, item.getItem());
             }
-            candidateCount++;
         }
-        if (excludeSingleOwnerOrNull != null ? candidateCount == 0 : candidateCount <= 1) {
-            return List.of();
-        }
-        List<CreativeBystander> result = new ArrayList<>(candidateCount);
-        for (ServerPlayer other : level.players()) {
-            if (other == excludeSingleOwnerOrNull || !other.hasInfiniteMaterials() || !other.isAlive() || other.isSpectator()) {
-                continue;
-            }
-            AABB otherPickup = vanillaPickupBox(other);
-            AABB otherStop = brakeBox(otherPickup);
-            AABB otherPath = otherPickup.inflate(0.25);
-            AABB otherComp = competitorReserveBox(otherPickup);
-            Vec3 otherChest = playerChestCenter(other);
-            ItemStack[] otherInv = snapshotMainInventory(other);
-            for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, otherComp,
-                e -> creativeImminentCompetitor(other, e, otherPickup, otherChest, allTracked))) {
-                reserveCreativeGreedy(otherInv, imminent.getItem());
-            }
-            Set<UUID> otherTracked = CREATIVE_PULLED.get(other.getUUID());
-            if (otherTracked != null && !otherTracked.isEmpty()) {
-                for (UUID trackedId : otherTracked) {
-                    if (level.getEntity(trackedId) instanceof ItemEntity trackedItem
-                        && trackedItem.isAlive() && !trackedItem.isRemoved()) {
-                        reserveCreativeGreedy(otherInv, trackedItem.getItem());
-                    }
+        if (ownTracked != null && !ownTracked.isEmpty()) {
+            List<ItemEntity> tracked = new ArrayList<>();
+            for (UUID trackedId : ownTracked) {
+                if (level.getEntity(trackedId) instanceof ItemEntity item
+                    && isCollectableTracked(cp, item)) {
+                    tracked.add(item);
                 }
             }
-            result.add(new CreativeBystander(other, otherPickup, otherStop, otherPath, otherInv));
+            tracked.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
+            for (ItemEntity item : tracked) {
+                if (!reserved.contains(item.getUUID()) && reserveCreativeExact(inv, item.getItem())) {
+                    reserved.add(item.getUUID());
+                }
+            }
+        }
+        return new CreativeBudget(cp, pickupBox, stopBox, pathBox, inv, reserved);
+    }
+
+    private static List<CreativeBudget> buildCreativeBudgets(ServerLevel level) {
+        List<CreativeBudget> result = new ArrayList<>();
+        for (ServerPlayer cp : level.players()) {
+            if (!cp.hasInfiniteMaterials() || !cp.isAlive() || cp.isSpectator()) continue;
+            result.add(buildSingleBudget(level, cp));
         }
         return result;
     }
 
-    private static List<CreativeBystander> matchingBystanders(
+    private static CreativeBudget findBudget(ServerLevel level, List<CreativeBudget> budgets, ServerPlayer p) {
+        for (CreativeBudget b : budgets) {
+            if (b.player() == p) return b;
+        }
+        return buildSingleBudget(level, p);
+    }
+
+    private static boolean canFitForBudget(CreativeBudget budget, ItemEntity item) {
+        return budget.reservedIds().contains(item.getUUID())
+            || canFitCreativeExact(budget.virtualInv(), item.getItem());
+    }
+
+    private static boolean reserveForBudget(CreativeBudget budget, ItemEntity item) {
+        UUID id = item.getUUID();
+        if (budget.reservedIds().contains(id)) return true;
+        if (!reserveCreativeExact(budget.virtualInv(), item.getItem())) return false;
+        budget.reservedIds().add(id);
+        return true;
+    }
+
+    private static List<CreativeBudget> matchingBystanders(
         ServerPlayer owner,
-        List<CreativeBystander> bystanders,
+        List<CreativeBudget> budgets,
         ItemEntity item,
         Vec3 pullTarget
     ) {
-        if (bystanders.isEmpty()) return List.of();
+        if (budgets.size() <= 1) return List.of();
         AABB itemBox = item.getBoundingBox();
         Vec3 center = itemBox.getCenter();
-        List<CreativeBystander> hits = null;
-        for (CreativeBystander b : bystanders) {
+        List<CreativeBudget> hits = null;
+        for (CreativeBudget b : budgets) {
             if (b.player() == owner) continue;
             if (b.stopBox().intersects(itemBox)
                 || (pullTarget != null && b.pathBox().clip(center, pullTarget).isPresent())) {
@@ -634,41 +653,39 @@ final class ItemMagnet {
 
     /**
      * Checks whether pulling or letting {@code item} drift risks vanilla Creative overflow-discard
-     * by any matching live non-spectator Creative bystander after reserving imminent/tracked/earlier drops.
+     * by any matching live non-spectator Creative bystander using the unified per-pass player budgets.
      */
     private static boolean creativeBystanderEndangers(
         ServerPlayer owner,
-        List<CreativeBystander> bystanders,
+        List<CreativeBudget> budgets,
         ItemEntity item,
         Vec3 pullTarget
     ) {
-        ItemStack stack = item.getItem();
-        for (CreativeBystander b : matchingBystanders(owner, bystanders, item, pullTarget)) {
-            if (!canFitCreativeExact(b.virtualInv(), stack)) return true;
+        for (CreativeBudget b : matchingBystanders(owner, budgets, item, pullTarget)) {
+            if (!canFitForBudget(b, item)) return true;
         }
         return false;
     }
 
     private static void reserveBystanders(
         ServerPlayer owner,
-        List<CreativeBystander> bystanders,
+        List<CreativeBudget> budgets,
         ItemEntity item,
         Vec3 pullTarget
     ) {
-        ItemStack stack = item.getItem();
-        for (CreativeBystander b : matchingBystanders(owner, bystanders, item, pullTarget)) {
-            reserveCreativeExact(b.virtualInv(), stack);
+        for (CreativeBudget b : matchingBystanders(owner, budgets, item, pullTarget)) {
+            reserveForBudget(b, item);
         }
     }
 
     private static boolean insideAnyBystanderStopBox(
         ServerPlayer owner,
-        List<CreativeBystander> bystanders,
+        List<CreativeBudget> budgets,
         ItemEntity item
     ) {
-        if (bystanders.isEmpty()) return false;
+        if (budgets.size() <= 1) return false;
         AABB itemBox = item.getBoundingBox();
-        for (CreativeBystander b : bystanders) {
+        for (CreativeBudget b : budgets) {
             if (b.player() != owner && b.stopBox().intersects(itemBox)) return true;
         }
         return false;
@@ -703,8 +720,7 @@ final class ItemMagnet {
 
     static void enforceCreativeInFlight(MinecraftServer server) {
         if (server == null || CREATIVE_PULLED.isEmpty()) return;
-        Set<UUID> allTracked = allTrackedCreativeIds();
-        Map<ServerLevel, List<CreativeBystander>> bystanderByLevel = new HashMap<>();
+        Map<ServerLevel, List<CreativeBudget>> budgetByLevel = new HashMap<>();
         Iterator<Map.Entry<UUID, Set<UUID>>> it = CREATIVE_PULLED.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, Set<UUID>> entry = it.next();
@@ -725,19 +741,12 @@ final class ItemMagnet {
                 it.remove();
                 continue;
             }
-            List<CreativeBystander> bystanders = bystanderByLevel.computeIfAbsent(
-                level, lvl -> buildCreativeBystanders(lvl, null, allTracked));
+            List<CreativeBudget> budgets = budgetByLevel.computeIfAbsent(level, ItemMagnet::buildCreativeBudgets);
+            CreativeBudget ownerBudget = findBudget(level, budgets, p);
             var cfg = settings(p);
             boolean activePull = cfg.enabled() && MODE_ALL.equals(cfg.mode()) && canPull(p);
             Vec3 chest = playerChestCenter(p);
-            ItemStack[] virtualInv = snapshotMainInventory(p);
-            AABB pickupBox = vanillaPickupBox(p);
-            AABB stopBox = brakeBox(pickupBox);
-            AABB competitorBox = competitorReserveBox(pickupBox);
-            for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
-                e -> creativeImminentCompetitor(p, e, pickupBox, chest, trackedIds))) {
-                reserveCreativeGreedy(virtualInv, imminent.getItem());
-            }
+            AABB stopBox = ownerBudget.stopBox();
             List<ItemEntity> alive = new ArrayList<>();
             Iterator<UUID> idIt = trackedIds.iterator();
             while (idIt.hasNext()) {
@@ -750,17 +759,17 @@ final class ItemMagnet {
             }
             alive.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
             for (ItemEntity item : alive) {
-                boolean bystanderDanger = creativeBystanderEndangers(p, bystanders, item, null);
+                boolean bystanderDanger = creativeBystanderEndangers(p, budgets, item, null);
                 boolean fits = !bystanderDanger
                     && isCollectableTracked(p, item)
-                    && reserveCreativeExact(virtualInv, item.getItem());
+                    && reserveForBudget(ownerBudget, item);
                 if (fits) {
-                    reserveBystanders(p, bystanders, item, null);
+                    reserveBystanders(p, budgets, item, null);
                 }
                 if (!activePull) {
                     haltEntity(item);
                     if (fits) {
-                        if (!stopBox.intersects(item.getBoundingBox()) && !insideAnyBystanderStopBox(p, bystanders, item)) {
+                        if (!stopBox.intersects(item.getBoundingBox()) && !insideAnyBystanderStopBox(p, budgets, item)) {
                             trackedIds.remove(item.getUUID());
                         }
                     } else if (bystanderDanger) {
@@ -788,7 +797,7 @@ final class ItemMagnet {
         return tickPlayer(p, null);
     }
 
-    private static int tickPlayer(ServerPlayer p, Map<ServerLevel, List<CreativeBystander>> sharedBystanders) {
+    private static int tickPlayer(ServerPlayer p, Map<ServerLevel, List<CreativeBudget>> sharedBudgets) {
         if (p == null) return 0;
         var cfg = settings(p);
         if (!cfg.enabled() || !canPull(p)) return 0;
@@ -805,19 +814,12 @@ final class ItemMagnet {
             if (p.hasInfiniteMaterials()) {
                 UUID playerId = p.getUUID();
                 Set<UUID> tracked = CREATIVE_PULLED.get(playerId);
-                Set<UUID> allTracked = allTrackedCreativeIds();
-                List<CreativeBystander> bystanders = sharedBystanders != null
-                    ? sharedBystanders.computeIfAbsent(level, lvl -> buildCreativeBystanders(lvl, null, allTracked))
-                    : buildCreativeBystanders(level, p, allTracked);
-                ItemStack[] virtualInv = snapshotMainInventory(p);
-                AABB pickupBox = vanillaPickupBox(p);
-                AABB stopBox = brakeBox(pickupBox);
-                AABB competitorBox = competitorReserveBox(pickupBox);
-                // Phase A: reserve capacity for non-tracked imminent or inward-moving competitors first.
-                for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
-                    e -> creativeImminentCompetitor(p, e, pickupBox, chest, tracked))) {
-                    reserveCreativeGreedy(virtualInv, imminent.getItem());
-                }
+                List<CreativeBudget> budgets = sharedBudgets != null
+                    ? sharedBudgets.computeIfAbsent(level, ItemMagnet::buildCreativeBudgets)
+                    : buildCreativeBudgets(level);
+                CreativeBudget ownerBudget = findBudget(level, budgets, p);
+                AABB pickupBox = ownerBudget.pickupBox();
+                AABB stopBox = ownerBudget.stopBox();
                 // Phase B: keep already-tracked items inside vanilla pickup range reserved until collected or halted.
                 Set<UUID> accepted = new HashSet<>();
                 if (tracked != null && !tracked.isEmpty()) {
@@ -830,9 +832,9 @@ final class ItemMagnet {
                     }
                     trackedInPickup.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
                     for (ItemEntity item : trackedInPickup) {
-                        boolean bystanderDanger = creativeBystanderEndangers(p, bystanders, item, null);
-                        if (!bystanderDanger && isCollectableTracked(p, item) && reserveCreativeExact(virtualInv, item.getItem())) {
-                            reserveBystanders(p, bystanders, item, null);
+                        boolean bystanderDanger = creativeBystanderEndangers(p, budgets, item, null);
+                        if (!bystanderDanger && isCollectableTracked(p, item) && reserveForBudget(ownerBudget, item)) {
+                            reserveBystanders(p, budgets, item, null);
                             accepted.add(item.getUUID());
                         } else if (bystanderDanger) {
                             haltEntity(item);
@@ -859,8 +861,8 @@ final class ItemMagnet {
                     if (tracked != null && tracked.contains(item.getUUID())) {
                         trackedCandidates.add(item);
                     } else {
-                        if (!canFitCreativeExact(virtualInv, item.getItem())) continue;
-                        if (creativeBystanderEndangers(p, bystanders, item, chest)) continue;
+                        if (!canFitForBudget(ownerBudget, item)) continue;
+                        if (creativeBystanderEndangers(p, budgets, item, chest)) continue;
                         if (nearestUntracked.size() < MAX_LOS_CHECKS_PER_TICK) {
                             nearestUntracked.offer(new ScoredItem(item, distSqr));
                         } else if (distSqr < nearestUntracked.peek().distSqr()) {
@@ -881,11 +883,11 @@ final class ItemMagnet {
                 for (ItemEntity item : ordered) {
                     if (pulled >= MAX_PULL_PER_TICK || losChecks >= MAX_LOS_CHECKS_PER_TICK) break;
                     boolean wasTracked = tracked != null && tracked.contains(item.getUUID());
-                    if (!canFitCreativeExact(virtualInv, item.getItem())
-                        || creativeBystanderEndangers(p, bystanders, item, chest)) {
+                    if (!canFitForBudget(ownerBudget, item)
+                        || creativeBystanderEndangers(p, budgets, item, chest)) {
                         if (wasTracked) {
                             haltEntity(item);
-                            if (creativeBystanderEndangers(p, bystanders, item, null)) {
+                            if (creativeBystanderEndangers(p, budgets, item, null)) {
                                 brakeInsidePickupBox(item);
                                 accepted.add(item.getUUID());
                             }
@@ -898,11 +900,11 @@ final class ItemMagnet {
                         if (wasTracked) haltEntity(item);
                         continue;
                     }
-                    if (!reserveCreativeExact(virtualInv, item.getItem())) {
+                    if (!reserveForBudget(ownerBudget, item)) {
                         if (wasTracked) haltEntity(item);
                         continue;
                     }
-                    reserveBystanders(p, bystanders, item, chest);
+                    reserveBystanders(p, budgets, item, chest);
                     pullToward(item, chest);
                     accepted.add(item.getUUID());
                     pulled++;
@@ -912,7 +914,7 @@ final class ItemMagnet {
                     for (UUID prevId : tracked) {
                         if (accepted.contains(prevId)) continue;
                         if (level.getEntity(prevId) instanceof ItemEntity stale && stale.isAlive() && !stale.isRemoved()) {
-                            if (creativeBystanderEndangers(p, bystanders, stale, null)) {
+                            if (creativeBystanderEndangers(p, budgets, stale, null)) {
                                 haltEntity(stale);
                                 brakeInsidePickupBox(stale);
                                 accepted.add(prevId);
