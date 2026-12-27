@@ -342,6 +342,7 @@ final class SoulGraves {
         MinecraftServer server = player.level().getServer();
         if (server == null) return;
         var kept = new ArrayList<PendingMarker>(pending.size());
+        Set<ServerLevel> dirtyLevels = new HashSet<>();
         boolean changed = false;
         for (PendingMarker pm : pending) {
             ResourceKey<Level> dimKey = parseDimension(pm.dimension());
@@ -356,11 +357,22 @@ final class SoulGraves {
             }
             if (!isProtectedMarker(markerLevel, pm.pos())
                 && markerLevel.getBlockState(pm.pos()).is(Blocks.SOUL_LANTERN)) {
-                markerLevel.setBlock(pm.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                if (markerLevel.noSave()) {
+                    kept.add(pm);
+                    continue;
+                }
+                if (!markerLevel.setBlock(pm.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+                    kept.add(pm);
+                    continue;
+                }
+                dirtyLevels.add(markerLevel);
             }
             changed = true;
         }
         if (changed) {
+            for (ServerLevel lvl : dirtyLevels) {
+                lvl.save(null, true, false);
+            }
             boolean enabled = isEnabled(player);
             int nextId = rawState(player).getIntOr(FIELD_NEXT_ID, 1);
             putStateInMemory(player, enabled, nextId, readGraves(player), kept);
@@ -726,6 +738,12 @@ final class SoulGraves {
             return false;
         }
 
+        // Free any loaded pending marker slots BEFORE touching inventory so cleanupPendingMarkers'
+        // player save never persists partially delivered items alongside the old grave record.
+        if (target.markerPlaced() && readPendingMarkers(player).size() >= MAX_PENDING_MARKERS) {
+            cleanupPendingMarkers(player);
+        }
+
         // Single-file atomic claim: fill only empty main slots 0..35; leave any remainder in the grave.
         // Never spawn world ItemEntity overflow drops so inventory, grave state, and pending marker
         // removals commit together in exactly one PlayerPersistence.save(player).
@@ -766,8 +784,34 @@ final class SoulGraves {
             remaining.remove(index);
             if (target.markerPlaced()) {
                 PendingMarker marker = new PendingMarker(target.dimension(), target.pos().immutable());
-                if (!pendingMarkers.contains(marker) && pendingMarkers.size() < MAX_PENDING_MARKERS) {
-                    pendingMarkers.add(marker);
+                if (!pendingMarkers.contains(marker)) {
+                    if (pendingMarkers.size() < MAX_PENDING_MARKERS) {
+                        pendingMarkers.add(marker);
+                    } else {
+                        ResourceKey<Level> dimKey = parseDimension(target.dimension());
+                        ServerLevel markerLevel = dimKey == null ? null : level.getServer().getLevel(dimKey);
+                        boolean ownedByRemaining = remaining.stream()
+                            .anyMatch(g -> g.markerPlaced() && g.dimension().equals(target.dimension()) && g.pos().equals(target.pos()));
+                        boolean clearedNow = false;
+                        if (markerLevel != null && isLoaded(markerLevel, target.pos()) && !markerLevel.noSave()) {
+                            if (ownedByRemaining || !markerLevel.getBlockState(target.pos()).is(Blocks.SOUL_LANTERN)) {
+                                clearedNow = true;
+                            } else if (markerLevel.setBlock(target.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+                                markerLevel.save(null, true, false);
+                                clearedNow = true;
+                            }
+                        }
+                        if (!clearedNow) {
+                            for (int slot : filledSlots) {
+                                inv.setItem(slot, ItemStack.EMPTY);
+                            }
+                            inv.setChanged();
+                            player.inventoryMenu.broadcastChanges();
+                            CommunityServer.say(player,
+                                "Too many unloaded grave markers await cleanup (32/32); visit an older grave chunk first.");
+                            return false;
+                        }
+                    }
                 }
             }
         } else {
