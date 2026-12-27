@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
@@ -40,7 +41,6 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
@@ -69,6 +69,7 @@ final class SoulGraves {
     static final String FIELD_ENABLED = "enabled";
     static final String FIELD_NEXT_ID = "next_id";
     static final String FIELD_GRAVES = "graves";
+    static final String FIELD_PENDING_MARKERS = "pending_markers";
     static final String FIELD_ID = "id";
     static final String FIELD_DIMENSION = "dimension";
     static final String FIELD_X = "x";
@@ -80,6 +81,7 @@ final class SoulGraves {
     static final String FIELD_TICK = "tick";
 
     static final int MAX_GRAVES = 5;
+    static final int MAX_PENDING_MARKERS = 32;
     static final double CLAIM_RADIUS = 5.0;
     static final int MARKER_SEARCH_RADIUS = 2;
     static final int MAIN_SLOTS = 36;
@@ -95,6 +97,7 @@ final class SoulGraves {
     record MarkerKey(ResourceKey<Level> dimension, BlockPos pos) {}
     record MarkerOwner(UUID ownerId, int graveId) {}
     record GraveMeta(int id, String dimension, BlockPos pos, boolean markerPlaced, long createdMs, long tick, CompoundTag payload) {}
+    record PendingMarker(String dimension, BlockPos pos) {}
 
     private static final Map<MarkerKey, MarkerOwner> ACTIVE_MARKERS = new HashMap<>();
     private static final Map<UUID, Set<MarkerKey>> PLAYER_MARKERS = new HashMap<>();
@@ -139,7 +142,17 @@ final class SoulGraves {
             return allowBlockBreak(player, serverLevel, pos, state);
         });
 
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> rehydratePlayer(handler.player));
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            rehydratePlayer(handler.player);
+            cleanupPendingMarkers(handler.player);
+        });
+        ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
+            MinecraftServer server = world.getServer();
+            if (server == null) return;
+            for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) {
+                cleanupPendingMarkersInChunk(player, world, chunk.getPos().x(), chunk.getPos().z());
+            }
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearInMemory());
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
@@ -216,6 +229,19 @@ final class SoulGraves {
                 if (grave.contains(FIELD_TICK) && !(grave.get(FIELD_TICK) instanceof LongTag)) return false;
             }
         }
+        if (saved.contains(FIELD_PENDING_MARKERS)) {
+            if (!(saved.get(FIELD_PENDING_MARKERS) instanceof ListTag pending) || pending.size() > MAX_PENDING_MARKERS) {
+                return false;
+            }
+            for (Tag element : pending) {
+                if (!(element instanceof CompoundTag entry)) return false;
+                if (!(entry.get(FIELD_DIMENSION) instanceof StringTag)
+                    || parseDimension(entry.getStringOr(FIELD_DIMENSION, "")) == null) return false;
+                if (!(entry.get(FIELD_X) instanceof IntTag)
+                    || !(entry.get(FIELD_Y) instanceof IntTag)
+                    || !(entry.get(FIELD_Z) instanceof IntTag)) return false;
+            }
+        }
         return true;
     }
 
@@ -247,7 +273,26 @@ final class SoulGraves {
         return result;
     }
 
-    private static void putStateInMemory(ServerPlayer player, boolean enabled, int nextId, List<GraveMeta> graves) {
+    static List<PendingMarker> readPendingMarkers(ServerPlayer player) {
+        if (!GameModes.state(player).contains(STATE_KEY) || !writable(player)) return List.of();
+        var list = rawState(player).getListOrEmpty(FIELD_PENDING_MARKERS);
+        var result = new ArrayList<PendingMarker>(list.size());
+        for (Tag element : list) {
+            CompoundTag entry = (CompoundTag) element;
+            result.add(new PendingMarker(
+                entry.getStringOr(FIELD_DIMENSION, ""),
+                new BlockPos(entry.getIntOr(FIELD_X, 0), entry.getIntOr(FIELD_Y, 0), entry.getIntOr(FIELD_Z, 0))));
+        }
+        return result;
+    }
+
+    private static void putStateInMemory(
+        ServerPlayer player,
+        boolean enabled,
+        int nextId,
+        List<GraveMeta> graves,
+        List<PendingMarker> pendingMarkers
+    ) {
         var next = rawState(player).copy();
         next.putInt(FIELD_FORMAT, FORMAT_VERSION);
         next.putBoolean(FIELD_ENABLED, enabled);
@@ -267,12 +312,77 @@ final class SoulGraves {
             list.add(tag);
         }
         next.put(FIELD_GRAVES, list);
+        if (pendingMarkers.isEmpty()) {
+            next.remove(FIELD_PENDING_MARKERS);
+        } else {
+            var pendingList = new ListTag();
+            for (PendingMarker pm : pendingMarkers) {
+                var ptag = new CompoundTag();
+                ptag.putString(FIELD_DIMENSION, pm.dimension());
+                ptag.putInt(FIELD_X, pm.pos().getX());
+                ptag.putInt(FIELD_Y, pm.pos().getY());
+                ptag.putInt(FIELD_Z, pm.pos().getZ());
+                pendingList.add(ptag);
+            }
+            next.put(FIELD_PENDING_MARKERS, pendingList);
+        }
         GameModes.state(player).put(STATE_KEY, next);
     }
 
     private static void writeState(ServerPlayer player, boolean enabled, int nextId, List<GraveMeta> graves) {
-        putStateInMemory(player, enabled, nextId, graves);
+        putStateInMemory(player, enabled, nextId, graves, readPendingMarkers(player));
         PlayerPersistence.save(player);
+    }
+
+    /** Clears loaded obsolete Soul Lantern markers recorded in player NBT without force-loading chunks. */
+    static void cleanupPendingMarkers(ServerPlayer player) {
+        if (!isCurrentPlayer(player) || !writable(player)) return;
+        List<PendingMarker> pending = readPendingMarkers(player);
+        if (pending.isEmpty()) return;
+        MinecraftServer server = player.level().getServer();
+        if (server == null) return;
+        var kept = new ArrayList<PendingMarker>(pending.size());
+        boolean changed = false;
+        for (PendingMarker pm : pending) {
+            ResourceKey<Level> dimKey = parseDimension(pm.dimension());
+            if (dimKey == null) {
+                changed = true;
+                continue;
+            }
+            ServerLevel markerLevel = server.getLevel(dimKey);
+            if (markerLevel == null || !isLoaded(markerLevel, pm.pos())) {
+                kept.add(pm);
+                continue;
+            }
+            if (!isProtectedMarker(markerLevel, pm.pos())
+                && markerLevel.getBlockState(pm.pos()).is(Blocks.SOUL_LANTERN)) {
+                markerLevel.setBlock(pm.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            }
+            changed = true;
+        }
+        if (changed) {
+            boolean enabled = isEnabled(player);
+            int nextId = rawState(player).getIntOr(FIELD_NEXT_ID, 1);
+            putStateInMemory(player, enabled, nextId, readGraves(player), kept);
+            PlayerPersistence.save(player);
+        }
+    }
+
+    private static void cleanupPendingMarkersInChunk(ServerPlayer player, ServerLevel world, int chunkX, int chunkZ) {
+        if (!isCurrentPlayer(player) || !writable(player)) return;
+        List<PendingMarker> pending = readPendingMarkers(player);
+        if (pending.isEmpty()) return;
+        String dimId = world.dimension().identifier().toString();
+        boolean relevant = false;
+        for (PendingMarker pm : pending) {
+            if (dimId.equals(pm.dimension())
+                && (pm.pos().getX() >> 4) == chunkX
+                && (pm.pos().getZ() >> 4) == chunkZ) {
+                relevant = true;
+                break;
+            }
+        }
+        if (relevant) cleanupPendingMarkers(player);
     }
 
     private static CompoundTag serializeItems(ServerPlayer player, List<ItemStack> stacks) {
@@ -616,14 +726,14 @@ final class SoulGraves {
             return false;
         }
 
-        // Deliver items BEFORE removing the grave, and persist both world drops and player state atomically.
+        // Single-file atomic claim: fill only empty main slots 0..35; leave any remainder in the grave.
+        // Never spawn world ItemEntity overflow drops so inventory, grave state, and pending marker
+        // removals commit together in exactly one PlayerPersistence.save(player).
         Inventory inv = player.getInventory();
         var filledSlots = new ArrayList<Integer>();
         var undelivered = new ArrayList<ItemStack>();
         int deliveredItems = 0;
         int deliveredStacks = 0;
-        int overflowStacks = 0;
-        int overflowItems = 0;
         for (ItemStack stack : items) {
             int emptySlot = -1;
             for (int slot = 0; slot < MAIN_SLOTS; slot++) {
@@ -638,25 +748,28 @@ final class SoulGraves {
                 deliveredStacks++;
                 deliveredItems += stack.getCount();
             } else {
-                var drop = new ItemEntity(level, player.getX(), player.getY() + 0.1, player.getZ(), stack.copy());
-                drop.setDeltaMovement(Vec3.ZERO);
-                drop.setDefaultPickUpDelay();
-                if (level.addFreshEntity(drop)) {
-                    deliveredStacks++;
-                    deliveredItems += stack.getCount();
-                    overflowStacks++;
-                    overflowItems += stack.getCount();
-                } else {
-                    undelivered.add(stack.copy());
-                }
+                undelivered.add(stack.copy());
             }
+        }
+
+        if (deliveredStacks == 0) {
+            CommunityServer.say(player,
+                "Clear at least one inventory slot to reclaim Soul Grave #" + target.id() + ".");
+            return false;
         }
 
         boolean enabled = isEnabled(player);
         int nextId = rawState(player).getIntOr(FIELD_NEXT_ID, target.id() + 1);
         var remaining = new ArrayList<GraveMeta>(graves);
+        var pendingMarkers = new ArrayList<PendingMarker>(readPendingMarkers(player));
         if (undelivered.isEmpty()) {
             remaining.remove(index);
+            if (target.markerPlaced()) {
+                PendingMarker marker = new PendingMarker(target.dimension(), target.pos().immutable());
+                if (!pendingMarkers.contains(marker) && pendingMarkers.size() < MAX_PENDING_MARKERS) {
+                    pendingMarkers.add(marker);
+                }
+            }
         } else {
             CompoundTag remPayload = serializeItems(player, undelivered);
             if (remPayload == null) {
@@ -674,12 +787,7 @@ final class SoulGraves {
                 target.createdMs(), target.tick(), remPayload));
         }
 
-        // Flush dropped overflow entities to disk before deleting or shrinking the player's grave record.
-        if (overflowStacks > 0 && !level.noSave()) {
-            level.save(null, true, false);
-        }
-
-        putStateInMemory(player, enabled, nextId, remaining);
+        putStateInMemory(player, enabled, nextId, remaining, pendingMarkers);
         inv.setChanged();
         player.inventoryMenu.broadcastChanges();
         PlayerPersistence.save(player);
@@ -688,14 +796,8 @@ final class SoulGraves {
             ResourceKey<Level> dimKey = parseDimension(target.dimension());
             if (dimKey != null) {
                 unregisterMarker(player.getUUID(), target.id(), new MarkerKey(dimKey, target.pos()));
-                if (target.markerPlaced()) {
-                    ServerLevel markerLevel = level.getServer().getLevel(dimKey);
-                    if (markerLevel != null && isLoaded(markerLevel, target.pos())
-                        && markerLevel.getBlockState(target.pos()).is(Blocks.SOUL_LANTERN)) {
-                        markerLevel.setBlock(target.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-                    }
-                }
             }
+            cleanupPendingMarkers(player);
         }
 
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
@@ -704,14 +806,12 @@ final class SoulGraves {
             player.getX(), player.getY() + 1.0, player.getZ(),
             10, 0.3, 0.4, 0.3, 0.02);
 
-        String overflowNote = overflowStacks > 0
-            ? " (" + overflowItems + " items in " + overflowStacks + " overflow stacks dropped at your feet.)"
-            : "";
         String keptNote = !undelivered.isEmpty()
-            ? " (" + undelivered.size() + " stacks could not spawn and remain safely in Soul Grave #" + target.id() + ".)"
+            ? " (" + undelivered.size() + " stacks remain safely in Soul Grave #" + target.id()
+                + "; clear inventory slots and claim again.)"
             : "";
         CommunityServer.say(player,
-            "Reclaimed Soul Grave #" + target.id() + ": " + deliveredItems + " items (" + deliveredStacks + " stacks)." + overflowNote + keptNote);
+            "Reclaimed Soul Grave #" + target.id() + ": " + deliveredItems + " items (" + deliveredStacks + " stacks)." + keptNote);
         return true;
     }
 

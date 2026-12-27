@@ -320,18 +320,30 @@ public class SoulGravesGameTests {
                 rp.connection.teleport(deathPos.getX() + 0.5, deathPos.getY(), deathPos.getZ() + 0.5, 0.0F, 0.0F);
                 reconnected.drain();
 
-                // Fill all 36 main slots so reclaimed stacks overflow safely at feet.
+                // Fill all 36 main slots: atomic claim refuses without mutating grave or dropping world entities.
                 for (int slot = 0; slot < 36; slot++) {
                     rp.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 1));
                 }
                 s.clearNewDrops();
                 s.runCommand(rp, "grave claim");
+                c.assertTrue(SoulGraves.readGraves(rp).size() == 1, "Grave #2 preserved intact when all 36 main slots are full");
+                c.assertTrue(s.newDrops().isEmpty(), "Zero world overflow drops spawned when inventory is full");
 
-                c.assertTrue(SoulGraves.readGraves(rp).isEmpty(), "Grave #2 cleared after /grave claim");
-                int droppedAmethyst = s.newDropsOf(Items.AMETHYST_SHARD).stream().mapToInt(e -> e.getItem().getCount()).sum();
-                int droppedCopper = s.newDropsOf(Items.COPPER_INGOT).stream().mapToInt(e -> e.getItem().getCount()).sum();
-                c.assertTrue(droppedAmethyst == 7, "All 7 amethyst shards dropped safely as overflow");
-                c.assertTrue(droppedCopper == 11, "All 11 copper ingots dropped safely as overflow");
+                // Free 1 slot: claims exactly 1 stack atomically and leaves the other safely in Grave #2.
+                rp.getInventory().setItem(0, ItemStack.EMPTY);
+                s.runCommand(rp, "grave claim");
+                c.assertTrue(SoulGraves.readGraves(rp).size() == 1, "Grave #2 kept remaining stack after 1-slot partial claim");
+                c.assertTrue(s.countItem(rp, Items.AMETHYST_SHARD) == 7, "First stack (7 amethyst shards) delivered to slot 0");
+                c.assertTrue(s.countItem(rp, Items.COPPER_INGOT) == 0, "Second stack remains safely in Grave #2");
+                c.assertTrue(s.newDrops().isEmpty(), "Zero world drops spawned on partial claim");
+
+                // Free 1 more slot: completes claim atomically and clears Grave #2.
+                rp.getInventory().setItem(1, ItemStack.EMPTY);
+                s.runCommand(rp, "grave claim");
+                c.assertTrue(SoulGraves.readGraves(rp).isEmpty(), "Grave #2 cleared once final stack reclaimed");
+                c.assertTrue(s.countItem(rp, Items.AMETHYST_SHARD) == 7, "All 7 amethyst shards retained");
+                c.assertTrue(s.countItem(rp, Items.COPPER_INGOT) == 11, "All 11 copper ingots delivered atomically");
+                c.assertTrue(s.newDrops().isEmpty(), "Zero world overflow drops spawned across full claim");
                 s.succeed();
             });
         }));

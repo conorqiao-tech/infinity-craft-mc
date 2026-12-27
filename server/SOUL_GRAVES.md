@@ -31,7 +31,7 @@ Claim your own grave in either of two ways while alive in Survival with no open 
 - **Right-click / tap** the grave's standing Soul Lantern marker (main hand, within reach, loaded, world border, `mayInteract`).
 - **`/grave claim`** within **5 blocks** in the same dimension (Bedrock/iPad fallback; works even if no marker could be placed or if the marker was destroyed by an explosion).
 
-Claiming is atomic: the grave record is removed from `soul_graves_v1`, persisted with `PlayerPersistence.save(player)`, and the marker block is replaced with `AIR` (no drops) **before** items are inserted into empty main slots. Any true overflow stacks drop safely at the player's feet with zero pickup velocity.
+Claiming is single-file atomic: Soul Graves moves only as many stacks as fit into empty main slots (`0..35`), leaves any remaining stacks inside the grave record, queues completed marker removals in `pending_markers`, and writes everything in a single `PlayerPersistence.save(player)` call (never spawning overflow drops into the world). If all 36 main slots are full, the claim is refused with zero state change. Loaded Soul Lantern markers are cleared immediately after the final stack is reclaimed, and unloaded markers are cleaned on `JOIN` / `CHUNK_LOAD` without force-loading chunks.
 
 ### Marker Protection
 Active grave Soul Lanterns are protected from breaking by **both non-owners and owners** via `PlayerBlockBreakEvents.BEFORE` so neither griefers nor owners can destroy graves or farm free Soul Lanterns. Ordinary player-placed Soul Lanterns outside the active marker index behave completely normally.

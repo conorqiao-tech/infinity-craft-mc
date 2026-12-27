@@ -1,10 +1,13 @@
 package dev.convergence;
 
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -16,7 +19,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -59,6 +64,8 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -72,6 +79,7 @@ import net.minecraft.world.phys.Vec3;
  */
 final class MobLantern {
     static final String STATE_KEY = "mob_lantern_v1";
+    static final String LEDGER_ID = "convergence:mob_lantern_ledger";
     static final int FORMAT_VERSION = 1;
     static final String PHASE_CARRIED = "carried";
     static final String PHASE_CAPTURING = "capturing";
@@ -80,6 +88,84 @@ final class MobLantern {
     static final int MAX_OVERLAY_LENGTH = 120;
     static final double MAX_CAPTURE_DIST_SQR = 4.5 * 4.5;
     static final String HELPER_FRIEND_TAG = "convergence_friend";
+
+    private static final Set<UUID> IN_FLIGHT_PLAYERS = new HashSet<>();
+
+    static final class MobLanternLedger extends SavedData {
+        static final SavedDataType<MobLanternLedger> TYPE = new SavedDataType<>(
+            Identifier.parse(LEDGER_ID),
+            MobLanternLedger::new,
+            CompoundTag.CODEC.xmap(MobLanternLedger::fromTag, MobLanternLedger::toTag),
+            null);
+
+        private final Set<UUID> discarded = new LinkedHashSet<>();
+        private final Set<UUID> released = new LinkedHashSet<>();
+
+        MobLanternLedger() {}
+
+        private static MobLanternLedger fromTag(CompoundTag tag) {
+            MobLanternLedger ledger = new MobLanternLedger();
+            if (tag != null) {
+                for (Tag el : tag.getListOrEmpty("discarded")) {
+                    if (el instanceof StringTag st) {
+                        UUID id = parseUuid(st.value());
+                        if (id != null) ledger.discarded.add(id);
+                    }
+                }
+                for (Tag el : tag.getListOrEmpty("released")) {
+                    if (el instanceof StringTag st) {
+                        UUID id = parseUuid(st.value());
+                        if (id != null) ledger.released.add(id);
+                    }
+                }
+            }
+            return ledger;
+        }
+
+        private CompoundTag toTag() {
+            CompoundTag tag = new CompoundTag();
+            ListTag dList = new ListTag();
+            for (UUID id : discarded) dList.add(StringTag.valueOf(id.toString()));
+            ListTag rList = new ListTag();
+            for (UUID id : released) rList.add(StringTag.valueOf(id.toString()));
+            tag.put("discarded", dList);
+            tag.put("released", rList);
+            return tag;
+        }
+
+        boolean isDiscarded(UUID uuid) {
+            return uuid != null && discarded.contains(uuid);
+        }
+
+        boolean isReleased(UUID uuid) {
+            return uuid != null && released.contains(uuid);
+        }
+
+        boolean isKnown(UUID uuid) {
+            return uuid != null && (discarded.contains(uuid) || released.contains(uuid));
+        }
+
+        void markDiscarded(UUID uuid) {
+            if (uuid != null && discarded.add(uuid)) {
+                released.remove(uuid);
+                setDirty();
+            }
+        }
+
+        void markReleased(UUID uuid) {
+            if (uuid != null && !discarded.contains(uuid) && released.add(uuid)) {
+                setDirty();
+            }
+        }
+    }
+
+    private static MobLanternLedger ledger(MinecraftServer server) {
+        return server.overworld().getDataStorage().computeIfAbsent(MobLanternLedger.TYPE);
+    }
+
+    private static void flushLedger(MinecraftServer server) {
+        server.overworld().getDataStorage().saveAndJoin();
+    }
 
     private static final List<String> TRANSIENT_TAGS = List.of(
         "Pos", "Motion", "Rotation", "UUID", "Leash", "Passengers", "FallDistance", "PortalCooldown");
@@ -120,6 +206,7 @@ final class MobLantern {
         String releaseUuid, String releaseDim, int releaseChunkX, int releaseChunkZ) {}
 
     static void register() {
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> IN_FLIGHT_PLAYERS.clear());
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> reconcilePending(handler.player));
         ServerEntityEvents.ENTITY_LOAD.register(MobLantern::onEntityLoad);
         UseEntityCallback.EVENT.register(MobLantern::useEntity);
@@ -228,6 +315,23 @@ final class MobLantern {
         return null;
     }
 
+    private static boolean validateOptionalTransferFields(CompoundTag saved, String prefix) {
+        String uuidKey = prefix + "Uuid";
+        String dimKey = prefix + "Dim";
+        String cxKey = prefix + "ChunkX";
+        String czKey = prefix + "ChunkZ";
+        if (saved.contains(uuidKey) && (!(saved.get(uuidKey) instanceof StringTag)
+            || parseUuid(saved.getStringOr(uuidKey, "")) == null)) {
+            return false;
+        }
+        if (saved.contains(dimKey) && (!(saved.get(dimKey) instanceof StringTag)
+            || parseDimension(saved.getStringOr(dimKey, "")) == null)) {
+            return false;
+        }
+        if (saved.contains(cxKey) && !(saved.get(cxKey) instanceof IntTag)) return false;
+        return !saved.contains(czKey) || saved.get(czKey) instanceof IntTag;
+    }
+
     /** Returns the validated format-1 carried mob, or null if absent or malformed/future format. */
     static CarriedInfo readCarried(ServerPlayer p) {
         CompoundTag root = GameModes.state(p);
@@ -250,12 +354,12 @@ final class MobLantern {
                 return null;
             }
         }
-        if (PHASE_CAPTURING.equals(phase) && !hasTransferFields(saved, "source")) return null;
-        if (PHASE_RELEASING.equals(phase) && !hasTransferFields(saved, "release")) return null;
-        if (saved.contains("sourceUuid") && (!(saved.get("sourceUuid") instanceof StringTag)
-            || parseUuid(saved.getStringOr("sourceUuid", "")) == null)) {
+        // Strictly validate every optional transfer field whenever present, regardless of phase.
+        if (!validateOptionalTransferFields(saved, "source") || !validateOptionalTransferFields(saved, "release")) {
             return null;
         }
+        if (PHASE_CAPTURING.equals(phase) && !hasTransferFields(saved, "source")) return null;
+        if (PHASE_RELEASING.equals(phase) && !hasTransferFields(saved, "release")) return null;
         String mode = saved.getStringOr("mode", "");
         String type = saved.getStringOr("type", "");
         String displayName = sanitize(saved.getStringOr("displayName", ""), MAX_DISPLAY_NAME);
@@ -270,25 +374,22 @@ final class MobLantern {
     }
 
     /**
-     * Reconciles interrupted two-phase capture/release records using only already-loaded chunks.
-     * Returns true when no pending phase remains (either reconciled or nothing pending).
+     * Reconciles interrupted capture/release records strictly against the durable overworld
+     * MobLanternLedger — independent of whether source/release chunks are loaded.
      */
     static boolean reconcilePending(ServerPlayer p) {
-        if (!isCurrentPlayer(p)) return false;
+        if (!isCurrentPlayer(p) || IN_FLIGHT_PLAYERS.contains(p.getUUID())) return false;
         CarriedInfo info = readCarried(p);
         if (info == null || PHASE_CARRIED.equals(info.phase())) return true;
         MinecraftServer server = p.level().getServer();
         if (server == null) return false;
+        ServerLevel overworld = server.overworld();
+        MobLanternLedger state = ledger(server);
         if (PHASE_CAPTURING.equals(info.phase())) {
             UUID sourceUuid = parseUuid(info.sourceUuid());
-            if (findAliveEntity(server, sourceUuid) != null) {
-                GameModes.state(p).remove(STATE_KEY);
-                PlayerPersistence.save(p);
-                return true;
-            }
-            ResourceKey<Level> dimKey = parseDimension(info.sourceDim());
-            ServerLevel sourceLevel = dimKey == null ? null : server.getLevel(dimKey);
-            if (sourceLevel != null && sourceLevel.areEntitiesLoaded(ChunkPos.pack(info.sourceChunkX(), info.sourceChunkZ()))) {
+            if (state.isDiscarded(sourceUuid)) {
+                Entity live = findAliveEntity(server, sourceUuid);
+                if (live != null) live.discard();
                 CompoundTag committed = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
                 committed.putString("phase", PHASE_CARRIED);
                 clearReleaseFields(committed);
@@ -296,34 +397,44 @@ final class MobLantern {
                 PlayerPersistence.save(p);
                 return true;
             }
-            return false;
+            GameModes.state(p).remove(STATE_KEY);
+            PlayerPersistence.save(p);
+            return true;
         }
         if (PHASE_RELEASING.equals(info.phase())) {
             UUID releaseUuid = parseUuid(info.releaseUuid());
-            if (findAliveEntity(server, releaseUuid) != null) {
+            if (state.isReleased(releaseUuid)) {
                 GameModes.state(p).remove(STATE_KEY);
                 PlayerPersistence.save(p);
                 return true;
             }
-            ResourceKey<Level> dimKey = parseDimension(info.releaseDim());
-            ServerLevel releaseLevel = dimKey == null ? null : server.getLevel(dimKey);
-            if (releaseLevel != null && releaseLevel.areEntitiesLoaded(ChunkPos.pack(info.releaseChunkX(), info.releaseChunkZ()))) {
-                CompoundTag reverted = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
-                reverted.putString("phase", PHASE_CARRIED);
-                clearReleaseFields(reverted);
-                GameModes.state(p).put(STATE_KEY, reverted);
-                PlayerPersistence.save(p);
-                return true;
-            }
-            return false;
+            if (overworld.noSave()) return false;
+            // Fence off any half-flushed world copy before reverting the player's carrier record.
+            state.markDiscarded(releaseUuid);
+            flushLedger(server);
+            Entity live = findAliveEntity(server, releaseUuid);
+            if (live != null) live.discard();
+            CompoundTag reverted = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
+            reverted.putString("phase", PHASE_CARRIED);
+            clearReleaseFields(reverted);
+            GameModes.state(p).put(STATE_KEY, reverted);
+            PlayerPersistence.save(p);
+            return true;
         }
         return false;
     }
 
     private static void onEntityLoad(Entity entity, ServerLevel world) {
-        if (entity == null || !entity.isAlive() || entity.isRemoved() || world.getServer() == null) return;
-        String idStr = entity.getUUID().toString();
-        for (ServerPlayer player : List.copyOf(world.getServer().getPlayerList().getPlayers())) {
+        if (entity == null || entity.isRemoved() || world.getServer() == null) return;
+        MinecraftServer server = world.getServer();
+        UUID entityId = entity.getUUID();
+        if (ledger(server).isDiscarded(entityId)) {
+            entity.discard();
+            return;
+        }
+        String idStr = entityId.toString();
+        for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) {
+            if (IN_FLIGHT_PLAYERS.contains(player.getUUID())) continue;
             CarriedInfo info = readCarried(player);
             if (info == null) continue;
             if ((PHASE_CAPTURING.equals(info.phase()) && idStr.equals(info.sourceUuid()))
@@ -541,6 +652,11 @@ final class MobLantern {
             return false;
         }
         ServerLevel level = p.level();
+        MinecraftServer server = level.getServer();
+        if (server == null || level.noSave() || server.overworld().noSave()) {
+            overlay(p, "World saving is disabled right now; mob carrier capture is paused.");
+            return false;
+        }
         if (entity == null || entity.level() != level) {
             overlay(p, "That mob is no longer available.");
             return false;
@@ -595,6 +711,7 @@ final class MobLantern {
             return false;
         }
 
+        UUID sourceUuid = entity.getUUID();
         CompoundTag carrier = new CompoundTag();
         carrier.putInt("format", FORMAT_VERSION);
         carrier.putString("phase", PHASE_CAPTURING);
@@ -602,23 +719,28 @@ final class MobLantern {
         carrier.putString("type", typeId);
         carrier.putString("displayName", displayName);
         carrier.put("entityTag", entityTag);
-        carrier.putString("sourceUuid", entity.getUUID().toString());
+        carrier.putString("sourceUuid", sourceUuid.toString());
         carrier.putString("sourceDim", level.dimension().identifier().toString());
         carrier.putInt("sourceChunkX", pos.getX() >> 4);
         carrier.putInt("sourceChunkZ", pos.getZ() >> 4);
 
-        // Two-phase capture: durably journal intent before discarding, flush world, then commit carried.
-        GameModes.state(p).put(STATE_KEY, carrier);
-        PlayerPersistence.save(p);
+        // Single commit point via MobLanternLedger (flushed synchronously via saveAndJoin).
         Vec3 fx = entity.position();
-        entity.discard();
-        if (!level.noSave()) {
+        IN_FLIGHT_PLAYERS.add(p.getUUID());
+        try {
+            GameModes.state(p).put(STATE_KEY, carrier);
+            PlayerPersistence.save(p);
+            ledger(server).markDiscarded(sourceUuid);
+            flushLedger(server);
+            entity.discard();
             level.save(null, true, false);
+            CompoundTag committed = carrier.copy();
+            committed.putString("phase", PHASE_CARRIED);
+            GameModes.state(p).put(STATE_KEY, committed);
+            PlayerPersistence.save(p);
+        } finally {
+            IN_FLIGHT_PLAYERS.remove(p.getUUID());
         }
-        CompoundTag committed = carrier.copy();
-        committed.putString("phase", PHASE_CARRIED);
-        GameModes.state(p).put(STATE_KEY, committed);
-        PlayerPersistence.save(p);
 
         playEffects(level, fx, 1.25F);
         overlay(p, "Captured " + displayName + " • /carrier release");
@@ -742,12 +864,17 @@ final class MobLantern {
             return false;
         }
 
-        UUID sourceUuid = parseUuid(info.sourceUuid());
         MinecraftServer server = level.getServer();
+        if (server == null || level.noSave() || server.overworld().noSave()) {
+            overlay(p, "World saving is disabled right now; mob carrier release is paused.");
+            return false;
+        }
+        MobLanternLedger state = ledger(server);
+        UUID sourceUuid = parseUuid(info.sourceUuid());
         UUID freshId;
         do {
             freshId = UUID.randomUUID();
-        } while (freshId.equals(sourceUuid) || findAliveEntity(server, freshId) != null);
+        } while (freshId.equals(sourceUuid) || state.isKnown(freshId) || findAliveEntity(server, freshId) != null);
         rebuilt.setUUID(freshId);
         rebuilt.snapTo(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, p.getYRot(), 0.0F);
 
@@ -756,31 +883,36 @@ final class MobLantern {
             return false;
         }
 
-        // Two-phase release: durably journal fresh release UUID before spawning, flush world, then clear.
+        // Single commit point via MobLanternLedger: entity is flushed BEFORE markReleased hits disk.
         CompoundTag releasing = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
         releasing.putString("phase", PHASE_RELEASING);
         releasing.putString("releaseUuid", freshId.toString());
         releasing.putString("releaseDim", level.dimension().identifier().toString());
         releasing.putInt("releaseChunkX", feet.getX() >> 4);
         releasing.putInt("releaseChunkZ", feet.getZ() >> 4);
-        GameModes.state(p).put(STATE_KEY, releasing);
-        PlayerPersistence.save(p);
-
-        if (!level.addFreshEntity(rebuilt)) {
-            CompoundTag reverted = releasing.copy();
-            reverted.putString("phase", PHASE_CARRIED);
-            clearReleaseFields(reverted);
-            GameModes.state(p).put(STATE_KEY, reverted);
+        IN_FLIGHT_PLAYERS.add(p.getUUID());
+        try {
+            GameModes.state(p).put(STATE_KEY, releasing);
             PlayerPersistence.save(p);
-            overlay(p, "Could not place " + info.displayName() + "; data preserved.");
-            return false;
-        }
 
-        if (!level.noSave()) {
+            if (!level.addFreshEntity(rebuilt)) {
+                CompoundTag reverted = releasing.copy();
+                reverted.putString("phase", PHASE_CARRIED);
+                clearReleaseFields(reverted);
+                GameModes.state(p).put(STATE_KEY, reverted);
+                PlayerPersistence.save(p);
+                overlay(p, "Could not place " + info.displayName() + "; data preserved.");
+                return false;
+            }
+
             level.save(null, true, false);
+            state.markReleased(freshId);
+            flushLedger(server);
+            GameModes.state(p).remove(STATE_KEY);
+            PlayerPersistence.save(p);
+        } finally {
+            IN_FLIGHT_PLAYERS.remove(p.getUUID());
         }
-        GameModes.state(p).remove(STATE_KEY);
-        PlayerPersistence.save(p);
 
         playEffects(level, rebuilt.position(), 0.95F);
         overlay(p, "Released " + info.displayName());
