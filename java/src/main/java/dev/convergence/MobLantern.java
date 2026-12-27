@@ -13,7 +13,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -22,6 +21,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -39,7 +39,11 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -139,9 +143,68 @@ final class MobLantern {
             return true;
         }
 
+        private static boolean readUuidList(CompoundTag tag, String key, Set<UUID> out) {
+            if (!(tag.get(key) instanceof ListTag list)) return false;
+            for (Tag el : list) {
+                if (!(el instanceof StringTag st)) return false;
+                UUID id = parseUuid(st.value());
+                if (id == null) return false;
+                out.add(id);
+            }
+            return true;
+        }
+
+        private static MobLanternLedger loadLegacyAndMigrate(Path file, Path legacy) {
+            if (!Files.isRegularFile(legacy)) return new MobLanternLedger(file, true);
+            try {
+                CompoundTag root = NbtIo.readCompressed(legacy, NbtAccounter.create(8L * 1024L * 1024L));
+                CompoundTag data = root == null ? null : root.getCompound("data").orElse(null);
+                if (data == null || data.isEmpty()) return new MobLanternLedger(file, true);
+                MobLanternLedger ledger = new MobLanternLedger(file, false);
+                if (data.contains("format")) {
+                    if (!(data.get("format") instanceof IntTag) || data.getIntOr("format", 0) != LEDGER_FORMAT) {
+                        return new MobLanternLedger(file, true);
+                    }
+                    if (!readUuidList(data, "discarded", ledger.discarded)
+                        || !readUuidList(data, "released", ledger.released)
+                        || !readUuidList(data, "pendingReleases", ledger.pendingReleases)) {
+                        return new MobLanternLedger(file, true);
+                    }
+                } else {
+                    if (!readUuidList(data, "discarded", ledger.discarded)
+                        || !readUuidList(data, "released", ledger.released)) {
+                        return new MobLanternLedger(file, true);
+                    }
+                    if (data.contains("pendingReleases") && !readUuidList(data, "pendingReleases", ledger.pendingReleases)) {
+                        return new MobLanternLedger(file, true);
+                    }
+                }
+                ledger.saveSync(ledger.discarded, ledger.released, ledger.pendingReleases);
+                return ledger;
+            } catch (Exception ex) {
+                return new MobLanternLedger(file, true);
+            }
+        }
+
         static MobLanternLedger load(Path file) {
             if (file == null) return new MobLanternLedger(null, true);
-            if (!Files.exists(file)) {
+            boolean exists = Files.exists(file);
+            boolean notExists = Files.notExists(file);
+            if (!exists && !notExists) {
+                return new MobLanternLedger(file, true);
+            }
+            if (notExists) {
+                Path parent = file.toAbsolutePath().getParent();
+                if (parent == null) return new MobLanternLedger(file, true);
+                Path legacy = parent.resolve("convergence").resolve("mob_lantern_ledger.dat");
+                boolean legacyExists = Files.exists(legacy);
+                boolean legacyNotExists = Files.notExists(legacy);
+                if (!legacyExists && !legacyNotExists) {
+                    return new MobLanternLedger(file, true);
+                }
+                if (legacyExists) {
+                    return loadLegacyAndMigrate(file, legacy);
+                }
                 return new MobLanternLedger(file, false);
             }
             if (!Files.isRegularFile(file)) {
@@ -244,15 +307,12 @@ final class MobLantern {
                     }
                     ch.force(true);
                 }
-                try {
-                    Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException ex) {
-                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-                }
-                try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
-                    dir.force(true);
-                } catch (IOException ignored) {
-                    // Directory fsync may be unsupported on some virtual filesystems.
+                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+                if (!isWindows) {
+                    try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
+                        dir.force(true);
+                    }
                 }
             } finally {
                 try {
@@ -856,20 +916,6 @@ final class MobLantern {
             overlay(p, "Hold a plain Lantern to capture a mob.");
             return false;
         }
-        reconcilePending(p);
-        if (hasSavedEntry(p)) {
-            if (!writable(p)) {
-                overlay(p, "Saved carrier data needs host review; data preserved.");
-            } else {
-                CarriedInfo existing = readCarried(p);
-                if (existing != null && !PHASE_CARRIED.equals(existing.phase())) {
-                    overlay(p, "Previous carrier transfer is finishing; visit that chunk first.");
-                } else {
-                    overlay(p, "Already carrying " + (existing == null ? "a mob" : existing.displayName()) + " • /carrier release");
-                }
-            }
-            return false;
-        }
         ServerLevel level = p.level();
         MinecraftServer server = level.getServer();
         if (server == null || level.noSave() || server.overworld().noSave()) {
@@ -883,6 +929,20 @@ final class MobLantern {
         MobLanternLedger state = ledger(server);
         if (state.isCorrupt()) {
             overlay(p, "Mob carrier ledger needs host review; capture paused to protect data.");
+            return false;
+        }
+        reconcilePending(p);
+        if (hasSavedEntry(p)) {
+            if (!writable(p)) {
+                overlay(p, "Saved carrier data needs host review; data preserved.");
+            } else {
+                CarriedInfo existing = readCarried(p);
+                if (existing != null && !PHASE_CARRIED.equals(existing.phase())) {
+                    overlay(p, "Previous carrier transfer is finishing; visit that chunk first.");
+                } else {
+                    overlay(p, "Already carrying " + (existing == null ? "a mob" : existing.displayName()) + " • /carrier release");
+                }
+            }
             return false;
         }
         if (entity == null || entity.level() != level) {
@@ -1056,6 +1116,20 @@ final class MobLantern {
             overlay(p, "You are not carrying a mob.");
             return false;
         }
+        MinecraftServer server = level.getServer();
+        if (server == null || level.noSave() || server.overworld().noSave()) {
+            overlay(p, "World saving is disabled right now; mob carrier release is paused.");
+            return false;
+        }
+        if (isOnCooldown(p, server)) {
+            overlay(p, "Wait a moment before using the mob carrier again.");
+            return false;
+        }
+        MobLanternLedger state = ledger(server);
+        if (state.isCorrupt()) {
+            overlay(p, "Mob carrier ledger needs host review; release paused to protect data.");
+            return false;
+        }
         reconcilePending(p);
         if (!hasSavedEntry(p)) {
             overlay(p, "Previous transfer rolled back; no mob is carried.");
@@ -1107,20 +1181,6 @@ final class MobLantern {
             return false;
         }
 
-        MinecraftServer server = level.getServer();
-        if (server == null || level.noSave() || server.overworld().noSave()) {
-            overlay(p, "World saving is disabled right now; mob carrier release is paused.");
-            return false;
-        }
-        if (isOnCooldown(p, server)) {
-            overlay(p, "Wait a moment before using the mob carrier again.");
-            return false;
-        }
-        MobLanternLedger state = ledger(server);
-        if (state.isCorrupt()) {
-            overlay(p, "Mob carrier ledger needs host review; release paused to protect data.");
-            return false;
-        }
         UUID sourceUuid = parseUuid(info.sourceUuid());
         UUID freshId;
         do {
@@ -1217,6 +1277,20 @@ final class MobLantern {
             overlay(p, "You are not carrying a mob.");
             return 0;
         }
+        ServerLevel level = p.level();
+        MinecraftServer server = level.getServer();
+        if (server == null || level.noSave() || server.overworld().noSave()) {
+            overlay(p, "World saving is disabled right now; mob carrier release is paused.");
+            return 0;
+        }
+        if (isOnCooldown(p, server)) {
+            overlay(p, "Wait a moment before using the mob carrier again.");
+            return 0;
+        }
+        if (ledger(server).isCorrupt()) {
+            overlay(p, "Mob carrier ledger needs host review; release paused to protect data.");
+            return 0;
+        }
         reconcilePending(p);
         if (!hasSavedEntry(p)) {
             overlay(p, "Previous transfer rolled back; no mob is carried.");
@@ -1234,20 +1308,6 @@ final class MobLantern {
         GameModes.Mode currentMode = safeCurrentMode(p);
         if (currentMode == null || !isAllowedModeName(info.mode()) || !info.mode().equals(currentMode.name())) {
             overlay(p, "Captured in " + info.mode() + "; switch back to release.");
-            return 0;
-        }
-        ServerLevel level = p.level();
-        MinecraftServer server = level.getServer();
-        if (server == null || level.noSave() || server.overworld().noSave()) {
-            overlay(p, "World saving is disabled right now; mob carrier release is paused.");
-            return 0;
-        }
-        if (isOnCooldown(p, server)) {
-            overlay(p, "Wait a moment before using the mob carrier again.");
-            return 0;
-        }
-        if (ledger(server).isCorrupt()) {
-            overlay(p, "Mob carrier ledger needs host review; release paused to protect data.");
             return 0;
         }
         Direction facing = p.getDirection();

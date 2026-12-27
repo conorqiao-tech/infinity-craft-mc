@@ -115,12 +115,16 @@ final class XpVault {
         return 7 + level * 2;
     }
 
+    static long xpForLevelLong(long level) {
+        if (level <= 0L) return 0L;
+        if (level >= 1_000_000_000L) return Long.MAX_VALUE;
+        if (level <= 16L) return level * level + 6L * level;
+        if (level <= 31L) return (5L * level * level - 81L * level + 720L) / 2L;
+        return (9L * level * level - 325L * level + 4440L) / 2L;
+    }
+
     static long xpForLevelLong(int level) {
-        if (level <= 0) return 0L;
-        long l = level;
-        if (l <= 16L) return l * l + 6L * l;
-        if (l <= 31L) return (5L * l * l - 81L * l + 720L) / 2L;
-        return (9L * l * l - 325L * l + 4440L) / 2L;
+        return xpForLevelLong((long) level);
     }
 
     static int xpForLevel(int level) {
@@ -339,7 +343,7 @@ final class XpVault {
             "Free vault space: " + Math.max(0L, (long) MAX_XP - stored) + " XP");
         CreativeStudio.icon(chest, WITHDRAW_LEVEL, Items.GOLD_INGOT, "Withdraw 1 Level",
             "Moves XP needed to reach the next level.",
-            "Needed: " + Math.max(0L, xpForLevelLong(Math.max(0, p.experienceLevel) + 1) - playerXp) + " XP");
+            "Needed: " + Math.max(0L, xpForLevelLong((long) Math.max(0, p.experienceLevel) + 1L) - playerXp) + " XP");
         CreativeStudio.icon(chest, BALANCE, Items.EXPERIENCE_BOTTLE, modeLabel(mode) + " XP Vault",
             "Stored: " + stored + " / " + MAX_XP + " XP (~Lv " + storedLevel + ")",
             "On you: " + playerXp + " XP (Lv " + p.experienceLevel + ")",
@@ -534,7 +538,7 @@ final class XpVault {
         if (stored <= 0) return new MoveResult(Outcome.VAULT_EMPTY, 0, 0);
         int playerXp = totalXp(p);
         int level = Math.max(0, p.experienceLevel);
-        long needed = Math.max(1L, xpForLevelLong(level + 1) - playerXp);
+        long needed = Math.max(1L, xpForLevelLong((long) level + 1L) - playerXp);
         int moved = (int) Math.min(Math.min(needed, (long) stored), (long) Integer.MAX_VALUE - playerXp);
         if (moved <= 0) return new MoveResult(Outcome.REFUSED, 0, stored);
         int nextBalance = (int) Math.clamp((long) stored - moved, 0L, MAX_XP);
