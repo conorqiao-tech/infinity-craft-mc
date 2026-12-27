@@ -101,6 +101,8 @@ import net.minecraft.world.phys.Vec3;
 final class MobLantern {
     static final String STATE_KEY = "mob_lantern_v1";
     static final String LEDGER_FILE = "infinity_mob_lantern_ledger.json";
+    static final String LEDGER_MIGRATED_FILE = "infinity_mob_lantern_ledger.migrated";
+    static final long LEGACY_NBT_LIMIT_BYTES = 64L * 1024L * 1024L;
     static final int FORMAT_VERSION = 1;
     static final int ACTION_COOLDOWN_TICKS = 20;
     static final String PHASE_CARRIED = "carried";
@@ -168,32 +170,106 @@ final class MobLantern {
             return !exists && notExists;
         }
 
-        private static MobLanternLedger loadLegacyAndMigrate(Path file, Path legacy) {
-            if (!Files.isRegularFile(legacy, LinkOption.NOFOLLOW_LINKS)) return new MobLanternLedger(file, true);
+        static boolean isWindowsOsName(String osName) {
+            return osName != null && osName.toLowerCase(Locale.ROOT).startsWith("windows");
+        }
+
+        static boolean isWindowsHost() {
+            return isWindowsOsName(System.getProperty("os.name", ""));
+        }
+
+        static Path migratedMarker(Path file) {
+            Path parent = file.toAbsolutePath().getParent();
+            return parent == null ? null : parent.resolve(LEDGER_MIGRATED_FILE);
+        }
+
+        private static void fsyncFileAndParent(Path file) throws IOException {
+            if (isWindowsHost()) return;
+            try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                ch.force(true);
+            }
+            Path parent = file.toAbsolutePath().getParent();
+            if (parent != null) {
+                try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
+                    dir.force(true);
+                }
+            }
+        }
+
+        private static void writeMigratedMarker(Path marker) throws IOException {
+            Path parent = marker.toAbsolutePath().getParent();
+            if (parent == null) {
+                throw new IOException("Mob lantern migrated marker parent directory is missing.");
+            }
+            Files.createDirectories(parent);
+            Path tmp = Files.createTempFile(parent, "infinity_mob_lantern_ledger-migrated-", ".tmp");
             try {
-                CompoundTag root = NbtIo.readCompressed(legacy, NbtAccounter.create(8L * 1024L * 1024L));
-                CompoundTag data = root == null ? null : root.getCompound("data").orElse(null);
-                if (data == null || data.isEmpty()) return new MobLanternLedger(file, true);
+                try (FileChannel ch = FileChannel.open(
+                    tmp,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    LinkOption.NOFOLLOW_LINKS
+                )) {
+                    ByteBuffer buf = ByteBuffer.wrap("1\n".getBytes(StandardCharsets.UTF_8));
+                    while (buf.hasRemaining()) {
+                        ch.write(buf);
+                    }
+                    ch.force(true);
+                }
+                Files.move(tmp, marker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                if (!isWindowsHost()) {
+                    try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
+                        dir.force(true);
+                    }
+                }
+            } finally {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+
+        private static boolean readLegacyFile(Path legacy, MobLanternLedger ledger) throws IOException {
+            if (!Files.isRegularFile(legacy, LinkOption.NOFOLLOW_LINKS)) return false;
+            CompoundTag root = NbtIo.readCompressed(legacy, NbtAccounter.create(LEGACY_NBT_LIMIT_BYTES));
+            CompoundTag data = root == null ? null : root.getCompound("data").orElse(null);
+            if (data == null || data.isEmpty()) return false;
+            if (data.contains("format")) {
+                if (!(data.get("format") instanceof IntTag) || data.getIntOr("format", 0) != LEDGER_FORMAT) {
+                    return false;
+                }
+                return readUuidList(data, "discarded", ledger.discarded)
+                    && readUuidList(data, "released", ledger.released)
+                    && readUuidList(data, "pendingReleases", ledger.pendingReleases);
+            }
+            if (!readUuidList(data, "discarded", ledger.discarded)
+                || !readUuidList(data, "released", ledger.released)) {
+                return false;
+            }
+            return !data.contains("pendingReleases")
+                || readUuidList(data, "pendingReleases", ledger.pendingReleases);
+        }
+
+        private static MobLanternLedger loadLegacyAndMigrate(Path file, Path marker, Path... candidates) {
+            try {
                 MobLanternLedger ledger = new MobLanternLedger(file, false);
-                if (data.contains("format")) {
-                    if (!(data.get("format") instanceof IntTag) || data.getIntOr("format", 0) != LEDGER_FORMAT) {
-                        return new MobLanternLedger(file, true);
-                    }
-                    if (!readUuidList(data, "discarded", ledger.discarded)
-                        || !readUuidList(data, "released", ledger.released)
-                        || !readUuidList(data, "pendingReleases", ledger.pendingReleases)) {
-                        return new MobLanternLedger(file, true);
-                    }
-                } else {
-                    if (!readUuidList(data, "discarded", ledger.discarded)
-                        || !readUuidList(data, "released", ledger.released)) {
-                        return new MobLanternLedger(file, true);
-                    }
-                    if (data.contains("pendingReleases") && !readUuidList(data, "pendingReleases", ledger.pendingReleases)) {
+                for (Path legacy : candidates) {
+                    if (legacy == null || isConfirmedAbsent(legacy)) continue;
+                    if (!readLegacyFile(legacy, ledger)) {
                         return new MobLanternLedger(file, true);
                     }
                 }
                 ledger.saveSync(ledger.discarded, ledger.released, ledger.pendingReleases);
+                if (marker == null) {
+                    ledger.corrupt = true;
+                    return ledger;
+                }
+                try {
+                    writeMigratedMarker(marker);
+                } catch (IOException markerEx) {
+                    ledger.corrupt = true;
+                }
                 return ledger;
             } catch (Exception ex) {
                 return new MobLanternLedger(file, true);
@@ -202,12 +278,26 @@ final class MobLantern {
 
         static MobLanternLedger load(Path file) {
             if (file == null) return new MobLanternLedger(null, true);
+            Path parent = file.toAbsolutePath().getParent();
+            Path worldRoot = parent == null ? null : parent.getParent();
+            return load(file, worldRoot);
+        }
+
+        static MobLanternLedger load(Path file, Path worldRoot) {
+            if (file == null) return new MobLanternLedger(null, true);
+            Path parent = file.toAbsolutePath().getParent();
+            if (parent == null) return new MobLanternLedger(file, true);
+            Path marker = parent.resolve(LEDGER_MIGRATED_FILE);
             if (isConfirmedAbsent(file)) {
-                Path parent = file.toAbsolutePath().getParent();
-                if (parent == null) return new MobLanternLedger(file, true);
-                Path legacy = parent.resolve("convergence").resolve("mob_lantern_ledger.dat");
-                if (!isConfirmedAbsent(legacy)) {
-                    return loadLegacyAndMigrate(file, legacy);
+                if (!isConfirmedAbsent(marker)) {
+                    return new MobLanternLedger(file, true);
+                }
+                Path legacyOverworld = worldRoot == null ? null
+                    : worldRoot.resolve("dimensions").resolve("minecraft").resolve("overworld")
+                        .resolve("data").resolve("convergence").resolve("mob_lantern_ledger.dat");
+                Path legacyRoot = parent.resolve("convergence").resolve("mob_lantern_ledger.dat");
+                if ((legacyOverworld != null && !isConfirmedAbsent(legacyOverworld)) || !isConfirmedAbsent(legacyRoot)) {
+                    return loadLegacyAndMigrate(file, marker, legacyOverworld, legacyRoot);
                 }
                 return new MobLanternLedger(file, false);
             }
@@ -215,6 +305,7 @@ final class MobLantern {
                 return new MobLanternLedger(file, true);
             }
             try {
+                fsyncFileAndParent(file);
                 byte[] raw = Files.readAllBytes(file);
                 String text = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
@@ -304,7 +395,12 @@ final class MobLantern {
             Files.createDirectories(parent);
             Path tmp = Files.createTempFile(parent, "infinity_mob_lantern_ledger-", ".tmp");
             try {
-                try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                try (FileChannel ch = FileChannel.open(
+                    tmp,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    LinkOption.NOFOLLOW_LINKS
+                )) {
                     ByteBuffer buf = ByteBuffer.wrap(bytes);
                     while (buf.hasRemaining()) {
                         ch.write(buf);
@@ -312,8 +408,7 @@ final class MobLantern {
                     ch.force(true);
                 }
                 Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
-                if (!isWindows) {
+                if (!isWindowsHost()) {
                     try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
                         dir.force(true);
                     } catch (IOException dirEx) {
@@ -417,7 +512,35 @@ final class MobLantern {
     private static MobLanternLedger ledger(MinecraftServer server) {
         return LEDGERS.computeIfAbsent(
             server,
-            s -> MobLanternLedger.load(s.getWorldPath(LevelResource.ROOT).resolve("data").resolve(LEDGER_FILE)));
+            s -> {
+                Path worldRoot = s.getWorldPath(LevelResource.ROOT);
+                return MobLanternLedger.load(worldRoot.resolve("data").resolve(LEDGER_FILE), worldRoot);
+            });
+    }
+
+    static void saveCarrierStateVerified(ServerPlayer p, CompoundTag expectedCarrier) throws IOException {
+        MinecraftServer server = p.level().getServer();
+        if (server == null) {
+            throw new IOException("Server unavailable during carrier player save verification.");
+        }
+        PlayerPersistence.save(p);
+        Path playerFile = server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID() + ".dat");
+        if (Files.isSymbolicLink(playerFile) || !Files.isRegularFile(playerFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Player data file missing or unsafe after carrier save.");
+        }
+        CompoundTag saved = NbtIo.readCompressed(playerFile, NbtAccounter.create(LEGACY_NBT_LIMIT_BYTES));
+        CompoundTag modes = saved == null ? null : saved.getCompound("InfinityModes").orElse(null);
+        if (expectedCarrier == null) {
+            if (modes != null && modes.contains(STATE_KEY)) {
+                throw new IOException("Carrier state remained on disk after clear.");
+            }
+        } else {
+            CompoundTag diskCarrier = modes == null ? null : modes.getCompound(STATE_KEY).orElse(null);
+            if (diskCarrier == null || !expectedCarrier.equals(diskCarrier)) {
+                throw new IOException("Carrier state on disk did not match expected state.");
+            }
+        }
+        MobLanternLedger.fsyncFileAndParent(playerFile);
     }
 
     static void resetCooldownForTest(UUID playerId) {
@@ -1047,7 +1170,7 @@ final class MobLantern {
         try {
             level.save(null, true, false);
             GameModes.state(p).put(STATE_KEY, carrier);
-            PlayerPersistence.save(p);
+            saveCarrierStateVerified(p, carrier);
             state.markDiscarded(sourceUuid);
             discardedCommitted = true;
             entity.discard();
@@ -1234,7 +1357,7 @@ final class MobLantern {
         boolean releasedCommitted = false;
         try {
             GameModes.state(p).put(STATE_KEY, releasing);
-            PlayerPersistence.save(p);
+            saveCarrierStateVerified(p, releasing);
             state.markPendingRelease(freshId);
             addAttempted = true;
 

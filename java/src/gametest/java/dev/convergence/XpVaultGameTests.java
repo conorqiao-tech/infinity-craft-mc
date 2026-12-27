@@ -685,6 +685,22 @@ public class XpVaultGameTests {
             c.assertFalse(clean.contains("\u00A7") || clean.contains("\n") || clean.contains("\u0007"),
                 "Formatting and control characters stripped");
 
+            // Extreme-level saturation checks (R11).
+            c.assertTrue(XpVault.xpForLevelLong(-5L) == 0L, "Negative level returns 0L");
+            c.assertTrue(XpVault.xpNeededForNextLevelLong(Integer.MAX_VALUE) == Long.MAX_VALUE,
+                "Extreme xpNeededForNextLevelLong saturates to Long.MAX_VALUE");
+            c.assertValueEqual(XpVault.xpNeededForNextLevel(Integer.MAX_VALUE), Integer.MAX_VALUE,
+                "Extreme xpNeededForNextLevel clamps to Integer.MAX_VALUE");
+            p.experienceLevel = 1_000_000_000;
+            p.experienceProgress = 0.5F;
+            c.assertValueEqual(XpVault.totalXp(p), Integer.MAX_VALUE,
+                "totalXp saturates cleanly at level 1_000_000_000 (0.5 progress)");
+            p.experienceLevel = Integer.MAX_VALUE;
+            p.experienceProgress = 1.0F;
+            c.assertValueEqual(XpVault.totalXp(p), Integer.MAX_VALUE,
+                "totalXp saturates cleanly at Integer.MAX_VALUE level (1.0 progress)");
+            XpVault.setTotalXp(p, 0);
+
             s.succeed();
         });
     }

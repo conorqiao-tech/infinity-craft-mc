@@ -1,5 +1,8 @@
 package dev.convergence;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,6 +15,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -41,6 +47,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -210,6 +217,7 @@ public class MobLanternGameTests {
             c.assertValueEqual(afterCmd.size(), 1, "Exactly one villager exists after /carrier release");
             s.tracked.add(afterCmd.getFirst());
             c.assertFalse(afterCmd.getFirst().getUUID().equals(secondOldUuid), "/carrier release assigns a fresh UUID");
+            c.assertFalse(afterCmd.getFirst().getUUID().equals(oldUuid), "Recapture-release assigns UUID distinct from original");
             s.succeed();
         }));
     }
@@ -442,6 +450,112 @@ public class MobLanternGameTests {
                 c.assertValueEqual(afterFuture.getStringOr("futureKey", ""), "keep_me", "Future key preserved");
                 s.succeed();
             });
+        }));
+    }
+
+    @GameTest(maxTicks = 400)
+    public void r11LedgerMigrationWindowsCheckAndVerifiedPlayerSave(GameTestHelper c) {
+        NativeSessionFixture.startSerialized(c, () -> new Scenario(c, s -> {
+            // (a) Windows os.name normalization checks.
+            c.assertTrue(MobLantern.MobLanternLedger.isWindowsOsName("Windows 11"), "Windows 11 detected");
+            c.assertTrue(MobLantern.MobLanternLedger.isWindowsOsName("Windows Server 2025"), "Windows Server 2025 detected");
+            c.assertTrue(MobLantern.MobLanternLedger.isWindowsOsName("windows"), "lowercase windows detected");
+            c.assertFalse(MobLantern.MobLanternLedger.isWindowsOsName("Darwin"), "Darwin is not Windows");
+            c.assertFalse(MobLantern.MobLanternLedger.isWindowsOsName("Mac OS X"), "Mac OS X is not Windows");
+            c.assertFalse(MobLantern.MobLanternLedger.isWindowsOsName("Linux"), "Linux is not Windows");
+            c.assertFalse(MobLantern.MobLanternLedger.isWindowsOsName(null), "null os.name is not Windows");
+
+            // (b) Legacy migration from MC 26.1+ overworld dimension path + .migrated fail-closed marker.
+            Path tmpWorld = null;
+            try {
+                tmpWorld = Files.createTempDirectory("mob-lantern-r11-");
+                Path legacyDat = tmpWorld.resolve("dimensions").resolve("minecraft").resolve("overworld")
+                    .resolve("data").resolve("convergence").resolve("mob_lantern_ledger.dat");
+                Files.createDirectories(legacyDat.getParent());
+                UUID dId = UUID.randomUUID();
+                UUID rId = UUID.randomUUID();
+                UUID pId = UUID.randomUUID();
+                CompoundTag data = new CompoundTag();
+                data.putInt("format", 1);
+                ListTag dList = new ListTag();
+                dList.add(StringTag.valueOf(dId.toString()));
+                ListTag rList = new ListTag();
+                rList.add(StringTag.valueOf(rId.toString()));
+                ListTag pList = new ListTag();
+                pList.add(StringTag.valueOf(pId.toString()));
+                data.put("discarded", dList);
+                data.put("released", rList);
+                data.put("pendingReleases", pList);
+                CompoundTag root = new CompoundTag();
+                root.put("data", data);
+                NbtIo.writeCompressed(root, legacyDat);
+
+                Path jsonFile = tmpWorld.resolve("data").resolve(MobLantern.LEDGER_FILE);
+                Path markerFile = tmpWorld.resolve("data").resolve(MobLantern.LEDGER_MIGRATED_FILE);
+                MobLantern.MobLanternLedger migrated = MobLantern.MobLanternLedger.load(jsonFile, tmpWorld);
+                c.assertFalse(migrated.isCorrupt(), "Legacy overworld ledger migrates cleanly");
+                c.assertTrue(migrated.isDiscarded(dId), "Migrated discarded UUID retained");
+                c.assertTrue(migrated.isReleased(rId), "Migrated released UUID retained");
+                c.assertTrue(migrated.isPendingRelease(pId), "Migrated pendingRelease UUID retained");
+                c.assertTrue(Files.isRegularFile(legacyDat), "Legacy .dat preserved after migration");
+                c.assertTrue(Files.isRegularFile(jsonFile), "JSON ledger written");
+                c.assertTrue(Files.isRegularFile(markerFile), ".migrated marker written");
+
+                // Deleting JSON while .migrated exists must fail closed (never re-import stale .dat).
+                Files.delete(jsonFile);
+                MobLantern.MobLanternLedger missingAfterMigrate = MobLantern.MobLanternLedger.load(jsonFile, tmpWorld);
+                c.assertTrue(missingAfterMigrate.isCorrupt(), "Deleted JSON with .migrated marker fails closed");
+            } catch (IOException ex) {
+                throw new AssertionError("Failed R11 ledger migration test", ex);
+            } finally {
+                if (tmpWorld != null) {
+                    try (var walk = Files.walk(tmpWorld)) {
+                        walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                            try { Files.deleteIfExists(path); } catch (IOException ignored) {}
+                        });
+                    } catch (IOException ignored) {}
+                }
+            }
+
+            // (c) saveCarrierStateVerified succeeds on real save and throws if player .dat is unreadable.
+            ServerPlayer p = s.survivor("ml_r11save", 2);
+            CompoundTag expected = new CompoundTag();
+            expected.putInt("format", 1);
+            expected.putString("phase", MobLantern.PHASE_CARRIED);
+            expected.putString("mode", "SURVIVAL");
+            expected.putString("type", "minecraft:cow");
+            expected.putString("displayName", "TestCow");
+            CompoundTag entityTag = new CompoundTag();
+            entityTag.putString("id", "minecraft:cow");
+            expected.put("entityTag", entityTag);
+            GameModes.state(p).put(MobLantern.STATE_KEY, expected.copy());
+            try {
+                MobLantern.saveCarrierStateVerified(p, expected);
+            } catch (IOException ex) {
+                throw new AssertionError("saveCarrierStateVerified should succeed for writable player .dat", ex);
+            }
+
+            Path playerFile = s.level.getServer().getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID() + ".dat");
+            Path backupFile = playerFile.resolveSibling(p.getStringUUID() + ".dat.r11bak");
+            boolean failedClosed = false;
+            try {
+                Files.move(playerFile, backupFile);
+                Files.createDirectory(playerFile);
+                try {
+                    MobLantern.saveCarrierStateVerified(p, expected);
+                } catch (IOException expectedFail) {
+                    failedClosed = true;
+                }
+            } catch (IOException ex) {
+                throw new AssertionError("Failed to stage player .dat failure test", ex);
+            } finally {
+                try {
+                    if (Files.isDirectory(playerFile)) Files.delete(playerFile);
+                    if (Files.exists(backupFile)) Files.move(backupFile, playerFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException ignored) {}
+            }
+            c.assertTrue(failedClosed, "saveCarrierStateVerified throws IOException when player .dat is unwritable");
+            s.succeed();
         }));
     }
 }

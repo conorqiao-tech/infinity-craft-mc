@@ -530,6 +530,24 @@ public class SoulGravesGameTests {
 
                 CompoundTag after = GameModes.state(futurePlayer).getCompound(SoulGraves.STATE_KEY).orElseThrow();
                 c.assertTrue(after.equals(futureTag), "Future format=99 compound preserved byte-for-byte");
+
+                // 5. Removed/non-existent dimension entries in pending_markers are pruned without leaking slots.
+                CompoundTag prunedState = new CompoundTag();
+                prunedState.putInt(SoulGraves.FIELD_FORMAT, SoulGraves.FORMAT_VERSION);
+                prunedState.putBoolean(SoulGraves.FIELD_ENABLED, true);
+                prunedState.putInt(SoulGraves.FIELD_NEXT_ID, 2);
+                net.minecraft.nbt.ListTag pendingList = new net.minecraft.nbt.ListTag();
+                CompoundTag removedDimEntry = new CompoundTag();
+                removedDimEntry.putString(SoulGraves.FIELD_DIMENSION, "convergence:removed_dim");
+                removedDimEntry.putInt(SoulGraves.FIELD_X, 0);
+                removedDimEntry.putInt(SoulGraves.FIELD_Y, 64);
+                removedDimEntry.putInt(SoulGraves.FIELD_Z, 0);
+                pendingList.add(removedDimEntry);
+                prunedState.put(SoulGraves.FIELD_PENDING_MARKERS, pendingList);
+                GameModes.state(futurePlayer).put(SoulGraves.STATE_KEY, prunedState);
+                SoulGraves.cleanupPendingMarkers(futurePlayer);
+                c.assertTrue(SoulGraves.readPendingMarkers(futurePlayer).isEmpty(),
+                    "Removed-dimension pending marker entry pruned cleanly");
                 s.succeed();
             });
         }));

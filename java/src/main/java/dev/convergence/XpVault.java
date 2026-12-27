@@ -108,11 +108,16 @@ final class XpVault {
 
     // ---- Exact lossless vanilla XP math (MC 26.4-snapshot-5 Player.getXpNeededForNextLevel) -----
 
+    static long xpNeededForNextLevelLong(long level) {
+        if (level < 0L) return 7L;
+        if (level >= 1_000_000_000L) return Long.MAX_VALUE;
+        if (level >= 30L) return 112L + (level - 30L) * 9L;
+        if (level >= 15L) return 37L + (level - 15L) * 5L;
+        return 7L + level * 2L;
+    }
+
     static int xpNeededForNextLevel(int level) {
-        if (level < 0) return 7;
-        if (level >= 30) return 112 + (level - 30) * 9;
-        if (level >= 15) return 37 + (level - 15) * 5;
-        return 7 + level * 2;
+        return (int) Math.clamp(xpNeededForNextLevelLong((long) level), 1L, Integer.MAX_VALUE);
     }
 
     static long xpForLevelLong(long level) {
@@ -144,9 +149,11 @@ final class XpVault {
 
     static int totalXp(ServerPlayer p) {
         int level = Math.max(0, p.experienceLevel);
-        int needed = xpNeededForNextLevel(level);
+        long base = xpForLevelLong((long) level);
+        long needed = xpNeededForNextLevelLong((long) level);
         float progress = Float.isFinite(p.experienceProgress) ? Math.clamp(p.experienceProgress, 0.0F, 1.0F) : 0.0F;
-        long total = xpForLevelLong(level) + Math.round((double) progress * needed);
+        long partial = Math.max(0L, Math.round((double) progress * (double) needed));
+        long total = base >= Long.MAX_VALUE - partial ? Long.MAX_VALUE : base + partial;
         return (int) Math.clamp(total, 0L, Integer.MAX_VALUE);
     }
 

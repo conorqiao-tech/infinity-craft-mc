@@ -146,7 +146,8 @@ final class SoulGraves {
             rehydratePlayer(handler.player);
             cleanupPendingMarkers(handler.player);
         });
-        ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
+        ServerChunkEvents.CHUNK_LOAD.register((world, chunk, generated) -> {
+            if (generated) return;
             MinecraftServer server = world.getServer();
             if (server == null) return;
             for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) {
@@ -351,7 +352,11 @@ final class SoulGraves {
                 continue;
             }
             ServerLevel markerLevel = server.getLevel(dimKey);
-            if (markerLevel == null || !isLoaded(markerLevel, pm.pos())) {
+            if (markerLevel == null) {
+                changed = true;
+                continue;
+            }
+            if (!isLoaded(markerLevel, pm.pos())) {
                 kept.add(pm);
                 continue;
             }
@@ -808,8 +813,9 @@ final class SoulGraves {
                     } else {
                         ResourceKey<Level> dimKey = parseDimension(target.dimension());
                         ServerLevel markerLevel = dimKey == null ? null : level.getServer().getLevel(dimKey);
+                        final GraveMeta claimed = target;
                         boolean ownedByRemaining = remaining.stream()
-                            .anyMatch(g -> g.markerPlaced() && g.dimension().equals(target.dimension()) && g.pos().equals(target.pos()));
+                            .anyMatch(g -> g.markerPlaced() && g.dimension().equals(claimed.dimension()) && g.pos().equals(claimed.pos()));
                         boolean clearedNow = false;
                         if (ownedByRemaining) {
                             clearedNow = true;
