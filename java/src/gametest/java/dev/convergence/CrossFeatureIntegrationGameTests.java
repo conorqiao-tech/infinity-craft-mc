@@ -924,6 +924,46 @@ public class CrossFeatureIntegrationGameTests {
                                                                     p.stopRiding();
                                                                     boat.discard();
 
+                                        // 1f-g: full-inventory Creative bystander between owner and drop prevents pull & discard.
+                                        NativeSessionFixture.Joined bj = s.join("Bystander_" + Math.abs(ticketSeq), 4);
+                                        ServerPlayer bystander = bj.player;
+                                        GameModes.state(bystander).putBoolean("direct_gear27_creative", true);
+                                        GameModes.state(bystander).putBoolean("gear_crates27_creative", true);
+                                        GameModes.state(bystander).putBoolean("admin_blocks_CREATIVE", true);
+                                        bystander.setGameMode(GameType.CREATIVE);
+                                        GameModes.state(bystander).putString("active", GameModes.Mode.CREATIVE.name());
+                                        for (int bi = 0; bi < 36; bi++) {
+                                            bystander.getInventory().setItem(bi, new ItemStack(Items.COBBLESTONE, 64));
+                                        }
+                                        bystander.teleportTo(creative, p.getX() + 2.0, p.getY(), p.getZ(), Set.of(), 0F, 0F, false);
+                                        s.undo.add(() -> {
+                                            bystander.getInventory().clearContent();
+                                            GameModes.state(bystander).remove("direct_gear27_creative");
+                                            GameModes.state(bystander).remove("gear_crates27_creative");
+                                            GameModes.state(bystander).remove("admin_blocks_CREATIVE");
+                                            GameModes.state(bystander).putString("active", GameModes.Mode.SURVIVAL.name());
+                                            bystander.setGameMode(GameType.SURVIVAL);
+                                            bystander.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                                        });
+                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemEntity bystanderDiamond = new ItemEntity(
+                                            creative, p.getX() + 3.5, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        bystanderDiamond.setNoPickUpDelay();
+                                        bystanderDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(bystanderDiamond), "Bystander test diamond inserted");
+                                        s.spawned.add(bystanderDiamond);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 0,
+                                            "Creative magnet refuses pulling drop through full-inventory Creative bystander");
+                                        c.assertTrue(bystanderDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                            "Drop behind Creative bystander stayed stationary");
+                                        c.assertTrue(!bystanderDiamond.isRemoved() && bystanderDiamond.getItem().getCount() == 1,
+                                            "Drop behind Creative bystander remained conserved alive");
+                                        bystanderDiamond.discard();
+                                        bystander.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                                        bystander.setGameMode(GameType.SURVIVAL);
+                                        GameModes.state(bystander).putString("active", GameModes.Mode.SURVIVAL.name());
+
                                         // 1g. P2-02: no dead zone at 1.50m and long-delayed drop (delay=200) does not reserve slots.
                                         p.getInventory().setItem(35, ItemStack.EMPTY);
                                         ItemMagnet.clearRuntimeStateFor(p.getUUID());

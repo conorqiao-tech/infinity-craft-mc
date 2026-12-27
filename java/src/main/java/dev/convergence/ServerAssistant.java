@@ -399,7 +399,7 @@ public final class ServerAssistant {
         var msg=new JsonObject();msg.addProperty("role","user");msg.add("parts",userParts);
         var contents=new com.google.gson.JsonArray();contents.add(msg);
         var genConfig=new JsonObject();genConfig.addProperty("maxOutputTokens",600);
-        var thinking=new JsonObject();thinking.addProperty("thinkingBudget",0);genConfig.add("thinkingConfig",thinking);
+        var thinking=new JsonObject();thinking.addProperty("thinkingLevel","MINIMAL");genConfig.add("thinkingConfig",thinking);
         var body=new JsonObject();body.add("systemInstruction",sys);body.add("contents",contents);body.add("generationConfig",genConfig);return body;
     }
     static String responseText(String json) {

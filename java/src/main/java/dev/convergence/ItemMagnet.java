@@ -313,7 +313,7 @@ final class ItemMagnet {
             } else if (!stack.isDamaged() && slot.getCount() < slot.getMaxStackSize()
                 && ItemStack.isSameItemSameComponents(slot, stack)) {
                 if (!creative) return true;
-                free += slot.getMaxStackSize() - slot.getCount();
+                free += Math.max(0, slot.getMaxStackSize() - slot.getCount());
             }
             if (creative && free >= count) return true;
         }
@@ -414,7 +414,7 @@ final class ItemMagnet {
                 ItemStack slot = virtualInv[i];
                 if (!slot.isEmpty() && slot.getCount() < slot.getMaxStackSize()
                     && ItemStack.isSameItemSameComponents(slot, incoming)) {
-                    remaining -= Math.min(remaining, slot.getMaxStackSize() - slot.getCount());
+                    remaining -= Math.min(remaining, Math.max(0, slot.getMaxStackSize() - slot.getCount()));
                 }
             }
         }
@@ -442,7 +442,7 @@ final class ItemMagnet {
                 ItemStack slot = virtualInv[i];
                 if (!slot.isEmpty() && slot.getCount() < slot.getMaxStackSize()
                     && ItemStack.isSameItemSameComponents(slot, incoming)) {
-                    int take = Math.min(remaining, slot.getMaxStackSize() - slot.getCount());
+                    int take = Math.min(remaining, Math.max(0, slot.getMaxStackSize() - slot.getCount()));
                     adds[i] = take;
                     remaining -= take;
                 }
@@ -477,7 +477,7 @@ final class ItemMagnet {
                 ItemStack slot = virtualInv[i];
                 if (!slot.isEmpty() && slot.getCount() < slot.getMaxStackSize()
                     && ItemStack.isSameItemSameComponents(slot, incoming)) {
-                    int take = Math.min(remaining, slot.getMaxStackSize() - slot.getCount());
+                    int take = Math.min(remaining, Math.max(0, slot.getMaxStackSize() - slot.getCount()));
                     slot.grow(take);
                     remaining -= take;
                 }
@@ -545,6 +545,34 @@ final class ItemMagnet {
         return pickupBox.inflate(2.0, 1.0, 2.0);
     }
 
+    /** Small arrival margin around a pickup box to brake tracked items against intra-tick motion. */
+    private static AABB brakeBox(AABB pickupBox) {
+        return pickupBox.inflate(0.5, 0.25, 0.5);
+    }
+
+    /**
+     * Checks whether pulling or letting {@code item} drift risks vanilla Creative overflow-discard
+     * by another live non-spectator Creative player whose inventory cannot hold the full stack.
+     */
+    private static boolean creativeBystanderEndangers(
+        ServerPlayer owner,
+        ServerLevel level,
+        ItemEntity item,
+        Vec3 pullTarget
+    ) {
+        ItemStack stack = item.getItem();
+        AABB itemBox = item.getBoundingBox();
+        Vec3 center = itemBox.getCenter();
+        for (ServerPlayer other : level.players()) {
+            if (other == owner || !other.hasInfiniteMaterials() || !other.isAlive() || other.isSpectator()) continue;
+            if (hasInventoryRoom(other, stack)) continue;
+            AABB otherPickup = vanillaPickupBox(other);
+            if (brakeBox(otherPickup).intersects(itemBox)) return true;
+            if (pullTarget != null && otherPickup.inflate(0.25).clip(center, pullTarget).isPresent()) return true;
+        }
+        return false;
+    }
+
     private static boolean movingToward(ItemEntity item, Vec3 target) {
         return item.getDeltaMovement().dot(target.subtract(item.getBoundingBox().getCenter())) > 1.0E-4;
     }
@@ -599,6 +627,7 @@ final class ItemMagnet {
             Vec3 chest = playerChestCenter(p);
             ItemStack[] virtualInv = snapshotMainInventory(p);
             AABB pickupBox = vanillaPickupBox(p);
+            AABB stopBox = brakeBox(pickupBox);
             AABB competitorBox = competitorReserveBox(pickupBox);
             for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
                 e -> creativeImminentCompetitor(p, e, pickupBox, chest, trackedIds))) {
@@ -616,18 +645,27 @@ final class ItemMagnet {
             }
             alive.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
             for (ItemEntity item : alive) {
-                boolean fits = isCollectableTracked(p, item) && reserveCreativeExact(virtualInv, item.getItem());
+                boolean bystanderDanger = creativeBystanderEndangers(p, level, item, null);
+                boolean fits = !bystanderDanger
+                    && isCollectableTracked(p, item)
+                    && reserveCreativeExact(virtualInv, item.getItem());
                 if (!activePull) {
                     haltEntity(item);
                     if (fits) {
                         if (!pickupBox.intersects(item.getBoundingBox())) {
                             trackedIds.remove(item.getUUID());
                         }
-                    } else if (!haltOrBrake(item, pickupBox)) {
+                    } else if (bystanderDanger) {
+                        haltEntity(item);
+                        brakeInsidePickupBox(item);
+                    } else if (!haltOrBrake(item, stopBox)) {
                         trackedIds.remove(item.getUUID());
                     }
                 } else if (!fits) {
-                    if (!haltOrBrake(item, pickupBox)) {
+                    if (bystanderDanger) {
+                        haltEntity(item);
+                        brakeInsidePickupBox(item);
+                    } else if (!haltOrBrake(item, stopBox)) {
                         trackedIds.remove(item.getUUID());
                     }
                 }
@@ -657,6 +695,7 @@ final class ItemMagnet {
                 Set<UUID> tracked = CREATIVE_PULLED.get(playerId);
                 ItemStack[] virtualInv = snapshotMainInventory(p);
                 AABB pickupBox = vanillaPickupBox(p);
+                AABB stopBox = brakeBox(pickupBox);
                 AABB competitorBox = competitorReserveBox(pickupBox);
                 // Phase A: reserve capacity for non-tracked imminent or inward-moving competitors first.
                 for (ItemEntity imminent : level.getEntitiesOfClass(ItemEntity.class, competitorBox,
@@ -675,9 +714,14 @@ final class ItemMagnet {
                     }
                     trackedInPickup.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
                     for (ItemEntity item : trackedInPickup) {
-                        if (isCollectableTracked(p, item) && reserveCreativeExact(virtualInv, item.getItem())) {
+                        boolean bystanderDanger = creativeBystanderEndangers(p, level, item, null);
+                        if (!bystanderDanger && isCollectableTracked(p, item) && reserveCreativeExact(virtualInv, item.getItem())) {
                             accepted.add(item.getUUID());
-                        } else if (haltOrBrake(item, pickupBox)) {
+                        } else if (bystanderDanger) {
+                            haltEntity(item);
+                            brakeInsidePickupBox(item);
+                            accepted.add(item.getUUID());
+                        } else if (haltOrBrake(item, stopBox)) {
                             accepted.add(item.getUUID());
                         }
                     }
@@ -719,8 +763,15 @@ final class ItemMagnet {
                 for (ItemEntity item : ordered) {
                     if (pulled >= MAX_PULL_PER_TICK || losChecks >= MAX_LOS_CHECKS_PER_TICK) break;
                     boolean wasTracked = tracked != null && tracked.contains(item.getUUID());
-                    if (!canFitCreativeExact(virtualInv, item.getItem())) {
-                        if (wasTracked) haltEntity(item);
+                    if (!canFitCreativeExact(virtualInv, item.getItem())
+                        || creativeBystanderEndangers(p, level, item, chest)) {
+                        if (wasTracked) {
+                            haltEntity(item);
+                            if (creativeBystanderEndangers(p, level, item, null)) {
+                                brakeInsidePickupBox(item);
+                                accepted.add(item.getUUID());
+                            }
+                        }
                         continue;
                     }
                     Vec3 center = item.getBoundingBox().getCenter();
@@ -742,7 +793,11 @@ final class ItemMagnet {
                     for (UUID prevId : tracked) {
                         if (accepted.contains(prevId)) continue;
                         if (level.getEntity(prevId) instanceof ItemEntity stale && stale.isAlive() && !stale.isRemoved()) {
-                            if (haltOrBrake(stale, pickupBox)) {
+                            if (creativeBystanderEndangers(p, level, stale, null)) {
+                                haltEntity(stale);
+                                brakeInsidePickupBox(stale);
+                                accepted.add(prevId);
+                            } else if (haltOrBrake(stale, stopBox)) {
                                 accepted.add(prevId);
                             }
                         }
