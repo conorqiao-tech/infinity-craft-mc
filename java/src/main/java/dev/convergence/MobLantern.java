@@ -128,16 +128,30 @@ final class MobLantern {
         }
 
         private static MobLanternLedger fromTag(CompoundTag tag) {
-            if (tag == null || tag.isEmpty()) return new MobLanternLedger();
-            if (!(tag.get("format") instanceof IntTag) || tag.getIntOr("format", 0) != LEDGER_FORMAT) {
-                return new MobLanternLedger(tag.copy());
+            if (tag == null || tag.isEmpty()) {
+                return new MobLanternLedger(tag == null ? new CompoundTag() : tag.copy());
             }
             MobLanternLedger ledger = new MobLanternLedger();
+            if (tag.contains("format")) {
+                if (!(tag.get("format") instanceof IntTag) || tag.getIntOr("format", 0) != LEDGER_FORMAT) {
+                    return new MobLanternLedger(tag.copy());
+                }
+                if (!readUuidList(tag, "discarded", ledger.discarded)
+                    || !readUuidList(tag, "released", ledger.released)
+                    || !readUuidList(tag, "pendingReleases", ledger.pendingReleases)) {
+                    return new MobLanternLedger(tag.copy());
+                }
+                return ledger;
+            }
+            // Upgrade unversioned pre-R4 ledgers that stored discarded/released without pendingReleases.
             if (!readUuidList(tag, "discarded", ledger.discarded)
-                || !readUuidList(tag, "released", ledger.released)
-                || !readUuidList(tag, "pendingReleases", ledger.pendingReleases)) {
+                || !readUuidList(tag, "released", ledger.released)) {
                 return new MobLanternLedger(tag.copy());
             }
+            if (tag.contains("pendingReleases") && !readUuidList(tag, "pendingReleases", ledger.pendingReleases)) {
+                return new MobLanternLedger(tag.copy());
+            }
+            ledger.setDirty();
             return ledger;
         }
 

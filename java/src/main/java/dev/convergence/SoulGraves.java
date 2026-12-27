@@ -355,18 +355,22 @@ final class SoulGraves {
                 kept.add(pm);
                 continue;
             }
-            if (!isProtectedMarker(markerLevel, pm.pos())
-                && markerLevel.getBlockState(pm.pos()).is(Blocks.SOUL_LANTERN)) {
-                if (markerLevel.noSave()) {
-                    kept.add(pm);
-                    continue;
-                }
-                if (!markerLevel.setBlock(pm.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
-                    kept.add(pm);
-                    continue;
-                }
-                dirtyLevels.add(markerLevel);
+            if (isProtectedMarker(markerLevel, pm.pos())) {
+                changed = true;
+                continue;
             }
+            if (markerLevel.noSave()) {
+                kept.add(pm);
+                continue;
+            }
+            if (markerLevel.getBlockState(pm.pos()).is(Blocks.SOUL_LANTERN)
+                && !markerLevel.setBlock(pm.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+                kept.add(pm);
+                continue;
+            }
+            // Always flush the level before pruning pending_markers so even an already-air
+            // in-memory removal cannot revert to a persisted lantern on crash.
+            dirtyLevels.add(markerLevel);
             changed = true;
         }
         if (changed) {
@@ -793,10 +797,11 @@ final class SoulGraves {
                         boolean ownedByRemaining = remaining.stream()
                             .anyMatch(g -> g.markerPlaced() && g.dimension().equals(target.dimension()) && g.pos().equals(target.pos()));
                         boolean clearedNow = false;
-                        if (markerLevel != null && isLoaded(markerLevel, target.pos()) && !markerLevel.noSave()) {
-                            if (ownedByRemaining || !markerLevel.getBlockState(target.pos()).is(Blocks.SOUL_LANTERN)) {
-                                clearedNow = true;
-                            } else if (markerLevel.setBlock(target.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+                        if (ownedByRemaining) {
+                            clearedNow = true;
+                        } else if (markerLevel != null && isLoaded(markerLevel, target.pos()) && !markerLevel.noSave()) {
+                            if (!markerLevel.getBlockState(target.pos()).is(Blocks.SOUL_LANTERN)
+                                || markerLevel.setBlock(target.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
                                 markerLevel.save(null, true, false);
                                 clearedNow = true;
                             }
