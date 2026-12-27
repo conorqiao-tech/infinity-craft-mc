@@ -501,12 +501,92 @@ public class MobLanternGameTests {
                 c.assertTrue(Files.isRegularFile(jsonFile), "JSON ledger written");
                 c.assertTrue(Files.isRegularFile(markerFile), ".migrated marker written");
 
+                // Deleting ONLY .migrated (keeping valid JSON) must repair .migrated on next load.
+                Files.delete(markerFile);
+                MobLantern.MobLanternLedger repaired = MobLantern.MobLanternLedger.load(jsonFile, tmpWorld);
+                c.assertFalse(repaired.isCorrupt(), "Existing JSON without .migrated loads and repairs marker");
+                c.assertTrue(Files.isRegularFile(markerFile), ".migrated marker repaired on existing-JSON load");
+
                 // Deleting JSON while .migrated exists must fail closed (never re-import stale .dat).
                 Files.delete(jsonFile);
                 MobLantern.MobLanternLedger missingAfterMigrate = MobLantern.MobLanternLedger.load(jsonFile, tmpWorld);
                 c.assertTrue(missingAfterMigrate.isCorrupt(), "Deleted JSON with .migrated marker fails closed");
+
+                // Dual-legacy conflict: pendingReleases(X) in root + released(X) in overworld -> released wins.
+                Path tmpDual = Files.createTempDirectory("mob-lantern-r12-dual-");
+                try {
+                    UUID conflictId = UUID.randomUUID();
+                    Path rootLegacy = tmpDual.resolve("data").resolve("convergence").resolve("mob_lantern_ledger.dat");
+                    Path owLegacy = tmpDual.resolve("dimensions").resolve("minecraft").resolve("overworld")
+                        .resolve("data").resolve("convergence").resolve("mob_lantern_ledger.dat");
+                    Files.createDirectories(rootLegacy.getParent());
+                    Files.createDirectories(owLegacy.getParent());
+                    CompoundTag rData = new CompoundTag();
+                    rData.putInt("format", 1);
+                    ListTag rPending = new ListTag();
+                    rPending.add(StringTag.valueOf(conflictId.toString()));
+                    rData.put("discarded", new ListTag());
+                    rData.put("released", new ListTag());
+                    rData.put("pendingReleases", rPending);
+                    CompoundTag rRoot = new CompoundTag();
+                    rRoot.put("data", rData);
+                    NbtIo.writeCompressed(rRoot, rootLegacy);
+
+                    CompoundTag oData = new CompoundTag();
+                    oData.putInt("format", 1);
+                    ListTag oReleased = new ListTag();
+                    oReleased.add(StringTag.valueOf(conflictId.toString()));
+                    oData.put("discarded", new ListTag());
+                    oData.put("released", oReleased);
+                    oData.put("pendingReleases", new ListTag());
+                    CompoundTag oRoot = new CompoundTag();
+                    oRoot.put("data", oData);
+                    NbtIo.writeCompressed(oRoot, owLegacy);
+
+                    Path json2 = tmpDual.resolve("data").resolve(MobLantern.LEDGER_FILE);
+                    MobLantern.MobLanternLedger merged = MobLantern.MobLanternLedger.load(json2, tmpDual);
+                    c.assertFalse(merged.isCorrupt(), "Dual-legacy merge succeeds cleanly");
+                    c.assertTrue(merged.isReleased(conflictId), "Released status preserved on dual-legacy conflict");
+                    c.assertFalse(merged.isPendingRelease(conflictId), "Conflicting pendingRelease cleared by released");
+                } finally {
+                    try (var walk = Files.walk(tmpDual)) {
+                        walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                            try { Files.deleteIfExists(path); } catch (IOException ignored) {}
+                        });
+                    } catch (IOException ignored) {}
+                }
+
+                // Ancestor-symlink check: symlinked data/convergence under worldRoot fails closed.
+                Path tmpSym = Files.createTempDirectory("mob-lantern-r12-sym-");
+                Path tmpExt = Files.createTempDirectory("mob-lantern-r12-ext-");
+                try {
+                    Path extDat = tmpExt.resolve("mob_lantern_ledger.dat");
+                    CompoundTag eData = new CompoundTag();
+                    eData.putInt("format", 1);
+                    eData.put("discarded", new ListTag());
+                    eData.put("released", new ListTag());
+                    eData.put("pendingReleases", new ListTag());
+                    CompoundTag eRoot = new CompoundTag();
+                    eRoot.put("data", eData);
+                    NbtIo.writeCompressed(eRoot, extDat);
+
+                    Path owDataDir = tmpSym.resolve("dimensions").resolve("minecraft").resolve("overworld").resolve("data");
+                    Files.createDirectories(owDataDir);
+                    Files.createSymbolicLink(owDataDir.resolve("convergence"), tmpExt);
+                    Path json3 = tmpSym.resolve("data").resolve(MobLantern.LEDGER_FILE);
+                    MobLantern.MobLanternLedger symResult = MobLantern.MobLanternLedger.load(json3, tmpSym);
+                    c.assertTrue(symResult.isCorrupt(), "Ancestor symlink under worldRoot fails closed");
+                } finally {
+                    for (Path dir : List.of(tmpSym, tmpExt)) {
+                        try (var walk = Files.walk(dir)) {
+                            walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                                try { Files.deleteIfExists(path); } catch (IOException ignored) {}
+                            });
+                        } catch (IOException ignored) {}
+                    }
+                }
             } catch (IOException ex) {
-                throw new AssertionError("Failed R11 ledger migration test", ex);
+                throw new AssertionError("Failed R11/R12 ledger migration test", ex);
             } finally {
                 if (tmpWorld != null) {
                     try (var walk = Files.walk(tmpWorld)) {
@@ -517,7 +597,7 @@ public class MobLanternGameTests {
                 }
             }
 
-            // (c) saveCarrierStateVerified succeeds on real save and throws if player .dat is unreadable.
+            // (c) saveCarrierStateVerified succeeds on real save, and silent player-save failure aborts capture before markDiscarded.
             ServerPlayer p = s.survivor("ml_r11save", 2);
             CompoundTag expected = new CompoundTag();
             expected.putInt("format", 1);
@@ -535,26 +615,28 @@ public class MobLanternGameTests {
                 throw new AssertionError("saveCarrierStateVerified should succeed for writable player .dat", ex);
             }
 
-            Path playerFile = s.level.getServer().getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID() + ".dat");
-            Path backupFile = playerFile.resolveSibling(p.getStringUUID() + ".dat.r11bak");
-            boolean failedClosed = false;
+            // Clear carrier state on disk, then simulate silent vanilla player-save failure during capture().
+            GameModes.state(p).remove(MobLantern.STATE_KEY);
+            PlayerPersistence.save(p);
+            s.buildFlatFloor(0, 6, 0, 6);
+            Cow cow = EntityTypes.COW.create(s.level, EntitySpawnReason.COMMAND);
+            c.assertTrue(cow != null, "Cow created for silent save failure test");
+            s.spawn(cow, 2, 2, 3);
+            MobLantern.resetCooldownForTest(p.getUUID());
+            var originalSaver = MobLantern.playerSaver;
+            boolean captured;
             try {
-                Files.move(playerFile, backupFile);
-                Files.createDirectory(playerFile);
-                try {
-                    MobLantern.saveCarrierStateVerified(p, expected);
-                } catch (IOException expectedFail) {
-                    failedClosed = true;
-                }
-            } catch (IOException ex) {
-                throw new AssertionError("Failed to stage player .dat failure test", ex);
+                MobLantern.playerSaver = ignored -> {};
+                captured = MobLantern.capture(p, cow);
             } finally {
-                try {
-                    if (Files.isDirectory(playerFile)) Files.delete(playerFile);
-                    if (Files.exists(backupFile)) Files.move(backupFile, playerFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException ignored) {}
+                MobLantern.playerSaver = originalSaver;
             }
-            c.assertTrue(failedClosed, "saveCarrierStateVerified throws IOException when player .dat is unwritable");
+            c.assertFalse(captured, "Capture aborts when player save silently fails to persist carrier");
+            c.assertTrue(cow.isAlive() && !cow.isRemoved(), "Cow remains alive after silent player save failure");
+            c.assertFalse(MobLantern.ledgerForTest(s.level.getServer()).isDiscarded(cow.getUUID()),
+                "Ledger does not mark cow discarded when player save fails");
+            c.assertFalse(GameModes.state(p).contains(MobLantern.STATE_KEY),
+                "In-memory carrier state rolled back after silent player save failure");
             s.succeed();
         }));
     }
