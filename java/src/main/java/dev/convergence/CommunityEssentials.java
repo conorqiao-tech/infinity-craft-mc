@@ -200,7 +200,10 @@ final class CommunityEssentials {
             return false;
         }
         if (mode != GameModes.of(level)) return false;
-        return level.isLoaded(pos) && level.getWorldBorder().isWithinBounds(pos) && level.mayInteract(player, pos);
+        return level.isInWorldBounds(pos)
+            && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null
+            && level.getWorldBorder().isWithinBounds(pos)
+            && level.mayInteract(player, pos);
     }
 
     static boolean inventoryCommandAllowed(ServerPlayer player) {
@@ -257,6 +260,12 @@ final class CommunityEssentials {
         if (!held.isEmpty() && !held.is(ItemTags.HOES) && !held.is(plan.seedItem())) {
             return InteractionResult.PASS;
         }
+        if (state.getBlock() instanceof net.minecraft.world.level.block.CocoaBlock) {
+            BlockPos support = pos.relative(state.getValue(net.minecraft.world.level.block.CocoaBlock.FACING));
+            if (level.getChunkSource().getChunkNow(support.getX() >> 4, support.getZ() >> 4) == null) {
+                return InteractionResult.PASS;
+            }
+        }
         if (!plan.replantState().canSurvive(level, pos)) {
             return InteractionResult.PASS;
         }
@@ -268,6 +277,12 @@ final class CommunityEssentials {
     static InteractionResult applyCropHarvest(ServerPlayer player, ServerLevel level, BlockPos pos, BlockState state,
                                               BlockState replantState, Item seedItem, Holder<SoundEvent> plantSound,
                                               ItemStack held, List<ItemStack> rawDrops) {
+        if (replantState.getBlock() instanceof net.minecraft.world.level.block.CocoaBlock) {
+            BlockPos support = pos.relative(replantState.getValue(net.minecraft.world.level.block.CocoaBlock.FACING));
+            if (level.getChunkSource().getChunkNow(support.getX() >> 4, support.getZ() >> 4) == null) {
+                return InteractionResult.PASS;
+            }
+        }
         if (!replantState.canSurvive(level, pos)) {
             return InteractionResult.PASS;
         }
@@ -517,6 +532,7 @@ final class CommunityEssentials {
         }
         var after = mergeAndSort(before);
         if (slotsEqual(before, after)) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal("Main inventory already sorted."));
             return 1;
         }
@@ -531,6 +547,7 @@ final class CommunityEssentials {
         int stacks = nonEmptyCount(after);
         int merged = nonEmptyCount(before) - stacks;
         String suffix = merged > 0 ? ", merged " + merged + " stack" + (merged == 1 ? "" : "s") : "";
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal("Sorted main inventory (" + stacks + " stacks" + suffix + ")."));
         return 1;
     }
@@ -616,6 +633,7 @@ final class CommunityEssentials {
         }
         var after = mergeAndSort(before);
         if (slotsEqual(before, after)) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal("Container already sorted."));
             return 1;
         }
@@ -627,6 +645,7 @@ final class CommunityEssentials {
         level.playSound(null, target.displayPos().getX() + 0.5, target.displayPos().getY() + 0.5, target.displayPos().getZ() + 0.5,
             SoundEvents.UI_BUTTON_CLICK, SoundSource.BLOCKS, 0.5F, 1.15F);
         int stacks = nonEmptyCount(after);
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal("Sorted container (" + stacks + " stacks)."));
         return 1;
     }
@@ -684,6 +703,7 @@ final class CommunityEssentials {
         ServerLevel level = player.level();
         var scanned = scanContainers(player, level);
         if (scanned.isEmpty()) {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal("No visible, unlocked chests or barrels within " + QUICKSTACK_RADIUS + " blocks."));
             return 0;
         }
@@ -804,12 +824,14 @@ final class CommunityEssentials {
             PlayerPersistence.save(player);
             level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.BUNDLE_INSERT, SoundSource.PLAYERS, 0.7F, 1.1F);
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal(
                 "Quick-stacked " + totalMoved + " item" + (totalMoved == 1 ? "" : "s")
                     + " into " + touchedContainers + " container" + (touchedContainers == 1 ? "" : "s") + "."));
         } else if (skippedOversized > 0) {
             CommunityServer.say(player, "No matching items moved; skipped " + skippedOversized + " container(s) with oversized stacks.");
         } else {
+            QuickHudPanel.yieldHud(player);
             player.sendOverlayMessage(Component.literal("No matching items to quick-stack."));
         }
         return totalMoved;
@@ -960,6 +982,7 @@ final class CommunityEssentials {
             }
             if (hit == null || hit.getType() != HitResult.Type.BLOCK) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
+            if (serverLevel.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return InteractionResult.PASS;
             InteractionResult cropResult = handleCropHarvest(serverPlayer, serverLevel, hand, pos);
             if (cropResult != InteractionResult.PASS) return cropResult;
             return handleDoubleDoor(serverPlayer, serverLevel, hand, pos);

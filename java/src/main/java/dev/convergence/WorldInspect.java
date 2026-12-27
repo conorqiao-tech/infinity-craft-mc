@@ -213,36 +213,43 @@ final class WorldInspect {
             CommunityServer.say(player, "Look at a block or visible mob within 5 blocks.");
             return 0;
         }
+        QuickHudPanel.yieldHud(player);
         player.sendOverlayMessage(Component.literal(text));
         CommunityServer.say(player, text);
         return 1;
     }
 
-    private static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
-        double sx = Mth.lerp(-1.0E-7, start.x, end.x);
-        double sz = Mth.lerp(-1.0E-7, start.z, end.z);
-        double ex = Mth.lerp(-1.0E-7, end.x, start.x);
-        double ez = Mth.lerp(-1.0E-7, end.z, start.z);
-        int minCx = Math.min(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int maxCx = Math.max(Mth.floor(sx), Mth.floor(ex)) >> 4;
-        int minCz = Math.min(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        int maxCz = Math.max(Mth.floor(sz), Mth.floor(ez)) >> 4;
-        for (int cx = minCx; cx <= maxCx; cx++) {
-            for (int cz = minCz; cz <= maxCz; cz++) {
-                if (level.getChunkSource().getChunkNow(cx, cz) == null) {
-                    return false;
-                }
-            }
+    static boolean rayChunksLoaded(ServerLevel level, Vec3 start, Vec3 end) {
+        if (!Double.isFinite(start.x) || !Double.isFinite(start.y) || !Double.isFinite(start.z)
+            || !Double.isFinite(end.x) || !Double.isFinite(end.y) || !Double.isFinite(end.z)) {
+            return false;
         }
-        return true;
+        if (level.getChunkSource().getChunkNow(Mth.floor(start.x) >> 4, Mth.floor(start.z) >> 4) == null
+            || level.getChunkSource().getChunkNow(Mth.floor(end.x) >> 4, Mth.floor(end.z) >> 4) == null) {
+            return false;
+        }
+        boolean[] missing = {false};
+        BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+            if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+                missing[0] = true;
+                return Boolean.FALSE;
+            }
+            return null;
+        }, world -> Boolean.TRUE);
+        return !missing[0];
     }
 
-    private static BlockHitResult clipLava(ServerLevel level, Vec3 start, Vec3 end) {
-        return BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+    private static BlockHitResult clipLava(ServerLevel level, Vec3 start, Vec3 end, boolean[] unloaded) {
+        BlockHitResult hit = BlockGetter.traverseBlocks(start, end, level, (world, pos) -> {
+            if (world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+                unloaded[0] = true;
+                return BlockHitResult.miss(end, Direction.UP, pos);
+            }
             FluidState fluid = world.getFluidState(pos);
             if (!fluid.is(FluidTags.LAVA)) return null;
             return fluid.getShape(world, pos).clip(start, end, pos);
         }, world -> null);
+        return unloaded[0] ? null : hit;
     }
 
     static boolean spatialAllowed(ServerPlayer player, ServerLevel level, BlockPos pos) {
@@ -267,7 +274,14 @@ final class WorldInspect {
             ? Math.min(INSPECT_REACH, eye.distanceTo(blockHit.getLocation()))
             : INSPECT_REACH;
         Vec3 blockEnd = blockHit.getType() == HitResult.Type.BLOCK ? blockHit.getLocation() : maxEnd;
-        BlockHitResult lavaHit = clipLava(level, eye, blockEnd);
+        if (blockHit.getType() == HitResult.Type.BLOCK && !rayChunksLoaded(level, eye, blockEnd)) {
+            return null;
+        }
+        boolean[] lavaUnloaded = {false};
+        BlockHitResult lavaHit = clipLava(level, eye, blockEnd, lavaUnloaded);
+        if (lavaUnloaded[0]) {
+            return null;
+        }
         if (lavaHit != null) {
             double lavaDist = Math.min(INSPECT_REACH, eye.distanceTo(lavaHit.getLocation()));
             if (lavaDist <= maxDist) {
@@ -802,6 +816,7 @@ final class WorldInspect {
             LastNotice previous = LAST_NOTICE.get(id);
             if (previous == null || !previous.text().equals(text) || tick - previous.sentTick() >= HUD_REFRESH_TICKS) {
                 LAST_NOTICE.put(id, new LastNotice(text, tick));
+                QuickHudPanel.yieldHud(player);
                 player.sendOverlayMessage(Component.literal(text));
             }
         }

@@ -28,6 +28,8 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
             if (!(player instanceof ServerPlayer p) || p.isSpectator() || hand != InteractionHand.MAIN_HAND
                 || hit.getDirection() == Direction.DOWN)
                 return InteractionResult.PASS;
+            if (level.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null)
+                return InteractionResult.PASS;
             var held = p.getMainHandItem();
             var material = held.getItem();
             if ((material == Items.COPPER_INGOT || material == Items.GOLD_NUGGET || material == Items.IRON_NUGGET) && held.getComponentsPatch().isEmpty() && hit.getDirection() == Direction.UP)
@@ -76,7 +78,8 @@ record HearthWindow(HearthPostcard card, ResourceKey<Level> dimension, BlockPos 
         var window = p.getAttached(ACTIVE);
         var level = p.level();
         if (window == null || window.fitted != 4 || !window.dimension.equals(level.dimension())
-            || !level.hasChunkAt(window.desk) || !level.getBlockState(window.desk).is(Blocks.NOTE_BLOCK))
+            || level.getChunkSource().getChunkNow(window.desk.getX() >> 4, window.desk.getZ() >> 4) == null
+            || !level.getBlockState(window.desk).is(Blocks.NOTE_BLOCK))
             return InteractionResult.PASS;
         if (material != Items.GOLD_NUGGET && (window.mosaic == null || window.mosaic.lit() != 4)) return InteractionResult.PASS;
         boolean atDesk = window.desk.equals(pos);

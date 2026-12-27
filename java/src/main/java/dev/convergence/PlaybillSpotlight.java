@@ -39,6 +39,7 @@ record PlaybillSpotlight(WeakReference<LecternBlockEntity> lectern, RewindPlaybi
             var face = hit.getDirection();
             if (face == Direction.DOWN) return InteractionResult.PASS;
             var pos = hit.getBlockPos();
+            if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return InteractionResult.PASS;
             var state = level.getBlockState(pos);
             if (!state.is(Blocks.LECTERN) || state.getValue(LecternBlock.HAS_BOOK)
                 || !(level.getBlockEntity(pos) instanceof LecternBlockEntity stand)) return InteractionResult.PASS;

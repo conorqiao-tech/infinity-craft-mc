@@ -68,7 +68,7 @@ Details: LOBBIES.md, MODES.md, MEMBERSHIPS.md, REWARDS.md and TRADING.md.
 
 HELPERS AND FULL OPERATOR ACCESS
 Infinity Menu > AI Helpers > Create your first helper makes a named golem appear nearby on clear ground. Existing helpers appear in your roster.
-In the stopped-world panel, the host can connect their installed, signed-in native Codex CLI 0.155.1. Ask Codex then sends explicit questions plus limited game facts to OpenAI using that host account. No API key is required for this provider; account usage limits still apply.
+In the stopped-world panel, the host can connect the Google Gemini API (default model gemini-helium) with a private API key stored in fabric/config/infinity-ai-key.txt. Ask Gemini then sends explicit questions plus limited game facts to Google Gemini. Account quota limits still apply.
 /ai help always answers locally. Ordinary players retain built-in server guidance.
 Level-4 operators: /agent spawn buddy, /agent follow buddy, /agent guard buddy, /agent stay buddy, /agent dismiss buddy (opens a confirmation; nothing is removed until you confirm), /agent list.
 Separate OP4 helper action queue: /agent suggest set day; /agent pending; /agent approve <id>. No action runs until a live Codex session reviews and approves the exact proposal from the local console. The six fixed requests are day, night, clear weather, rain, list players, and save world. See AGENTS_GUIDE.md.

@@ -46,7 +46,7 @@ The six new building tiles, Creative wand icons, Aurora and Ember cosmetic armor
 
 ## explore.15 helper robot skin
 
-The new 64 by 64 classic helper skin was made with the built-in image generation tool and packed into Minecraft UV rectangles. Its chest includes pixel approximations of the ChatGPT knot and Codex cloud; those names and symbols belong to OpenAI. This is a community robot appearance, not an official OpenAI avatar or endorsement. All earlier user-supplied PNGs remain byte-for-byte unchanged. The public signed Minecraft texture property is bundled without skin-service credentials. See `java/src/main/resources/assets/convergence/helpers/README.md` for the final prompt and asset details.
+The playable 64 by 64 classic helper robot skin (`gemini-helper.png`) is a community appearance derived from the charcoal and silver-faced helper UV layout, carrying a centered four-pointed Google Gemini sparkle star (sky cyan, Gemini blue, indigo/violet, and starlight white center) with matching side ear trim. It is not an official Google avatar or endorsement. All earlier user-supplied PNGs remain byte-for-byte unchanged. The public Mojang-signed Minecraft texture property (`gemini-helper.json`, uploaded via MineSkin v2) is bundled without API keys or skin-service credentials. See `java/src/main/resources/assets/convergence/helpers/README.md` for asset details.
 
 ## explore.19 refreshed armor and gear
 

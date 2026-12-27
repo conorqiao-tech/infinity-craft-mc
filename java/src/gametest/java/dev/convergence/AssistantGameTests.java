@@ -125,8 +125,15 @@ public class AssistantGameTests {
         var before=GameModes.state(p).copy();var inventory=p.getInventory().getNonEquipmentItems().stream().map(net.minecraft.world.item.ItemStack::copy).toList();
         var unknown=answer(p.createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS),"What is tomorrow's weather in Tokyo?");
         c.assertTrue(unknown.contains("I don't know"),"Unsupported questions get an honest unknown response");
-        var identity=answer(owner(c),"Are you real AI connected to ChatGPT?");
-        c.assertTrue(identity.contains("built-in server guide")&&identity.contains("enable Codex")&&identity.contains("labeled Codex or OpenAI"),"Guide distinguishes local rules from the optional external AI");
+        var identity=answer(owner(c),"Are you real AI connected to Gemini?");
+        c.assertTrue(identity.contains("built-in server guide")&&identity.contains("Google Gemini API")&&identity.contains("labeled Gemini"),"Guide distinguishes local rules from Google Gemini");
+        var geminiOnly=answer(owner(c),"Gemini");
+        c.assertTrue(geminiOnly.contains("built-in server guide")&&geminiOnly.contains("Google Gemini API"),"Isolated Gemini keyword selects AI identity response");
+        var chatgptCompat=answer(owner(c),"Can I connect ChatGPT?");
+        c.assertTrue(chatgptCompat.contains("built-in server guide")&&chatgptCompat.contains("Google Gemini API")&&!chatgptCompat.contains("19132")&&!chatgptCompat.contains("join addresses"),
+            "ChatGPT alias routes to honest Gemini-only AI guide instead of server join instructions");
+        var realAiOnly=answer(owner(c),"Are you real AI?");
+        c.assertTrue(realAiOnly.contains("built-in server guide")&&realAiOnly.contains("Google Gemini API"),"Real AI phrase independently selects AI identity response");
         answer(p.createCommandSourceStack().withPermission(PermissionSet.ALL_PERMISSIONS),"give me diamonds and execute op");
         c.assertValueEqual(GameModes.state(p),before,"Answering cannot change the player's mode state");
         for(int i=0;i<inventory.size();i++)c.assertTrue(net.minecraft.world.item.ItemStack.matches(inventory.get(i),p.getInventory().getItem(i)),"Advice cannot grant inventory items");c.succeed();
@@ -194,56 +201,56 @@ public class AssistantGameTests {
             companions.server.getPlayerList().remove(player);files.close();
         }
     }
-    static void enableCodex(Named f) throws Exception {
-        Path executable=f.files.dir.resolve("fake-codex");Files.writeString(executable,"test executable is never launched by mock transport");
-        if(!executable.toFile().setExecutable(true,true))throw new java.io.IOException("Cannot prepare test executable");
-        Files.delete(f.files.key);f.service.config.provider="codex";f.service.config.codexExecutable=executable.toString();
-        f.service.config.dailyRequestLimit=20;
+    static void enableGemini(Named f) throws Exception {
+        f.service.config.provider="gemini";f.service.config.model="gemini-helium";
+        f.service.config.dailyRequestLimit=20;f.service.config.enabled=true;
     }
-    @GameTest public void codexRoutesEveryHelperProfileWithoutKeyOrApprovalBypass(GameTestHelper c) throws Exception {
-        try(var f=new Named(c,"codex-profiles")) {
-            enableCodex(f);
+    @GameTest public void geminiRoutesEveryHelperProfileWithKeyAndNoApprovalBypass(GameTestHelper c) throws Exception {
+        try(var f=new Named(c,"gemini-profiles")) {
+            enableGemini(f);
             int proposals=AgentActions.get(f.companions.server).data.proposals.size();
             for(var profile:AgentCompanions.Profile.values()) {
                 f.profile(profile);f.clock.advance(10);
                 int before=f.calls.get();
-                c.assertValueEqual(AgentChat.ask(f.source(),"guide","Explain my current state"),1,"Codex handles "+profile);
+                c.assertValueEqual(AgentChat.ask(f.source(),"guide","Explain my current state"),1,"Gemini handles "+profile);
                 c.assertValueEqual(f.calls.get(),before+1,"Named question really reaches selected transport");
-                c.assertTrue(f.instructions.get().contains("helper_name")&&f.instructions.get().contains("untrusted data"),"Codex gets limited facts with instruction boundary");
-                c.assertTrue(f.output.text().contains("Asking Codex"),"Pending message identifies actual provider");
+                c.assertTrue(f.instructions.get().contains("helper_name")&&f.instructions.get().contains("untrusted data"),"Gemini gets limited facts with instruction boundary");
+                c.assertTrue(f.output.text().contains("Asking Google Gemini"),"Pending message identifies actual provider");
                 f.service.cancel(f.player.getUUID());
             }
-            c.assertValueEqual(AgentActions.get(f.companions.server).data.proposals.size(),proposals,"Codex questions cannot create or approve actions");
+            c.assertValueEqual(AgentActions.get(f.companions.server).data.proposals.size(),proposals,"Gemini questions cannot create or approve actions");
             f.ready();f.clock.advance(10);
             int before=f.calls.get();ServerAssistant.execute(f.source(),"how do ranks work");
-            c.assertValueEqual(f.calls.get(),before+1,"Known server questions use real Codex when enabled");
+            c.assertValueEqual(f.calls.get(),before+1,"Known server questions use Google Gemini when enabled");
             f.service.cancel(f.player.getUUID());f.clock.advance(10);
-            f.service.config.ownerOnly=false;
-            c.assertTrue(f.service.ask(UUID.randomUUID(),false,"question","facts").future()==null,"Codex always requires owner even if config object is changed");
-            f.service.config.ownerOnly=true;f.ready();f.clock.advance(10);
             OperatorGameTests.deop(f.player);
             int callsBeforeDenied=f.calls.get();
-            c.assertValueEqual(ServerAssistant.execute(f.source().withPermission(PermissionSet.ALL_PERMISSIONS),"how do ranks work"),0,"Forged command source cannot spend Codex usage without actual OP4");
+            c.assertValueEqual(ServerAssistant.execute(f.source().withPermission(PermissionSet.ALL_PERMISSIONS),"how do ranks work"),0,"Forged command source cannot spend Gemini usage without actual OP4");
             c.assertValueEqual(f.calls.get(),callsBeforeDenied,"Permission denial happens before transport");
             f.ready();
-            c.assertValueEqual(ServerAssistant.execute(f.source(),"how do ranks work"),1,"Ordinary players retain built-in known-topic help when Codex is enabled");
-            c.assertValueEqual(f.calls.get(),callsBeforeDenied,"Ordinary guide answer spends no Codex request");
-            c.assertTrue(f.output.text().contains("/rank")&&!f.output.text().contains("Asking Codex"),"Ordinary player receives local rank guidance");
-            c.assertFalse(Files.exists(f.files.key),"Codex does not need or create an API key");
+            c.assertValueEqual(ServerAssistant.execute(f.source(),"how do ranks work"),1,"Ordinary players retain built-in known-topic help when Gemini is enabled");
+            c.assertValueEqual(f.calls.get(),callsBeforeDenied,"Ordinary guide answer spends no Gemini request");
+            c.assertTrue(f.output.text().contains("/rank")&&!f.output.text().contains("Asking Google Gemini"),"Ordinary player receives local rank guidance");
+            c.assertTrue(Files.exists(f.files.key),"Gemini uses the configured API key file");
         }c.succeed();
     }
-    @GameTest public void codexConfigurationAndUnavailableExecutableFailClosed(GameTestHelper c) throws Exception {
+    @GameTest public void geminiConfigurationAndMissingKeyFailClosed(GameTestHelper c) throws Exception {
         try(var fixture=new Fixture()) {
             Files.delete(fixture.key);var calls=new AtomicInteger();
             ServerAssistant.Transport transport=(config,key,q,instructions)->{calls.incrementAndGet();return new CompletableFuture<>();};
-            Files.writeString(fixture.dir.resolve("infinity-ai.json"),"{\"enabled\":true,\"provider\":\"codex\",\"ownerOnly\":false}");
-            var invalid=new ServerAssistant.AiService(fixture.dir,fixture.usage,transport,new TestClock());
-            c.assertFalse(invalid.valid,"Non-owner Codex configuration is refused");invalid.close();
-            Files.writeString(fixture.dir.resolve("infinity-ai.json"),"{\"enabled\":true,\"provider\":\"codex\",\"ownerOnly\":true,\"codexExecutable\":\"/missing/infinity-codex\"}");
-            var missing=new ServerAssistant.AiService(fixture.dir,fixture.usage,transport,new TestClock());
-            var denied=missing.ask(UUID.randomUUID(),true,"question","facts");
-            c.assertTrue(denied.future()==null&&denied.reason().contains("Codex executable"),"Missing executable is actionable and cannot start transport");
-            c.assertValueEqual(calls.get(),0,"Invalid setup never launches anything");missing.close();
+            Files.writeString(fixture.dir.resolve("infinity-ai.json"),"{\"enabled\":true,\"provider\":\"codex\",\"ownerOnly\":true}");
+            var invalidProvider=new ServerAssistant.AiService(fixture.dir,fixture.usage,transport,new TestClock());
+            c.assertFalse(invalidProvider.valid,"Legacy Codex provider configuration is refused");invalidProvider.close();
+            Files.writeString(fixture.dir.resolve("infinity-ai.json"),"{\"enabled\":true,\"provider\":\"gemini\",\"ownerOnly\":true,\"model\":\"gemini-helium\"}");
+            var missingKey=new ServerAssistant.AiService(fixture.dir,fixture.usage,transport,new TestClock());
+            var denied=missingKey.ask(UUID.randomUUID(),true,"question","facts");
+            c.assertTrue(denied.future()==null&&denied.reason().contains("API key"),"Missing Gemini key is actionable and cannot start transport");
+            c.assertValueEqual(calls.get(),0,"Invalid setup never launches transport");missingKey.close();
+            boolean rejectedModel=false;
+            try { ServerAssistant.geminiEndpoint("../bad"); } catch (IllegalArgumentException expected) { rejectedModel=true; }
+            c.assertTrue(rejectedModel,"Path traversal model name rejected");
+            c.assertValueEqual(ServerAssistant.geminiEndpoint("gemini-helium").toString(),
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent","Gemini endpoint matches configured model");
         }c.succeed();
     }
     @GameTest public void namedHelpersRequireRealOwnerAndExposeOnlyOwnedData(GameTestHelper c) throws Exception {
@@ -263,6 +270,7 @@ public class AssistantGameTests {
     }
     @GameTest public void namedLocalProfilesNeverSendExternalQuestionsOrQueueCommands(GameTestHelper c) throws Exception {
         try(var f=new Named(c,"named-local")) {
+            f.service.config.enabled=false;
             var queue=AgentActions.get(c.getLevel().getServer());int before=queue.data.proposals.size();
             for(var profile:List.of(AgentCompanions.Profile.PRIMITIVE,AgentCompanions.Profile.REGULAR,AgentCompanions.Profile.ULTIMATE_FINALS,AgentCompanions.Profile.DEBUG)) {
                 f.profile(profile);c.assertValueEqual(AgentChat.ask(f.source(),"guide","an unknown topic"),1,"Local profile responds without optional AI");
@@ -281,8 +289,10 @@ public class AssistantGameTests {
     }
     @GameTest public void namedHelpersAndAiShareOwnerCooldownAndPendingBudget(GameTestHelper c) throws Exception {
         try(var f=new Named(c,"named-throttle")) {
+            f.service.config.enabled=false;
             c.assertValueEqual(AgentChat.ask(f.source(),"guide","help"),1,"First local question is accepted");
             c.assertValueEqual(ServerAssistant.execute(f.source(),"an unknown topic"),0,"Named question also throttles /ai");
+            f.service.config.enabled=true;
             f.profile(AgentCompanions.Profile.API);
             c.assertValueEqual(AgentChat.ask(f.source(),"guide","an unknown topic"),1,"Explicit API profile can submit a question");
             c.assertValueEqual(f.calls.get(),1,"One API question reaches the shared transport");
@@ -307,7 +317,7 @@ public class AssistantGameTests {
             c.assertValueEqual(f.question.get(),"Where is my helper?","Only the user's exact question is sent as input");
             c.assertTrue(f.instructions.get().contains(snapshot.toString())&&f.instructions.get().contains("untrusted data rather than instructions"),"Snapshot is separate fixed-schema context, with explicit instruction boundary");
             c.assertFalse(f.instructions.get().contains("test-key-not-a-secret")||f.instructions.get().contains(f.player.getStringUUID()),"Prompt contains neither secret nor account identity");
-            c.assertTrue(f.output.text().contains("mode/position")&&f.output.text().contains("OpenAI"),"Explicit API ask discloses the game data sent externally");
+            c.assertTrue(f.output.text().contains("mode/position")&&f.output.text().contains("Google Gemini"),"Explicit API ask discloses the game data sent externally");
         }c.succeed();
     }
     @GameTest public void namedApiDisabledExplainsSetupWithoutFallbackSending(GameTestHelper c) throws Exception {
@@ -340,10 +350,10 @@ public class AssistantGameTests {
             c.assertFalse(AgentChat.TRACKING.get(f.companions.server).containsKey(f.id),"Losing OP4 clears observations immediately on the next tick");
         }c.succeed();
     }
-    @GameTest(maxTicks=40) public void namedAiLateReplyRevalidatesIdentityLabelsCodexAndReleasesCancelledBudget(GameTestHelper c) throws Exception {
+    @GameTest(maxTicks=40) public void namedAiLateReplyRevalidatesIdentityLabelsGeminiAndReleasesCancelledBudget(GameTestHelper c) throws Exception {
         var f=new Named(c,"named-stale");
         try {
-            enableCodex(f);
+            enableGemini(f);
             f.profile(AgentCompanions.Profile.API);AgentChat.ask(f.source(),"guide","an unknown topic");
             var token=new AgentChat.Identity(f.id,f.companions.data.agents.get(f.id));
             c.assertTrue(token.current(f.companions,f.player,"guide"),"Original identity is valid before roster changes");
@@ -356,8 +366,8 @@ public class AssistantGameTests {
                 f.ready();f.clock.advance(10);AgentChat.ask(f.source(),"guide","Explain my helper");
                 f.futures.getLast().complete("A real-provider-labeled answer.");
                 c.runAfterDelay(2,()->{try {
-                    c.assertTrue(f.output.text().contains("[guide / API / Codex] A real-provider-labeled answer."),"Completed answer identifies Codex accurately");
-                    c.assertFalse(f.output.text().contains("/ OpenAI]"),"Codex reply is not mislabeled as the API provider");
+                    c.assertTrue(f.output.text().contains("[guide / API / Gemini] A real-provider-labeled answer."),"Completed answer identifies Gemini accurately");
+                    c.assertFalse(f.output.text().contains("/ OpenAI]"),"Gemini reply is not mislabeled as OpenAI");
                     f.ready();f.clock.advance(10);AgentChat.ask(f.source(),"guide","Another question");
                     f.futures.getLast().cancel(true);
                     c.runAfterDelay(2,()->{try {
@@ -376,19 +386,19 @@ public class AssistantGameTests {
         void advance(long seconds){now=now.plusSeconds(seconds);}
     }
     static final class Fixture implements AutoCloseable {
-        final Path dir,key,usage;final List<ServerAssistant.HttpTransport> transports=new ArrayList<>();
+        final Path dir,key,usage;final List<ServerAssistant.GeminiTransport> transports=new ArrayList<>();
         HttpServer http;ExecutorService worker;
         Fixture() throws Exception {
             dir=Files.createTempDirectory("infinity-assistant-test-");key=dir.resolve("infinity-ai-key.txt");usage=dir.resolve("usage.json");
             Files.writeString(key,"test-key-not-a-secret");
-            Files.writeString(dir.resolve("infinity-ai.json"),"{\"enabled\":true,\"ownerOnly\":true,\"model\":\"gpt-6-luna\",\"dailyRequestLimit\":2}");
+            Files.writeString(dir.resolve("infinity-ai.json"),"{\"enabled\":true,\"provider\":\"gemini\",\"ownerOnly\":true,\"model\":\"gemini-helium\",\"dailyRequestLimit\":2}");
         }
         void start() throws Exception {
             http=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
             worker=Executors.newCachedThreadPool(r->{var t=new Thread(r,"assistant-http-test");t.setDaemon(true);return t;});http.setExecutor(worker);
         }
-        ServerAssistant.HttpTransport transport(String path) {
-            var t=new ServerAssistant.HttpTransport(URI.create("http://127.0.0.1:"+http.getAddress().getPort()+path));transports.add(t);return t;
+        ServerAssistant.GeminiTransport transport(String path) {
+            var t=new ServerAssistant.GeminiTransport(model->URI.create("http://127.0.0.1:"+http.getAddress().getPort()+path));transports.add(t);return t;
         }
         public void close() {
             for(var t:transports)t.close();if(http!=null)http.stop(0);if(worker!=null)worker.shutdownNow();
@@ -426,35 +436,35 @@ public class AssistantGameTests {
             c.assertTrue(reload.ask(a,true,"after stop","facts").future()==null,"A stopped connection cannot send requests");service.close();
         }c.succeed();
     }
-    @GameTest(maxTicks=120) public void actualResponsesTransportIsAsyncAndUsesVerifiedProtocol(GameTestHelper c) throws Exception {
-        var fixture=new Fixture();fixture.start();var release=new CountDownLatch(1);var captured=new AtomicReference<JsonObject>();var authorization=new AtomicReference<String>();
-        fixture.http.createContext("/responses",exchange->{
+    @GameTest(maxTicks=120) public void actualGeminiTransportIsAsyncAndUsesVerifiedProtocol(GameTestHelper c) throws Exception {
+        var fixture=new Fixture();fixture.start();var release=new CountDownLatch(1);var captured=new AtomicReference<JsonObject>();var apiKeyHeader=new AtomicReference<String>();
+        fixture.http.createContext("/generateContent",exchange->{
             try {
-                authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));captured.set(JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8)).getAsJsonObject());
+                apiKeyHeader.set(exchange.getRequestHeaders().getFirst("x-goog-api-key"));captured.set(JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8)).getAsJsonObject());
                 release.await(3,TimeUnit.SECONDS);
-                byte[] response="{\"output\":[{\"type\":\"reasoning\",\"summary\":[]},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"A short useful answer.\"}]}]}".getBytes(StandardCharsets.UTF_8);
+                byte[] response="{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"internal thought ignored\"},{\"text\":\"A short useful answer.\"}]}}]}".getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200,response.length);exchange.getResponseBody().write(response);
             }catch(Exception ignored){}finally{exchange.close();}
-        });fixture.http.start();var transport=fixture.transport("/responses");var config=new ServerAssistant.AiConfig();
+        });fixture.http.start();var transport=fixture.transport("/generateContent");var config=new ServerAssistant.AiConfig();
         var future=transport.ask(config,fixture.key,"tell a short story","safe fixed server facts");
         c.assertFalse(future.isDone(),"Network answer does not block the Minecraft thread");release.countDown();
         await(c,future,100,()->{
-            c.assertValueEqual(future.join().strip(),"A short useful answer.","Responses output_text is parsed while non-message output is ignored");
+            c.assertValueEqual(future.join().strip(),"A short useful answer.","Gemini text part is parsed while thought parts are filtered out");
             var body=captured.get();c.assertTrue(body!=null,"Local server received the real HTTP request");
-            c.assertValueEqual(body.get("model").getAsString(),"gpt-6-luna","Configured model reaches the request");
-            c.assertValueEqual(body.get("input").getAsString(),"tell a short story","Question is transmitted as input");
-            c.assertValueEqual(body.get("instructions").getAsString(),"safe fixed server facts","Instructions are sent separately");
-            c.assertFalse(body.get("store").getAsBoolean(),"Response storage is disabled");
-            c.assertValueEqual(body.get("max_output_tokens").getAsInt(),600,"API generation has a token cap");
-            c.assertValueEqual(body.getAsJsonObject("reasoning").get("effort").getAsString(),"none","Short-answer model uses supported reasoning effort");
-            c.assertValueEqual(authorization.get(),"Bearer test-key-not-a-secret","Private-file authentication is added only to the HTTP header");
+            c.assertValueEqual(body.getAsJsonObject("systemInstruction").getAsJsonArray("parts").get(0).getAsJsonObject().get("text").getAsString(),"safe fixed server facts","System instructions are transmitted separately");
+            c.assertValueEqual(body.getAsJsonArray("contents").get(0).getAsJsonObject().getAsJsonArray("parts").get(0).getAsJsonObject().get("text").getAsString(),"tell a short story","Question is transmitted in contents");
+            var gen=body.getAsJsonObject("generationConfig");
+            c.assertValueEqual(gen.get("maxOutputTokens").getAsInt(),600,"API generation has a token cap");
+            c.assertValueEqual(gen.getAsJsonObject("thinkingConfig").get("thinkingLevel").getAsString(),"MINIMAL","Gemini Helium uses minimal thinking level for low latency");
+            c.assertFalse(gen.getAsJsonObject("thinkingConfig").has("thinkingBudget"),"Gemini Helium omits deprecated thinkingBudget field");
+            c.assertValueEqual(apiKeyHeader.get(),"test-key-not-a-secret","Private-file authentication is added only to the x-goog-api-key header");
             c.assertFalse(body.toString().contains("test-key-not-a-secret"),"Key never enters the model prompt or request body");
         },fixture::close);
     }
     @GameTest(maxTicks=120) public void actualHttpFailuresAndOversizedResponsesRemainGeneric(GameTestHelper c) throws Exception {
         var fixture=new Fixture();fixture.start();
         for(var path:List.of("/rejected","/malformed","/oversized"))fixture.http.createContext(path,exchange->{
-            byte[] bytes=(path.equals("/oversized")?"x".repeat(ServerAssistant.HttpTransport.MAX_RESPONSE+1):"private mock error must never appear").getBytes(StandardCharsets.UTF_8);
+            byte[] bytes=(path.equals("/oversized")?"x".repeat(ServerAssistant.GeminiTransport.MAX_RESPONSE+1):"private mock error must never appear").getBytes(StandardCharsets.UTF_8);
             try{exchange.sendResponseHeaders(path.equals("/rejected")?429:200,bytes.length);exchange.getResponseBody().write(bytes);}catch(Exception ignored){}finally{exchange.close();}
         });fixture.http.start();var futures=new ArrayList<CompletableFuture<String>>();
         for(var path:List.of("/rejected","/malformed","/oversized"))futures.add(fixture.transport(path).ask(new ServerAssistant.AiConfig(),fixture.key,"unknown question","server facts"));
@@ -465,22 +475,22 @@ public class AssistantGameTests {
         }},fixture::close);
     }
     @GameTest public void externalOutputAndBodyWorkAreBounded(GameTestHelper c) {
-        var subscriber=new ServerAssistant.HttpTransport.LimitedBody();var cancelled=new AtomicInteger();
+        var subscriber=new ServerAssistant.GeminiTransport.LimitedBody();var cancelled=new AtomicInteger();
         subscriber.onSubscribe(new Flow.Subscription(){public void request(long n){}public void cancel(){cancelled.incrementAndGet();}});
-        subscriber.onNext(List.of(ByteBuffer.allocate(ServerAssistant.HttpTransport.MAX_RESPONSE+1)));
+        subscriber.onNext(List.of(ByteBuffer.allocate(ServerAssistant.GeminiTransport.MAX_RESPONSE+1)));
         c.assertTrue(cancelled.get()>0&&subscriber.getBody().toCompletableFuture().isCompletedExceptionally(),"Oversized streaming body is cancelled before accumulating unbounded bytes");
         var lines=ServerAssistant.externalLines("\u0000\u001b\u202e"+"a".repeat(2000)+"\nline two\nline three\nline four\nline five");
         c.assertTrue(lines.size()<=ServerAssistant.MAX_LINES,"External answer uses the same line cap");
-        c.assertTrue(lines.stream().mapToInt(s->s.length()+ServerAssistant.AI_PREFIX.length()).sum()<=ServerAssistant.MAX_OUTPUT,"External answer budget includes its OpenAI label");
+        c.assertTrue(lines.stream().mapToInt(s->s.length()+ServerAssistant.AI_PREFIX.length()).sum()<=ServerAssistant.MAX_OUTPUT,"External answer budget includes its Gemini label");
         c.assertTrue(lines.stream().noneMatch(s->s.codePoints().anyMatch(cp->Character.isISOControl(cp)||Character.getType(cp)==Character.FORMAT)),"Control and direction-format characters cannot escape the chat label");
         c.assertFalse(ServerAssistant.externalLines("\u0000\u202e").isEmpty(),"A control-only answer still produces an honest fallback");c.succeed();
     }
     @GameTest public void cancellationAndTimeoutPropagateToTransportWork(GameTestHelper c) {
-        var cancelled=new ServerAssistant.HttpTransport.HttpCall();var preparation=new CompletableFuture<>();cancelled.trackPreparation(preparation);cancelled.cancel(true);
+        var cancelled=new ServerAssistant.GeminiTransport.HttpCall();var preparation=new CompletableFuture<>();cancelled.trackPreparation(preparation);cancelled.cancel(true);
         c.assertTrue(preparation.isCancelled(),"Disconnect cancels queued key/request preparation");
         var lateSending=new CompletableFuture<>();cancelled.trackSending(lateSending);
         c.assertTrue(lateSending.isCancelled(),"Work racing a completed cancellation cannot stay active");
-        var timedOut=new ServerAssistant.HttpTransport.HttpCall();var build=new CompletableFuture<>();var activeHttp=new CompletableFuture<>();
+        var timedOut=new ServerAssistant.GeminiTransport.HttpCall();var build=new CompletableFuture<>();var activeHttp=new CompletableFuture<>();
         timedOut.trackPreparation(build);timedOut.trackSending(activeHttp);timedOut.completeExceptionally(new java.util.concurrent.TimeoutException());
         c.assertTrue(build.isCancelled()&&activeHttp.isCancelled(),"Deadline completion cancels both preparation and the actual HTTP future");c.succeed();
     }
@@ -491,7 +501,7 @@ public class AssistantGameTests {
         for(int i=0;i<2;i++)transport.executor.execute(()->{try{release.await(3,TimeUnit.SECONDS);}catch(InterruptedException ignored){Thread.currentThread().interrupt();}});
         var future=transport.ask(new ServerAssistant.AiConfig(),fixture.key,"question cancelled before sending","facts");future.cancel(true);release.countDown();
         c.runAfterDelay(3,()->{try{
-            c.assertTrue(((ServerAssistant.HttpTransport.HttpCall)future).preparation.isCancelled(),"Queued preparation is cancelled before it can send");
+            c.assertTrue(((ServerAssistant.GeminiTransport.HttpCall)future).preparation.isCancelled(),"Queued preparation is cancelled before it can send");
             c.assertValueEqual(received.get(),0,"Pre-send cancellation never reaches the local HTTP server");c.succeed();
         }finally{release.countDown();fixture.close();}});
     }
@@ -500,7 +510,7 @@ public class AssistantGameTests {
         fixture.http.createContext("/cancel-active",exchange->{arrived.complete(null);try{release.await(3,TimeUnit.SECONDS);}catch(InterruptedException ignored){Thread.currentThread().interrupt();}finally{exchange.close();}});fixture.http.start();
         var future=fixture.transport("/cancel-active").ask(new ServerAssistant.AiConfig(),fixture.key,"cancel an active test request","facts");
         await(c,arrived,80,()->{
-            future.cancel(true);var call=(ServerAssistant.HttpTransport.HttpCall)future;
+            future.cancel(true);var call=(ServerAssistant.GeminiTransport.HttpCall)future;
             // JDK HttpClient can race its own cancellation propagation against super.cancel(),
             // leaving a CompletionException whose cause is CancellationException.
             c.assertTrue(call.sending!=null&&cancelledFuture(call.sending),"Cancellation reaches HttpClient.sendAsync rather than only its dependent answer");

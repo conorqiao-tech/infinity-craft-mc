@@ -23,6 +23,10 @@ record LanternCompass(CanonLanterns canon, int steps, Direction heading) {
         new LanternCompass(canon, 0, Direction.NORTH).show(player, "");
     }
 
+    static void setActiveForTest(ServerPlayer player, LanternCompass route) {
+        player.setAttached(ACTIVE, route);
+    }
+
     static void clear(ServerPlayer player) {
         player.removeAttached(ACTIVE);
         LanternWaypoint.clear(player);
@@ -35,6 +39,7 @@ record LanternCompass(CanonLanterns canon, int steps, Direction heading) {
         if (route == null || !route.canon.score().dimension().equals(player.level().dimension())) return InteractionResult.PASS;
         var desk = route.canon.score().desk();
         if (desk.getY() != pos.getY() || desk.distManhattan(pos) != 1) return InteractionResult.PASS;
+        if (player.level().getChunkSource().getChunkNow(desk.getX() >> 4, desk.getZ() >> 4) == null) return InteractionResult.PASS;
         if (!player.level().getBlockState(desk).is(Blocks.NOTE_BLOCK)) {
             CanonLanterns.clear(player);
             return InteractionResult.PASS;

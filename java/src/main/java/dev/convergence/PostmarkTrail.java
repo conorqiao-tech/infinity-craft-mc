@@ -29,6 +29,7 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
             if (!(player instanceof ServerPlayer reader) || hand != InteractionHand.MAIN_HAND || reader.isSpectator()
                 || hit.getDirection() != Direction.UP) return InteractionResult.PASS;
             var pos = hit.getBlockPos();
+            if (level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) return InteractionResult.PASS;
             var block = level.getBlockState(pos);
             var held = reader.getMainHandItem();
             if (held.is(Items.STICK) && held.getComponentsPatch().isEmpty() && block.is(Blocks.STONE))
@@ -41,6 +42,9 @@ record PostmarkTrail(ResourceKey<Level> dimension, BlockPos table, DriftPostmark
                 || !route.dimension.equals(level.dimension()) || !route.accepts(pos))) return InteractionResult.PASS;
             var paper = DriftPostmark.read(held);
             if (paper == null || (!chart && !paper.equals(route.mark))) return InteractionResult.PASS;
+            if (!chart && level.getChunkSource().getChunkNow(route.table.getX() >> 4, route.table.getZ() >> 4) == null) {
+                return InteractionResult.PASS;
+            }
             if (!chart && !level.getBlockState(route.table).is(Blocks.CARTOGRAPHY_TABLE)) {
                 routes.remove(reader);
                 return InteractionResult.PASS;

@@ -25,6 +25,11 @@ record LanternWalk(InlayPrism prism, boolean reverse, ResourceKey<Level> dimensi
         p.setAttached(WALK, new LanternWalk(prism, reverse, p.level().dimension(), List.of(), -1, null));
     }
 
+    static void setProjectedForTest(ServerPlayer p, InlayPrism prism, List<BlockPos> stops, int surveyedFrom, BlockPos glass) {
+        var relay = new BeaconRelay(glass.immutable(), stops.getFirst().immutable(), BeaconRelay.Phase.PROJECTED, -1);
+        p.setAttached(WALK, new LanternWalk(prism, false, p.level().dimension(), List.copyOf(stops), surveyedFrom, relay));
+    }
+
     static void clear(ServerPlayer p) { p.removeAttached(WALK); }
 
     static void visit(ServerPlayer p, InlayPrism held, BlockPos pos) {
@@ -140,7 +145,9 @@ record LanternWalk(InlayPrism prism, boolean reverse, ResourceKey<Level> dimensi
         if (walk == null || walk.relay == null) return null;
         var relay = walk.relay;
         if (relay.phase() != BeaconRelay.Phase.FINISHED && relay.phase() != BeaconRelay.Phase.PROJECTED) return null;
-        return pos.below().equals(relay.glass()) && player.level().getBlockState(relay.glass()).is(Blocks.GLASS) ? walk : null;
+        return pos.below().equals(relay.glass())
+            && player.level().getChunkSource().getChunkNow(relay.glass().getX() >> 4, relay.glass().getZ() >> 4) != null
+            && player.level().getBlockState(relay.glass()).is(Blocks.GLASS) ? walk : null;
     }
 
     void useLens(ServerPlayer player, BlockPos pos, Block tint) {
@@ -169,7 +176,8 @@ record LanternWalk(InlayPrism prism, boolean reverse, ResourceKey<Level> dimensi
         int column = walk.relay.traceColumn();
         var notes = walk.prism.score().voices();
         var chart = notes.get(walk.voiceAt(walk.surveyedFrom));
-        if (!p.level().getBlockState(pos.below()).is(Blocks.GLASS)
+        if (p.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
+                || !p.level().getBlockState(pos.below()).is(Blocks.GLASS)
                 || !p.level().getBlockState(pos).is(Blocks.STAINED_GLASS.pick(CadencePennant.ink(chart)))) return false;
         if (CodaPostcard.canListen(p)) {
             int voice = walk.voiceAt(column);
@@ -189,6 +197,9 @@ record LanternWalk(InlayPrism prism, boolean reverse, ResourceKey<Level> dimensi
         }
         var chart = prism.score().voices().get(voiceAt(surveyedFrom));
         var lens = relay.glass().above();
+        if (player.level().getChunkSource().getChunkNow(relay.glass().getX() >> 4, relay.glass().getZ() >> 4) == null) {
+            return;
+        }
         if (!player.level().getBlockState(relay.glass()).is(Blocks.GLASS)
                 || !player.level().getBlockState(lens).is(Blocks.STAINED_GLASS.pick(CadencePennant.ink(chart)))) {
             ConcertStage.overlay(player, "Star Trace • Restore your matching lens on the original clear glass.");

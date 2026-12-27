@@ -58,19 +58,19 @@ automatically teleport helpers or load distant terrain. The explicit **Bring
 loaded squad here** control remains available separately. Combat pursuit and
 both player-target approvals remain unchanged.
 
-## Ask GPT for one reviewed squad plan
+## Ask Gemini for one reviewed squad plan
 
-Open **Infinity Menu → AI Helpers → Ask GPT for a squad plan**. Java offers
+Open **Infinity Menu → AI Helpers → Ask Gemini for a squad plan**. Java offers
 **Request an escort plan**, **Request an area defense plan**, and **Request the
 strongest combat plan**. On iPad, type a one-line goal of 1–256 characters and
 submit. `/agent plan <goal>` is the optional text route. Opening this menu,
 reading status, refreshing helpers and normal movement/combat ticks send no
-GPT request. Each submitted goal is an explicit request through the host's
-already configured GPT route and shares existing AI request budgets and usage
+Gemini request. Each submitted goal is an explicit request through the host's
+Google Gemini API connection and shares existing AI request budgets and usage
 limits. No account, provider or model setting is changed by the planner.
 
 The request sends the goal and limited counts/settings for the owner's loaded
-squad. GPT can propose only supported high-level movement mode, Regular or
+squad. Gemini can propose only supported high-level movement mode, Regular or
 Ultimate Finals profile, and Escort/Wedge/Ring formation for that exact squad.
 It does not receive a live terrain simulation and cannot promise a flawless
 formation or combo. Unsupported goals can produce an honest no-action answer.
@@ -135,7 +135,7 @@ On your first visit, tap the green **Create your first helper** button. Stand on
 
 Create up to **50 named helpers per owner**, choose one to manage it, select an AI profile, or set **follow**, **guard current area**, or **stay / pause** for the loaded squad. **Bring loaded squad here** moves existing loaded helpers to safe nearby ground while preserving their entities, health and edited stats; unavailable helpers are reported rather than replaced. Roster icons show whether each helper is fighting, ready, staying, unloaded or paused for another reason. The entire server has **50 slots**, including unloaded helpers. **Unloaded** means no live body is currently registered; it may be in an unloaded area or may have died. Return nearby if possible, and ask the host to review an uncertain identity. Menu icons are controls rather than collectible items. Dismissal has a confirmation screen, and `/agent dismiss <name>` opens that same confirmation for your exact helper; nothing is removed until you choose Confirm. Everyone can see the Infinity Menu's helper button, but creating and controlling a squad requires **OP level 4**.
 
-Choose a saved helper to inspect its profile, combat phase/reason, location and health. Java's **Live status • combat, location and health** shows these details and closes the chest when clicked so the answer is readable; iPad/Bedrock shows the shared combat summary in the native form with **Refresh live status**. Opening or refreshing status does not order an attack, advance a combo or approve anything. **Ask Codex** appears when the Codex provider is enabled (otherwise **Ask helper**). The Ask button sends “Explain my helper's current state and suggest what I should do next.” The screen closes so you can read the answer. **Back to your squad** returns to the roster; its **Back to Infinity Menu** button returns to the main menu. Use `/agent ask <name> <question>` to write a different question.
+Choose a saved helper to inspect its profile, combat phase/reason, location and health. Java's **Live status • combat, location and health** shows these details and closes the chest when clicked so the answer is readable; iPad/Bedrock shows the shared combat summary in the native form with **Refresh live status**. Opening or refreshing status does not order an attack, advance a combo or approve anything. **Ask Gemini** appears when the Google Gemini API is configured (otherwise **Ask helper**). The Ask button sends “Explain my helper's current state and suggest what I should do next.” The screen closes so you can read the answer. **Back to your squad** returns to the roster; its **Back to Infinity Menu** button returns to the main menu. Use `/agent ask <name> <question>` to write a different question.
 
 **AI Helpers → Orders • targets and approvals** opens the nearby living-target picker, the separate player picker and the six fixed action proposals. Non-player choices require confirmation of the exact entity; player choices still need both approvals. **Pending orders** opens an exact review with **Approve as owner** and **Cancel**. The menu never provides Codex approval: ask Codex in this chat to review the displayed proposal ID before expiry. Follow, Guard and Stay work directly for loaded helpers in your world.
 
@@ -158,14 +158,14 @@ Explore.26 adds **Set squad: Primitive**, **Regular** and **Ultimate Finals** bu
 
 | AI profile | What it does |
 | --- | --- |
-| `primitive` | Combat-ready: proactively seeks nearby hostile mobs within 12 blocks. Follow, Guard and Stay remain available; questions use Codex when enabled, otherwise local guidance. |
-| `regular` | Standard follow/guard hostile-mob defense; questions use Codex when enabled, otherwise local server help. |
+| `primitive` | Combat-ready: proactively seeks nearby hostile mobs within 12 blocks. Follow, Guard and Stay remain available; questions use Google Gemini when enabled, otherwise local guidance. |
+| `regular` | Standard follow/guard hostile-mob defense; questions use Google Gemini when enabled, otherwise local server help. |
 | `ultimate_finals` | Shares a focus target, prioritizes hostiles threatening the owner, flanks, and leads moving targets. The squad equips native spears, briefly glides with equipped elytras and switches to maces for falling attacks when the landing and airspace are clear. Primitive and Ultimate Finals can share one explicitly named player target after both reviews below. Pets and ordinary animals are never selected automatically; an exact confirmed non-player order can select one. |
 | `debug` | Passive helper with read-only status: health, loaded state, position, movement and pause reason. Does not expose host files or secrets. |
 | `cli` | Saves source-change requests for owner approval and live Codex code review, edits and testing. Also previews six fixed Minecraft server actions. It does not launch a terminal, shell or apply model-generated code. |
-| `api` | Optional external AI text answers with a limited live Minecraft snapshot. `/agent data <name>` previews the data. Requires the owner's configured connection and shares the server's request budget with `/ai`. It has no tools and cannot run its suggestions. |
+| `api` | Optional Google Gemini API text answers with a limited live Minecraft snapshot. `/agent data <name>` previews the data. Requires the owner's configured API key and shares the server's request budget with `/ai`. It has no tools and cannot run its suggestions. |
 
-When Codex is enabled, questions to **all six profiles** use the Codex connection. The profile still selects the helper's movement/combat behavior and the context for its answer. With the OpenAI API provider, only API-profile helper questions are sent externally; other profiles keep their local responses.
+When Google Gemini is enabled, questions to **all six profiles** use the Google Gemini API. The profile still selects the helper's movement/combat behavior and the context for its answer.
 
 AI profile and movement are separate controls. Follow moves toward the owner; Guard anchors a combat helper at its current location; Stay stops navigation and combat. Player targeting requires a separate reviewed order. Helpers pause while the owner is offline, dead, spectating, in another dimension, or no longer OP4. Follow pauses beyond 48 blocks; return nearby to resume ordinary mob defense. Helpers never teleport automatically or load distant chunks. For a loaded helper left in another world or beyond follow range, choose **AI Helpers → helper → Bring here**, or use `/agent recall <name>`. The owner must be online, alive and OP4, with safe space nearby. This moves the existing golem, preserves its health and edited attributes, switches it to Follow and clears the squad’s active mob and player-target orders and pending target approvals. Helpers that still exist in an unloaded area must first be loaded by visiting it; an uncertain or dead helper may need host review. They are not replaced or force-loaded.
 
@@ -203,26 +203,26 @@ The queue validates state, helper identity, OP4 and local-console origin. A cons
 
 ## Live Minecraft data
 
-`/agent data <name>` reads a bounded snapshot for one of your own helpers. Codex questions in every profile, and API-profile questions with the OpenAI API provider, include the current snapshot with your question and the server guide. A notice appears before sending these facts to OpenAI. It contains game status such as the owner's current location/mode, helper status, world time/weather and online player count. It excludes IP addresses, keys, private host settings, other players' inventories and host files. API-profile helpers also keep the latest 12 sanitized samples in memory, one every five seconds. `/agent history <name>` shows the latest three with server-tick timestamps; explicit external questions may include those three samples when available to compare recent changes. Sampling never makes API requests automatically. History clears when the helper leaves API mode, is dismissed, or its owner goes offline/loses OP4; it also resets on server restart. It is a recent game-status history, not a persistent analytics database. All helpers share the same server request budget and selected provider account; changing helper names or profiles cannot create extra quotas.
+`/agent data <name>` reads a bounded snapshot for one of your own helpers. Google Gemini questions in every profile include the current snapshot with your question and the server guide. A notice appears before sending these facts to Google Gemini. It contains game status such as the owner's current location/mode, helper status, world time/weather and online player count. It excludes IP addresses, keys, private host settings, other players' inventories and host files. API-profile helpers also keep the latest 12 sanitized samples in memory, one every five seconds. `/agent history <name>` shows the latest three with server-tick timestamps; explicit external questions may include those three samples when available to compare recent changes. Sampling never makes API requests automatically. History clears when the helper leaves API mode, is dismissed, or its owner goes offline/loses OP4; it also resets on server restart. It is a recent game-status history, not a persistent analytics database. All helpers share the same server request budget and Google API key; changing helper names or profiles cannot create extra quotas.
 
 ## Chat help and provider setup
 
-`/ai help` always uses the built-in server guide, without an API key or Codex request. When Codex is enabled, an OP4 player's other `/ai <question>` requests and `/agent ask <name> <question>` in all six profiles go to Codex. Ordinary players retain built-in responses for known server topics and cannot spend the host's Codex allowance. With the OpenAI API provider, `/ai` answers known server topics locally and sends questions outside that catalogue through the optional API; only API-profile helpers use that external connection. `/ai status` shows the configured provider, model, daily request count and readiness to an OP4 owner.
+`/ai help` always uses the built-in server guide, without an API key or external request. When Google Gemini is enabled, an OP4 player's other `/ai <question>` requests and `/agent ask <name> <question>` in all six profiles use the Google Gemini API (`gemini-helium` by default, with `thinkingLevel: "MINIMAL"`). Ordinary players retain built-in responses for known server topics and cannot spend the host's Gemini quota when **Only allow operators with level 4** is checked. `/ai status` shows the configured provider, model, daily request count and readiness to an OP4 owner.
 
-To connect Codex:
+To connect Google Gemini:
 
-1. **Save & Stop** the world and open **Owner: AI chat** in the private host panel.
-2. Choose **Codex CLI · signed-in account**. Enter the **absolute path to the native Codex executable**, without command arguments. This integration currently accepts the audited **Codex CLI 0.155.1** only; other versions stop with an error until reviewed for compatibility. The executable must already exist on this computer and be signed in with the host's ChatGPT account. Prefer the native binary over a Node-dependent launcher shim, since the server launcher's environment may not include Node. Saving checks the path; it does not install Codex, sign in, or verify the login/version. Those are checked when a question is sent.
-3. Enable AI chat, choose a model available to that account, and set the daily request limit. Codex requires **Only allow operators with level 4**; the panel keeps it checked. No OpenAI API key is needed.
-4. Save and start the world. Select a helper's **Ask Codex** button or type your question with `/ai` or `/agent ask`.
+1. **Save & Stop** the world and open **Owner: Google Gemini AI chat** in the private host panel.
+2. Enter your **Google Gemini API key** (or leave it blank to keep the already-saved key).
+3. Enable AI chat, keep the default model `gemini-helium` (or enter another valid Gemini model ID), and set the daily request limit. Keep **Only allow operators with level 4** checked unless you intentionally share quota.
+4. Save and start the world. Select a helper's **Ask Gemini** button or type your question with `/ai` or `/agent ask`.
 
-Codex uses the host account's usage allowance and availability; it is not a promise of free or unlimited chat. The OpenAI API option remains available: choose **OpenAI API**, enter a key or leave the field blank to retain the saved key, then save and restart. API usage is billed to the host's API account. Switching providers keeps the private API key. A fresh download contains neither a key nor a Codex login.
+Google Gemini API usage is billed against the host's Google API account and subject to quota limits; a fresh download contains no API key.
 
-External questions send your text and the supplied server guide to OpenAI. Helper questions also send the bounded Minecraft facts described above. Responses are private to the asking player and identify the provider used. The integration requests a text answer, with no helper interface for reading the host environment, editing files or running server commands. A Codex answer is a separate request, **not this live Codex conversation**, and cannot count as its review or approval. No environment access or automated approval is granted by choosing a profile called CLI, API or Debug.
+External questions send your text and the supplied server guide to Google Gemini. Helper questions also send the bounded Minecraft facts described above. Responses are private to the asking player and identify the provider as Gemini. The integration requests a text answer, with no helper interface for reading the host environment, editing files or running server commands. Gemini replies cannot approve or dispatch server actions. No environment access or automated approval is granted by choosing a profile called CLI, API or Debug.
 
-Both providers share the server's daily request counter, with 50 requests per UTC day by default. The count is saved with the world, survives restarts, and includes accepted attempts that fail. A zero limit pauses external chat. Codex is always OP4-only; OpenAI API chat is OP4-only by default and uses the owner's configured access setting. `/ai help` remains available when an external connection cannot answer. Normal public Minecraft chat is not automatically sent to either provider.
+Requests share the server's daily counter, with 50 requests per UTC day by default. The count is saved with the world, survives restarts, and includes accepted attempts that fail. A zero limit pauses external chat. `/ai help` remains available when the Gemini API cannot answer. Normal public Minecraft chat is not automatically sent to Google Gemini.
 
-Settings are stored in `fabric/config/infinity-ai.json` (`provider`, `codexExecutable`, `model`, `enabled`, `ownerOnly`, and `dailyRequestLimit`). The OpenAI API key stays in `fabric/config/infinity-ai-key.txt`, never in the JSON or in-game chat. Keep it private; on Mac/Linux it is written with permission 0600. It is excluded from server/source downloads, world backups and the public website.
+Settings are stored in `fabric/config/infinity-ai.json` (`provider`, `model`, `enabled`, `ownerOnly`, and `dailyRequestLimit`). The Google Gemini API key stays in `fabric/config/infinity-ai-key.txt`, never in the JSON or in-game chat. Keep it private; on Mac/Linux it is written with permission 0600. It is excluded from server/source downloads, world backups and the public website.
 
 ## Owner-approved helper actions
 
@@ -234,7 +234,7 @@ The helper action queue is separate from `/ai` chat and from the iron-golem foll
 
 Proposals expire after ten minutes. The OP4 owner must still be online when Codex dispatches one. A proposal can dispatch only once; the queue keeps a short saved history in `fabric/world/infinity-agent-actions.json`. At most three active proposals are allowed per owner and 16 across the server. Restore this file with the matching world backup. The fixed command is never generated by a chat model. An Admin with actual OP4 can propose and give the player approval, but still needs the separate live Codex review and local-console dispatch.
 
-Enabling Codex chat does not change this approval process. An **Ask Codex** reply can explain a proposal, but only the separate live review and local-console approval described above can dispatch it.
+Enabling Google Gemini chat does not change this approval process. An **Ask Gemini** reply can explain a proposal, but only the separate live review and local-console approval described above can dispatch it.
 
 ## Full operator access
 
@@ -255,9 +255,9 @@ The server still keeps separate mode profiles and backpack storage, checks valid
 
 Remove Admin with `membership revokeadmin PlayerName`. It restores the operator state replaced by the role's own promotion, while retaining a pre-existing OP4 grant or a separately recognized manual operator grant. Remove any remaining independent grant with `deop` if needed. De-opping alone while the Admin role remains can be reversed by the role's permission sync. These privileges do not award permanent achievement or trade unlocks. See [MEMBERSHIPS.md](MEMBERSHIPS.md) for private-code setup, revocation and backup details.
 
-The OpenAI API provider follows the [Responses API quickstart](https://developers.openai.com/api/docs/quickstart) and uses the configurable [GPT-6 Luna model](https://developers.openai.com/api/docs/models/gpt-6-luna) by default.
+The Google Gemini API provider calls `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` with the `x-goog-api-key` header, `thinkingLevel: "MINIMAL"`, and the configurable `gemini-helium` model by default.
 
 
 ## Helper robot skin in explore.15
 
-Helpers share a charcoal and cyan robot skin with a silver face. The chest carries a small white ChatGPT knot and the blue-purple Codex cloud containing a tiny terminal prompt. Both are pixel approximations within Minecraft’s 8 by 12 pixel chest, rather than official OpenAI avatars. Native signed Minecraft texture data is sent to Java clients and Geyser; clients download the skin from Minecraft’s texture host. The server does not need a MineSkin account or API key at runtime. Reconnect after the update to refresh tracked helper profiles. Your saved helpers, owners, names, stats, equipment and orders are preserved. A chestplate can cover the chest emblems while equipped.
+Helpers share a charcoal and silver-faced robot skin (`gemini-helper.png`) featuring a centered four-pointed Google Gemini sparkle star (sky cyan, Gemini blue, indigo/violet, and starlight white center) and matching side ear trim. It is a community robot appearance, not an official Google avatar or endorsement. Native Mojang-signed Minecraft texture data (`gemini-helper.json`) is sent to Java clients and Geyser; clients download the skin from Minecraft’s texture host. The server does not need a MineSkin account or API key at runtime. Reconnect after the update to refresh tracked helper profiles. Your saved helpers, owners, names, stats, equipment and orders are preserved. A chestplate can cover the chest emblem while equipped.

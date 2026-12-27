@@ -99,7 +99,7 @@ final class BedrockAgentMenu {
             () -> roster(owner, "", sender, page + 1)));
         if (!saved.isEmpty()) choices.add(new HelperForms.Choice("Squad controls • movement, profiles and recall", () -> squad(owner, "", sender)));
         choices.add(new HelperForms.Choice("Orders • targets and both approvals", () -> BedrockAgentOrdersMenu.open(owner, sender)));
-        choices.add(new HelperForms.Choice("Ask GPT for a squad plan", () -> GptSquadMenu.openBedrock(owner,sender,GptSquadPlanner::request)));
+        choices.add(new HelperForms.Choice("Ask Gemini for a squad plan", () -> GptSquadMenu.openBedrock(owner,sender,GptSquadPlanner::request)));
         choices.add(new HelperForms.Choice("Back to Infinity Menu", () -> ServerMenu.open(owner)));
         String content = "Your helpers: " + saved.size() + "/" + AgentCompanions.LIMIT + ". Page " + (page + 1) + " of " + pages + ".\n"
             + (saved.isEmpty() ? helpers.creationRecoveryRequired
@@ -212,6 +212,7 @@ final class BedrockAgentMenu {
             ? profile.label() : (saved == null ? "profile unavailable" : saved.profile().label() + "; selected profile was not confirmed");
         var message = Component.literal(name + " appeared beside you • " + selected + ". Reopen AI Helpers to give orders.");
         owner.sendSystemMessage(message);
+        QuickHudPanel.yieldHud(owner);
         owner.sendOverlayMessage(message);
         // The form response already closes the native form. Do not immediately
         // reopen a screen over the actual newly spawned helper.
@@ -261,10 +262,10 @@ final class BedrockAgentMenu {
             helpers.recall(owner, agent.name());
             if (helpers.data.agents.get(id) == agent)
                 detail(owner, id, "Bring here could not be confirmed. The helper may have moved; check the in-game notice and its current status before retrying.", sender);
-            else owner.sendOverlayMessage(Component.literal(agent.name() + " is beside you and following. Health, stats and profile were kept."));
+            else { QuickHudPanel.yieldHud(owner); owner.sendOverlayMessage(Component.literal(agent.name() + " is beside you and following. Health, stats and profile were kept.")); }
         }));
         choices.add(new HelperForms.Choice("Refresh live status", () -> detail(owner, id, "Status refreshed.", sender)));
-        choices.add(new HelperForms.Choice(ServerAssistant.codexEnabled(helpers.server) ? "Ask Codex • send this helper's facts" : "Ask helper • request guidance", () -> {
+        choices.add(new HelperForms.Choice(ServerAssistant.geminiEnabled(helpers.server) ? "Ask Gemini • send this helper's facts" : "Ask helper • request guidance", () -> {
             AgentChat.ask(owner.createCommandSourceStack(), agent.name(), AgentMenu.ASK_QUESTION);
         }));
         choices.add(new HelperForms.Choice("Orders • targets and both approvals", () -> BedrockAgentOrdersMenu.open(owner, sender)));

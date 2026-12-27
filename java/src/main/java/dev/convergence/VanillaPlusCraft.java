@@ -170,7 +170,9 @@ final class VanillaPlusCraft {
 
     static InteractionResult use(Player player, Level level, InteractionHand hand, BlockHitResult hit) {
         if (!(player instanceof ServerPlayer p) || !(level instanceof ServerLevel world) || hand != InteractionHand.MAIN_HAND
-            || p.isShiftKeyDown() || !world.getBlockState(hit.getBlockPos()).is(Blocks.FLETCHING_TABLE)
+            || p.isShiftKeyDown()
+            || world.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null
+            || !world.getBlockState(hit.getBlockPos()).is(Blocks.FLETCHING_TABLE)
             || custom(p.getMainHandItem()) || custom(p.getOffhandItem())) return InteractionResult.PASS;
         return open(p, hit.getBlockPos()) ? InteractionResult.SUCCESS_SERVER : InteractionResult.PASS;
     }
@@ -639,7 +641,10 @@ final class VanillaPlusCraft {
 
     private static void announce(SleepVote vote, Tally tally, String text) {
         vote.message = text;
-        for (var p : tally.eligible()) p.sendOverlayMessage(Component.literal(text));
+        for (var p : tally.eligible()) {
+            QuickHudPanel.yieldHud(p);
+            p.sendOverlayMessage(Component.literal(text));
+        }
     }
 
     /** Mirrors vanilla's own night skip, reporting accurately whether time, weather, or both changed. */

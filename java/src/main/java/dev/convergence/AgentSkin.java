@@ -18,7 +18,7 @@ final class AgentSkin {
         return new GameProfile(id,name,new PropertyMap(ImmutableMultimap.of("textures",TEXTURE)));
     }
     private static Property load() {
-        try(var stream=AgentSkin.class.getResourceAsStream("/assets/convergence/helpers/codex-chatgpt.json")) {
+        try(var stream=AgentSkin.class.getResourceAsStream("/assets/convergence/helpers/gemini-helper.json")) {
             if(stream==null)throw new IllegalStateException("Helper skin data is missing");
             var json=JsonParser.parseReader(new InputStreamReader(stream,StandardCharsets.UTF_8)).getAsJsonObject();
             String value=json.get("value").getAsString(),signature=json.get("signature").getAsString();

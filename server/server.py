@@ -260,7 +260,7 @@ def configure(args, root=ROOT):
     for key, value in {
         "motd": "Infinity Armor - Java + Bedrock", "gamemode": "survival",
         "difficulty": "normal", "view-distance": "8", "simulation-distance": "6",
-        "max-players": "10", "level-name": "world", "enable-rcon": "false",
+        "max-players": "10", "level-name": "world", "enable-rcon": "false", "allow-flight": "true",
     }.items():
         props.setdefault(key, value)
     level_name = props["level-name"]

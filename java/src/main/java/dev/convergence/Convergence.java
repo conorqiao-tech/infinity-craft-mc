@@ -117,6 +117,7 @@ public class Convergence implements ModInitializer {
    }
 
    static void say(Player p, String s) {
+      if (p instanceof ServerPlayer sp) QuickHudPanel.yieldHud(sp);
       p.sendOverlayMessage(Component.literal(s));
    }
 
@@ -338,6 +339,15 @@ public class Convergence implements ModInitializer {
       TradeCycle.register();
       EnderPouch.register();
       ItemMagnet.register();
+      QoLPolishPack.register();
+      GearTomeVault.register();
+      StonecutterCraft.register();
+      PetRecallWhistle.register();
+      CampfireHearth.register();
+      TrailShrine.register();
+      BuilderTorchAssist.register();
+      WaystoneCompass.register();
+      QuickHudPanel.register();
       PolymerCreativeModeTabUtils.registerPolymerCreativeModeTab(
          Identifier.fromNamespaceAndPath("convergence", "powers"),
          PolymerCreativeModeTabUtils.builder()

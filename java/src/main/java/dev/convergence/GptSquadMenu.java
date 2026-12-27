@@ -23,8 +23,8 @@ final class GptSquadMenu {
     static final String ESCORT_GOAL="Plan an escort formation for my existing squad. Preserve helper identities, health and edited stats.";
     static final String DEFEND_GOAL="Plan how my existing squad can defend my current area with coordinated positions and shared focus.";
     static final String COMBAT_GOAL="Plan the strongest coordinated combat setup for my existing squad, using Infinity weapons and native spear, gliding and mace combos where supported.";
-    static final String INFORMATION="Uses the host's configured GPT planning route and shared AI request budget and usage limits. A disabled or unavailable route sends nothing. "
-        +"Only submitting a goal sends it with limited squad facts. The result enters Orders for your approval and separate live Codex review. Nothing executes from this screen.";
+    static final String INFORMATION="Uses the host's configured Google Gemini planning route and shared AI request budget and usage limits. A disabled or unavailable route sends nothing. "
+        +"Only submitting a goal sends it with limited squad facts. The result enters Orders for your approval and separate review. Nothing executes from this screen.";
     private GptSquadMenu() {}
 
     static int open(ServerPlayer owner) {
@@ -34,12 +34,12 @@ final class GptSquadMenu {
         if(!AgentMenu.allowed(owner) || !HelperForms.emptyScreen(owner) || !new AdminStatsMenu.Session(owner).valid())return 0;
         HelperForms.ACTIVE.remove(owner.getUUID());HelperForms.DELIVERIES.remove(owner.getUUID());
         var view=new SimpleContainer(54);
-        AgentMenu.icon(view,INFO,Items.BOOK,"Ask GPT for a squad plan");AgentMenu.description(view,INFO,INFORMATION);
+        AgentMenu.icon(view,INFO,Items.BOOK,"Ask Gemini for a squad plan");AgentMenu.description(view,INFO,INFORMATION);
         AgentMenu.icon(view,ESCORT,Items.SHIELD,"Request an escort plan");AgentMenu.description(view,ESCORT,ESCORT_GOAL);
         AgentMenu.icon(view,DEFEND,Items.IRON_CHESTPLATE,"Request an area defense plan");AgentMenu.description(view,DEFEND,DEFEND_GOAL);
         AgentMenu.icon(view,COMBAT,Items.NETHERITE_SWORD,"Request the strongest combat plan");AgentMenu.description(view,COMBAT,COMBAT_GOAL);
         AgentMenu.icon(view,BACK,Items.ARROW,"Cancel • back to your squad");
-        owner.openMenu(new SimpleMenuProvider((sync,inventory,who)->new Handler(sync,inventory,view,owner,requester),Component.literal("Choose a GPT squad goal")));
+        owner.openMenu(new SimpleMenuProvider((sync,inventory,who)->new Handler(sync,inventory,view,owner,requester),Component.literal("Choose a Gemini squad goal")));
         return 1;
     }
     static int openBedrock(ServerPlayer owner,Predicate<Form> sender,BiConsumer<ServerPlayer,String> requester) {
@@ -47,7 +47,7 @@ final class GptSquadMenu {
         var ticket=new HelperForms.Ticket(UUID.randomUUID(),new AdminStatsMenu.Session(owner),()->true,
             owner.level().getServer().getTickCount()+1800,sender);
         HelperForms.ACTIVE.put(owner.getUUID(),ticket);HelperForms.DELIVERIES.remove(owner.getUUID());
-        var form=CustomForm.builder().title("Ask GPT for a squad plan")
+        var form=CustomForm.builder().title("Ask Gemini for a squad plan")
             .label(INFORMATION).input("Squad goal • 1–256 characters, one line","Example: escort me in a defensive formation","");
         form.validResultHandler(result->HelperForms.response(ticket,()->{
             String input=result.asInput(1);String goal=input==null?"":input.strip();

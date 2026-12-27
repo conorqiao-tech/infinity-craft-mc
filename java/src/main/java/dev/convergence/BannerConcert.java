@@ -127,6 +127,7 @@ final class BannerConcert {
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!(player instanceof ServerPlayer p) || hand != InteractionHand.MAIN_HAND
                     || !p.getMainHandItem().is(Items.AMETHYST_SHARD) || !InfinityJourney.emptyScreen(p)
+                    || world.getChunkSource().getChunkNow(hit.getBlockPos().getX() >> 4, hit.getBlockPos().getZ() >> 4) == null
                     || !(world.getBlockEntity(hit.getBlockPos()) instanceof BannerBlockEntity banner)) return InteractionResult.PASS;
             var chart = identify(p, banner);
             if (chart == null) return InteractionResult.PASS;
@@ -167,15 +168,18 @@ final class BannerConcert {
     private static void play(ServerPlayer p, BlockPos pos, StarLoom.Chart chart, Performance run) {
         showNote(p, pos, chart);
         if (run.song == Song.FREE) {
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal(chart.label + " • Free play"));
             return;
         }
         if (chart != run.song.notes.get(run.next)) {
             if (!run.missed) write(p, new Performance(run.song, run.next, true, run.finished, run.flawless));
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal("Try again • " + run.cue()));
         } else if (run.next + 1 < run.song.notes.size()) {
             var next = new Performance(run.song, run.next + 1, run.missed, run.finished, run.flawless);
             write(p, next);
+            QuickHudPanel.yieldHud(p);
             p.sendOverlayMessage(Component.literal(next.cue()));
         } else {
             int mark = run.song.mark();

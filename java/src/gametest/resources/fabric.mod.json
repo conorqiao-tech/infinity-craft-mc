@@ -28,7 +28,6 @@
       "dev.convergence.ServerMenuGameTests",
       "dev.convergence.AgentCodeGameTests",
       "dev.convergence.AgentActionsGameTests",
-      "dev.convergence.CodexTransportGameTests",
       "dev.convergence.AdminGameplayGameTests",
       "dev.convergence.AgentTacticsGameTests",
       "dev.convergence.HelperPerformanceGameTests",
@@ -129,7 +128,17 @@
       "dev.convergence.AutoToolSwapGameTests",
       "dev.convergence.TradeCycleGameTests",
       "dev.convergence.EnderPouchGameTests",
-      "dev.convergence.ItemMagnetGameTests"
+      "dev.convergence.ItemMagnetGameTests",
+      "dev.convergence.QoLPolishPackGameTests",
+      "dev.convergence.GearTomeVaultGameTests",
+      "dev.convergence.StonecutterCraftGameTests",
+      "dev.convergence.PetRecallWhistleGameTests",
+      "dev.convergence.CampfireHearthGameTests",
+      "dev.convergence.TrailShrineGameTests",
+      "dev.convergence.BuilderTorchAssistGameTests",
+      "dev.convergence.WaystoneCompassGameTests",
+      "dev.convergence.QuickHudPanelGameTests",
+      "dev.convergence.CrossFeatureIntegrationGameTests"
     ]
   },
   "mixins": [
@@ -235,7 +244,17 @@
       "dev.convergence.AutoToolSwapGameTests",
       "dev.convergence.TradeCycleGameTests",
       "dev.convergence.EnderPouchGameTests",
-      "dev.convergence.ItemMagnetGameTests"
+      "dev.convergence.ItemMagnetGameTests",
+      "dev.convergence.QoLPolishPackGameTests",
+      "dev.convergence.GearTomeVaultGameTests",
+      "dev.convergence.StonecutterCraftGameTests",
+      "dev.convergence.PetRecallWhistleGameTests",
+      "dev.convergence.CampfireHearthGameTests",
+      "dev.convergence.TrailShrineGameTests",
+      "dev.convergence.BuilderTorchAssistGameTests",
+      "dev.convergence.WaystoneCompassGameTests",
+      "dev.convergence.QuickHudPanelGameTests",
+      "dev.convergence.CrossFeatureIntegrationGameTests"
     ]
   },
   "depends": {

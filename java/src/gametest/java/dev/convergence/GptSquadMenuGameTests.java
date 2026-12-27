@@ -57,7 +57,7 @@ public class GptSquadMenuGameTests {
         int proposals=AgentActions.get(helpers.server).data.proposals.size();
         try {
             AgentMenu.open(owner);
-            c.assertTrue(owner.containerMenu.getSlot(AgentMenu.GPT_PLAN).getItem().getHoverName().getString().equals("Ask GPT for a squad plan"),"Java squad advertises the distinct GPT planner");
+            c.assertTrue(owner.containerMenu.getSlot(AgentMenu.GPT_PLAN).getItem().getHoverName().getString().equals("Ask Gemini for a squad plan"),"Java squad advertises the distinct Gemini planner");
             click(owner,AgentMenu.GPT_PLAN);
             c.assertTrue(owner.containerMenu instanceof GptSquadMenu.Handler,"The roster opens a goal picker rather than sending a goal");
             click(owner,GptSquadMenu.BACK);owner.closeContainer();
@@ -65,7 +65,7 @@ public class GptSquadMenuGameTests {
             c.assertTrue(requests.goals.isEmpty(),"Opening and reading goal information sends nothing");
             click(owner,GptSquadMenu.BACK);owner.closeContainer();
             BedrockAgentMenu.open(owner,forms);var roster=(SimpleForm)forms.last();int choice=-1;
-            for(int i=0;i<roster.buttons().size();i++)if(roster.buttons().get(i).text().equals("Ask GPT for a squad plan"))choice=i;
+            for(int i=0;i<roster.buttons().size();i++)if(roster.buttons().get(i).text().equals("Ask Gemini for a squad plan"))choice=i;
             c.assertTrue(choice>=0,"Native squad advertises the same GPT planning route");reply(roster,Integer.toString(choice));
             c.assertTrue(forms.last() instanceof CustomForm,"Native entry opens a goal field without requesting a plan");reply(forms.last(),"null");
             c.assertValueEqual(helpers.data.agents.size(),saved,"Viewing and cancelling never creates or replaces helpers");

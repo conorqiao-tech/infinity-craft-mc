@@ -36,9 +36,9 @@ import net.minecraft.server.permissions.PermissionLevel;
 public final class ServerAssistant {
     static final int MAX_QUESTION=256, MAX_OUTPUT=900, MAX_LINES=4, COOLDOWN=60;
     static final String PREFIX="[Server helper] ";
-    static final String AI_PREFIX="[Server helper / OpenAI] ";
-    static boolean codexEnabled(MinecraftServer server) {
-        var service=AI.get(server);return service!=null&&!service.closed&&service.valid&&service.config.enabled&&service.config.codex();
+    static final String AI_PREFIX="[Server helper / Gemini] ";
+    static boolean geminiEnabled(MinecraftServer server) {
+        var service=AI.get(server);return service!=null&&!service.closed&&service.valid&&service.config.enabled&&service.backendReady();
     }
     static final String UNKNOWN="I don't know that from this server's built-in guide. I can help with commands, modes, achievements, rewards, trades, joining, homes, and helpers.";
     static final UUID CONSOLE=new UUID(0,0);
@@ -80,7 +80,7 @@ public final class ServerAssistant {
         return List.copyOf(output);
     }
     static List<String> overview() {
-        return bounded("I am the Server helper. An owner can connect real Codex for questions, or use the built-in guide and optional OpenAI API.",
+        return bounded("I am the Server helper. An owner can connect the Google Gemini API for questions, or use the built-in guide.",
             "Select the recovery compass named Infinity Menu, or tap an INFINITY MENU sign in a lobby, for gear, powers, worlds and AI Helpers. No /convergence command is needed.",
             "Try /ai how do I unlock flight, /ai what does Plus need, or /ai how do I join from Bedrock.",
             "Ask about achievements, ranks, powers, cosmetics, trades, joining, homes or helpers. /menu and the older commands remain optional shortcuts.");
@@ -90,9 +90,9 @@ public final class ServerAssistant {
         String q=Normalizer.normalize(question,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).strip();
         var w=words(q);boolean op=owner(source);
         if(q.isEmpty()||any(w,"hello","hi","help","overview"))return overview();
-        if(any(w,"chatgpt","llm","api","apikey","openai","codex")||q.contains("are you ai")||q.contains("real ai")||q.contains("connect ai"))
-            return bounded("This answer uses the built-in server guide. An owner can enable Codex using the host’s existing login, or the OpenAI API. /ai status identifies the configured provider.",
-                "I do not execute commands, build structures, or access accounts. External answers are labeled Codex or OpenAI for the provider actually used. Use /ai for supported server topics.");
+        if(any(w,"gemini","google","chatgpt","openai","llm","api","apikey","ai")||q.contains("are you ai")||q.contains("real ai")||q.contains("connect ai"))
+            return bounded("This answer uses the built-in server guide. An owner can enable the Google Gemini API in the local host panel. /ai status identifies the configured provider.",
+                "I do not execute commands, build structures, or access accounts. External answers are labeled Gemini for the Google Gemini provider. Use /ai for supported server topics.");
         if(any(w,"agent","agents","helper","helpers","golem","golems","npc","hive","hivemind","ceasefire"))return agents(op);
         if(any(w,"menu","menus","compass","convergence","controls"))return bounded(
             "Select or use the recovery compass named Infinity Menu. A lobby INFINITY MENU sign also opens it. Clear one inventory slot if your compass is missing; /menu is an optional fallback.",
@@ -217,11 +217,11 @@ public final class ServerAssistant {
             "Minigames has eight courses, including Crystal Hunt, Color Rush, Memory Circuit and Laser Gate Dash; Adventure has ruins and maze. Each mode has separate inventory, Ender Chest, XP, and potion effects.");
     }
     static List<String> agents(boolean op) {
-        if(!op)return bounded("Golem helpers are managed by the server owner or an operator with level 4. Their bodies are server-controlled iron golems; the owner can connect their chat to real Codex.",
+        if(!op)return bounded("Golem helpers are managed by the server owner or an operator with level 4. Their bodies are server-controlled iron golems; the owner can connect their chat to Google Gemini.",
             "Infinity Menu has an AI Helpers button; only OP4 can create or manage a squad. Helpers can follow, guard or stay. /ai answers server questions without spawning entities.");
         return bounded("OP4: select the Infinity Menu recovery compass, or tap a lobby INFINITY MENU sign. Choose AI Helpers, then Create your first helper: a named AI player avatar appears beside you.",
             "Select its icon for profiles, Follow, Guard, Stay or Dismiss. Each owner can have up to 50 helpers including unloaded ones; the whole server also has a cap of 50. Stand on clear solid ground when creating one.",
-            "/agent ask <name> <question> talks to a helper. Codex, when enabled, answers in every profile using limited game facts. Otherwise local profiles guide and API uses optional OpenAI. /agent menu remains a fallback.",
+            "/agent ask <name> <question> talks to a helper. Google Gemini, when enabled, answers in every profile using limited game facts. Otherwise local profiles guide. /agent menu remains a fallback.",
             "Player targeting needs /agent target <player>, /agent approve <id> and live Codex review. /agent ceasefire stops it. I only give advice and do not run these commands.");
     }
     static List<String> operator(String q,Set<String> w,boolean op) {
@@ -257,23 +257,23 @@ public final class ServerAssistant {
             return 1;
         }
         var local=answer(source,question);
-        if(question.isBlank()||question.strip().equalsIgnoreCase("help")||service==null||(!(codexEnabled(source.getServer())&&owner(source))&&(local.isEmpty()||!local.getFirst().equals(UNKNOWN)))) {send(source,local,PREFIX);return 1;}
+        if(question.isBlank()||question.strip().equalsIgnoreCase("help")||service==null||(!(geminiEnabled(source.getServer())&&owner(source))&&(local.isEmpty()||!local.getFirst().equals(UNKNOWN)))) {send(source,local,PREFIX);return 1;}
         return askExternal(source,question,PREFIX,AI_PREFIX,instructions(source),()->true,false);
     }
     /** Shared usage and transport limits also cover named API helpers. Never dispatches model output. */
     static int askExternal(CommandSourceStack source,String question,String prefix,String externalPrefix,String instructions,BooleanSupplier stillValid,boolean requireOwner) {
         var service=AI.get(source.getServer());
         if(service==null) {send(source,bounded(List.of("External AI is not initialized. Built-in /ai help remains available."),prefix),prefix);return 0;}
-        String provider=service.config.codex()?"Codex":"OpenAI";
-        String answerPrefix=externalPrefix.replace("/ OpenAI", "/ "+provider);
+        String provider="Google Gemini";
+        String answerPrefix=externalPrefix;
         var server=source.getServer();var caller=source.getEntity() instanceof ServerPlayer p?p:null;
         UUID id=caller==null?CONSOLE:caller.getUUID();
         if(caller!=null&&(server.getPlayerList().getPlayer(id)!=caller||!caller.connection.isAcceptingMessages()))return 0;
         boolean actualOwner=owner(source)&&(caller==null||owner(caller.createCommandSourceStack()));
         if(requireOwner&&!actualOwner){send(source,bounded("This helper requires current OP4 access."),prefix);return 0;}
         var pending=service.ask(id,actualOwner,question,instructions,caller==null?null:caller.connection);
-        if(pending.future()==null) {send(source,bounded(List.of(pending.reason(),"An OP4 owner can check /ai status and configure the optional connection in the local host panel. Built-in /ai help still works."),prefix),prefix);return 0;}
-        send(source,bounded(List.of("Asking "+provider+". Your question and supplied game facts go to OpenAI. This does not execute or approve commands."),prefix),prefix);
+        if(pending.future()==null) {send(source,bounded(List.of(pending.reason(),"An OP4 owner can check /ai status and configure the Google Gemini key in the local host panel. Built-in /ai help still works."),prefix),prefix);return 0;}
+        send(source,bounded(List.of("Asking "+provider+". Your question and supplied game facts go to Google Gemini. This does not execute or approve commands."),prefix),prefix);
         pending.future().whenComplete((text,error)->{
             if(service.closed)return;
             try {server.execute(()->{
@@ -281,7 +281,7 @@ public final class ServerAssistant {
                 if(pending.future().isCancelled())return;
                 if(service.closed||AI.get(server)!=service||!server.isRunning())return;
                 if(caller!=null&&server.getPlayerList().getPlayer(id)!=caller)return;
-                if((requireOwner||service.config.ownerOnly||service.config.codex())&&!owner(caller==null?source:caller.createCommandSourceStack()))return;
+                if((requireOwner||service.config.ownerOnly)&&!owner(caller==null?source:caller.createCommandSourceStack()))return;
                 if(!stillValid.getAsBoolean())return;
                 if(error!=null)send(source,bounded(List.of(provider+" could not answer right now. Built-in help is still available; check /ai status and try later."),prefix),prefix);
                 else send(source,externalLines(text,answerPrefix),answerPrefix);
@@ -319,9 +319,8 @@ public final class ServerAssistant {
     }
     static final class AiConfig {
         boolean enabled=false,ownerOnly=true;
-        String model="gpt-6-luna",provider="openai",codexExecutable="";
+        String model="gemini-helium",provider="gemini";
         int dailyRequestLimit=50;
-        boolean codex(){return "codex".equals(provider);}
     }
     static final class Usage {String day="";int requests=0;}
     record Pending(CompletableFuture<String> future,String reason) {}
@@ -341,32 +340,27 @@ public final class ServerAssistant {
             try {
                 Path file=configDir.resolve("infinity-ai.json");
                 if(Files.exists(file))config=CommunityServer.GSON.fromJson(Files.readString(file),AiConfig.class);
-                if(config==null||!Set.of("openai","codex").contains(config.provider)||config.codexExecutable==null
-                    ||(config.codex()&&!config.ownerOnly)||config.model==null||!config.model.matches("[A-Za-z0-9._:-]{1,100}")||config.dailyRequestLimit<0||config.dailyRequestLimit>1000)throw new IOException("Invalid configuration");
+                if(config==null||!"gemini".equals(config.provider)||config.model==null||!config.model.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,99}")||config.dailyRequestLimit<0||config.dailyRequestLimit>1000)throw new IOException("Invalid configuration");
                 if(Files.exists(usageFile))usage=CommunityServer.GSON.fromJson(Files.readString(usageFile),Usage.class);
                 if(usage==null||usage.day==null||usage.requests<0||(!usage.day.isEmpty()&&!usage.day.matches("\\d{4}-\\d{2}-\\d{2}")))throw new IOException("Invalid usage record");
             }catch(Exception error){valid=false;config=new AiConfig();}
         }
-        boolean backendReady() {
-            if(!config.codex())return hasKey();
-            try {var executable=Path.of(config.codexExecutable);return executable.isAbsolute()&&Files.isRegularFile(executable)&&Files.isExecutable(executable);}
-            catch(RuntimeException error){return false;}
-        }
+        boolean backendReady() { return hasKey(); }
         boolean hasKey() {try{return Files.isRegularFile(keyFile)&&Files.size(keyFile)>0&&Files.size(keyFile)<=4096;}catch(IOException e){return false;}}
         void resetDay() {String today=LocalDate.now(clock).toString();if(!today.equals(usage.day)){usage.day=today;usage.requests=0;}}
         List<String> status() {
-            resetDay();return bounded("External AI: "+(!valid?"configuration unavailable":config.enabled?backendReady()?"configured":"connection setup missing":"disabled")+". Built-in help remains available.",
-                "Provider: "+(config.codex()?"Codex (host login)":"OpenAI API")+"; model: "+config.model+"; owner-only: "+config.ownerOnly+"; requests today (UTC): "+usage.requests+"/"+config.dailyRequestLimit+"; in flight: "+inflight.size()+".",
-                "The limit counts accepted attempts, including failures. Codex uses host account usage and an isolated answer-only session; it is not this live chat. Answers cannot execute or approve changes.");
+            resetDay();return bounded("External AI: "+(!valid?"configuration unavailable":config.enabled?backendReady()?"configured":"API key missing":"disabled")+". Built-in help remains available.",
+                "Provider: Google Gemini API; model: "+config.model+"; owner-only: "+config.ownerOnly+"; requests today (UTC): "+usage.requests+"/"+config.dailyRequestLimit+"; in flight: "+inflight.size()+".",
+                "The limit counts accepted attempts, including failures. Answers are text-only and cannot execute or approve changes.");
         }
         Pending ask(UUID id,boolean owner,String question,String instructions) {
             return ask(id,owner,question,instructions,null);
         }
         Pending ask(UUID id,boolean owner,String question,String instructions,ServerGamePacketListenerImpl connection) {
             if(closed||!valid||!config.enabled)return new Pending(null,"External AI is disabled or unavailable. I don't know that from the built-in server guide.");
-            if((config.ownerOnly||config.codex())&&!owner)return new Pending(null,"External AI is available only to an OP4 owner; your server questions can still use the built-in guide.");
+            if(config.ownerOnly&&!owner)return new Pending(null,"External AI is available only to an OP4 owner; your server questions can still use the built-in guide.");
             if(invalid(question)!=null)return new Pending(null,invalid(question));
-            if(!backendReady())return new Pending(null,config.codex()?"The configured Codex executable is unavailable. Set its full path in the host panel and sign in with Codex on the host.":"The optional AI key is unavailable. Built-in server help still works.");
+            if(!backendReady())return new Pending(null,"The Google Gemini API key is unavailable. Built-in server help still works.");
             var previousConnection=inflightConnections.get(id);
             if(connection!=null&&previousConnection!=null&&previousConnection!=connection)cancel(id);
             if(inflight.containsKey(id))return new Pending(null,"Your previous AI answer is still pending. Wait for it before asking another.");
@@ -376,7 +370,7 @@ public final class ServerAssistant {
             try {CommunityServer.atomicJson(usageFile,usage);}catch(IOException e){usage.requests--;return new Pending(null,"AI usage could not be saved, so no external request was started. Built-in help is available.");}
             globalReadyAt=clock.millis()+10_000;
             CompletableFuture<String> future;
-            try {future=transport.ask(config,keyFile,question,instructions).orTimeout(config.codex()?60:15,TimeUnit.SECONDS);}
+            try {future=transport.ask(config,keyFile,question,instructions).orTimeout(45,TimeUnit.SECONDS);}
             catch(RuntimeException e){future=CompletableFuture.failedFuture(new IOException("AI transport unavailable"));}
             inflight.put(id,future);
             if(connection!=null)inflightConnections.put(id,connection);
@@ -391,35 +385,45 @@ public final class ServerAssistant {
         }
         void close() {closed=true;for(var future:inflight.values())future.cancel(true);inflight.clear();inflightConnections.clear();transport.close();}
     }
-    static final class RoutingTransport implements Transport {
-        final Transport api=new HttpTransport(URI.create("https://api.openai.com/v1/responses"));
-        final Transport codex=new CodexTransport();
-        public CompletableFuture<String> ask(AiConfig config,Path keyFile,String question,String instructions) {
-            return (config.codex()?codex:api).ask(config,keyFile,question,instructions);
-        }
-        public void close(){api.close();codex.close();}
+    static URI geminiEndpoint(String model) {
+        if(model==null||!model.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,99}")||model.contains(".."))
+            throw new IllegalArgumentException("Invalid Gemini model name");
+        return URI.create("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent");
     }
     static JsonObject requestBody(AiConfig config,String question,String instructions) {
-        var body=new JsonObject();body.addProperty("model",config.model);body.addProperty("input",question);body.addProperty("instructions",instructions);
-        body.addProperty("store",false);body.addProperty("max_output_tokens",600);var reasoning=new JsonObject();reasoning.addProperty("effort","none");body.add("reasoning",reasoning);return body;
+        var sysPart=new JsonObject();sysPart.addProperty("text",instructions);
+        var sysParts=new com.google.gson.JsonArray();sysParts.add(sysPart);
+        var sys=new JsonObject();sys.add("parts",sysParts);
+        var userPart=new JsonObject();userPart.addProperty("text",question);
+        var userParts=new com.google.gson.JsonArray();userParts.add(userPart);
+        var msg=new JsonObject();msg.addProperty("role","user");msg.add("parts",userParts);
+        var contents=new com.google.gson.JsonArray();contents.add(msg);
+        var genConfig=new JsonObject();genConfig.addProperty("maxOutputTokens",600);
+        var thinking=new JsonObject();thinking.addProperty("thinkingLevel","MINIMAL");genConfig.add("thinkingConfig",thinking);
+        var body=new JsonObject();body.add("systemInstruction",sys);body.add("contents",contents);body.add("generationConfig",genConfig);return body;
     }
     static String responseText(String json) {
         var body=JsonParser.parseString(json).getAsJsonObject();var text=new StringBuilder();
-        if(body.has("output")&&body.get("output").isJsonArray())for(var item:body.getAsJsonArray("output")) {
-            if(!item.isJsonObject())continue;var message=item.getAsJsonObject();
-            if(!message.has("type")||!message.get("type").getAsString().equals("message")||!message.has("content")||!message.get("content").isJsonArray())continue;
-            for(var c:message.getAsJsonArray("content"))if(c.isJsonObject()) {
-                var block=c.getAsJsonObject();
-                if(block.has("type")&&block.get("type").getAsString().equals("output_text")&&block.has("text"))text.append(block.get("text").getAsString()).append('\n');
+        if(body.has("candidates")&&body.get("candidates").isJsonArray())for(var candidate:body.getAsJsonArray("candidates")) {
+            if(!candidate.isJsonObject())continue;var obj=candidate.getAsJsonObject();
+            if(!obj.has("content")||!obj.get("content").isJsonObject())continue;
+            var content=obj.getAsJsonObject("content");
+            if(!content.has("parts")||!content.get("parts").isJsonArray())continue;
+            for(var partEl:content.getAsJsonArray("parts"))if(partEl.isJsonObject()) {
+                var part=partEl.getAsJsonObject();
+                if(part.has("thought")&&part.get("thought").isJsonPrimitive()&&part.getAsJsonPrimitive("thought").isBoolean()&&part.get("thought").getAsBoolean())continue;
+                if(part.has("text")&&part.get("text").isJsonPrimitive()&&part.getAsJsonPrimitive("text").isString())text.append(part.get("text").getAsString()).append('\n');
             }
         }
         if(text.toString().isBlank())throw new IllegalArgumentException("AI returned no text");return text.toString();
     }
-    static final class HttpTransport implements Transport {
+    static final class GeminiTransport implements Transport {
         static final int MAX_RESPONSE=65_536;
-        final URI endpoint;final ExecutorService executor;final HttpClient client;
-        HttpTransport(URI endpoint) {
-            this.endpoint=endpoint;executor=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(8),r->{var t=new Thread(r,"infinity-ai-http");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
+        final ExecutorService executor;final HttpClient client;final java.util.function.Function<String,URI> endpointResolver;
+        GeminiTransport() { this(ServerAssistant::geminiEndpoint); }
+        GeminiTransport(java.util.function.Function<String,URI> endpointResolver) {
+            this.endpointResolver=endpointResolver;
+            executor=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(8),r->{var t=new Thread(r,"infinity-ai-gemini");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
             client=HttpClient.newBuilder().executor(executor).followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(5)).build();
         }
         public CompletableFuture<String> ask(AiConfig config,Path keyFile,String question,String instructions) {
@@ -428,9 +432,10 @@ public final class ServerAssistant {
                 try {
                     String key=Files.readString(keyFile,StandardCharsets.UTF_8).strip();
                     if(key.isEmpty()||key.length()>4096||key.codePoints().anyMatch(Character::isWhitespace))throw new IOException("AI key unavailable");
-                    return HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(15)).header("Authorization","Bearer "+key).header("Content-Type","application/json")
+                    return HttpRequest.newBuilder(endpointResolver.apply(config.model)).timeout(Duration.ofSeconds(45))
+                        .header("x-goog-api-key",key).header("Content-Type","application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(requestBody(config,question,instructions).toString(),StandardCharsets.UTF_8)).build();
-                }catch(IOException e){throw new CompletionException(new IOException("AI key unavailable"));}
+                }catch(IOException|IllegalArgumentException e){throw new CompletionException(new IOException("AI key unavailable"));}
             },executor);
             result.trackPreparation(preparation);
             preparation.whenComplete((request,error)->{
@@ -468,7 +473,7 @@ public final class ServerAssistant {
         }
     }
     public static void initialize() {
-        ServerLifecycleEvents.SERVER_STARTED.register(server->AI.put(server,new AiService(server.getServerDirectory().resolve("config"),server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("infinity-ai-usage.json"),new RoutingTransport(),Clock.systemUTC())));
+        ServerLifecycleEvents.SERVER_STARTED.register(server->AI.put(server,new AiService(server.getServerDirectory().resolve("config"),server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("infinity-ai-usage.json"),new GeminiTransport(),Clock.systemUTC())));
         ServerLifecycleEvents.SERVER_STOPPING.register(server->{var service=AI.get(server);if(service!=null)service.close();});
         ServerLifecycleEvents.SERVER_STOPPED.register(server->{SESSIONS.remove(server);AI.remove(server);});
         ServerPlayConnectionEvents.DISCONNECT.register(ServerAssistant::disconnected);
