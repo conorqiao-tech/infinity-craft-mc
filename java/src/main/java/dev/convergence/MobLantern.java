@@ -1259,6 +1259,7 @@ final class MobLantern {
                 overlay(p, "Carrier ledger sync uncertain; paused safely until server restart.");
                 return false;
             }
+            boolean postRenameUncertain = false;
             if (!releasedCommitted) {
                 if (addAttempted && !rebuilt.isRemoved()) {
                     rebuilt.discard();
@@ -1266,22 +1267,29 @@ final class MobLantern {
                 if (addAttempted && !state.isCorrupt()) {
                     try {
                         state.markDiscarded(freshId);
+                    } catch (MobLanternLedger.PostRenameSyncException postEx) {
+                        t.addSuppressed(postEx);
+                        postRenameUncertain = true;
                     } catch (IOException ioEx) {
                         t.addSuppressed(ioEx);
                     }
                 }
-                try {
-                    CompoundTag reverted = releasing.copy();
-                    reverted.putString("phase", PHASE_CARRIED);
-                    clearReleaseFields(reverted);
-                    GameModes.state(p).put(STATE_KEY, reverted);
-                    PlayerPersistence.save(p);
-                } catch (Throwable revertEx) {
-                    t.addSuppressed(revertEx);
+                if (!postRenameUncertain) {
+                    try {
+                        CompoundTag reverted = releasing.copy();
+                        reverted.putString("phase", PHASE_CARRIED);
+                        clearReleaseFields(reverted);
+                        GameModes.state(p).put(STATE_KEY, reverted);
+                        PlayerPersistence.save(p);
+                    } catch (Throwable revertEx) {
+                        t.addSuppressed(revertEx);
+                    }
                 }
             }
             if (t instanceof IOException) {
-                overlay(p, "Could not save carrier ledger; " + info.displayName() + " stayed in lantern.");
+                overlay(p, postRenameUncertain
+                    ? "Carrier ledger sync uncertain; paused safely until server restart."
+                    : "Could not save carrier ledger; " + info.displayName() + " stayed in lantern.");
                 return false;
             }
             if (t instanceof RuntimeException re) throw re;
