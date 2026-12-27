@@ -924,7 +924,8 @@ public class CrossFeatureIntegrationGameTests {
                                                                     p.stopRiding();
                                                                     boat.discard();
 
-                                        // 1f-g: full-inventory Creative bystander between owner and drop prevents pull & discard.
+                                        // 1f-g: strict segment clipping outside brakeBox, non-starvation of clear drops,
+                                        // competing drops against 1-slot bystander, and in-flight tracked drop braking.
                                         NativeSessionFixture.Joined bj = s.join("Bystander_" + Math.abs(ticketSeq), 4);
                                         ServerPlayer bystander = bj.player;
                                         GameModes.state(bystander).putBoolean("direct_gear27_creative", true);
@@ -935,7 +936,7 @@ public class CrossFeatureIntegrationGameTests {
                                         for (int bi = 0; bi < 36; bi++) {
                                             bystander.getInventory().setItem(bi, new ItemStack(Items.COBBLESTONE, 64));
                                         }
-                                        bystander.teleportTo(creative, p.getX() + 2.0, p.getY(), p.getZ(), Set.of(), 0F, 0F, false);
+                                        bystander.teleportTo(creative, p.getX() + 2.5, p.getY(), p.getZ(), Set.of(), 0F, 0F, false);
                                         s.undo.add(() -> {
                                             bystander.getInventory().clearContent();
                                             GameModes.state(bystander).remove("direct_gear27_creative");
@@ -948,66 +949,127 @@ public class CrossFeatureIntegrationGameTests {
                                         p.getInventory().setItem(35, ItemStack.EMPTY);
                                         ItemMagnet.clearRuntimeStateFor(p.getUUID());
                                         ItemEntity bystanderDiamond = new ItemEntity(
-                                            creative, p.getX() + 3.5, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                            creative, p.getX() + 5.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
                                         bystanderDiamond.setNoPickUpDelay();
                                         bystanderDiamond.setDeltaMovement(Vec3.ZERO);
                                         c.assertTrue(creative.addFreshEntity(bystanderDiamond), "Bystander test diamond inserted");
                                         s.spawned.add(bystanderDiamond);
+                                        c.assertFalse(ItemMagnet.brakeBox(ItemMagnet.vanillaPickupBox(bystander))
+                                            .intersects(bystanderDiamond.getBoundingBox()),
+                                            "R8: bystander test diamond starts strictly outside brakeBox");
                                         c.assertValueEqual(ItemMagnet.tickPlayer(p), 0,
                                             "Creative magnet refuses pulling drop through full-inventory Creative bystander");
                                         c.assertTrue(bystanderDiamond.getDeltaMovement().lengthSqr() < 1e-6,
                                             "Drop behind Creative bystander stayed stationary");
                                         c.assertTrue(!bystanderDiamond.isRemoved() && bystanderDiamond.getItem().getCount() == 1,
                                             "Drop behind Creative bystander remained conserved alive");
+
+                                        // Clear-path drop on the opposite side is not starved by blocked candidate.
+                                        ItemEntity sideEmerald = new ItemEntity(
+                                            creative, p.getX() - 4.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                        sideEmerald.setNoPickUpDelay();
+                                        sideEmerald.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(sideEmerald), "Clear-path emerald inserted");
+                                        s.spawned.add(sideEmerald);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1,
+                                            "R8: blocked drop behind bystander does not starve clear-path drop");
+                                        c.assertTrue(bystanderDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                            "R8: blocked diamond remained stationary while clear emerald pulled");
+                                        c.assertTrue(sideEmerald.getDeltaMovement().lengthSqr() > 1e-4,
+                                            "R8: clear-path emerald gained velocity");
+                                        sideEmerald.discard();
+
+                                        // Competing incompatible drops against a 1-slot Creative bystander: only one may pull.
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        bystander.getInventory().setItem(35, ItemStack.EMPTY);
+                                        ItemEntity bystanderEmerald = new ItemEntity(
+                                            creative, p.getX() + 5.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                        bystanderEmerald.setNoPickUpDelay();
+                                        bystanderEmerald.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(bystanderEmerald), "Competing emerald inserted");
+                                        s.spawned.add(bystanderEmerald);
+                                        bystanderDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1,
+                                            "R8: only one competing drop may pull past 1-slot Creative bystander");
+                                        boolean dMoved = bystanderDiamond.getDeltaMovement().lengthSqr() > 1e-4;
+                                        boolean eMoved = bystanderEmerald.getDeltaMovement().lengthSqr() > 1e-4;
+                                        c.assertTrue(dMoved ^ eMoved,
+                                            "R8: exactly one competing drop gained velocity while the other stayed halted");
                                         bystanderDiamond.discard();
-                                        bystander.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
-                                        bystander.setGameMode(GameType.SURVIVAL);
-                                        GameModes.state(bystander).putString("active", GameModes.Mode.SURVIVAL.name());
+                                        bystanderEmerald.discard();
 
-                                        // 1g. P2-02: no dead zone at 1.50m and long-delayed drop (delay=200) does not reserve slots.
-                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                        // In-flight tracked drop halted and braked across real vanilla ticks when full bystander enters.
                                         ItemMagnet.clearRuntimeStateFor(p.getUUID());
-                                        ItemEntity nearDrop = new ItemEntity(
-                                            creative, p.getX() + 1.50, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
-                                        nearDrop.setNoPickUpDelay();
-                                        nearDrop.setDeltaMovement(Vec3.ZERO);
-                                        c.assertTrue(creative.addFreshEntity(nearDrop), "1.50m drop inserted");
-                                        s.spawned.add(nearDrop);
-                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "P2-02: stationary 1.50m drop pulled (no dead zone)");
-                                        c.assertTrue(nearDrop.getDeltaMovement().lengthSqr() > 1e-4, "P2-02: 1.50m drop gained velocity");
-                                        nearDrop.discard();
+                                        bystander.getInventory().setItem(35, new ItemStack(Items.COBBLESTONE, 64));
+                                        bystander.teleportTo(creative, p.getX() + 2.5, p.getY(), p.getZ() + 4.0, Set.of(), 0F, 0F, false);
+                                        ItemEntity bystanderTrackedDiamond = new ItemEntity(
+                                            creative, p.getX() + 3.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        bystanderTrackedDiamond.setNoPickUpDelay();
+                                        bystanderTrackedDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(bystanderTrackedDiamond), "In-flight tracked diamond inserted");
+                                        s.spawned.add(bystanderTrackedDiamond);
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1,
+                                            "R8: tracked diamond begins pulling while bystander is aside");
+                                        c.assertTrue(bystanderTrackedDiamond.getDeltaMovement().lengthSqr() > 1e-4,
+                                            "R8: tracked diamond gained pull velocity");
+                                        bystander.teleportTo(creative, p.getX() + 2.5, p.getY(), p.getZ(), Set.of(), 0F, 0F, false);
+                                        c.assertTrue(ItemMagnet.vanillaPickupBox(bystander).intersects(bystanderTrackedDiamond.getBoundingBox()),
+                                            "R8: full bystander overlaps moving tracked diamond pickup box");
 
-                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
-                                        ItemEntity longDelayed = new ItemEntity(
-                                            creative, p.getX() + 0.70, p.getY() + 0.5, p.getZ(), new ItemStack(Items.EMERALD, 1));
-                                        ItemEntity eligibleDiamond = new ItemEntity(
-                                            creative, p.getX() + 2.0, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
-                                        longDelayed.setPickUpDelay(200);
-                                        eligibleDiamond.setNoPickUpDelay();
-                                        longDelayed.setDeltaMovement(Vec3.ZERO);
-                                        eligibleDiamond.setDeltaMovement(Vec3.ZERO);
-                                        c.assertTrue(creative.addFreshEntity(longDelayed), "Long-delayed emerald inserted");
-                                        c.assertTrue(creative.addFreshEntity(eligibleDiamond), "Eligible diamond inserted");
-                                        s.spawned.add(longDelayed);
-                                        s.spawned.add(eligibleDiamond);
-                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "P2-02: delay=200 drop did not block eligible pull");
-                                        c.assertTrue(eligibleDiamond.getDeltaMovement().lengthSqr() > 1e-4, "P2-02: diamond pulled past delay=200 drop");
-                                        longDelayed.discard();
-                                        eligibleDiamond.discard();
+                                        s.afterRaw(4, () -> {
+                                            c.assertTrue(!bystanderTrackedDiamond.isRemoved() && bystanderTrackedDiamond.getItem().getCount() == 1,
+                                                "R8: full Creative bystander did not discard braked tracked diamond across 4 ticks");
+                                            c.assertValueEqual(bystander.getInventory().countItem(Items.DIAMOND), 0,
+                                                "R8: full Creative bystander did not absorb braked diamond");
+                                            bystanderTrackedDiamond.discard();
+                                            bystander.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                                            bystander.setGameMode(GameType.SURVIVAL);
+                                            GameModes.state(bystander).putString("active", GameModes.Mode.SURVIVAL.name());
 
-                                        // Restore Survival for raycast and UseBlockCallback cold-chunk checks.
-                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
-                                        GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
-                                        p.setGameMode(GameType.SURVIVAL);
-                                        p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+                                            // 1g. P2-02: no dead zone at 1.50m and long-delayed drop (delay=200) does not reserve slots.
+                                            p.getInventory().setItem(35, ItemStack.EMPTY);
+                                            ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                            ItemEntity nearDrop = new ItemEntity(
+                                                creative, p.getX() + 1.50, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                            nearDrop.setNoPickUpDelay();
+                                            nearDrop.setDeltaMovement(Vec3.ZERO);
+                                            c.assertTrue(creative.addFreshEntity(nearDrop), "1.50m drop inserted");
+                                            s.spawned.add(nearDrop);
+                                            c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "P2-02: stationary 1.50m drop pulled (no dead zone)");
+                                            c.assertTrue(nearDrop.getDeltaMovement().lengthSqr() > 1e-4, "P2-02: 1.50m drop gained velocity");
+                                            nearDrop.discard();
 
-                                        // 2. Negative-X exact t=1.0 boundary ray.
-                                        int coldCx = 4000;
-                                        int warmCz = 4000;
-                                        int boundaryX = (coldCx + 1) << 4;
-                                        int z = (warmCz << 4) + 8;
-                                        s.level.getChunk(coldCx + 1, warmCz);
-                                        c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null, "Cold chunk starts unloaded");
+                                            ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                            ItemEntity longDelayed = new ItemEntity(
+                                                creative, p.getX() + 0.70, p.getY() + 0.5, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                            ItemEntity eligibleDiamond = new ItemEntity(
+                                                creative, p.getX() + 2.0, p.getY() + 0.5, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                            longDelayed.setPickUpDelay(200);
+                                            eligibleDiamond.setNoPickUpDelay();
+                                            longDelayed.setDeltaMovement(Vec3.ZERO);
+                                            eligibleDiamond.setDeltaMovement(Vec3.ZERO);
+                                            c.assertTrue(creative.addFreshEntity(longDelayed), "Long-delayed emerald inserted");
+                                            c.assertTrue(creative.addFreshEntity(eligibleDiamond), "Eligible diamond inserted");
+                                            s.spawned.add(longDelayed);
+                                            s.spawned.add(eligibleDiamond);
+                                            c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "P2-02: delay=200 drop did not block eligible pull");
+                                            c.assertTrue(eligibleDiamond.getDeltaMovement().lengthSqr() > 1e-4, "P2-02: diamond pulled past delay=200 drop");
+                                            longDelayed.discard();
+                                            eligibleDiamond.discard();
+
+                                            // Restore Survival for raycast and UseBlockCallback cold-chunk checks.
+                                            ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                            GameModes.state(p).putString("active", GameModes.Mode.SURVIVAL.name());
+                                            p.setGameMode(GameType.SURVIVAL);
+                                            p.teleportTo(s.level, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0F, 0F, false);
+
+                                            // 2. Negative-X exact t=1.0 boundary ray.
+                                            int coldCx = 4000;
+                                            int warmCz = 4000;
+                                            int boundaryX = (coldCx + 1) << 4;
+                                            int z = (warmCz << 4) + 8;
+                                            s.level.getChunk(coldCx + 1, warmCz);
+                                            c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, warmCz) == null, "Cold chunk starts unloaded");
 
                                         Vec3 from = new Vec3(boundaryX + 5.0000005, 64.5, z + 0.5);
                                         Vec3 to = new Vec3(boundaryX + 0.0000005, 64.5, z + 0.5);
@@ -1219,6 +1281,7 @@ public class CrossFeatureIntegrationGameTests {
                                         LanternWalk.clear(p);
 
                                         s.succeed();
+                                                                    });
                                                                 });
                                                             });
                                                         });
