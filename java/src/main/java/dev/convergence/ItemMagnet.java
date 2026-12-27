@@ -283,17 +283,31 @@ final class ItemMagnet {
 
     static void tick(MinecraftServer server) {
         if (server == null) return;
-        enforceCreativeInFlight(server);
+        Map<ServerLevel, List<CreativeBudget>> budgetByLevel = new HashMap<>();
+        enforceCreativeInFlight(server, budgetByLevel);
         if (server.getTickCount() % TICK_INTERVAL != 0) return;
-        tickPlayers(List.copyOf(server.getPlayerList().getPlayers()));
+        tickPlayers(List.copyOf(server.getPlayerList().getPlayers()), budgetByLevel);
     }
 
     static void tickPlayers(List<ServerPlayer> players) {
+        tickPlayers(players, new HashMap<>());
+    }
+
+    private static void tickPlayers(
+        List<ServerPlayer> players,
+        Map<ServerLevel, List<CreativeBudget>> budgetByLevel
+    ) {
         if (players == null || players.isEmpty()) return;
-        Map<ServerLevel, List<CreativeBudget>> budgetByLevel = new HashMap<>();
         for (ServerPlayer p : players) {
             tickPlayer(p, budgetByLevel);
         }
+    }
+
+    static void tickWithSharedBudgetsForTest(MinecraftServer server, List<ServerPlayer> players) {
+        if (server == null) return;
+        Map<ServerLevel, List<CreativeBudget>> budgetByLevel = new HashMap<>();
+        enforceCreativeInFlight(server, budgetByLevel);
+        tickPlayers(players, budgetByLevel);
     }
 
     static boolean canPull(ServerPlayer p) {
@@ -583,7 +597,23 @@ final class ItemMagnet {
                 reserveCreativeGreedy(inv, item.getItem());
             }
         }
-        if (ownTracked != null && !ownTracked.isEmpty()) {
+        return new CreativeBudget(cp, pickupBox, stopBox, pathBox, inv, reserved);
+    }
+
+    private static List<CreativeBudget> buildCreativeBudgets(ServerLevel level) {
+        List<CreativeBudget> result = new ArrayList<>();
+        for (ServerPlayer cp : level.players()) {
+            if (!cp.hasInfiniteMaterials() || !cp.isAlive() || cp.isSpectator()) continue;
+            result.add(buildSingleBudget(level, cp));
+        }
+        // Seed 2: reserve each player's own collectable tracked items only after all Seed 1
+        // budgets exist, skipping items currently halted inside a full bystander's stopBox so
+        // they cannot starve clear-path pulls, and reserving matching bystanders' stopBoxes.
+        for (CreativeBudget b : result) {
+            ServerPlayer cp = b.player();
+            Set<UUID> ownTracked = CREATIVE_PULLED.get(cp.getUUID());
+            if (ownTracked == null || ownTracked.isEmpty()) continue;
+            Vec3 chest = playerChestCenter(cp);
             List<ItemEntity> tracked = new ArrayList<>();
             for (UUID trackedId : ownTracked) {
                 if (level.getEntity(trackedId) instanceof ItemEntity item
@@ -593,19 +623,11 @@ final class ItemMagnet {
             }
             tracked.sort(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceToSqr(chest)));
             for (ItemEntity item : tracked) {
-                if (!reserved.contains(item.getUUID()) && reserveCreativeExact(inv, item.getItem())) {
-                    reserved.add(item.getUUID());
+                if (creativeBystanderEndangers(cp, result, item, null)) continue;
+                if (reserveForBudget(b, item)) {
+                    reserveBystanders(cp, result, item, null);
                 }
             }
-        }
-        return new CreativeBudget(cp, pickupBox, stopBox, pathBox, inv, reserved);
-    }
-
-    private static List<CreativeBudget> buildCreativeBudgets(ServerLevel level) {
-        List<CreativeBudget> result = new ArrayList<>();
-        for (ServerPlayer cp : level.players()) {
-            if (!cp.hasInfiniteMaterials() || !cp.isAlive() || cp.isSpectator()) continue;
-            result.add(buildSingleBudget(level, cp));
         }
         return result;
     }
@@ -719,8 +741,14 @@ final class ItemMagnet {
     }
 
     static void enforceCreativeInFlight(MinecraftServer server) {
+        enforceCreativeInFlight(server, new HashMap<>());
+    }
+
+    private static void enforceCreativeInFlight(
+        MinecraftServer server,
+        Map<ServerLevel, List<CreativeBudget>> budgetByLevel
+    ) {
         if (server == null || CREATIVE_PULLED.isEmpty()) return;
-        Map<ServerLevel, List<CreativeBudget>> budgetByLevel = new HashMap<>();
         Iterator<Map.Entry<UUID, Set<UUID>>> it = CREATIVE_PULLED.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, Set<UUID>> entry = it.next();

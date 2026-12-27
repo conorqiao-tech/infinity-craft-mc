@@ -1041,6 +1041,51 @@ public class CrossFeatureIntegrationGameTests {
 
                                         ownerDiamond.discard();
                                         bystanderEmerald.discard();
+
+                                        // R10-P1: enforcement-to-pull shared-budget handoff for outer stopBox tracked drop.
+                                        ItemMagnet.clearRuntimeStateFor(p.getUUID());
+                                        ItemMagnet.clearRuntimeStateFor(bystander.getUUID());
+                                        ItemEntity outerDiamond = new ItemEntity(
+                                            creative, p.getX() + 3.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.DIAMOND, 1));
+                                        outerDiamond.setNoPickUpDelay();
+                                        outerDiamond.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(outerDiamond), "Outer stopBox diamond inserted");
+                                        s.spawned.add(outerDiamond);
+                                        c.assertFalse(ItemMagnet.vanillaPickupBox(bystander).intersects(outerDiamond.getBoundingBox()),
+                                            "R10-P1: tracked diamond starts outside bystander vanilla pickup box");
+                                        c.assertTrue(ItemMagnet.brakeBox(ItemMagnet.vanillaPickupBox(bystander)).intersects(outerDiamond.getBoundingBox()),
+                                            "R10-P1: tracked diamond starts inside bystander stopBox");
+                                        c.assertValueEqual(ItemMagnet.tickPlayer(p), 1, "R10-P1: owner tracks outer stopBox diamond");
+                                        ItemEntity handoffEmerald = new ItemEntity(
+                                            creative, p.getX() + 4.5, p.getY() + 0.2, p.getZ() + 2.2, new ItemStack(Items.EMERALD, 1));
+                                        handoffEmerald.setNoPickUpDelay();
+                                        handoffEmerald.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(handoffEmerald), "Handoff emerald inserted");
+                                        s.spawned.add(handoffEmerald);
+                                        ItemMagnet.tickWithSharedBudgetsForTest(s.server, List.of(bystander, p));
+                                        c.assertTrue(handoffEmerald.getDeltaMovement().lengthSqr() < 1e-6,
+                                            "R10-P1: bystander ticking first cannot double-spend slot held by outer stopBox tracked diamond");
+                                        handoffEmerald.discard();
+
+                                        // R10-P2: tracked diamond halted in FULL bystander's stopBox does not starve owner's clear emerald.
+                                        bystander.getInventory().setItem(35, new ItemStack(Items.COBBLESTONE, 64));
+                                        p.getInventory().setItem(35, ItemStack.EMPTY);
+                                        outerDiamond.setPos(p.getX() + 3.0, p.getY() + 0.2, p.getZ());
+                                        outerDiamond.setDeltaMovement(Vec3.ZERO);
+                                        ItemEntity unstarvedEmerald = new ItemEntity(
+                                            creative, p.getX() - 4.0, p.getY() + 0.2, p.getZ(), new ItemStack(Items.EMERALD, 1));
+                                        unstarvedEmerald.setNoPickUpDelay();
+                                        unstarvedEmerald.setDeltaMovement(Vec3.ZERO);
+                                        c.assertTrue(creative.addFreshEntity(unstarvedEmerald), "Unstarved emerald inserted");
+                                        s.spawned.add(unstarvedEmerald);
+                                        ItemMagnet.tickWithSharedBudgetsForTest(s.server, List.of(p, bystander));
+                                        c.assertTrue(unstarvedEmerald.getDeltaMovement().lengthSqr() > 1e-4,
+                                            "R10-P2: blocked tracked diamond in full bystander stopBox does not starve owner clear emerald");
+                                        c.assertTrue(outerDiamond.getDeltaMovement().lengthSqr() < 1e-6,
+                                            "R10-P2: blocked tracked diamond stays halted");
+                                        outerDiamond.discard();
+                                        unstarvedEmerald.discard();
+
                                         ItemMagnet.setEnabled(bystander, false);
                                         ItemMagnet.clearRuntimeStateFor(bystander.getUUID());
                                         ItemMagnet.setRange(p, ItemMagnet.DEFAULT_RANGE);
