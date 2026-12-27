@@ -336,7 +336,7 @@ final class XpVault {
             "Your XP: " + playerXp + " (Lv " + p.experienceLevel + ")");
         CreativeStudio.icon(chest, DEPOSIT_ALL, Items.ENDER_CHEST, "Deposit All XP",
             "Moves all XP up to the " + MAX_XP + " cap.",
-            "Free vault space: " + (MAX_XP - stored) + " XP");
+            "Free vault space: " + Math.max(0L, (long) MAX_XP - stored) + " XP");
         CreativeStudio.icon(chest, WITHDRAW_LEVEL, Items.GOLD_INGOT, "Withdraw 1 Level",
             "Moves XP needed to reach the next level.",
             "Needed: " + Math.max(0L, xpForLevelLong(Math.max(0, p.experienceLevel) + 1) - playerXp) + " XP");
@@ -462,11 +462,12 @@ final class XpVault {
         int stored = balance(p, mode);
         int playerXp = totalXp(p);
         if (playerXp <= 0) return new MoveResult(Outcome.NO_XP, 0, stored);
-        int room = MAX_XP - stored;
-        if (room <= 0) return new MoveResult(Outcome.VAULT_FULL, 0, stored);
-        int moved = Math.min(playerXp, room);
-        int nextBalance = stored + moved;
-        setTotalXp(p, playerXp - moved);
+        long room = Math.max(0L, (long) MAX_XP - stored);
+        if (room <= 0L) return new MoveResult(Outcome.VAULT_FULL, 0, stored);
+        int moved = (int) Math.min((long) playerXp, room);
+        int nextBalance = (int) Math.clamp((long) stored + moved, 0L, MAX_XP);
+        int nextPlayer = (int) Math.max(0L, (long) playerXp - moved);
+        setTotalXp(p, nextPlayer);
         saveBalance(p, mode, nextBalance);
         return new MoveResult(Outcome.OK, moved, nextBalance);
     }
@@ -478,15 +479,16 @@ final class XpVault {
         int stored = balance(p, mode);
         int playerXp = totalXp(p);
         if (playerXp <= 0) return new MoveResult(Outcome.NO_XP, 0, stored);
-        int room = MAX_XP - stored;
-        if (room <= 0) return new MoveResult(Outcome.VAULT_FULL, 0, stored);
+        long room = Math.max(0L, (long) MAX_XP - stored);
+        if (room <= 0L) return new MoveResult(Outcome.VAULT_FULL, 0, stored);
         int level = Math.max(0, p.experienceLevel);
-        int base = xpForLevel(level);
-        int targetTotal = playerXp > base ? base : (level > 0 ? xpForLevel(level - 1) : 0);
-        int rawMove = Math.max(1, playerXp - targetTotal);
-        int moved = Math.min(Math.min(rawMove, playerXp), room);
-        int nextBalance = stored + moved;
-        setTotalXp(p, playerXp - moved);
+        long base = xpForLevelLong(level);
+        long targetTotal = playerXp > base ? base : (level > 0 ? xpForLevelLong(level - 1) : 0L);
+        long rawMove = Math.max(1L, (long) playerXp - targetTotal);
+        int moved = (int) Math.min(Math.min(rawMove, (long) playerXp), room);
+        int nextBalance = (int) Math.clamp((long) stored + moved, 0L, MAX_XP);
+        int nextPlayer = (int) Math.max(0L, (long) playerXp - moved);
+        setTotalXp(p, nextPlayer);
         saveBalance(p, mode, nextBalance);
         return new MoveResult(Outcome.OK, moved, nextBalance);
     }
@@ -499,9 +501,11 @@ final class XpVault {
         if (points <= 0) return new MoveResult(Outcome.INSUFFICIENT_XP, 0, stored);
         int playerXp = totalXp(p);
         if (playerXp < points) return new MoveResult(Outcome.INSUFFICIENT_XP, 0, stored);
-        if ((long) stored + points > MAX_XP) return new MoveResult(Outcome.VAULT_FULL, 0, stored);
-        int nextBalance = stored + points;
-        setTotalXp(p, playerXp - points);
+        long nextBalanceLong = (long) stored + points;
+        if (nextBalanceLong > MAX_XP) return new MoveResult(Outcome.VAULT_FULL, 0, stored);
+        int nextBalance = (int) nextBalanceLong;
+        int nextPlayer = (int) Math.max(0L, (long) playerXp - points);
+        setTotalXp(p, nextPlayer);
         saveBalance(p, mode, nextBalance);
         return new MoveResult(Outcome.OK, points, nextBalance);
     }
@@ -513,10 +517,11 @@ final class XpVault {
         int stored = balance(p, mode);
         if (stored <= 0) return new MoveResult(Outcome.VAULT_EMPTY, 0, 0);
         int playerXp = totalXp(p);
-        int moved = (int) Math.min(stored, (long) Integer.MAX_VALUE - playerXp);
+        int moved = (int) Math.min((long) stored, (long) Integer.MAX_VALUE - playerXp);
         if (moved <= 0) return new MoveResult(Outcome.REFUSED, 0, stored);
-        int nextBalance = stored - moved;
-        setTotalXp(p, playerXp + moved);
+        int nextBalance = (int) Math.clamp((long) stored - moved, 0L, MAX_XP);
+        int nextPlayer = (int) Math.clamp((long) playerXp + moved, 0L, Integer.MAX_VALUE);
+        setTotalXp(p, nextPlayer);
         saveBalance(p, mode, nextBalance);
         return new MoveResult(Outcome.OK, moved, nextBalance);
     }
@@ -530,10 +535,11 @@ final class XpVault {
         int playerXp = totalXp(p);
         int level = Math.max(0, p.experienceLevel);
         long needed = Math.max(1L, xpForLevelLong(level + 1) - playerXp);
-        int moved = (int) Math.min(Math.min(needed, stored), (long) Integer.MAX_VALUE - playerXp);
+        int moved = (int) Math.min(Math.min(needed, (long) stored), (long) Integer.MAX_VALUE - playerXp);
         if (moved <= 0) return new MoveResult(Outcome.REFUSED, 0, stored);
-        int nextBalance = stored - moved;
-        setTotalXp(p, playerXp + moved);
+        int nextBalance = (int) Math.clamp((long) stored - moved, 0L, MAX_XP);
+        int nextPlayer = (int) Math.clamp((long) playerXp + moved, 0L, Integer.MAX_VALUE);
+        setTotalXp(p, nextPlayer);
         saveBalance(p, mode, nextBalance);
         return new MoveResult(Outcome.OK, moved, nextBalance);
     }
@@ -545,9 +551,10 @@ final class XpVault {
         int stored = balance(p, mode);
         if (points <= 0 || stored < points) return new MoveResult(Outcome.INSUFFICIENT_XP, 0, stored);
         int playerXp = totalXp(p);
-        if ((long) playerXp + points > Integer.MAX_VALUE) return new MoveResult(Outcome.REFUSED, 0, stored);
-        int nextBalance = stored - points;
-        setTotalXp(p, playerXp + points);
+        long nextPlayerLong = (long) playerXp + points;
+        if (nextPlayerLong > Integer.MAX_VALUE) return new MoveResult(Outcome.REFUSED, 0, stored);
+        int nextBalance = (int) Math.clamp((long) stored - points, 0L, MAX_XP);
+        setTotalXp(p, (int) nextPlayerLong);
         saveBalance(p, mode, nextBalance);
         return new MoveResult(Outcome.OK, points, nextBalance);
     }

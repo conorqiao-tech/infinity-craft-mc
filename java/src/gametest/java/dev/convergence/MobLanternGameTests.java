@@ -179,6 +179,7 @@ public class MobLanternGameTests {
             }
             c.assertValueEqual(MobLantern.statusCommand(p), 1, "/carrier status succeeds");
 
+            MobLantern.resetCooldownForTest(p.getUUID());
             BlockPos floor = s.pos(4, 1, 3);
             InteractionResult relResult = MobLantern.useBlock(p, s.level, InteractionHand.MAIN_HAND, hitTop(floor));
             c.assertTrue(relResult == InteractionResult.SUCCESS, "Release handled click");
@@ -199,8 +200,10 @@ public class MobLanternGameTests {
 
             // Also verify capture + release via /carrier release command.
             p.connection.teleport(rebuilt.getX(), rebuilt.getY(), rebuilt.getZ() - 1.5, 0.0F, 0.0F);
+            MobLantern.resetCooldownForTest(p.getUUID());
             c.assertTrue(MobLantern.capture(p, rebuilt), "Second capture succeeds");
             UUID secondOldUuid = rebuilt.getUUID();
+            MobLantern.resetCooldownForTest(p.getUUID());
             s.level.getServer().getCommands().performPrefixedCommand(p.createCommandSourceStack(), "carrier release");
             c.assertFalse(GameModes.state(p).contains(MobLantern.STATE_KEY), "/carrier release cleared carrier state");
             List<Villager> afterCmd = s.level.getEntitiesOfClass(Villager.class, s.area());
@@ -232,6 +235,7 @@ public class MobLanternGameTests {
             // Owner can capture and release own wolf.
             c.assertTrue(MobLantern.capture(owner, wolf), "Owner captures own wolf");
             c.assertTrue(wolf.isRemoved(), "Original wolf removed");
+            MobLantern.resetCooldownForTest(owner.getUUID());
             c.assertValueEqual(MobLantern.releaseCommand(owner), 1, "Owner releases wolf via /carrier release");
             List<Wolf> wolves = s.level.getEntitiesOfClass(Wolf.class, s.area());
             c.assertValueEqual(wolves.size(), 1, "Exactly one wolf present after release");

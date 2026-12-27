@@ -709,6 +709,13 @@ final class SoulGraves {
         return out;
     }
 
+    private static boolean hasEmptyMainSlot(Inventory inv) {
+        for (int slot = 0; slot < MAIN_SLOTS; slot++) {
+            if (inv.getItem(slot).isEmpty()) return true;
+        }
+        return false;
+    }
+
     static boolean claimGrave(ServerPlayer player, int graveId) {
         ServerLevel level = player.level();
         if (!claimEligible(player, level)) {
@@ -742,6 +749,14 @@ final class SoulGraves {
             return false;
         }
 
+        // Refuse full 36/36 inventories BEFORE touching pending markers or player state.
+        Inventory inv = player.getInventory();
+        if (!hasEmptyMainSlot(inv)) {
+            CommunityServer.say(player,
+                "Clear at least one inventory slot to reclaim Soul Grave #" + target.id() + ".");
+            return false;
+        }
+
         // Free any loaded pending marker slots BEFORE touching inventory so cleanupPendingMarkers'
         // player save never persists partially delivered items alongside the old grave record.
         if (target.markerPlaced() && readPendingMarkers(player).size() >= MAX_PENDING_MARKERS) {
@@ -751,7 +766,6 @@ final class SoulGraves {
         // Single-file atomic claim: fill only empty main slots 0..35; leave any remainder in the grave.
         // Never spawn world ItemEntity overflow drops so inventory, grave state, and pending marker
         // removals commit together in exactly one PlayerPersistence.save(player).
-        Inventory inv = player.getInventory();
         var filledSlots = new ArrayList<Integer>();
         var undelivered = new ArrayList<ItemStack>();
         int deliveredItems = 0;

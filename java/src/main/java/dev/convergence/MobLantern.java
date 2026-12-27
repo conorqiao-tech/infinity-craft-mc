@@ -1,8 +1,28 @@
 package dev.convergence;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -19,9 +39,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
-import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -59,13 +77,11 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -79,8 +95,9 @@ import net.minecraft.world.phys.Vec3;
  */
 final class MobLantern {
     static final String STATE_KEY = "mob_lantern_v1";
-    static final String LEDGER_ID = "convergence:mob_lantern_ledger";
+    static final String LEDGER_FILE = "infinity_mob_lantern_ledger.json";
     static final int FORMAT_VERSION = 1;
+    static final int ACTION_COOLDOWN_TICKS = 20;
     static final String PHASE_CARRIED = "carried";
     static final String PHASE_CAPTURING = "capturing";
     static final String PHASE_RELEASING = "releasing";
@@ -89,86 +106,169 @@ final class MobLantern {
     static final double MAX_CAPTURE_DIST_SQR = 4.5 * 4.5;
     static final String HELPER_FRIEND_TAG = "convergence_friend";
 
+    private static final Gson LEDGER_GSON = new GsonBuilder().disableHtmlEscaping().create();
+    private static final Map<MinecraftServer, MobLanternLedger> LEDGERS = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_ACTION_TICK = new HashMap<>();
     private static final Set<UUID> IN_FLIGHT_PLAYERS = new HashSet<>();
     private static final Set<UUID> IN_FLIGHT_RELEASES = new HashSet<>();
 
-    static final class MobLanternLedger extends SavedData {
+    static final class MobLanternLedger {
         static final int LEDGER_FORMAT = 1;
-        static final SavedDataType<MobLanternLedger> TYPE = new SavedDataType<>(
-            Identifier.parse(LEDGER_ID),
-            MobLanternLedger::new,
-            CompoundTag.CODEC.xmap(MobLanternLedger::fromTag, MobLanternLedger::toTag),
-            null);
 
+        private final Path file;
         private final Set<UUID> discarded = new LinkedHashSet<>();
         private final Set<UUID> released = new LinkedHashSet<>();
         private final Set<UUID> pendingReleases = new LinkedHashSet<>();
         private final boolean corrupt;
-        private final CompoundTag preservedCorruptTag;
 
-        MobLanternLedger() {
-            this.corrupt = false;
-            this.preservedCorruptTag = null;
+        private MobLanternLedger(Path file, boolean corrupt) {
+            this.file = file;
+            this.corrupt = corrupt;
         }
 
-        private MobLanternLedger(CompoundTag preservedCorruptTag) {
-            this.corrupt = true;
-            this.preservedCorruptTag = preservedCorruptTag;
-        }
-
-        private static boolean readUuidList(CompoundTag tag, String key, Set<UUID> out) {
-            if (!(tag.get(key) instanceof ListTag list)) return false;
-            for (Tag el : list) {
-                if (!(el instanceof StringTag st)) return false;
-                UUID id = parseUuid(st.value());
+        private static boolean readUuidArray(JsonReader reader, Set<UUID> out) throws IOException {
+            if (reader.peek() != JsonToken.BEGIN_ARRAY) return false;
+            reader.beginArray();
+            while (reader.hasNext()) {
+                if (reader.peek() != JsonToken.STRING) return false;
+                UUID id = parseUuid(reader.nextString());
                 if (id == null) return false;
                 out.add(id);
             }
+            reader.endArray();
             return true;
         }
 
-        private static MobLanternLedger fromTag(CompoundTag tag) {
-            if (tag == null || tag.isEmpty()) {
-                return new MobLanternLedger(tag == null ? new CompoundTag() : tag.copy());
+        static MobLanternLedger load(Path file) {
+            if (file == null) return new MobLanternLedger(null, true);
+            if (!Files.exists(file)) {
+                return new MobLanternLedger(file, false);
             }
-            MobLanternLedger ledger = new MobLanternLedger();
-            if (tag.contains("format")) {
-                if (!(tag.get("format") instanceof IntTag) || tag.getIntOr("format", 0) != LEDGER_FORMAT) {
-                    return new MobLanternLedger(tag.copy());
+            if (!Files.isRegularFile(file)) {
+                return new MobLanternLedger(file, true);
+            }
+            try {
+                byte[] raw = Files.readAllBytes(file);
+                String text = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw))
+                    .toString();
+                if (text.isBlank()) return new MobLanternLedger(file, true);
+                MobLanternLedger ledger = new MobLanternLedger(file, false);
+                boolean sawFormat = false;
+                boolean sawDiscarded = false;
+                boolean sawReleased = false;
+                boolean sawPending = false;
+                try (JsonReader reader = new JsonReader(new StringReader(text))) {
+                    reader.setStrictness(Strictness.STRICT);
+                    if (reader.peek() != JsonToken.BEGIN_OBJECT) return new MobLanternLedger(file, true);
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        String key = reader.nextName();
+                        switch (key) {
+                            case "format" -> {
+                                if (sawFormat || reader.peek() != JsonToken.NUMBER) {
+                                    return new MobLanternLedger(file, true);
+                                }
+                                if (!"1".equals(reader.nextString())) {
+                                    return new MobLanternLedger(file, true);
+                                }
+                                sawFormat = true;
+                            }
+                            case "discarded" -> {
+                                if (sawDiscarded || !readUuidArray(reader, ledger.discarded)) {
+                                    return new MobLanternLedger(file, true);
+                                }
+                                sawDiscarded = true;
+                            }
+                            case "released" -> {
+                                if (sawReleased || !readUuidArray(reader, ledger.released)) {
+                                    return new MobLanternLedger(file, true);
+                                }
+                                sawReleased = true;
+                            }
+                            case "pendingReleases" -> {
+                                if (sawPending || !readUuidArray(reader, ledger.pendingReleases)) {
+                                    return new MobLanternLedger(file, true);
+                                }
+                                sawPending = true;
+                            }
+                            default -> {
+                                return new MobLanternLedger(file, true);
+                            }
+                        }
+                    }
+                    reader.endObject();
+                    if (reader.peek() != JsonToken.END_DOCUMENT) {
+                        return new MobLanternLedger(file, true);
+                    }
                 }
-                if (!readUuidList(tag, "discarded", ledger.discarded)
-                    || !readUuidList(tag, "released", ledger.released)
-                    || !readUuidList(tag, "pendingReleases", ledger.pendingReleases)) {
-                    return new MobLanternLedger(tag.copy());
+                if (!sawFormat || !sawDiscarded || !sawReleased || !sawPending) {
+                    return new MobLanternLedger(file, true);
                 }
                 return ledger;
+            } catch (Exception ex) {
+                return new MobLanternLedger(file, true);
             }
-            // Upgrade unversioned pre-R4 ledgers that stored discarded/released without pendingReleases.
-            if (!readUuidList(tag, "discarded", ledger.discarded)
-                || !readUuidList(tag, "released", ledger.released)) {
-                return new MobLanternLedger(tag.copy());
-            }
-            if (tag.contains("pendingReleases") && !readUuidList(tag, "pendingReleases", ledger.pendingReleases)) {
-                return new MobLanternLedger(tag.copy());
-            }
-            ledger.setDirty();
-            return ledger;
         }
 
-        private CompoundTag toTag() {
-            if (corrupt && preservedCorruptTag != null) return preservedCorruptTag.copy();
-            CompoundTag tag = new CompoundTag();
-            tag.putInt("format", LEDGER_FORMAT);
-            ListTag dList = new ListTag();
-            for (UUID id : discarded) dList.add(StringTag.valueOf(id.toString()));
-            ListTag rList = new ListTag();
-            for (UUID id : released) rList.add(StringTag.valueOf(id.toString()));
-            ListTag pList = new ListTag();
-            for (UUID id : pendingReleases) pList.add(StringTag.valueOf(id.toString()));
-            tag.put("discarded", dList);
-            tag.put("released", rList);
-            tag.put("pendingReleases", pList);
-            return tag;
+        private void saveSync(Set<UUID> nextDiscarded, Set<UUID> nextReleased, Set<UUID> nextPending) throws IOException {
+            if (corrupt || file == null) {
+                throw new IOException("Mob lantern ledger is corrupt and preserved read-only.");
+            }
+            JsonObject root = new JsonObject();
+            root.addProperty("format", LEDGER_FORMAT);
+            JsonArray dArr = new JsonArray();
+            for (UUID id : nextDiscarded) dArr.add(id.toString());
+            JsonArray rArr = new JsonArray();
+            for (UUID id : nextReleased) rArr.add(id.toString());
+            JsonArray pArr = new JsonArray();
+            for (UUID id : nextPending) pArr.add(id.toString());
+            root.add("discarded", dArr);
+            root.add("released", rArr);
+            root.add("pendingReleases", pArr);
+            byte[] bytes = LEDGER_GSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+
+            Path parent = file.toAbsolutePath().getParent();
+            if (parent == null) {
+                throw new IOException("Mob lantern ledger parent directory is missing.");
+            }
+            Files.createDirectories(parent);
+            Path tmp = Files.createTempFile(parent, "infinity_mob_lantern_ledger-", ".tmp");
+            try {
+                try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                    ByteBuffer buf = ByteBuffer.wrap(bytes);
+                    while (buf.hasRemaining()) {
+                        ch.write(buf);
+                    }
+                    ch.force(true);
+                }
+                try {
+                    Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException ex) {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+                try (FileChannel dir = FileChannel.open(parent, StandardOpenOption.READ)) {
+                    dir.force(true);
+                } catch (IOException ignored) {
+                    // Directory fsync may be unsupported on some virtual filesystems.
+                }
+            } finally {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+
+        private void commit(Set<UUID> nextDiscarded, Set<UUID> nextReleased, Set<UUID> nextPending) {
+            discarded.clear();
+            discarded.addAll(nextDiscarded);
+            released.clear();
+            released.addAll(nextReleased);
+            pendingReleases.clear();
+            pendingReleases.addAll(nextPending);
         }
 
         boolean isCorrupt() {
@@ -191,39 +291,70 @@ final class MobLantern {
             return uuid != null && (discarded.contains(uuid) || released.contains(uuid) || pendingReleases.contains(uuid));
         }
 
-        void markPendingRelease(UUID uuid) {
-            if (corrupt || uuid == null || discarded.contains(uuid) || released.contains(uuid)) return;
-            if (pendingReleases.add(uuid)) {
-                setDirty();
+        void markPendingRelease(UUID uuid) throws IOException {
+            if (corrupt || uuid == null || discarded.contains(uuid) || released.contains(uuid) || pendingReleases.contains(uuid)) {
+                return;
             }
+            Set<UUID> nextDiscarded = new LinkedHashSet<>(discarded);
+            Set<UUID> nextReleased = new LinkedHashSet<>(released);
+            Set<UUID> nextPending = new LinkedHashSet<>(pendingReleases);
+            nextPending.add(uuid);
+            saveSync(nextDiscarded, nextReleased, nextPending);
+            commit(nextDiscarded, nextReleased, nextPending);
         }
 
-        void markDiscarded(UUID uuid) {
+        /**
+         * Fences {@code uuid} in {@code discarded}. The {@code released} set is strictly monotonic
+         * (append-only) so a later capture of a previously released mob never clears its release record.
+         */
+        void markDiscarded(UUID uuid) throws IOException {
             if (corrupt || uuid == null) return;
-            boolean changed = pendingReleases.remove(uuid);
-            changed |= released.remove(uuid);
-            changed |= discarded.add(uuid);
-            if (changed) {
-                setDirty();
-            }
+            if (!pendingReleases.contains(uuid) && discarded.contains(uuid)) return;
+            Set<UUID> nextDiscarded = new LinkedHashSet<>(discarded);
+            Set<UUID> nextReleased = new LinkedHashSet<>(released);
+            Set<UUID> nextPending = new LinkedHashSet<>(pendingReleases);
+            nextPending.remove(uuid);
+            nextDiscarded.add(uuid);
+            saveSync(nextDiscarded, nextReleased, nextPending);
+            commit(nextDiscarded, nextReleased, nextPending);
         }
 
-        void markReleased(UUID uuid) {
+        void markReleased(UUID uuid) throws IOException {
             if (corrupt || uuid == null || discarded.contains(uuid)) return;
-            boolean changed = pendingReleases.remove(uuid);
-            changed |= released.add(uuid);
-            if (changed) {
-                setDirty();
-            }
+            if (!pendingReleases.contains(uuid) && released.contains(uuid)) return;
+            Set<UUID> nextDiscarded = new LinkedHashSet<>(discarded);
+            Set<UUID> nextReleased = new LinkedHashSet<>(released);
+            Set<UUID> nextPending = new LinkedHashSet<>(pendingReleases);
+            nextPending.remove(uuid);
+            nextReleased.add(uuid);
+            saveSync(nextDiscarded, nextReleased, nextPending);
+            commit(nextDiscarded, nextReleased, nextPending);
         }
     }
 
     private static MobLanternLedger ledger(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(MobLanternLedger.TYPE);
+        return LEDGERS.computeIfAbsent(
+            server,
+            s -> MobLanternLedger.load(s.getWorldPath(LevelResource.ROOT).resolve("data").resolve(LEDGER_FILE)));
     }
 
-    private static void flushLedger(MinecraftServer server) {
-        server.overworld().getDataStorage().saveAndJoin();
+    static void resetCooldownForTest(UUID playerId) {
+        if (playerId != null) {
+            LAST_ACTION_TICK.remove(playerId);
+        }
+    }
+
+    private static boolean isOnCooldown(ServerPlayer p, MinecraftServer server) {
+        Integer last = LAST_ACTION_TICK.get(p.getUUID());
+        if (last == null || server == null) return false;
+        int now = server.getTickCount();
+        return now >= last && (now - last) < ACTION_COOLDOWN_TICKS;
+    }
+
+    private static void recordCooldown(ServerPlayer p, MinecraftServer server) {
+        if (p != null && server != null) {
+            LAST_ACTION_TICK.put(p.getUUID(), server.getTickCount());
+        }
     }
 
     private static final List<String> TRANSIENT_TAGS = List.of(
@@ -266,8 +397,17 @@ final class MobLantern {
 
     static void register() {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            LEDGERS.clear();
+            LAST_ACTION_TICK.clear();
             IN_FLIGHT_PLAYERS.clear();
             IN_FLIGHT_RELEASES.clear();
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            UUID id = handler.player.getUUID();
+            ServerPlayer joined = server.getPlayerList().getPlayer(id);
+            if (joined == null || joined == handler.player) {
+                LAST_ACTION_TICK.remove(id);
+            }
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> reconcilePending(handler.player));
         ServerEntityEvents.ENTITY_LOAD.register(MobLantern::onEntityLoad);
@@ -474,8 +614,11 @@ final class MobLantern {
             }
             if (overworld.noSave()) return false;
             // Fence off any half-flushed world copy before reverting the player's carrier record.
-            state.markDiscarded(releaseUuid);
-            flushLedger(server);
+            try {
+                state.markDiscarded(releaseUuid);
+            } catch (IOException ex) {
+                return false;
+            }
             Entity live = findAliveEntity(server, releaseUuid);
             if (live != null) live.discard();
             CompoundTag reverted = GameModes.state(p).getCompoundOrEmpty(STATE_KEY).copy();
@@ -500,8 +643,10 @@ final class MobLantern {
         }
         if (state.isPendingRelease(entityId) && !IN_FLIGHT_RELEASES.contains(entityId)) {
             if (!server.overworld().noSave()) {
-                state.markDiscarded(entityId);
-                flushLedger(server);
+                try {
+                    state.markDiscarded(entityId);
+                } catch (IOException ignored) {
+                }
             }
             entity.discard();
             return;
@@ -731,6 +876,10 @@ final class MobLantern {
             overlay(p, "World saving is disabled right now; mob carrier capture is paused.");
             return false;
         }
+        if (isOnCooldown(p, server)) {
+            overlay(p, "Wait a moment before using the mob carrier again.");
+            return false;
+        }
         MobLanternLedger state = ledger(server);
         if (state.isCorrupt()) {
             overlay(p, "Mob carrier ledger needs host review; capture paused to protect data.");
@@ -808,21 +957,30 @@ final class MobLantern {
         carrier.putInt("sourceChunkZ", pos.getZ() >> 4);
 
         // Ensure even a newly spawned mob is durable on disk before touching player state,
-        // then commit discard in MobLanternLedger synchronously via saveAndJoin().
+        // then commit discard atomically to the dedicated fsynced MobLanternLedger file.
         Vec3 fx = entity.position();
+        recordCooldown(p, server);
         IN_FLIGHT_PLAYERS.add(p.getUUID());
+        boolean discardedCommitted = false;
         try {
             level.save(null, true, false);
             GameModes.state(p).put(STATE_KEY, carrier);
             PlayerPersistence.save(p);
             state.markDiscarded(sourceUuid);
-            flushLedger(server);
+            discardedCommitted = true;
             entity.discard();
             level.save(null, true, false);
             CompoundTag committed = carrier.copy();
             committed.putString("phase", PHASE_CARRIED);
             GameModes.state(p).put(STATE_KEY, committed);
             PlayerPersistence.save(p);
+        } catch (IOException ex) {
+            if (!discardedCommitted) {
+                GameModes.state(p).remove(STATE_KEY);
+                PlayerPersistence.save(p);
+            }
+            overlay(p, "Could not save carrier ledger; mob stayed in the world.");
+            return false;
         } finally {
             IN_FLIGHT_PLAYERS.remove(p.getUUID());
         }
@@ -954,6 +1112,10 @@ final class MobLantern {
             overlay(p, "World saving is disabled right now; mob carrier release is paused.");
             return false;
         }
+        if (isOnCooldown(p, server)) {
+            overlay(p, "Wait a moment before using the mob carrier again.");
+            return false;
+        }
         MobLanternLedger state = ledger(server);
         if (state.isCorrupt()) {
             overlay(p, "Mob carrier ledger needs host review; release paused to protect data.");
@@ -980,17 +1142,19 @@ final class MobLantern {
         releasing.putString("releaseDim", level.dimension().identifier().toString());
         releasing.putInt("releaseChunkX", feet.getX() >> 4);
         releasing.putInt("releaseChunkZ", feet.getZ() >> 4);
+        recordCooldown(p, server);
         IN_FLIGHT_PLAYERS.add(p.getUUID());
         IN_FLIGHT_RELEASES.add(freshId);
+        boolean addAttempted = false;
+        boolean releasedCommitted = false;
         try {
             GameModes.state(p).put(STATE_KEY, releasing);
             PlayerPersistence.save(p);
             state.markPendingRelease(freshId);
-            flushLedger(server);
+            addAttempted = true;
 
             if (!level.addFreshEntity(rebuilt)) {
                 state.markDiscarded(freshId);
-                flushLedger(server);
                 CompoundTag reverted = releasing.copy();
                 reverted.putString("phase", PHASE_CARRIED);
                 clearReleaseFields(reverted);
@@ -1002,9 +1166,38 @@ final class MobLantern {
 
             level.save(null, true, false);
             state.markReleased(freshId);
-            flushLedger(server);
+            releasedCommitted = true;
             GameModes.state(p).remove(STATE_KEY);
             PlayerPersistence.save(p);
+        } catch (Throwable t) {
+            if (!releasedCommitted) {
+                if (addAttempted && !rebuilt.isRemoved()) {
+                    rebuilt.discard();
+                }
+                if (addAttempted && !state.isCorrupt()) {
+                    try {
+                        state.markDiscarded(freshId);
+                    } catch (IOException ioEx) {
+                        t.addSuppressed(ioEx);
+                    }
+                }
+                try {
+                    CompoundTag reverted = releasing.copy();
+                    reverted.putString("phase", PHASE_CARRIED);
+                    clearReleaseFields(reverted);
+                    GameModes.state(p).put(STATE_KEY, reverted);
+                    PlayerPersistence.save(p);
+                } catch (Throwable revertEx) {
+                    t.addSuppressed(revertEx);
+                }
+            }
+            if (t instanceof IOException) {
+                overlay(p, "Could not save carrier ledger; " + info.displayName() + " stayed in lantern.");
+                return false;
+            }
+            if (t instanceof RuntimeException re) throw re;
+            if (t instanceof Error err) throw err;
+            throw new IllegalStateException("Unexpected error during MobLantern release", t);
         } finally {
             IN_FLIGHT_RELEASES.remove(freshId);
             IN_FLIGHT_PLAYERS.remove(p.getUUID());
@@ -1044,6 +1237,19 @@ final class MobLantern {
             return 0;
         }
         ServerLevel level = p.level();
+        MinecraftServer server = level.getServer();
+        if (server == null || level.noSave() || server.overworld().noSave()) {
+            overlay(p, "World saving is disabled right now; mob carrier release is paused.");
+            return 0;
+        }
+        if (isOnCooldown(p, server)) {
+            overlay(p, "Wait a moment before using the mob carrier again.");
+            return 0;
+        }
+        if (ledger(server).isCorrupt()) {
+            overlay(p, "Mob carrier ledger needs host review; release paused to protect data.");
+            return 0;
+        }
         Direction facing = p.getDirection();
         BlockPos base = p.blockPosition();
         BlockPos[] candidates = {
