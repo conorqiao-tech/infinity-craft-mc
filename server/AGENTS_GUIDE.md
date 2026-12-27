@@ -207,7 +207,7 @@ The queue validates state, helper identity, OP4 and local-console origin. A cons
 
 ## Chat help and provider setup
 
-`/ai help` always uses the built-in server guide, without an API key or external request. When Google Gemini is enabled, an OP4 player's other `/ai <question>` requests and `/agent ask <name> <question>` in all six profiles use the Google Gemini API (`gemini-helium` by default, with `thinkingBudget: 0`). Ordinary players retain built-in responses for known server topics and cannot spend the host's Gemini quota when **Only allow operators with level 4** is checked. `/ai status` shows the configured provider, model, daily request count and readiness to an OP4 owner.
+`/ai help` always uses the built-in server guide, without an API key or external request. When Google Gemini is enabled, an OP4 player's other `/ai <question>` requests and `/agent ask <name> <question>` in all six profiles use the Google Gemini API (`gemini-helium` by default, with `thinkingLevel: "MINIMAL"`). Ordinary players retain built-in responses for known server topics and cannot spend the host's Gemini quota when **Only allow operators with level 4** is checked. `/ai status` shows the configured provider, model, daily request count and readiness to an OP4 owner.
 
 To connect Google Gemini:
 
@@ -255,7 +255,7 @@ The server still keeps separate mode profiles and backpack storage, checks valid
 
 Remove Admin with `membership revokeadmin PlayerName`. It restores the operator state replaced by the role's own promotion, while retaining a pre-existing OP4 grant or a separately recognized manual operator grant. Remove any remaining independent grant with `deop` if needed. De-opping alone while the Admin role remains can be reversed by the role's permission sync. These privileges do not award permanent achievement or trade unlocks. See [MEMBERSHIPS.md](MEMBERSHIPS.md) for private-code setup, revocation and backup details.
 
-The Google Gemini API provider calls `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` with the `x-goog-api-key` header, `thinkingBudget: 0`, and the configurable `gemini-helium` model by default.
+The Google Gemini API provider calls `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` with the `x-goog-api-key` header, `thinkingLevel: "MINIMAL"`, and the configurable `gemini-helium` model by default.
 
 
 ## Helper robot skin in explore.15

@@ -455,7 +455,8 @@ public class AssistantGameTests {
             c.assertValueEqual(body.getAsJsonArray("contents").get(0).getAsJsonObject().getAsJsonArray("parts").get(0).getAsJsonObject().get("text").getAsString(),"tell a short story","Question is transmitted in contents");
             var gen=body.getAsJsonObject("generationConfig");
             c.assertValueEqual(gen.get("maxOutputTokens").getAsInt(),600,"API generation has a token cap");
-            c.assertValueEqual(gen.getAsJsonObject("thinkingConfig").get("thinkingBudget").getAsInt(),0,"Gemini Helium disables thinking budget for low latency");
+            c.assertValueEqual(gen.getAsJsonObject("thinkingConfig").get("thinkingLevel").getAsString(),"MINIMAL","Gemini Helium uses minimal thinking level for low latency");
+            c.assertFalse(gen.getAsJsonObject("thinkingConfig").has("thinkingBudget"),"Gemini Helium omits deprecated thinkingBudget field");
             c.assertValueEqual(apiKeyHeader.get(),"test-key-not-a-secret","Private-file authentication is added only to the x-goog-api-key header");
             c.assertFalse(body.toString().contains("test-key-not-a-secret"),"Key never enters the model prompt or request body");
         },fixture::close);
