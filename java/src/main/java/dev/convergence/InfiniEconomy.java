@@ -2,7 +2,7 @@ package dev.convergence;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
@@ -411,12 +411,12 @@ public final class InfiniEconomy {
         ServerLifecycleEvents.SERVER_STOPPED.register(server->{synchronized(INSTANCES){INSTANCES.remove(server);}});
         CommandRegistrationCallback.EVENT.register((dispatcher,registry,environment)->{
             dispatcher.register(Commands.literal("infini").executes(c->InfiniShopMenu.open(c.getSource().getPlayerOrException())));
-            var console=Commands.literal("infini-console").requires(AgentActions::localConsole)
+            var console=Commands.literal("infini-console").requires(CommunityServer.requireSource(AgentActions::localConsole))
                 .executes(c->CommunityServer.info(c.getSource(),"Local console only. credit <authenticated-uuid> <unique-event-id> <decimal-infini>; refund <uuid> <unique-refund-id> <original-credit-id> <decimal-infini>. No checkout is connected."));
-            console.then(Commands.literal("credit").then(Commands.argument("uuid",StringArgumentType.word()).then(Commands.argument("event",StringArgumentType.word()).then(Commands.argument("units",StringArgumentType.word()).executes(c->message(c.getSource(),get(c.getSource().getServer()).credit(uuid(StringArgumentType.getString(c,"uuid")),StringArgumentType.getString(c,"event"),parse(StringArgumentType.getString(c,"units")))))))));
-            console.then(Commands.literal("refund").then(Commands.argument("uuid",StringArgumentType.word()).then(Commands.argument("event",StringArgumentType.word()).then(Commands.argument("original",StringArgumentType.word()).then(Commands.argument("units",StringArgumentType.word()).executes(c->message(c.getSource(),get(c.getSource().getServer()).refund(uuid(StringArgumentType.getString(c,"uuid")),StringArgumentType.getString(c,"event"),StringArgumentType.getString(c,"original"),parse(StringArgumentType.getString(c,"units"))))))))));
+            console.then(Commands.literal("credit").then(Commands.argument("uuid",StringArgument.word()).then(Commands.argument("event",StringArgument.word()).then(Commands.argument("units",StringArgument.word()).executes(c->message(c.getSource(),get(c.getSource().getServer()).credit(uuid(StringArgument.getString(c,"uuid")),StringArgument.getString(c,"event"),parse(StringArgument.getString(c,"units")))))))));
+            console.then(Commands.literal("refund").then(Commands.argument("uuid",StringArgument.word()).then(Commands.argument("event",StringArgument.word()).then(Commands.argument("original",StringArgument.word()).then(Commands.argument("units",StringArgument.word()).executes(c->message(c.getSource(),get(c.getSource().getServer()).refund(uuid(StringArgument.getString(c,"uuid")),StringArgument.getString(c,"event"),StringArgument.getString(c,"original"),parse(StringArgument.getString(c,"units"))))))))));
             console.then(Commands.literal("staff-list").executes(c->{var economy=get(c.getSource().getServer());for(var request:economy.staffRequests())CommunityServer.info(c.getSource(),request.id()+" • buyer "+request.buyer()+" • "+request.state()+" • "+request.term()+" • "+format(request.units())+" Infini • expiry "+request.expiresAt());return 1;}));
-            for(String action:List.of("approve","deny","revoke"))console.then(Commands.literal("staff-"+action).then(Commands.argument("request",StringArgumentType.word()).then(Commands.argument("uuid",StringArgumentType.word()).executes(c->{var economy=get(c.getSource().getServer());String request=StringArgumentType.getString(c,"request");UUID buyer=uuid(StringArgumentType.getString(c,"uuid"));return message(c.getSource(),switch(action){case "approve"->economy.approveStaff(c.getSource(),request,buyer);case "deny"->economy.denyStaff(c.getSource(),request,buyer);default->economy.revokeStaff(c.getSource(),request,buyer);});}))));
+            for(String action:List.of("approve","deny","revoke"))console.then(Commands.literal("staff-"+action).then(Commands.argument("request",StringArgument.word()).then(Commands.argument("uuid",StringArgument.word()).executes(c->{var economy=get(c.getSource().getServer());String request=StringArgument.getString(c,"request");UUID buyer=uuid(StringArgument.getString(c,"uuid"));return message(c.getSource(),switch(action){case "approve"->economy.approveStaff(c.getSource(),request,buyer);case "deny"->economy.denyStaff(c.getSource(),request,buyer);default->economy.revokeStaff(c.getSource(),request,buyer);});}))));
             dispatcher.register(console);
         });
     }

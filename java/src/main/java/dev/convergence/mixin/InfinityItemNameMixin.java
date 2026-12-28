@@ -4,7 +4,6 @@ import dev.convergence.GearNames;
 import net.minecraft.core.component.DataComponentInitializers;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.Item;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,9 +17,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class InfinityItemNameMixin {
     @Shadow private ResourceKey<Item> id;
 
-    @Inject(method="finalizeInitializer(Lnet/minecraft/network/chat/Component;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/core/component/DataComponentInitializers$Initializer;",
+    @Inject(method="finalizeInitializer()Lnet/minecraft/core/component/DataComponentInitializers$Initializer;",
         at=@At("RETURN"),cancellable=true)
-    private void infinity$literalDefaultName(Component defaultName,Identifier model,
+    private void infinity$literalDefaultName(
         CallbackInfoReturnable<DataComponentInitializers.Initializer<Item>> result) {
         if(id==null||!id.identifier().getNamespace().equals("convergence"))return;
         Component name=GearNames.text(id.identifier().getPath());

@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
 import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -95,15 +95,15 @@ final class XpVault {
                 .then(Commands.literal("deposit")
                     .then(Commands.literal("all")
                         .executes(ctx -> depositAllCommand(ctx.getSource().getPlayerOrException())))
-                    .then(Commands.argument("points", IntegerArgumentType.integer(1, MAX_XP))
+                    .then(Commands.argument("points", IntegerArgument.integer(1, MAX_XP))
                         .executes(ctx -> depositExactCommand(ctx.getSource().getPlayerOrException(),
-                            IntegerArgumentType.getInteger(ctx, "points")))))
+                            IntegerArgument.getInteger(ctx, "points")))))
                 .then(Commands.literal("withdraw")
                     .then(Commands.literal("all")
                         .executes(ctx -> withdrawAllCommand(ctx.getSource().getPlayerOrException())))
-                    .then(Commands.argument("points", IntegerArgumentType.integer(1, MAX_XP))
+                    .then(Commands.argument("points", IntegerArgument.integer(1, MAX_XP))
                         .executes(ctx -> withdrawExactCommand(ctx.getSource().getPlayerOrException(),
-                            IntegerArgumentType.getInteger(ctx, "points")))))));
+                            IntegerArgument.getInteger(ctx, "points")))))));
     }
 
     // ---- Exact lossless vanilla XP math (MC 26.4-snapshot-5 Player.getXpNeededForNextLevel) -----

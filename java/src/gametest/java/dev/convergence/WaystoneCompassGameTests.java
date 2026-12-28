@@ -231,8 +231,8 @@ public class WaystoneCompassGameTests {
 
     private static int cmd(ServerPlayer p, String command) {
         try {
-            return p.level().getServer().getCommands().getDispatcher()
-                .execute(command, p.createCommandSourceStack());
+            return GameTestCommands.execute(p.level().getServer(),
+                command, p.createCommandSourceStack());
         } catch (CommandSyntaxException e) {
             return 0;
         }

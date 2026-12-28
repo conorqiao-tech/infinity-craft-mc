@@ -1,7 +1,7 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import dev.convergence.mixin.AgentConsoleSourceAccess;
 import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
@@ -483,19 +483,19 @@ final class TrailShrine {
                 .then(Commands.literal("discover").executes(TrailShrine::cmdClaim))
                 .then(Commands.literal("list")
                     .executes(ctx -> cmdList(ctx, 1))
-                    .then(Commands.argument("page", IntegerArgumentType.integer(1, 64))
-                        .executes(ctx -> cmdList(ctx, IntegerArgumentType.getInteger(ctx, "page")))))
+                    .then(Commands.argument("page", IntegerArgument.integer(1, 64))
+                        .executes(ctx -> cmdList(ctx, IntegerArgument.getInteger(ctx, "page")))))
                 .then(Commands.literal("blueprint").executes(TrailShrine::cmdBlueprint))
                 .then(Commands.literal("help").executes(TrailShrine::cmdHelp))
                 .then(Commands.literal("place")
-                    .requires(TrailShrine::hasCommandPermission)
+                    .requires(CommunityServer.requireSource(TrailShrine::hasCommandPermission))
                     .executes(ctx -> cmdPlace(ctx, null))
-                    .then(Commands.argument("label", StringArgumentType.greedyString())
-                        .executes(ctx -> cmdPlace(ctx, StringArgumentType.getString(ctx, "label")))))
+                    .then(Commands.argument("label", StringArgument.greedyString())
+                        .executes(ctx -> cmdPlace(ctx, StringArgument.getString(ctx, "label")))))
                 .then(Commands.literal("remove")
-                    .requires(TrailShrine::hasCommandPermission)
-                    .then(Commands.argument("id", StringArgumentType.word())
-                        .executes(ctx -> cmdRemove(ctx, StringArgumentType.getString(ctx, "id")))))));
+                    .requires(CommunityServer.requireSource(TrailShrine::hasCommandPermission))
+                    .then(Commands.argument("id", StringArgument.word())
+                        .executes(ctx -> cmdRemove(ctx, StringArgument.getString(ctx, "id")))))));
     }
 
     // -------------------------------------------------------------------------

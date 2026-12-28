@@ -399,8 +399,8 @@ public class LobbyGameTests {
     @GameTest public void playCommandsOpenReadOnlyCourseMenus(GameTestHelper c) {
         var p=player(c,"play-menu");GameModes.FIRST_VISITS.remove(p.getUUID());
         try {
-            var commands=c.getLevel().getServer().getCommands().getDispatcher();
-            c.assertValueEqual(commands.execute("play minigames",p.createCommandSourceStack()),1,"/play minigames opens a course menu");
+            var server=c.getLevel().getServer();
+            c.assertValueEqual(GameTestCommands.execute(server,"play minigames",p.createCommandSourceStack()),1,"/play minigames opens a course menu");
             c.assertTrue(p.containerMenu instanceof CourseSelector.Handler,"Minigame menu uses vanilla chest screen");
             var menu=(CourseSelector.Handler)p.containerMenu;
             c.assertValueEqual(menu.choices.size(),8,"All eight minigames are shown");
@@ -410,7 +410,7 @@ public class LobbyGameTests {
             c.assertTrue(ItemStack.isSameItemSameComponents(icon,((net.minecraft.world.inventory.AbstractContainerMenu)menu).getSlot(CourseSelector.slot(1,menu.choices.size())).getItem()),"Menu icon cannot be taken");
             c.assertTrue(((net.minecraft.world.inventory.AbstractContainerMenu)menu).getCarried().isEmpty() && p.getInventory().isEmpty(),"Invalid clicks create no items");
             p.closeContainer();
-            c.assertValueEqual(commands.execute("play adventure",p.createCommandSourceStack()),1,"/play adventure opens the other menu");
+            c.assertValueEqual(GameTestCommands.execute(server,"play adventure",p.createCommandSourceStack()),1,"/play adventure opens the other menu");
             c.assertTrue(p.containerMenu instanceof CourseSelector.Handler,"Adventure menu uses vanilla chest screen");
             c.assertValueEqual(((CourseSelector.Handler)p.containerMenu).choices.size(),2,"Both adventure maps are shown");
         } catch(com.mojang.brigadier.exceptions.CommandSyntaxException error) {throw new RuntimeException(error);}
@@ -453,7 +453,7 @@ public class LobbyGameTests {
             c.assertTrue(GameModes.guideText(p).contains("Infinity Menu"),"Creative guide explains the Infinity Menu");
             GameModes.switchNow(p,GameModes.Mode.SURVIVAL,null);
             c.assertTrue(GameModes.guideText(p).contains("/backpack"),"Survival guide names a usable player feature");
-            var root=c.getLevel().getServer().getCommands().getDispatcher().getRoot();
+            var root=GameTestCommands.root(c.getLevel().getServer());
             c.assertTrue(root.getChild("guide")!=null,"Crossplay text guide is a real command");
         } finally {GameModes.switchNow(p,GameModes.Mode.SURVIVAL,null);p.level().getServer().getPlayerList().remove(p);}c.succeed();
     }

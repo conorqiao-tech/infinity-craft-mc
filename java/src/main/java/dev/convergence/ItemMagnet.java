@@ -1,7 +1,7 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import dev.convergence.mixin.ItemEntityAccess;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,6 +19,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -108,20 +109,20 @@ final class ItemMagnet {
                 .then(Commands.literal("off").executes(ctx -> setEnabled(ctx.getSource().getPlayerOrException(), false)))
                 .then(Commands.literal("status").executes(ctx -> showStatus(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("range")
-                    .then(Commands.argument("blocks", IntegerArgumentType.integer(MIN_RANGE, MAX_RANGE))
+                    .then(Commands.argument("blocks", IntegerArgument.integer(MIN_RANGE, MAX_RANGE))
                         .executes(ctx -> setRange(
                             ctx.getSource().getPlayerOrException(),
-                            IntegerArgumentType.getInteger(ctx, "blocks")))))
+                            IntegerArgument.getInteger(ctx, "blocks")))))
                 .then(Commands.literal("mode")
-                    .then(Commands.argument("mode", StringArgumentType.word())
-                        .suggests((ctx, builder) -> {
+                    .then(Commands.argument("mode", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
                             builder.suggest(MODE_ALL);
                             builder.suggest(MODE_XP_ONLY);
                             return builder.buildFuture();
-                        })
+                        }))
                         .executes(ctx -> setMode(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "mode")))))));
+                            StringArgument.getString(ctx, "mode")))))));
     }
 
     // ---- Identity & text safety ---------------------------------------------------------------

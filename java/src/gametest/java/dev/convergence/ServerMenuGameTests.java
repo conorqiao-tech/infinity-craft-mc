@@ -41,16 +41,16 @@ public class ServerMenuGameTests {
     @GameTest public void menuCommandIsRegisteredAndRecoversAccessWithFullInventory(GameTestHelper c) {
         var p = player(c, "menu-command");
         try {
-            var dispatcher = c.getLevel().getServer().getCommands().getDispatcher();
-            c.assertTrue(dispatcher.getRoot().getChild("menu") != null, "Advertised recovery command is registered");
+            var server = c.getLevel().getServer();
+            c.assertTrue(GameTestCommands.root(server).getChild("menu") != null, "Advertised recovery command is registered");
             for (int slot = 0; slot < 36; slot++) p.getInventory().setItem(slot, new ItemStack(Items.DIAMOND, 64));
-            c.assertValueEqual(dispatcher.execute("menu", p.createCommandSourceStack()), 1, "Ordinary player can open /menu without an empty inventory slot");
+            c.assertValueEqual(GameTestCommands.execute(server, "menu", p.createCommandSourceStack()), 1, "Ordinary player can open /menu without an empty inventory slot");
             c.assertValueEqual(menu(p).page, ServerMenu.Page.MAIN, "Recovery command opens the real main screen");
             c.assertValueEqual(navigatorCount(p), 0L, "The fallback does not force a control into full inventory");
             for (int slot = 0; slot < 36; slot++) c.assertValueEqual(p.getInventory().getItem(slot).getCount(), 64, "Full inventory preserved by the command");
             click(p, ServerMenu.BACK);
             p.setGameMode(GameType.SPECTATOR);
-            c.assertValueEqual(dispatcher.execute("menu", p.createCommandSourceStack()), 0, "Command uses the same spectator restriction");
+            c.assertValueEqual(GameTestCommands.execute(server, "menu", p.createCommandSourceStack()), 0, "Command uses the same spectator restriction");
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException failure) {
             throw new RuntimeException(failure);
         } finally { cleanup(p); }

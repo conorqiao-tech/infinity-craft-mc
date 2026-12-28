@@ -136,8 +136,7 @@ public class ModeGameTests {
         c.assertValueEqual(GameModes.current(next),GameModes.Mode.HARDCORE,"Respawn copies active mode");
         c.assertValueEqual(GameModes.of(next.level()),GameModes.Mode.HARDCORE,"Respawn stays in Hardcore world");
         c.assertValueEqual(next.gameMode(),GameType.SPECTATOR,"Respawn only allows spectating");
-        var commands=c.getLevel().getServer().getCommands().getDispatcher();
-        c.assertValueEqual(commands.execute("play minigames",next.createCommandSourceStack()),1,"Eliminated Hardcore spectator can open a minigame menu");
+        c.assertValueEqual(GameTestCommands.execute(c.getLevel().getServer(),"play minigames",next.createCommandSourceStack()),1,"Eliminated Hardcore spectator can open a minigame menu");
         c.assertTrue(next.containerMenu instanceof CourseSelector.Handler,"Spectator sees the vanilla course menu");
         var menu=(CourseSelector.Handler)next.containerMenu;
         ((net.minecraft.world.inventory.AbstractContainerMenu)menu).clicked(CourseSelector.slot(0,CourseSelector.courses(GameModes.Mode.MINIGAMES).size()),0,net.minecraft.world.inventory.ContainerInput.PICKUP,next);
@@ -152,7 +151,7 @@ public class ModeGameTests {
         var p=player(c,"admin-commands");var s=Memberships.get(c.getLevel().getServer());
         try {
             c.assertTrue(s.grantAdmin(p.getUUID()),"Trusted grant succeeds");
-            var root=s.server.getCommands().getDispatcher().getRoot();
+            var root=GameTestCommands.root(s.server);
             for(String command:List.of("staff","membership","community","op"))
                 c.assertTrue(root.getChild(command).canUse(p.createCommandSourceStack()),"Admin has actual OP4 command "+command);
         } finally {s.revokeAdmin(p.getUUID());OperatorGameTests.deop(p);}
@@ -292,7 +291,7 @@ public class ModeGameTests {
             c.assertTrue(Memberships.operator(p),"Code grants actual OP4");
             var reload=new Memberships(s.server,s.file,s.configFile);
             c.assertTrue(reload.account(p.getUUID()).admin && reload.account(p.getUUID()).adminOpOwned,"Role and operator provenance persist");
-            var root=s.server.getCommands().getDispatcher().getRoot();
+            var root=GameTestCommands.root(s.server);
             c.assertTrue(root.getChild("membership").canUse(p.createCommandSourceStack()),"Admin can manage ranks");
             c.assertFalse(root.getChild("agent-codex-approve").canUse(p.createCommandSourceStack()),"Admin cannot replace Codex review");
         } finally {s.revokeAdmin(p.getUUID());OperatorGameTests.deop(p);}

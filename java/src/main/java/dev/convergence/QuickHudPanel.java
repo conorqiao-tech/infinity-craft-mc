@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.ByteTag;
@@ -243,27 +244,27 @@ final class QuickHudPanel {
                 .then(Commands.literal("all")
                     .executes(ctx -> enableAll(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("preset")
-                    .then(Commands.argument("name", StringArgumentType.word())
-                        .suggests((ctx, builder) -> {
+                    .then(Commands.argument("name", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
                             builder.suggest("compact");
                             builder.suggest("full");
                             builder.suggest("minimal");
                             return builder.buildFuture();
-                        })
+                        }))
                         .executes(ctx -> applyPreset(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "name")))))
+                            StringArgument.getString(ctx, "name")))))
                 .then(Commands.literal("compact")
                     .executes(ctx -> toggleCompact(ctx.getSource().getPlayerOrException()))
-                    .then(Commands.argument("state", StringArgumentType.word())
-                        .suggests((ctx, builder) -> {
+                    .then(Commands.argument("state", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
                             builder.suggest("on");
                             builder.suggest("off");
                             return builder.buildFuture();
-                        })
+                        }))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
-                            Boolean parsed = parseOnOff(StringArgumentType.getString(ctx, "state"));
+                            Boolean parsed = parseOnOff(StringArgument.getString(ctx, "state"));
                             if (parsed == null) {
                                 if (!guardCommand(p)) return 0;
                                 sayRefusal(p, "State must be on or off.");
@@ -278,23 +279,23 @@ final class QuickHudPanel {
                 .then(Commands.literal("help")
                     .executes(ctx -> showHelp(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("set")
-                    .then(Commands.argument("module", StringArgumentType.word())
-                        .suggests((ctx, builder) -> {
+                    .then(Commands.argument("module", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
                             for (Module module : Module.values()) {
                                 builder.suggest(module.key);
                             }
                             return builder.buildFuture();
-                        })
-                        .then(Commands.argument("state", StringArgumentType.word())
-                            .suggests((ctx, builder) -> {
+                        }))
+                        .then(Commands.argument("state", StringArgument.word())
+                            .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> {
                                 builder.suggest("on");
                                 builder.suggest("off");
                                 return builder.buildFuture();
-                            })
+                            }))
                             .executes(ctx -> setModule(
                                 ctx.getSource().getPlayerOrException(),
-                                StringArgumentType.getString(ctx, "module"),
-                                StringArgumentType.getString(ctx, "state"))))))));
+                                StringArgument.getString(ctx, "module"),
+                                StringArgument.getString(ctx, "state"))))))));
     }
 
     // ---- Identity & eligibility guards ----------------------------------------------------------

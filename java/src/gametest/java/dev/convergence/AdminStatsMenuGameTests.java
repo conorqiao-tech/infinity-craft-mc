@@ -71,8 +71,7 @@ public class AdminStatsMenuGameTests {
             c.assertValueEqual(admin.getInventory().getItem(0).getCount(), 11, "Touch controls preserve the player's inventory");
             admin.closeContainer();
             admin.setGameMode(GameType.SPECTATOR);
-            var dispatcher = c.getLevel().getServer().getCommands().getDispatcher();
-            c.assertValueEqual(dispatcher.execute("adminstats", admin.createCommandSourceStack()), 1, "OP4 spectator retains administrative access");
+            c.assertValueEqual(GameTestCommands.execute(c.getLevel().getServer(), "adminstats", admin.createCommandSourceStack()), 1, "OP4 spectator retains administrative access");
             c.assertValueEqual(menu(admin).page, AdminStatsMenu.Page.PLAYERS, "Registered command opens the real editor");
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException failure) { throw new RuntimeException(failure); }
         finally { cleanup(admin); }

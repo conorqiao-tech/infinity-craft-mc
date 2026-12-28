@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.convergence.mixin.DisplayCraftArmorStandAccess;
@@ -15,7 +15,8 @@ import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Rotations;
 import net.minecraft.core.particles.ParticleTypes;
@@ -265,9 +266,9 @@ public final class DisplayCraft {
                     .executes(DisplayCraft::poseListCommand)
                     .then(Commands.literal("list").executes(DisplayCraft::poseListCommand))
                     .then(Commands.literal("next").executes(DisplayCraft::poseNextCommand))
-                    .then(Commands.argument("name", StringArgumentType.word())
-                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(POSE_NAMES, builder))
-                        .executes(ctx -> poseNamedCommand(ctx, StringArgumentType.getString(ctx, "name")))))));
+                    .then(Commands.argument("name", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> SuggestionContext.suggest(POSE_NAMES, builder)))
+                        .executes(ctx -> poseNamedCommand(ctx, StringArgument.getString(ctx, "name")))))));
     }
 
     static boolean isWaxed(ItemFrame frame) {
@@ -589,7 +590,7 @@ public final class DisplayCraft {
         if (!free) {
             held.consume(1, sp);
         }
-        playSound(sp.level(), frame, SoundEvents.HONEYCOMB_WAX_ON);
+        playSound(sp.level(), frame, SoundEvents.HONEYCOMB_WAX_ON.value());
         Vec3 c = frame.getBoundingBox().getCenter();
         sp.level().sendParticles(sp, ParticleTypes.WAX_ON, false, false, c.x, c.y, c.z, 6, 0.2, 0.2, 0.2, 0.01);
         feedback(sp, "Item Frame waxed (sneak-use an Axe to unwax).", chatFeedback);

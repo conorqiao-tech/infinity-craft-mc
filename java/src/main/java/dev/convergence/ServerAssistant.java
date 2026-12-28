@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
@@ -479,7 +479,7 @@ public final class ServerAssistant {
         ServerPlayConnectionEvents.DISCONNECT.register(ServerAssistant::disconnected);
         CommandRegistrationCallback.EVENT.register((dispatcher,access,environment)->dispatcher.register(Commands.literal("ai")
             .executes(c->execute(c.getSource(),""))
-            .then(Commands.argument("question",StringArgumentType.greedyString()).executes(c->execute(c.getSource(),StringArgumentType.getString(c,"question"))))));
+            .then(Commands.argument("question",StringArgument.greedyString()).executes(c->execute(c.getSource(),StringArgument.getString(c,"question"))))));
     }
     static void disconnected(ServerGamePacketListenerImpl handler,MinecraftServer server) {
         UUID id=handler.player.getUUID();

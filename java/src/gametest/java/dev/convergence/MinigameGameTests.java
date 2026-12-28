@@ -75,7 +75,7 @@ public class MinigameGameTests {
             c.assertTrue(world.getBlockState(new BlockPos(225,82,-4)).is(Blocks.CONCRETE.lime()),"Race has visible green lights");
             c.assertTrue(world.getBlockState(new BlockPos(225,84,-4)).is(Blocks.CONCRETE.red()),"Race has visible red lights");
             for(String id:new String[]{"parkour","sprint","ruins","maze"})c.assertValueEqual(ModeMaps.MAPS.get(id).kind(),ModeMaps.Kind.CHECKPOINTS,"Existing course preserved: "+id);
-            var root=c.getLevel().getServer().getCommands().getDispatcher().getRoot();
+            var root=GameTestCommands.root(c.getLevel().getServer());
             c.assertTrue(root.getChild("minigame").getChild("dropper")!=null,"Dropper command registered");
             c.assertTrue(root.getChild("minigame").getChild("redlight")!=null,"Red Light Run command registered");
             c.assertTrue(root.getChild("retry").getChild("redlight")!=null,"Replay command registered");
@@ -391,7 +391,7 @@ public class MinigameGameTests {
             c.assertValueEqual(reloaded.boards.get("parkour").get(p.getUUID()).millis(),3450L,"Indexed record survives reload");
             scores.putLong("parkour",3100);MinigameRecords.sync(p);
             c.assertValueEqual(new MinigameRecords(board.file).boards.get("parkour").get(p.getUUID()).millis(),3100L,"New best updates the durable index");
-            var root=c.getLevel().getServer().getCommands().getDispatcher().getRoot();
+            var root=GameTestCommands.root(c.getLevel().getServer());
             c.assertTrue(root.getChild("best")!=null,"Personal best command registered");
             for(String id:MinigameRecords.MAP_IDS)c.assertTrue(root.getChild("leaderboard").getChild(id)!=null,"Leaderboard command for "+id);
         } finally {cleanup(p);}c.succeed();

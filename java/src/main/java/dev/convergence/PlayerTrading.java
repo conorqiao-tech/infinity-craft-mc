@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
@@ -348,10 +348,10 @@ final class PlayerTrading {
             var command=Commands.literal("ptrade").executes(c->CommunityServer.info(c.getSource(),"/ptrade <player>, accept, offer <slot 1-36> <count>, remove <slot>, review, confirm <revision>, cancel. Both players must confirm the current offers."));
             command.then(Commands.argument("player",EntityArgument.player()).executes(c->get(c.getSource().getServer()).request(c.getSource().getPlayerOrException(),EntityArgument.getPlayer(c,"player"))?1:0));
             command.then(Commands.literal("accept").executes(c->get(c.getSource().getServer()).accept(c.getSource().getPlayerOrException())?1:0));
-            command.then(Commands.literal("offer").then(Commands.argument("slot",IntegerArgumentType.integer(1,36)).then(Commands.argument("count",IntegerArgumentType.integer(1,64)).executes(c->get(c.getSource().getServer()).offer(c.getSource().getPlayerOrException(),IntegerArgumentType.getInteger(c,"slot")-1,IntegerArgumentType.getInteger(c,"count"))?1:0))));
-            command.then(Commands.literal("remove").then(Commands.argument("slot",IntegerArgumentType.integer(1,36)).executes(c->get(c.getSource().getServer()).remove(c.getSource().getPlayerOrException(),IntegerArgumentType.getInteger(c,"slot")-1)?1:0)));
+            command.then(Commands.literal("offer").then(Commands.argument("slot",IntegerArgument.integer(1,36)).then(Commands.argument("count",IntegerArgument.integer(1,64)).executes(c->get(c.getSource().getServer()).offer(c.getSource().getPlayerOrException(),IntegerArgument.getInteger(c,"slot")-1,IntegerArgument.getInteger(c,"count"))?1:0))));
+            command.then(Commands.literal("remove").then(Commands.argument("slot",IntegerArgument.integer(1,36)).executes(c->get(c.getSource().getServer()).remove(c.getSource().getPlayerOrException(),IntegerArgument.getInteger(c,"slot")-1)?1:0)));
             command.then(Commands.literal("confirm").executes(c->{var s=get(c.getSource().getServer()).sessions.get(c.getSource().getPlayerOrException().getUUID());return CommunityServer.info(c.getSource(),s==null?"No active trade.":"Review the chest and use /ptrade confirm "+s.version);})
-                .then(Commands.argument("revision",IntegerArgumentType.integer(1)).executes(c->get(c.getSource().getServer()).confirm(c.getSource().getPlayerOrException(),IntegerArgumentType.getInteger(c,"revision"))?1:0)));
+                .then(Commands.argument("revision",IntegerArgument.integer(1)).executes(c->get(c.getSource().getServer()).confirm(c.getSource().getPlayerOrException(),IntegerArgument.getInteger(c,"revision"))?1:0)));
             command.then(Commands.literal("review").executes(c->get(c.getSource().getServer()).show(c.getSource().getPlayerOrException())?1:0));
             command.then(Commands.literal("cancel").executes(c->{get(c.getSource().getServer()).cancelFor(c.getSource().getPlayerOrException());return 1;}));
             dispatcher.register(command);

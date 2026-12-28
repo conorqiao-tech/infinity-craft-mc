@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.DoubleArgumentType;
+import net.minecraft.commands.arguments.DoubleArgument;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -11,7 +11,8 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.IdentifierArgument;
 import net.minecraft.commands.arguments.selector.EntitySelector;
@@ -20,6 +21,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
@@ -384,15 +386,21 @@ public final class AdminStats {
     private static List<Stat> commandStats(CommandContext<CommandSourceStack> ctx,String argument) throws CommandSyntaxException {
         var target=commandTarget(ctx,argument);return target==null?List.of():list(target);
     }
+    private static List<Stat> suggestedStats(MinecraftServer server,CommandContext<? extends SuggestionContext> ctx,String argument) throws CommandSyntaxException {
+        var selector=ctx.getArgument(argument,EntitySelector.class);
+        var first=selector.findSuggestions(server,ctx.getSource()).findFirst().orElse(null);
+        var target=first instanceof LivingEntity living&&(!argument.equals("helper")||helper(living))?living:null;
+        return target==null?List.of():list(target);
+    }
     private static RequiredArgumentBuilder<CommandSourceStack,EntitySelector> targetCommands(String argument,boolean player) {
         return Commands.argument(argument,player?EntityArgument.player():EntityArgument.entity())
             .executes(ctx->view(ctx.getSource(),commandTarget(ctx,argument)))
             .then(Commands.literal("view").executes(ctx->view(ctx.getSource(),commandTarget(ctx,argument))))
             .then(Commands.literal("set").then(Commands.argument("stat",IdentifierArgument.id())
-                .suggests((ctx,builder)->SharedSuggestionProvider.suggest(commandStats(ctx,argument).stream().map(Stat::id),builder))
-                .then(Commands.argument("value",DoubleArgumentType.doubleArg()).executes(ctx->reply(ctx.getSource(),set(ctx.getSource(),commandTarget(ctx,argument),IdentifierArgument.getId(ctx,"stat").toString(),DoubleArgumentType.getDouble(ctx,"value")))))))
+                .suggests(SuggestionProviders.serverOnly((server,ctx,builder)->SuggestionContext.suggest(suggestedStats(server,ctx,argument).stream().map(Stat::id),builder)))
+                .then(Commands.argument("value",DoubleArgument.doubleArg()).executes(ctx->reply(ctx.getSource(),set(ctx.getSource(),commandTarget(ctx,argument),IdentifierArgument.getId(ctx,"stat").toString(),DoubleArgument.getDouble(ctx,"value")))))))
             .then(Commands.literal("reset").then(Commands.argument("stat",IdentifierArgument.id())
-                .suggests((ctx,builder)->SharedSuggestionProvider.suggest(commandStats(ctx,argument).stream().filter(Stat::attribute).map(Stat::id),builder))
+                .suggests(SuggestionProviders.serverOnly((server,ctx,builder)->SuggestionContext.suggest(suggestedStats(server,ctx,argument).stream().filter(Stat::attribute).map(Stat::id),builder)))
                 .executes(ctx->reply(ctx.getSource(),reset(ctx.getSource(),commandTarget(ctx,argument),IdentifierArgument.getId(ctx,"stat").toString())))))
             .then(Commands.literal("resetall").executes(ctx->reply(ctx.getSource(),resetAll(ctx.getSource(),commandTarget(ctx,argument)))));
     }
@@ -408,7 +416,7 @@ public final class AdminStats {
             }
         });
         CommandRegistrationCallback.EVENT.register((dispatcher,access,environment)->dispatcher.register(
-            Commands.literal("adminstats").requires(AdminStats::allowedSource).executes(ctx->{
+            Commands.literal("adminstats").requires(CommunityServer.requireSource(AdminStats::allowedSource)).executes(ctx->{
                 var player=ctx.getSource().getPlayer();
                 if(player==null)return reply(ctx.getSource(),new Result(true,"Use /adminstats <player> to view or edit an online player's stats."));
                 String error=accessError(ctx.getSource(),player);if(error!=null)return reply(ctx.getSource(),new Result(false,error));

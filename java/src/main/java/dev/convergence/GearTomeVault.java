@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
@@ -194,18 +195,18 @@ final class GearTomeVault {
                 .then(Commands.literal("preview")
                     .executes(ctx -> previewSingle(ctx.getSource().getPlayerOrException(), null))
                     .then(Commands.literal("strip").executes(ctx -> previewStrip(ctx.getSource().getPlayerOrException())))
-                    .then(Commands.argument("enchant", StringArgumentType.greedyString())
-                        .suggests((ctx, builder) -> suggestExtractable(ctx.getSource().getPlayer(), builder, true))
+                    .then(Commands.argument("enchant", StringArgument.greedyString())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> suggestExtractable(ctx.getSource().entity() instanceof ServerPlayer p ? p : null, builder, true)))
                         .executes(ctx -> previewSingle(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "enchant")))))
+                            StringArgument.getString(ctx, "enchant")))))
                 .then(Commands.literal("extract")
                     .executes(ctx -> extractSingle(ctx.getSource().getPlayerOrException(), null))
-                    .then(Commands.argument("enchant", StringArgumentType.greedyString())
-                        .suggests((ctx, builder) -> suggestExtractable(ctx.getSource().getPlayer(), builder, false))
+                    .then(Commands.argument("enchant", StringArgument.greedyString())
+                        .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> suggestExtractable(ctx.getSource().entity() instanceof ServerPlayer p ? p : null, builder, false)))
                         .executes(ctx -> extractSingle(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "enchant")))))
+                            StringArgument.getString(ctx, "enchant")))))
                 .then(Commands.literal("strip").executes(ctx -> stripAll(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("confirm").executes(ctx -> confirmPending(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("cancel").executes(ctx -> cancelPending(ctx.getSource().getPlayerOrException())))

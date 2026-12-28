@@ -5,6 +5,9 @@
   "name": "Infinity Armor Tests",
   "environment": "*",
   "entrypoints": {
+    "main": [
+      "dev.convergence.GameTestCommands"
+    ],
     "fabric-gametest": [
       "dev.convergence.CommonsGameTests",
       "dev.convergence.InfinityGameTests",

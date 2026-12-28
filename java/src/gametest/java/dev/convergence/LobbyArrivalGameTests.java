@@ -174,7 +174,7 @@ public class LobbyArrivalGameTests {
             later(1,()->await(name,remaining-1,ready,waiting,done));
         }
         void command(String command) {
-            measured(()->{try{c.assertValueEqual(server.getCommands().getDispatcher().execute(command,owner.player.createCommandSourceStack()),1,"The native command is accepted: "+command);}
+            measured(()->{try{c.assertValueEqual(GameTestCommands.execute(server, command,owner.player.createCommandSourceStack()),1,"The native command is accepted: "+command);}
                 catch(com.mojang.brigadier.exceptions.CommandSyntaxException failure){throw new IllegalStateException(failure);}});
         }
         byte[] file(ServerPlayer p){try{return Files.readAllBytes(GameModes.savedPlayerFile(server,p.getUUID()));}catch(java.io.IOException failure){throw new IllegalStateException(failure);}}

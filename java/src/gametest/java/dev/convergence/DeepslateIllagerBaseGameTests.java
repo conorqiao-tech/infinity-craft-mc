@@ -294,8 +294,8 @@ public class DeepslateIllagerBaseGameTests {
         List<String> lines = new ArrayList<>();
         int code;
         try {
-            code = joined.player.level().getServer().getCommands().getDispatcher()
-                .execute(command, joined.player.createCommandSourceStack());
+            code = GameTestCommands.execute(joined.player.level().getServer(),
+                command, joined.player.createCommandSourceStack());
         } catch (CommandSyntaxException rejected) {
             lines.add(rejected.getMessage());
             code = 0;
@@ -494,8 +494,8 @@ public class DeepslateIllagerBaseGameTests {
             var player = s.join("illager-nonop", 2);
             s.stagePlayerAndAwait(player, 2, origin -> {
                 ServerLevel level = c.getLevel();
-                var dispatcher = level.getServer().getCommands().getDispatcher();
-                var root = dispatcher.getRoot().getChild("illagerbase");
+                var server = level.getServer();
+                var root = GameTestCommands.root(server).getChild("illagerbase");
                 c.assertTrue(root != null, "/illagerbase command is registered");
                 c.assertFalse(root.canUse(player.player.createCommandSourceStack()),
                     "Non-OP cannot see or use /illagerbase");
@@ -533,9 +533,9 @@ public class DeepslateIllagerBaseGameTests {
                 // Same command through Brigadier `execute as` string.
                 int execCode = 0;
                 try {
-                    execCode = dispatcher.execute(
+                    execCode = GameTestCommands.execute(server,
                         "execute as " + player.player.getScoreboardName() + " run illagerbase place",
-                        level.getServer().createCommandSourceStack().withSource(consoleCapture));
+                        server.createCommandSourceStack().withSource(consoleCapture));
                 } catch (CommandSyntaxException ignored) {
                     execCode = 0;
                 }

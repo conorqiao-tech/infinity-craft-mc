@@ -251,10 +251,10 @@ public class EquipmentGameTests {
         old.set(DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("Keep this pickaxe"));
         p.setItemInHand(InteractionHand.MAIN_HAND,old);
         p.setItemInHand(InteractionHand.OFF_HAND,new ItemStack(Items.SHIELD));
-        var dispatcher=c.getLevel().getServer().getCommands().getDispatcher();
-        c.assertTrue(dispatcher.getRoot().getChild("convergence").getChild("hold").getChild("sword")!=null,
+        var server=c.getLevel().getServer();
+        c.assertTrue(GameTestCommands.root(server).getChild("convergence").getChild("hold").getChild("sword")!=null,
             "Players can discover the real hold command");
-        try {c.assertValueEqual(dispatcher.execute("convergence hold sword",p.createCommandSourceStack()),1,
+        try {c.assertValueEqual(GameTestCommands.execute(server,"convergence hold sword",p.createCommandSourceStack()),1,
             "Creative command selects one Infinity weapon server-side");}
         catch(com.mojang.brigadier.exceptions.CommandSyntaxException error){throw new AssertionError(error);}
         c.assertValueEqual(p.getMainHandItem().getItem(),Convergence.ITEMS.get("convergence:sword"),"Sword is in selected hand");

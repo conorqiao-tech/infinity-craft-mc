@@ -104,7 +104,7 @@ public class TradeSessionGameTests {
         }
 
         void command(ServerPlayer actor,String command) {
-            try {server.getCommands().getDispatcher().execute(command,actor.createCommandSourceStack());}
+            try {GameTestCommands.execute(server, command,actor.createCommandSourceStack());}
             catch(com.mojang.brigadier.exceptions.CommandSyntaxException failure){throw new IllegalStateException(failure);}
         }
         void openTrade(ServerPlayer first,ServerPlayer second) {

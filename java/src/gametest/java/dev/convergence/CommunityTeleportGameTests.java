@@ -169,7 +169,7 @@ public class CommunityTeleportGameTests {
         void measured(Runnable action){measure(()->{action.run();return null;});}
         void command(String command){command(command,1);}
         void command(String command,int expected) {
-            measured(()->{try{c.assertValueEqual(server.getCommands().getDispatcher().execute(command,owner.player.createCommandSourceStack()),expected,"The native command handles: "+command);}
+            measured(()->{try{c.assertValueEqual(GameTestCommands.execute(server, command,owner.player.createCommandSourceStack()),expected,"The native command handles: "+command);}
                 catch(com.mojang.brigadier.exceptions.CommandSyntaxException failure){throw new IllegalStateException(failure);}});
         }
         byte[] file(ServerPlayer player){try{return Files.readAllBytes(GameModes.savedPlayerFile(server,player.getUUID()));}catch(java.io.IOException failure){throw new IllegalStateException(failure);}}

@@ -132,16 +132,16 @@ public class AgentActionsGameTests {
         try (var f = new Fixture(c, "dual")) {
             var global = AgentActions.get(f.core.server);
             int pending = global.data.proposals.size();
-            var root = f.core.server.getCommands().getDispatcher().getRoot().getChild("agent");
+            var root = GameTestCommands.root(f.core.server).getChild("agent");
             c.assertTrue(root.getChild("target") != null, "The real player-target command is registered");
             try {
-                f.core.server.getCommands().getDispatcher().execute("agent target @r", f.owner.createCommandSourceStack());
+                GameTestCommands.execute(f.core.server, "agent target @r", f.owner.createCommandSourceStack());
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException expected) {
                 // A literal string argument may reject '@' during parsing,
                 // before the callback can reject a selector as a player name.
             }
             c.assertValueEqual(global.data.proposals.size(), pending, "The registered command rejects random player selectors");
-            f.core.server.getCommands().getDispatcher().execute("agent target \"@r\"", f.owner.createCommandSourceStack());
+            GameTestCommands.execute(f.core.server, "agent target \"@r\"", f.owner.createCommandSourceStack());
             c.assertValueEqual(global.data.proposals.size(), pending, "Quoting a selector cannot bypass exact online-name validation");
             String id = f.propose(f.owner, f.target);
             var proposal = f.queue.data.proposals.get(id);

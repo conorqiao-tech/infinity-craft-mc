@@ -1173,7 +1173,7 @@ final class MobLantern {
         ProblemReporter.Collector problems = new ProblemReporter.Collector();
         TagValueOutput output = TagValueOutput.createWithContext(problems, level.registryAccess());
         boolean savedOk = entity.save(output);
-        if (!savedOk || !problems.isEmpty()) {
+        if (!savedOk || problems.hasAnyProblems()) {
             overlay(p, "Could not safely save that mob; nothing changed.");
             return false;
         }
@@ -1381,7 +1381,7 @@ final class MobLantern {
             level,
             EntitySpawnReason.COMMAND,
             e -> e);
-        if (rebuilt == null || !problems.isEmpty() || rebuilt.getType() != expectedType
+        if (rebuilt == null || problems.hasAnyProblems() || rebuilt.getType() != expectedType
             || rebuilt.isVehicle() || rebuilt.isPassenger()
             || rebuilt.entityTags().contains(HELPER_FRIEND_TAG)
             || rebuilt.entityTags().contains(AgentCompanions.TAG)

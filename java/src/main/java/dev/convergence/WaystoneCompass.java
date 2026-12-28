@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -25,6 +25,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.component.DataComponentPatch;
@@ -155,10 +157,10 @@ final class WaystoneCompass {
                 .then(Commands.literal("list")
                     .executes(ctx -> listCommand(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("bind")
-                    .then(Commands.argument("name", StringArgumentType.string())
+                    .then(Commands.argument("name", StringArgument.string())
                         .executes(ctx -> bindCommand(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "name")))))
+                            StringArgument.getString(ctx, "name")))))
                 .then(Commands.literal("guide")
                     .executes(ctx -> guideStatusCommand(ctx.getSource().getPlayerOrException()))
                     .then(Commands.literal("on")
@@ -167,31 +169,32 @@ final class WaystoneCompass {
                         .executes(ctx -> guideOffCommand(ctx.getSource().getPlayerOrException())))
                     .then(Commands.literal("status")
                         .executes(ctx -> guideStatusCommand(ctx.getSource().getPlayerOrException())))
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests(WaystoneCompass::suggestWaypoints)
+                    .then(Commands.argument("name", StringArgument.string())
+                        .suggests(SuggestionProviders.serverOnly(WaystoneCompass::suggestWaypoints))
                         .executes(ctx -> guideCommand(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "name")))))
+                            StringArgument.getString(ctx, "name")))))
                 .then(Commands.literal("attune")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests(WaystoneCompass::suggestWaypoints)
+                    .then(Commands.argument("name", StringArgument.string())
+                        .suggests(SuggestionProviders.serverOnly(WaystoneCompass::suggestWaypoints))
                         .executes(ctx -> attuneCommand(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "name")))))
+                            StringArgument.getString(ctx, "name")))))
                 .then(Commands.literal("remove")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests(WaystoneCompass::suggestWaypoints)
+                    .then(Commands.argument("name", StringArgument.string())
+                        .suggests(SuggestionProviders.serverOnly(WaystoneCompass::suggestWaypoints))
                         .executes(ctx -> removeCommand(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "name")))))
+                            StringArgument.getString(ctx, "name")))))
         ));
     }
 
     private static CompletableFuture<Suggestions> suggestWaypoints(
-        CommandContext<CommandSourceStack> ctx,
+        MinecraftServer server,
+        CommandContext<? extends SuggestionContext> ctx,
         SuggestionsBuilder builder
     ) {
-        if (ctx.getSource().getEntity() instanceof ServerPlayer p && usable(p) && writable(p)) {
+        if (ctx.getSource().entity() instanceof ServerPlayer p && usable(p) && writable(p)) {
             GameModes.Mode mode = safeMode(p);
             if (eligibleMode(mode)) {
                 for (String name : waypoints(p, mode).keySet()) {

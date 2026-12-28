@@ -96,7 +96,7 @@ public class CommunityGameTests {
     }
     @GameTest public void communityStaffCommandsAreRestricted(GameTestHelper c) {
         var source = c.getLevel().getServer().createCommandSourceStack().withPermission(PermissionSet.NO_PERMISSIONS);
-        var root = c.getLevel().getServer().getCommands().getDispatcher().getRoot();
+        var root = GameTestCommands.root(c.getLevel().getServer());
         c.assertFalse(root.getChild("community").canUse(source), "Staff command root rejects ordinary players");
         c.assertTrue(root.getChild("home").canUse(source), "Ordinary players can use homes");
         c.assertTrue(root.getChild("tpa").canUse(source), "Ordinary players can request teleports");

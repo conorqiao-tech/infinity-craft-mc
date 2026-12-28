@@ -121,7 +121,7 @@ public class AgentGameTests {
     }
 
     @GameTest public void helpersRequirePermissionLevelFour(GameTestHelper c) {
-        var root = c.getLevel().getServer().getCommands().getDispatcher().getRoot().getChild("agent");
+        var root = GameTestCommands.root(c.getLevel().getServer()).getChild("agent");
         var source = c.getLevel().getServer().createCommandSourceStack();
         c.assertFalse(root.canUse(source.withPermission(PermissionSet.NO_PERMISSIONS)), "Ordinary players cannot control helpers");
         c.assertFalse(root.canUse(source.withPermission(LevelBasedPermissionSet.GAMEMASTER)), "OP2 cannot control helpers");
@@ -202,7 +202,7 @@ public class AgentGameTests {
             helpers.recall(other, "checked");
             c.assertValueEqual(helper.position(), start, "Even another OP4 cannot recall a foreign helper");
             OperatorGameTests.level(owner, LevelBasedPermissionSet.ADMIN);
-            helpers.server.getCommands().getDispatcher().execute("agent recall checked", helpers.server.createCommandSourceStack().withEntity(owner));
+            GameTestCommands.execute(helpers.server, "agent recall checked", helpers.server.createCommandSourceStack().withEntity(owner));
             c.assertValueEqual(helper.position(), start, "Console execute-as cannot bypass the owner's actual OP level");
             OperatorGameTests.level(owner, LevelBasedPermissionSet.OWNER);
             owner.setGameMode(GameType.SPECTATOR);
@@ -912,7 +912,7 @@ public class AgentGameTests {
         try {
             var queue = new AgentActions(companions.server, dir.resolve("actions.json"), new ActionClock(), dispatched::add);
             queue.suggest(p, "clear weather"); String id = queue.data.proposals.keySet().iterator().next(); queue.ownerApprove(p, id);
-            var root = companions.server.getCommands().getDispatcher().getRoot().getChild("agent-codex-approve");
+            var root = GameTestCommands.root(companions.server).getChild("agent-codex-approve");
             var console = companions.server.createCommandSourceStack();
             var otherOutput = console.withSource(CommandSource.NULL);
             c.assertTrue(root.canUse(console), "Real local server console can enter final review");

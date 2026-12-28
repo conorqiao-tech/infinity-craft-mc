@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -145,10 +145,10 @@ final class PetRecallWhistle {
                     .executes(ctx -> recall(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("list")
                     .executes(ctx -> listPets(ctx.getSource().getPlayerOrException(), 1))
-                    .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                    .then(Commands.argument("page", IntegerArgument.integer(1))
                         .executes(ctx -> listPets(
                             ctx.getSource().getPlayerOrException(),
-                            IntegerArgumentType.getInteger(ctx, "page")
+                            IntegerArgument.getInteger(ctx, "page")
                         ))))
                 .then(Commands.literal("sit")
                     .executes(ctx -> setSitting(ctx.getSource().getPlayerOrException(), true)))

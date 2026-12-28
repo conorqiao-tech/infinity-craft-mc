@@ -133,7 +133,7 @@ public final class DeepslateIllagerBase {
     static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
             dispatcher.register(Commands.literal("illagerbase")
-                .requires(DeepslateIllagerBase::hasCommandPermission)
+                .requires(CommunityServer.requireSource(DeepslateIllagerBase::hasCommandPermission))
                 .then(Commands.literal("place")
                     .executes(ctx -> executePlace(ctx, false))
                     .then(Commands.literal("empty")

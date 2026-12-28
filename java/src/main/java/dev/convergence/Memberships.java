@@ -1,9 +1,9 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
 import java.util.Optional;
 import net.minecraft.world.scores.TeamColor;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +20,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.permissions.PermissionCheck;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
@@ -468,14 +470,14 @@ final class Memberships {
             }));
             dispatcher.register(Commands.literal("rank").executes(ctx->get(ctx.getSource().getServer()).rank(ctx.getSource().getPlayerOrException())));
             dispatcher.register(Commands.literal("subscribe").executes(ctx->{InfiniShopMenu.open(ctx.getSource().getPlayerOrException());return 1;}));
-            dispatcher.register(Commands.literal("admincode").then(Commands.argument("code",StringArgumentType.greedyString()).executes(ctx->{var p=ctx.getSource().getPlayerOrException();var s=get(ctx.getSource().getServer());boolean ok=s.redeem(p.getUUID(),StringArgumentType.getString(ctx,"code"),System.currentTimeMillis());if(ok)s.badge(p);return CommunityServer.say(p,ok?"Admin unlocked: full OP level 4, gameplay unlocks and no Infinity ability cooldowns. AI server changes still require your approval and live Codex approval.":"Code rejected, temporarily locked, or permissions could not be saved. Ask the owner if retrying later does not help.");})));
-            var staff=Commands.literal("staff").requires(Memberships::admin);
+            dispatcher.register(Commands.literal("admincode").then(Commands.argument("code",StringArgument.greedyString()).executes(ctx->{var p=ctx.getSource().getPlayerOrException();var s=get(ctx.getSource().getServer());boolean ok=s.redeem(p.getUUID(),StringArgument.getString(ctx,"code"),System.currentTimeMillis());if(ok)s.badge(p);return CommunityServer.say(p,ok?"Admin unlocked: full OP level 4, gameplay unlocks and no Infinity ability cooldowns. AI server changes still require your approval and live Codex approval.":"Code rejected, temporarily locked, or permissions could not be saved. Ask the owner if retrying later does not help.");})));
+            var staff=Commands.literal("staff").requires(CommunityServer.requireSource(Memberships::admin));
             for(String action:List.of("kick","mute","unmute"))staff.then(Commands.literal(action).then(Commands.argument("player",EntityArgument.player()).executes(ctx->moderate(ctx.getSource(),EntityArgument.getPlayer(ctx,"player"),action))));
             dispatcher.register(staff);
             var grant=Commands.literal("grant").then(Commands.argument("player",EntityArgument.player()));
             var player=Commands.argument("player",EntityArgument.player());
-            for(var tier:Tier.values()) if(tier!=Tier.FREE)player.then(Commands.literal(tier.name().toLowerCase(Locale.ROOT)).then(Commands.argument("days",IntegerArgumentType.integer(1,3660)).executes(ctx->{var s=get(ctx.getSource().getServer());var p=EntityArgument.getPlayer(ctx,"player");var a=s.account(p.getUUID());a.tier=tier;a.expires=System.currentTimeMillis()+IntegerArgumentType.getInteger(ctx,"days")*86_400_000L;s.save();s.badge(p);return CommunityServer.info(ctx.getSource(),"Temporary cosmetic rank override granted. Earned achievement ranks remain permanent.");})));
-            dispatcher.register(Commands.literal("membership").requires(Memberships::owner)
+            for(var tier:Tier.values()) if(tier!=Tier.FREE)player.then(Commands.literal(tier.name().toLowerCase(Locale.ROOT)).then(Commands.argument("days",IntegerArgument.integer(1,3660)).executes(ctx->{var s=get(ctx.getSource().getServer());var p=EntityArgument.getPlayer(ctx,"player");var a=s.account(p.getUUID());a.tier=tier;a.expires=System.currentTimeMillis()+IntegerArgument.getInteger(ctx,"days")*86_400_000L;s.save();s.badge(p);return CommunityServer.info(ctx.getSource(),"Temporary cosmetic rank override granted. Earned achievement ranks remain permanent.");})));
+            dispatcher.register(Commands.literal("membership").requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)))
                 .then(Commands.literal("grant").then(player))
                 .then(Commands.literal("grantadmin").then(Commands.argument("player",EntityArgument.player()).executes(ctx->{var s=get(ctx.getSource().getServer());var p=EntityArgument.getPlayer(ctx,"player");return CommunityServer.info(ctx.getSource(),s.grantAdmin(p.getUUID())?"Admin and full OP4 granted. AI actions still need both approvals.":"Admin grant could not be saved safely. Check server storage.");})))
                 .then(Commands.literal("revoke").then(Commands.argument("player",EntityArgument.player()).executes(ctx->{var s=get(ctx.getSource().getServer());var p=EntityArgument.getPlayer(ctx,"player");var a=s.account(p.getUUID());a.tier=Tier.FREE;a.expires=0;s.save();s.badge(p);return CommunityServer.info(ctx.getSource(),"Temporary override removed. Earned achievement rank remains.");})))
