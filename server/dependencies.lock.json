@@ -1,28 +1,42 @@
 {
-  "minecraft": "26.4-snapshot-5",
+  "minecraft": "26.4.1",
   "version": "2.13.0-explore.52",
   "downloads": [
     {
       "path": "fabric/fabric-server-launch.jar",
-      "url": "https://meta.fabricmc.net/v2/versions/loader/26.4-snapshot-5/0.20.1/1.1.2/server/jar",
-      "sha256": "51b50d61ddf3268e3e64659e77dc53c85d9a8c590b7c4f602a88407f3c479d03",
-      "version": "Loader 0.20.1 / installer 1.1.2"
+      "url": "https://meta.fabricmc.net/v2/versions/loader/26.4.1/0.20.1/2.0.1/server/jar",
+      "sha256": "4915a5af8af1ee618b7a7efc7d8cb9fb123fa1675e5cc77faea2876d362903ed",
+      "version": "Loader 0.20.1 / installer 2.0.1"
     },
     {
       "path": "geyser/Geyser-Standalone.jar",
-      "url": "https://download.geysermc.org/v2/projects/geyser/versions/2.11.3/builds/1248/downloads/standalone",
-      "sha256": "17a9e00f3be106c797066664679ca73ebf25af693a750f378a9669ca93b4c07e",
-      "version": "2.11.3-b1248"
+      "url": "https://download.geysermc.org/v2/projects/geyser/versions/2.13.0/builds/1354/downloads/standalone",
+      "sha256": "4bf5b58ff1b56508c1df0059f2954d31611305d7f7ca622cbb28bc578206c2be",
+      "version": "2.13.0-b1354"
+    },
+    {
+      "path": "fabric/mods/fabric-api-0.170.1+26.4.1.jar",
+      "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.1+26.4.1/fabric-api-0.170.1+26.4.1.jar",
+      "sha256": "f12968c58ba86ada3840f3cab59db7e695974498b7aa85f7b8c759201a1f977b",
+      "version": "0.170.1+26.4.1"
+    },
+    {
+      "path": "fabric/mods/polymer-bundled-0.19.1+26.4.1.jar",
+      "url": "https://maven.nucleoid.xyz/eu/pb4/polymer-bundled/0.19.1+26.4.1/polymer-bundled-0.19.1+26.4.1.jar",
+      "sha256": "e651a6c055bac1ed8b12f3b8b4433ac09a75de75fe290ff3d98611261e7a971d",
+      "version": "0.19.1+26.4.1"
+    },
+    {
+      "path": "fabric/mods/Floodgate-Fabric-2.2.8-b72.jar",
+      "url": "https://cdn.modrinth.com/data/bWrNNfkb/versions/B2A3nP6t/Floodgate-Fabric-2.2.8-b72.jar",
+      "sha256": "9b14ec94c1a49afc6e14f20709f92781b7da9eb280ee4b62a78940a161fa0794",
+      "version": "2.2.8-b72"
     }
   ],
   "bundled": [
     {
       "path": "fabric/mods/Infinity-Armor-2.13.0-explore.52.jar",
-      "sha256": "0006082342a755e9b9559798f2bdb36a4964f28758eeea9ea720a5fb26aa4b09"
-    },
-    {
-      "path": "fabric/mods/fabric-api-0.164.1+26.4.jar",
-      "sha256": "773f55b45e056e8e31bef6a029b9bc2b270ca63268f32f2e3a8bd1623594fcd1"
+      "sha256": "08c8eb2b0024ddc5e45e8062428639c7568667f8d635db95542e377ff6e8a991"
     },
     {
       "path": "geyser/packs/Infinity_Armor_Crossplay.mcpack",
@@ -30,62 +44,27 @@
     },
     {
       "path": "geyser/extensions/InfinityCreativeBridge.jar",
-      "sha256": "16e1f8e9b51820bbc4f804619c7525fb9be4ef56e608d9ae9e16c0f450a59fcc"
-    },
-    {
-      "path": "fabric/mods/polymer-bundled-0.18.5-infinity-snapshot5+26.4-snapshot-5.jar",
-      "sha256": "316c24b710713596ffdeffef9dd5433147d385614ad20af62709c0a3afea5044"
-    },
-    {
-      "path": "fabric/mods/floodgate-fabric-2.2.7-infinity-snapshot5.jar",
-      "sha256": "847da7b329e55cac460f347d7327e7caeb9e7a13dfc6d49501d5f90a2a84fb6c"
-    },
-    {
-      "path": "fabric/mods/ViaFabric-0.4.22-infinity-snapshot5.1.jar",
-      "sha256": "4adaaf926a986ee2febdbb4f7518372d151971db2e537e0ced18bab8c1964359"
-    },
-    {
-      "path": "fabric/mods/ViaBackwards-5.13.0-infinity-snapshot5.2.jar",
-      "sha256": "588e523b25b4b7eecb25c8d912ad75fbdb392d1779461d352627eca947a51aeb"
+      "sha256": "383da948bfd576428061288e448f93f45609550874d3f9edccb8d08653d6b9c8"
     }
   ],
   "creative_bridge": {
     "format_version": 1,
-    "geyser_sha256": "17a9e00f3be106c797066664679ca73ebf25af693a750f378a9669ca93b4c07e",
+    "geyser_sha256": "4bf5b58ff1b56508c1df0059f2954d31611305d7f7ca622cbb28bc578206c2be",
     "source_hashes": {
-      "tools/build_creative_bridge.py": "2d1b3672e0f50d0e8b628f28398319c22eebe295e000cd8ff25ff83091280f68",
-      "tools/snapshot5_dependencies.py": "1ff967d717edc8af1c82becd430a7deb46065b5164b1c941d1ab59fd571a0e4d",
+      "tools/build_creative_bridge.py": "733fb7b8e8cbba111f1fe2b4f78573f896fcddcd7f40f60c39850c255db88783",
+      "tools/runtime_dependencies.py": "50780a08eacd1a7085b411659f865a0bf29a5bf81251cb7b08368c8ac21277e1",
       "geyser-extension/extension.yml": "bd9996c39e24863b6c103a869f0e5354ba79b77ec6abf4c32aa0319676a750a0",
-      "geyser-extension/src/main/java/dev/infinityhub/geyser/Catalogue.java": "5d42b5d9d735a208b5b74ff4fd2428bde29a34b10b3cfc3195708760762e8a68",
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/Catalogue.java": "87eafbb0903b331c0c398557782329b83a9f1aa551abf1f0ccef2af8dfdb29ce",
       "geyser-extension/src/main/java/dev/infinityhub/geyser/CatalogueItem.java": "f8604c26dd42d4f9db0c32eda425f2716766ce82ab46e96099d26d58dafa9329",
       "geyser-extension/src/main/java/dev/infinityhub/geyser/CreativeGuardProof.java": "a3d8c26b51faf2237b0ea4ae702b58594732dcb390ddb064ea2522f71c841984",
-      "geyser-extension/src/main/java/dev/infinityhub/geyser/CreativeProtocolProof.java": "5f07882cd121a8614e2970fc5dbb23a3f5f540c3ba0cabe658d95ef0a54925ac",
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/CreativeProtocolProof.java": "7e23784f78131e0190e080a92c0ed35fc69bcb7878c35a6cf2b1abd81290a23b",
       "geyser-extension/src/main/java/dev/infinityhub/geyser/CreativeRequestGuard.java": "9199905d3e25bf37700749396409f0784fd3e9a6d303fd0ea429e6e2585f7d50",
-      "geyser-extension/src/main/java/dev/infinityhub/geyser/InfinityCreativeBridge.java": "d73249f534df4f03083250a17063fb9511844ded84464c3f9609cedfded323f4",
-      "geyser-extension/src/main/java/dev/infinityhub/geyser/OwnedEquipmentProof.java": "9beb4e0c066cbf1eb66e3c15da4dc2d6010b441ffbc461860c400c6b631d00d9",
-      "geyser-extension/src/main/java/dev/infinityhub/geyser/OwnedEquipmentSupport.java": "8adf0d00e1db3d3ab628ba8d82617aba618a77b5fe43126f0d6fae4dfe0f850d",
-      "geyser-extension/src/main/java/dev/infinityhub/geyser/WingedChestSupport.java": "975d77716be4b3e6bd5c0d8aea9561c0bc1f13d8efbd95b30f0732e8f57a6f88"
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/InfinityCreativeBridge.java": "a98c28b4c6c279aee8ec9107542e1b438f09d4f6b1f499553d8f974a5cc3fad7",
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/NativeItemsSnapshot.java": "08e1f65a9b6ae5100aa46e6e9d59ed66d520d225bed8a8c55aa0127e44350236",
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/OwnedEquipmentProof.java": "d5871ca0b7049afb38620249a946371ffedec6b9d57b9c4647b427e0bd824d3b",
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/OwnedEquipmentSupport.java": "e4fb6d48ac7fccf609e3f8717ec5d9c63c30b1d6bba8b145e875df27a468014d",
+      "geyser-extension/src/main/java/dev/infinityhub/geyser/WingedChestSupport.java": "3eeb3015a944b0079de9e7c5c13ef98760bbc5003cd451a522ca50260bec1185"
     },
-    "extension_sha256": "16e1f8e9b51820bbc4f804619c7525fb9be4ef56e608d9ae9e16c0f450a59fcc"
-  },
-  "snapshot5": {
-    "experimental": true,
-    "protocol": 1073742167,
-    "source_inputs": {
-      "compatibility/snapshot5/sources.json": "72f844e582cf7015cca51fc66ee4fe2be32089076c92bb26800bec46f4a9be35",
-      "compatibility/snapshot5/artifacts.json": "e792f3a14596adf520210bf7859a63238d1bb0c1f139a563150dedbbabb6c5cf",
-      "tools/build_snapshot5_dependencies.py": "c97527ec4bad54aa6ccd2805f05ad5d26808092a5225678704a699c35006820a",
-      "tools/snapshot5_dependencies.py": "1ff967d717edc8af1c82becd430a7deb46065b5164b1c941d1ab59fd571a0e4d",
-      "compatibility/snapshot5/polymer.patch": "9af3121e1f30fde275778512ce6997c60d9ebbe96f61b26d41b20b5e8c2177fb",
-      "compatibility/snapshot5/licenses/polymer.txt": "a5681bf9b05db14d86776930017c647ad9e6e56ff6bbcfdf21e5848288dfaf1b",
-      "compatibility/snapshot5/floodgate.patch": "92d5dfac73de9f6485296e8c6ff60cdeb5230e10cc3c009e3dfffee1e2a6546e",
-      "compatibility/snapshot5/licenses/floodgate.txt": "f2db47babf0f2c9d1593e57cfd79ed6e7e0b020059c697c62cb6647375696b82",
-      "compatibility/snapshot5/viaversion.patch": "490240639a616e329a455068da545d1bec08b627b1b68325140b9ca578435652",
-      "compatibility/snapshot5/licenses/viaversion.txt": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
-      "compatibility/snapshot5/viabackwards.patch": "20725f741e1a7acafab852f95544be140475d29702265d071a745d09247e3e95",
-      "compatibility/snapshot5/licenses/viabackwards.txt": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
-      "compatibility/snapshot5/viafabric.patch": "76576eed1c1330edb780ec72465b3476ce6993a8f15bfd588842b67c913326b7",
-      "compatibility/snapshot5/licenses/viafabric.txt": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
-    }
+    "extension_sha256": "383da948bfd576428061288e448f93f45609550874d3f9edccb8d08653d6b9c8"
   }
 }

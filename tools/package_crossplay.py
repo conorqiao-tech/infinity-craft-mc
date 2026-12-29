@@ -13,7 +13,8 @@ from generate_odyssey_assets import verify as verify_odyssey
 from prepare_crossplay import ROOT, VERSION, expected_native_tests
 from release_python_tests import verify_receipt as verify_launcher_receipt
 from verify_owned_equipment import creative_capture_counts, verify_owned_equipment
-from snapshot5_dependencies import MINECRAFT, snapshot_inputs, verify_lock
+from runtime_dependencies import MINECRAFT, runtime_inputs_manifest, verify_lock
+from snapshot5_dependencies import snapshot_inputs
 
 
 def verified_test_hash(provenance, test_mod):
@@ -137,7 +138,7 @@ def verified_world_preservation(log_file, tested):
 def verified_creative_bridge(root, lock):
     from build_creative_bridge import PIN, digest
     metadata = lock["creative_bridge"]
-    sources = [root / "geyser-extension/extension.yml", root / "tools/build_creative_bridge.py", root / "tools/snapshot5_dependencies.py",
+    sources = [root / "geyser-extension/extension.yml", root / "tools/build_creative_bridge.py", root / "tools/runtime_dependencies.py",
                *sorted((root / "geyser-extension/src/main/java").rglob("*.java"))]
     expected = {p.relative_to(root).as_posix(): digest(p) for p in sources}
     if metadata["source_hashes"] != expected:
@@ -360,7 +361,7 @@ def main():
     mod = ROOT / f"server/fabric/mods/Infinity-Armor-{VERSION}.jar"
     # Bind every package to the exact tested source, mod and report, including ordinary releases.
     provenance = json.loads((ROOT / "research/integration/provenance.json").read_text())
-    assert provenance.get("snapshot5_inputs") == snapshot_inputs(), "Native proof uses different experimental port sources"
+    assert provenance.get("runtime_inputs") == runtime_inputs_manifest(), "Native proof uses different runtime dependency pins"
     assert provenance["java_sources"] == {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                                            for p in (ROOT / "java/src").rglob("*") if p.is_file()}
     assert provenance["mod_sha256"] == hashlib.sha256(mod.read_bytes()).hexdigest()
@@ -381,8 +382,6 @@ def main():
     server = ROOT / "server"
     lock = json.loads((server / "dependencies.lock.json").read_text())
     verify_lock(lock)
-    from verify_snapshot5_integration import verified as verified_snapshot_integration
-    snapshot_integration = verified_snapshot_integration(ROOT)
     assert provenance.get("dependency_lock_sha256") == hashlib.sha256((server / "dependencies.lock.json").read_bytes()).hexdigest(), "Native dependency lock differs from the package"
     assert provenance.get("release_dependencies") == {p.relative_to(server / "fabric").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in [server / "fabric/fabric-server-launch.jar", *sorted((server / "fabric/mods").glob("*.jar"))]}, "Native release dependencies differ from the package"
@@ -436,15 +435,7 @@ def main():
         data = (server / file["path"]).read_bytes()
         assert hashlib.sha256(data).hexdigest() == file["sha256"]
         entries[file["path"]] = data
-    # Ship the exact public-source pins, complete local changes, licenses and
-    # rebuild recipe alongside these experimental LGPL/GPL port binaries.
-    for file in (ROOT / "compatibility/snapshot5").rglob("*"):
-        if file.is_file():
-            entries[file.relative_to(ROOT).as_posix()] = file.read_bytes()
-    for name in ("tools/build_snapshot5_dependencies.py", "tools/snapshot5_dependencies.py"):
-        entries[name] = (ROOT / name).read_bytes()
-    entries["checks/snapshot5-source-inputs.json"] = (json.dumps(snapshot_inputs(), indent=2) + "\n").encode()
-    entries["checks/snapshot5-integration.json"] = (json.dumps(snapshot_integration, indent=2) + "\n").encode()
+    entries["checks/runtime-inputs.json"] = (json.dumps(runtime_inputs_manifest(), indent=2) + "\n").encode()
     entries["checks/java-gametest-results.xml"] = report.read_bytes()
     entries["checks/native-provenance.json"] = (ROOT / "research/integration/provenance.json").read_bytes()
     entries.update(launcher_receipts)
@@ -509,7 +500,7 @@ def main():
     for file in (ROOT / "compatibility/snapshot5").rglob("*"):
         if file.is_file():
             source[file.relative_to(ROOT).as_posix()] = file.read_bytes()
-    for name in ["tools/verify_snapshot5_integration.py", "tools/typed_nbt.py", "tools/build_snapshot5_dependencies.py", "tools/snapshot5_dependencies.py", "tools/native_checks/Snapshot5ViaFixture.java",
+    for name in ["tools/runtime_dependencies.py", "tools/verify_snapshot5_integration.py", "tools/typed_nbt.py", "tools/build_snapshot5_dependencies.py", "tools/snapshot5_dependencies.py", "tools/native_checks/Snapshot5ViaFixture.java",
         "tools/combined_wing_resources.py", "tools/check_winged_chest.py", "tools/creative-bridge-proof/WingedChestProof.java",
         "java/build.gradle", "java/settings.gradle", "java/gradle.properties", "java/gradlew", "java/gradlew.bat",
         "TEXTURE_CREDITS.md", "TEXTURE_SHA256.json", "docs/CROSSPLAY_SOURCE.md", "tools/check_crossplay.py", "tools/check_native_gametests.py", "tools/prepare_crossplay.py", "tools/crossplay_resources.py", "tools/build_creative_bridge.py", "geyser-extension/extension.yml",

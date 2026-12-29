@@ -16,9 +16,10 @@ import org.cloudburstmc.protocol.bedrock.BedrockPeer;
 import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
-import org.cloudburstmc.protocol.bedrock.codec.v1001.Bedrock_v1001;
 import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168_hotfix4;
 import org.cloudburstmc.protocol.bedrock.codec.v2193.Bedrock_v2193;
+import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225;
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
 import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec_v3;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ContainerSlotType;
 import org.cloudburstmc.protocol.bedrock.data.inventory.FullContainerName;
@@ -157,7 +158,7 @@ final class CreativeProtocolProof {
         result.addProperty("cursor_and_drop_cases", selections * 2);
         result.addProperty("matching_occupied_slot_and_cursor_cases", occupied);
         result.addProperty("occupied_different_item_replacement_cases", replaced);
-        result.addProperty("wire_codec", "MCProtocolLib ServerboundSetCreativeModeSlotPacket 26.2; Via and Fabric tested separately");
+        result.addProperty("wire_codec", "MCProtocolLib ServerboundSetCreativeModeSlotPacket 26.4.1; Via and Fabric tested separately");
         result.addProperty("overflow_behavior", "Native Geyser adds request count after translation; these packets require authoritative Fabric rejection");
         result.add("stale_request_guard", CreativeGuardProof.run(catalogue));
         result.addProperty("request_dispatch", "Installed PacketTranslatorRegistry guard → pinned BedrockItemStackRequestTranslator → native InventoryHolder");
@@ -239,9 +240,10 @@ final class CreativeProtocolProof {
             // its server output with the matching original Cloudburst client codec instead;
             // the installed server codec and its server-auth protections remain untouched.
             clientCodec = switch (protocolVersion()) {
-                case 1001 -> Bedrock_v1001.CODEC;
                 case 2168 -> Bedrock_v2168_hotfix4.CODEC;
                 case 2193 -> Bedrock_v2193.CODEC;
+                case 2225 -> Bedrock_v2225.CODEC;
+                case 2259 -> Bedrock_v2259.CODEC;
                 default -> throw new IllegalStateException("No pinned native client codec for protocol " + protocolVersion());
             };
             require(clientCodec.getProtocolVersion() == protocolVersion(), "Client/server protocol fixture mismatch");

@@ -18,7 +18,7 @@ SPEC.loader.exec_module(GATE)
 
 
 def catalogue(unstackable=32, stackable=14):
-    return {"format_version": 1, "minecraft": "26.4-snapshot-5", "items": [
+    return {"format_version": 1, "minecraft": "26.4.1", "items": [
         *({"path": "armor_" + str(i), "max_stack_size": 1} for i in range(unstackable)),
         *({"path": "material_" + str(i), "max_stack_size": 64} for i in range(stackable)),
     ]}
@@ -28,46 +28,54 @@ def count_capture(canonical):
     # Deliberately no payloads, JVM result, proof flags, source or artifact hashes.
     # This fixture exercises completeness only and must never stand in for a run.
     samples = []
-    for protocol in (1001, 2168, 2193):
+    for protocol in GATE.PROTOCOLS:
         for item in canonical["items"]:
             for count in sorted({1, item["max_stack_size"]}):
                 samples.append({"path": item["path"], "count": count, "bedrock_protocol": protocol})
     return {"items": len(canonical["items"]),
-            "protocols": {str(protocol): len(canonical["items"]) for protocol in (1001, 2168, 2193)},
+            "protocols": {str(protocol): len(canonical["items"]) for protocol in GATE.PROTOCOLS},
             "proof": {"encoded_hotbar_packets": samples, "actual_creative_hotbar_selections": len(samples)}}
 
 
 class CreativeCaptureCountTests(unittest.TestCase):
     def test_existing_genuine_capture_keeps_its_exact_requirements(self):
-        canonical = json.loads((ROOT / "research/integration/crossplay-export/infinity-catalogue.json").read_text())
-        captured = json.loads((ROOT / "research/integration/creative-bridge/ready.json").read_text())
+        cat_path = ROOT / "research/integration/crossplay-export/infinity-catalogue.json"
+        ready_path = ROOT / "research/integration/creative-bridge/ready.json"
+        if not cat_path.is_file() or not ready_path.is_file():
+            self.skipTest("Prepared Geyser capture unavailable in source-only checkout")
+        canonical = json.loads(cat_path.read_text())
+        captured = json.loads(ready_path.read_text())
         counts = GATE.creative_capture_counts(canonical, captured)
         expected_pairs = sum(1 if item["max_stack_size"] == 1 else 2 for item in canonical["items"])
+        n = len(GATE.PROTOCOLS)
         self.assertEqual(counts["canonical_identities"], len(canonical["items"]))
         self.assertEqual(counts["disk_cases"], expected_pairs)
-        self.assertEqual(counts["hotbar_cases"], expected_pairs * 3)
-        self.assertEqual(counts["framed_inbound_packets"], expected_pairs * 4 + 5)
+        self.assertEqual(counts["hotbar_cases"], expected_pairs * n)
+        self.assertEqual(counts["framed_inbound_packets"], expected_pairs * (n + 1) + 5)
 
     def test_baseline_coverage_arithmetic_remains_exact(self):
         canonical = catalogue()
+        n = len(GATE.PROTOCOLS)
         self.assertEqual(GATE.creative_capture_counts(canonical, count_capture(canonical)), {
-            "hotbar_cases": 180, "distinct_item_count_cases": 60, "disk_cases": 60,
+            "hotbar_cases": 60 * n, "distinct_item_count_cases": 60, "disk_cases": 60,
             "rejoin_cases": 60, "canonical_identities": 46, "native_save_batches": 2,
-            "genuine_reconnects": 2, "variant_inputs": 5, "framed_inbound_packets": 245,
+            "genuine_reconnects": 2, "variant_inputs": 5, "framed_inbound_packets": 60 * (n + 1) + 5,
             "backpack_styles_preserved": 3})
 
     def test_one_extra_armor_case_requires_an_additional_partial_batch_and_reconnect(self):
         canonical = catalogue(unstackable=33)
+        n = len(GATE.PROTOCOLS)
         counts = GATE.creative_capture_counts(canonical, count_capture(canonical))
         self.assertEqual(counts["canonical_identities"], 47)
-        self.assertEqual(counts["hotbar_cases"], 183)
+        self.assertEqual(counts["hotbar_cases"], 61 * n)
         self.assertEqual(counts["disk_cases"], 61)
         self.assertEqual(counts["rejoin_cases"], 61)
         self.assertEqual(counts["native_save_batches"], 3)
         self.assertEqual(counts["genuine_reconnects"], 3)
-        self.assertEqual(counts["framed_inbound_packets"], 249)
+        self.assertEqual(counts["framed_inbound_packets"], 61 * (n + 1) + 5)
 
     def test_multiple_additional_full_and_partial_batches_are_required(self):
+        n = len(GATE.PROTOCOLS)
         for unstackable, distinct, batches in ((62, 90, 3), (64, 92, 4), (100, 128, 5)):
             with self.subTest(unstackable=unstackable):
                 canonical = catalogue(unstackable=unstackable)
@@ -77,13 +85,13 @@ class CreativeCaptureCountTests(unittest.TestCase):
                 self.assertEqual(counts["rejoin_cases"], distinct)
                 self.assertEqual(counts["native_save_batches"], batches)
                 self.assertEqual(counts["genuine_reconnects"], batches)
-                self.assertEqual(counts["framed_inbound_packets"], distinct * 4 + 5)
+                self.assertEqual(counts["framed_inbound_packets"], distinct * (n + 1) + 5)
 
     def test_upper_catalogue_bound_requires_every_stack_count_and_final_partial_batch(self):
         canonical = catalogue(unstackable=0, stackable=128)
         counts = GATE.creative_capture_counts(canonical, count_capture(canonical))
         self.assertEqual(counts["distinct_item_count_cases"], 256)
-        self.assertEqual(counts["hotbar_cases"], 768)
+        self.assertEqual(counts["hotbar_cases"], 256 * len(GATE.PROTOCOLS))
         self.assertEqual(counts["native_save_batches"], 9)
         self.assertEqual(counts["genuine_reconnects"], 9)
 
@@ -92,14 +100,14 @@ class CreativeCaptureCountTests(unittest.TestCase):
         captured = count_capture(canonical)
         captured["proof"]["encoded_hotbar_packets"] = [sample for sample in
             captured["proof"]["encoded_hotbar_packets"] if sample["path"] != "armor_32"]
-        captured["proof"]["actual_creative_hotbar_selections"] = 180
+        captured["proof"]["actual_creative_hotbar_selections"] = 60 * len(GATE.PROTOCOLS)
         with self.assertRaisesRegex(ValueError, "omits canonical"):
             GATE.creative_capture_counts(canonical, captured)
 
     def test_omitting_only_one_protocol_or_max_stack_case_is_refused(self):
         canonical = catalogue()
-        for missing in ({"path": "armor_0", "count": 1, "bedrock_protocol": 2193},
-                        {"path": "material_0", "count": 64, "bedrock_protocol": 1001}):
+        for missing in ({"path": "armor_0", "count": 1, "bedrock_protocol": GATE.PROTOCOLS[-1]},
+                        {"path": "material_0", "count": 64, "bedrock_protocol": GATE.PROTOCOLS[0]}):
             with self.subTest(missing=missing):
                 captured = count_capture(canonical)
                 captured["proof"]["encoded_hotbar_packets"].remove(missing)
@@ -126,10 +134,14 @@ class CreativeCaptureCountTests(unittest.TestCase):
 
     def test_protocol_registry_count_must_match_the_full_catalogue(self):
         canonical = catalogue(unstackable=33)
+        full = {str(p): 47 for p in GATE.PROTOCOLS}
+        missing_one = {str(p): 47 for p in GATE.PROTOCOLS[:-1]}
+        wrong_count = {**full, str(GATE.PROTOCOLS[-1]): 46}
+        float_count = {**full, str(GATE.PROTOCOLS[0]): 47.0}
         for field, value in (("items", 46), ("items", True), ("items", 47.0),
-                             ("protocols", {"1001": 47, "2168": 47}),
-                             ("protocols", {"1001": 47, "2168": 47, "2193": 46}),
-                             ("protocols", {"1001": 47.0, "2168": 47, "2193": 47})):
+                             ("protocols", missing_one),
+                             ("protocols", wrong_count),
+                             ("protocols", float_count)):
             with self.subTest(field=field, value=value):
                 captured = count_capture(canonical)
                 captured[field] = value
@@ -138,8 +150,9 @@ class CreativeCaptureCountTests(unittest.TestCase):
 
     def test_counts_and_protocol_numbers_must_be_actual_integers(self):
         canonical = catalogue()
+        p0 = GATE.PROTOCOLS[0]
         for field, value in (("count", True), ("count", 1.0), ("count", "1"),
-                             ("bedrock_protocol", 1001.0), ("bedrock_protocol", "1001")):
+                             ("bedrock_protocol", float(p0)), ("bedrock_protocol", str(p0))):
             with self.subTest(field=field, value=value):
                 captured = count_capture(canonical)
                 captured["proof"]["encoded_hotbar_packets"][0][field] = value
@@ -148,7 +161,8 @@ class CreativeCaptureCountTests(unittest.TestCase):
 
     def test_selection_counter_cannot_understate_or_inflate_complete_packets(self):
         canonical = catalogue()
-        for value in (179, 181, True, 180.0, "180"):
+        expected = 60 * len(GATE.PROTOCOLS)
+        for value in (expected - 1, expected + 1, True, float(expected), str(expected)):
             with self.subTest(value=value):
                 captured = count_capture(canonical)
                 captured["proof"]["actual_creative_hotbar_selections"] = value

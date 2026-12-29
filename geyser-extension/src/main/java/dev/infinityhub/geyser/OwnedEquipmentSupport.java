@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.kyori.adventure.key.Key;
-import net.kyori.adventure.text.Component;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.nbt.NbtType;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
@@ -27,8 +26,6 @@ import org.geysermc.geyser.item.type.Item;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.registry.type.ItemMapping;
 import org.geysermc.geyser.registry.type.ItemMappings;
-import org.geysermc.geyser.translator.text.MessageTranslator;
-import org.geysermc.geyser.text.GeyserLocale;
 
 /** Pinned, owner-only component adapter. Vanilla bases, item types and arrow IDs are retained.
  * Geyser's v2 chargeable generator omits Creative ammunition and crossbow rockets. Only
@@ -38,7 +35,7 @@ final class OwnedEquipmentSupport {
     static final Map<String, String> BASES = Map.of("bow", "minecraft:bow", "crossbow", "minecraft:crossbow",
             "shield", "minecraft:shield", "totem", "minecraft:totem_of_undying");
     static final Set<String> NATIVE_ARROWS = Set.of("infinity_arrow", "void_arrow", "starfire_arrow");
-    static final Set<Integer> PROTOCOLS = Set.of(1001, 2168, 2193);
+    static final Set<Integer> PROTOCOLS = Set.of(2168, 2193, 2225, 2259);
     final Map<Integer, ProtocolState> protocols;
     final Map<String, Catalogue.Entry> entries;
     private int componentPacketRoundtrips;
@@ -56,7 +53,7 @@ final class OwnedEquipmentSupport {
         require(Registries.ITEMS.get().keySet().equals(PROTOCOLS), "Unexpected owned equipment protocol registry");
         Map<String, Catalogue.Entry> entries = new LinkedHashMap<>(); Set<Integer> aliasIds = new HashSet<>();
         for (Catalogue.Entry entry : catalogue.items) {
-            Item alias = Registries.JAVA_ITEM_IDENTIFIERS.get().get(entry.alias());
+            Item alias = NativeItemsSnapshot.find(entry.alias());
             require(alias != null, "Missing declared catalogue alias: " + entry.path()); aliasIds.add(alias.javaId());
             if (BASES.containsKey(entry.path())) {
                 require(entry.base().equals(BASES.get(entry.path())) && !entry.nativeAppearance() && entry.maxStack() == 1,
@@ -74,7 +71,7 @@ final class OwnedEquipmentSupport {
             ProtocolState state = new ProtocolState(protocol, mappings, aliasIds);
             for (Catalogue.Entry entry : entries.values()) {
                 ItemMapping base = mappings.getMapping(entry.base());
-                require(base != ItemMapping.AIR && base.getJavaItem() == Registries.JAVA_ITEM_IDENTIFIERS.get().get(entry.base()),
+                require(base != ItemMapping.AIR && base.getJavaItem() == NativeItemsSnapshot.find(entry.base()),
                         "Canonical Java base is inconsistent: " + entry.path());
                 require(base.getCustomItemDefinitions() != null, "Missing canonical custom mapping: " + entry.path());
                 Key model = Key.key(entry.canonical()); var records = base.getCustomItemDefinitions().get(model);
@@ -93,9 +90,8 @@ final class OwnedEquipmentSupport {
                 // An existing addon using the same record elsewhere is outside this adapter's ownership.
                 long references = state.customRecords.stream().filter(r -> r.record() == old || r.record().itemDefinition() == definition).count();
                 require(references == 1, "Owned definition is shared with another custom mapping");
-                // The pinned JSON reader adds a leading Bedrock formatting reset to
-                // display_name. Validate that native output first, then publish the
-                // trusted catalogue literal in just this owner's item component.
+                // This pinned Geyser reads the literal display_name from the
+                // mapping. Validate it before publishing the owner's literal.
                 NbtMap nbt = withLiteralName(definition.getComponentData(), entry.name());
                 if (entry.path().equals("bow") || entry.path().equals("crossbow")) nbt = withAmmunition(nbt, entry.path().equals("crossbow"));
                 SimpleItemDefinition replacement = new SimpleItemDefinition(definition.getIdentifier(), definition.getRuntimeId(),
@@ -119,7 +115,8 @@ final class OwnedEquipmentSupport {
             int[] checks = OwnedEquipmentProof.verifyDefinitions(catalogue, support);
             support.componentPacketRoundtrips = checks[0]; support.ownedModelCases = checks[1];
             support.baselineComponentPacketRoundtrips = checks[2];
-            require(checks[0] == 3 && checks[1] == 12 && checks[2] == 3, "Incomplete mandatory owned component/model verification");
+            int count = PROTOCOLS.size();
+            require(checks[0] == count && checks[1] == 4 * count && checks[2] == count, "Incomplete mandatory owned component/model verification");
             return support;
         } catch (Exception error) {
             for (ProtocolState state : prepared.values()) for (Change change : state.changes) {
@@ -153,9 +150,9 @@ final class OwnedEquipmentSupport {
             for (var original : state.definitions.entrySet()) if (!owned.contains(original.getKey()))
                 require(state.mappings.getItemDefinitions().get(original.getKey().intValue()) == original.getValue(), "Unowned runtime definition changed");
             ItemMapping[] current = state.mappings.getItems();
-            require(current.length == state.primary.length && Registries.JAVA_ITEMS.get().size() == state.javaItems.size(), "Primary registry size changed");
+            require(current.length == state.primary.length, "Primary registry size changed");
             for (int i = 0; i < current.length; i++) if (!state.aliasIds.contains(i)) require(current[i] == state.primary[i], "Unowned primary mapping changed");
-            for (int i = 0; i < state.javaItems.size(); i++) if (!state.aliasIds.contains(i)) require(Registries.JAVA_ITEMS.get().get(i) == state.javaItems.get(i), "Unowned Java item changed");
+            NativeItemsSnapshot.verify(state.javaItems);
             require(state.mappings.getCreativeItems().equals(state.creativeItems), "Creative catalogue definitions changed");
             int expectedSize = state.customRecords.size(); int actualSize = 0;
             for (ItemMapping mapping : current) if (mapping != null && mapping.getCustomItemDefinitions() != null) actualSize += mapping.getCustomItemDefinitions().size();
@@ -174,7 +171,8 @@ final class OwnedEquipmentSupport {
     JsonObject receipt() {
         verifyUnowned(); JsonObject result = new JsonObject(); JsonArray versions = new JsonArray(); PROTOCOLS.stream().sorted().forEach(versions::add);
         result.addProperty("items", 4); result.add("protocols", versions);
-        result.addProperty("custom_mapping_records", 12); result.addProperty("owned_login_definitions", 12);
+        int records = 4 * PROTOCOLS.size();
+        result.addProperty("custom_mapping_records", records); result.addProperty("owned_login_definitions", records);
         result.addProperty("unowned_definitions_and_primary_mappings_unchanged", true);
         result.addProperty("native_arrow_fallbacks_preserved", true); result.addProperty("ordinary_vanilla_components_unchanged", true);
         result.addProperty("mandatory_component_packet_roundtrips", componentPacketRoundtrips);
@@ -206,9 +204,7 @@ final class OwnedEquipmentSupport {
     }
 
     private static String nativeDisplayName(Catalogue.Entry entry) {
-        String nativeName = MessageTranslator.convertMessage(Component.text(entry.name()), GeyserLocale.getDefaultLocale());
-        require(nativeName.equals("\u00a7r" + entry.name()), "Pinned literal display-name serializer shape changed");
-        return nativeName;
+        return entry.name();
     }
 
     static void validateDefinition(Catalogue.Entry entry, SimpleItemDefinition definition, boolean adapted) {
@@ -249,13 +245,13 @@ final class OwnedEquipmentSupport {
     private record CustomRecord(ItemMapping mapping, Key model, GeyserCustomMappingData record) { }
     static final class ProtocolState {
         final int protocol; final ItemMappings mappings; final Set<Integer> aliasIds; final ItemMapping[] primary;
-        final List<Item> javaItems; final Map<Integer, ItemDefinition> definitions = new HashMap<>();
+        final Map<Integer, Item> javaItems; final Map<Integer, ItemDefinition> definitions = new HashMap<>();
         final List<org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemData> creativeItems;
         final List<CustomRecord> customRecords = new ArrayList<>(); final List<Change> changes = new ArrayList<>();
         ProtocolState(int protocol, ItemMappings mappings, Set<Integer> aliasIds) {
             this.protocol = protocol; this.mappings = mappings; this.aliasIds = Set.copyOf(aliasIds);
             // Non-vanilla alias IDs deliberately leave null gaps in the Java registry.
-            primary = mappings.getItems().clone(); javaItems = new ArrayList<>(Registries.JAVA_ITEMS.get());
+            primary = mappings.getItems().clone(); javaItems = NativeItemsSnapshot.capture();
             creativeItems = List.copyOf(mappings.getCreativeItems());
             mappings.getItemDefinitions().int2ObjectEntrySet().forEach(e -> definitions.put(e.getIntKey(), e.getValue()));
             for (ItemMapping mapping : primary) if (mapping != null && mapping.getCustomItemDefinitions() != null)

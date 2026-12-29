@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 from prepare_crossplay import VERSION, expected_native_tests
-from snapshot5_dependencies import FRAMEWORK, FRAMEWORK_VERSION, FRAMEWORK_SHA256, snapshot_inputs
+from runtime_dependencies import FRAMEWORK, FRAMEWORK_SHA256, FRAMEWORK_URL, runtime_inputs_manifest
 import shutil
 import subprocess
 import urllib.request
@@ -15,7 +15,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FRAMEWORK_URL = "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-gametest-api-v1/" + FRAMEWORK_VERSION + "/" + FRAMEWORK
 
 
 def test_groups(manifest):
@@ -53,7 +52,7 @@ def main():
         return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in (ROOT / "java/src").rglob("*") if p.is_file()}
     checked_sources = source_hashes()
-    checked_snapshot = snapshot_inputs()
+    checked_runtime = runtime_inputs_manifest()
     # Vanilla's headless TestServer uses only the flat_all_dimensions preset and drops data-pack dimensions.
     # The test-only preset includes the exact production dimension JSON definitions.
     fixture = json.loads((ROOT / "java/src/gametest/resources/data/minecraft/worldgen/world_preset/flat_all_dimensions.json").read_text())["dimensions"]
@@ -162,7 +161,7 @@ def main():
     failures = [t.get("name") for t in tests if t.find("failure") is not None or t.find("error") is not None]
     if len(tests) != expected_count or len({t.get("name") for t in tests}) != len(tests) or failures or any(t.find('skipped') is not None for t in tests):
         raise RuntimeError(f"Native test failure: {len(tests)} tests, {failures}; see {runtime / 'integration.log'}")
-    if (source_hashes() != checked_sources or snapshot_inputs() != checked_snapshot
+    if (source_hashes() != checked_sources or runtime_inputs_manifest() != checked_runtime
         or hashlib.sha256((ROOT / "server/dependencies.lock.json").read_bytes()).hexdigest() != lock_hash
         or any(hashlib.sha256((ROOT / "server/fabric" / name).read_bytes()).hexdigest() != value for name, value in release_dependencies.items())
         or hashlib.sha256(release_mod.read_bytes()).hexdigest() != tested_mod_sha
@@ -170,7 +169,7 @@ def main():
         raise RuntimeError("Source or mod changed during native checks; rerun validation")
     (runtime / "provenance.json").write_text(json.dumps({"format": 1, "java_sources": checked_sources,
         "mod_sha256": tested_mod_sha, "report_sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
-        "native_tests": len(tests), "test_groups": group_records, "snapshot5_inputs": checked_snapshot,
+        "native_tests": len(tests), "test_groups": group_records, "runtime_inputs": checked_runtime,
         "dependency_lock_sha256": lock_hash, "release_dependencies": release_dependencies,
         "test_mod_sha256": tested_test_sha}, indent=2) + "\n")
     print(f"All {len(tests)} native tests passed with release dependencies.")

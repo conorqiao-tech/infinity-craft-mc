@@ -44,6 +44,10 @@ processResources {
  filesMatching('fabric.mod.json') { expand 'version': project.version }
 }
 tasks.withType(JavaCompile).configureEach { options.release = 25 }
+tasks.withType(AbstractArchiveTask).configureEach {
+ preserveFileTimestamps = false
+ reproducibleFileOrder = true
+}
 java { withSourcesJar(); sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaVersion.VERSION_25 }
 sourceSets {
  gametest {

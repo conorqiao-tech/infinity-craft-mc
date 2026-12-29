@@ -1,9 +1,7 @@
 """Require complete catalogue coverage and native held-equipment evidence."""
 
 import re
-from snapshot5_dependencies import MINECRAFT
-
-PROTOCOLS = [1001, 2168, 2193]
+from runtime_dependencies import BEDROCK_PROTOCOLS as PROTOCOLS, MINECRAFT
 # These slots exclude the scratch slot, navigator, picker and component controls.
 # The native fixture independently constructs and checks this same capacity.
 PERSISTENCE_COLLECTION_SLOTS = tuple(slot for slot in range(1, 36)
@@ -101,10 +99,11 @@ def verify_owned_equipment(ready):
             or any(type(protocol) is not int for protocol in support_protocols)
             or support_protocols != PROTOCOLS):
         raise ValueError("Owned equipment evidence uses unexpected protocol registries")
+    n = len(PROTOCOLS)
     counts = {
-        "items": 4, "custom_mapping_records": 12, "owned_login_definitions": 12,
-        "mandatory_component_packet_roundtrips": 3, "mandatory_owned_model_cases": 12,
-        "mandatory_untouched_baseline_component_packet_roundtrips": 3,
+        "items": 4, "custom_mapping_records": 4 * n, "owned_login_definitions": 4 * n,
+        "mandatory_component_packet_roundtrips": n, "mandatory_owned_model_cases": 4 * n,
+        "mandatory_untouched_baseline_component_packet_roundtrips": n,
     }
     for field, expected in counts.items():
         if type(support.get(field)) is not int or support[field] != expected:
@@ -116,13 +115,13 @@ def verify_owned_equipment(ready):
         if support.get(field) is not True:
             raise ValueError("Owned equipment changed unowned/native data: " + field)
     counts = {
-        "component_packet_roundtrips": 3, "owned_model_cases": 12,
-        "untouched_baseline_component_packet_roundtrips": 3,
-        "native_inventory_slot_cases": 30, "native_arrow_fallback_cases": 9,
-        "charged_projectile_and_empty_cases": 18, "native_ranged_use_release_cases": 24,
-        "native_shield_main_and_offhand_cases": 21, "native_mixed_shield_cases": 9,
-        "native_totem_main_and_offhand_cases": 12,
-        "bedrock_wire_packets": 69,
+        "component_packet_roundtrips": n, "owned_model_cases": 4 * n,
+        "untouched_baseline_component_packet_roundtrips": n,
+        "native_inventory_slot_cases": 10 * n, "native_arrow_fallback_cases": 3 * n,
+        "charged_projectile_and_empty_cases": 6 * n, "native_ranged_use_release_cases": 8 * n,
+        "native_shield_main_and_offhand_cases": 7 * n, "native_mixed_shield_cases": 3 * n,
+        "native_totem_main_and_offhand_cases": 4 * n,
+        "bedrock_wire_packets": 23 * n,
     }
     for field, expected in counts.items():
         if type(proof.get(field)) is not int or proof[field] != expected:
@@ -138,4 +137,4 @@ def verify_owned_equipment(ready):
             or proof.get("java_ammo_rules_proven_here") is not False
             or proof.get("device_input_or_rendering_proven_here") is not False):
         raise ValueError("Equipment transport evidence cannot claim Java mechanics or device rendering")
-    return {"items": 4, "protocols": 3, "native_control_cases": 57, "wire_packets": 69}
+    return {"items": 4, "protocols": n, "native_control_cases": 19 * n, "wire_packets": 23 * n}

@@ -168,7 +168,7 @@ final class WingedChestSupport {
             player.updatePropertiesBatched(updater -> {
                 updater.update(property, value != Chest.NONE);
                 updater.update(infinityProperty, value == Chest.INFINITY);
-            });
+            }, false);
             applied.put(player, value);
         });
     }

@@ -15,7 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from snapshot5_dependencies import MINECRAFT, LOADER, FRAMEWORK, FRAMEWORK_SHA256
+from runtime_dependencies import MINECRAFT, LOADER, FRAMEWORK, FRAMEWORK_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -21,7 +21,7 @@ import package_crossplay
 from verify_owned_equipment import creative_capture_counts, PROTOCOLS
 from smoke_creative_wire import VIAFABRIC, VIABACKWARDS
 
-PINNED_GEYSER_SHA256 = "17a9e00f3be106c797066664679ca73ebf25af693a750f378a9669ca93b4c07e"
+PINNED_GEYSER_SHA256 = "4bf5b58ff1b56508c1df0059f2954d31611305d7f7ca622cbb28bc578206c2be"
 SPEC = importlib.util.spec_from_file_location(
     "creative_bridge_builder_for_tests", ROOT / "tools/build_creative_bridge.py")
 BUILDER = importlib.util.module_from_spec(SPEC)
@@ -39,7 +39,7 @@ def sha256(path):
 def catalogue():
     return {
         "format_version": 1,
-        "minecraft": "26.4-snapshot-5",
+        "minecraft": "26.4.1",
         "items": [{
             "path": "aurora_chestplate",
             "base": "minecraft:netherite_chestplate",
@@ -143,7 +143,7 @@ class CreativeCatalogueTests(unittest.TestCase):
 class PreparedCreativeBridgeTests(unittest.TestCase):
     def test_packaging_refuses_source_changed_after_build_before_opening_jars(self):
         lock = json.loads((ROOT / "server/dependencies.lock.json").read_text(encoding="utf-8"))
-        inputs = [ROOT / "tools/build_creative_bridge.py", ROOT / "tools/snapshot5_dependencies.py", ROOT / "geyser-extension/extension.yml",
+        inputs = [ROOT / "tools/build_creative_bridge.py", ROOT / "tools/runtime_dependencies.py", ROOT / "geyser-extension/extension.yml",
                   *sorted((ROOT / "geyser-extension/src/main/java").rglob("*.java"))]
         with tempfile.TemporaryDirectory(prefix="infinity-stale-bridge-test-") as temporary:
             isolated = Path(temporary)
@@ -182,7 +182,7 @@ class PreparedCreativeBridgeTests(unittest.TestCase):
                          "A newer or altered Geyser jar needs an adapter compatibility review")
 
         source_root = ROOT / "geyser-extension"
-        inputs = [ROOT / "tools/build_creative_bridge.py", ROOT / "tools/snapshot5_dependencies.py", source_root / "extension.yml",
+        inputs = [ROOT / "tools/build_creative_bridge.py", ROOT / "tools/runtime_dependencies.py", source_root / "extension.yml",
                   *sorted((source_root / "src/main/java").rglob("*.java"))]
         self.assertTrue(any(path.suffix == ".java" for path in inputs))
         expected = {path.relative_to(ROOT).as_posix(): sha256(path) for path in inputs}

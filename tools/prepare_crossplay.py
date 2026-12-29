@@ -11,21 +11,17 @@ import zipfile
 from generate_odyssey_assets import verify as verify_odyssey
 from crossplay_resources import NATIVE_SPRITE_ATTACHABLES, resource_version, vanilla_equipment_override
 from combined_wing_resources import ATTACHABLE as COMBINED_ELYTRA, RENDERERS as COMBINED_RENDERERS, validate as validate_combined_wings
-from snapshot5_dependencies import (MINECRAFT, PROTOCOL, FABRIC_API, FABRIC_API_SHA256,
-                                   digest as bounded_digest, snapshot_inputs, staged_forks)
+from runtime_dependencies import (
+    LOCK_DOWNLOADS, MINECRAFT, digest as bounded_digest,
+    fabric_api_input as resolve_fabric_api, runtime_mod_inputs,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "2.13.0-explore.52"
 
 
-def fabric_api_input():
-    gradle = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
-    candidates = [ROOT / "vendor" / FABRIC_API, *sorted((gradle / "caches/modules-2/files-2.1" /
-        "net.fabricmc.fabric-api/fabric-api/0.164.1+26.4").glob("*/" + FABRIC_API))]
-    for path in candidates:
-        if path.is_file() and bounded_digest(path) == FABRIC_API_SHA256:
-            return path
-    raise RuntimeError("Build against the pinned snapshot Fabric API before preparing the server")
+def fabric_api_input(search_dirs=(), allow_download=True):
+    return resolve_fabric_api(ROOT, search_dirs=search_dirs, allow_download=allow_download)
 
 
 def expected_native_tests():
@@ -52,22 +48,30 @@ def prepare():
     server = ROOT / "server"
     if (server / "launcher.lock").exists():
         raise RuntimeError("Stop the live server before installing a new mod build.")
-    forks = staged_forks()
-    fork_sources = snapshot_inputs()
-    api = fabric_api_input()
     mods = server / "fabric/mods"
     mods.mkdir(parents=True, exist_ok=True)
+    runtime_mods = runtime_mod_inputs(ROOT, allow_download=True, cache_dir=mods)
     # Only replace older builds of this same mod, not third-party mods.
     for old in mods.glob("Infinity-Armor-*.jar"):
         if old.name != f"Infinity-Armor-{VERSION}.jar":
             old.unlink()
     mod = ROOT / f"java/build/libs/Infinity-Armor-{VERSION}.jar"
     with zipfile.ZipFile(mod) as jar:
-        assert json.loads(jar.read("fabric.mod.json"))["version"] == VERSION
+        manifest_mod = json.loads(jar.read("fabric.mod.json"))
+        assert manifest_mod["version"] == VERSION
+        assert manifest_mod["depends"]["minecraft"] == f"={MINECRAFT}"
         assert not any("GameTests" in name or name.startswith("net/minecraft/") for name in jar.namelist())
-    # Local ports are reviewed build outputs, never fabricated upstream downloads.
-    for file in [mod, api, *(ROOT / "vendor/snapshot5" / name for name in forks)]:
-        shutil.copy2(file, mods / file.name)
+    shutil.copy2(mod, mods / mod.name)
+    for filename, source_path in runtime_mods:
+        target = mods / filename
+        if source_path.resolve() != target.resolve():
+            shutil.copy2(source_path, target)
+    pinned_mod_names = {mod.name, *(filename for filename, _ in runtime_mods)}
+    managed_prefixes = ("fabric-api-", "polymer-bundled-", "Floodgate-Fabric-", "floodgate-fabric-",
+                        "ViaFabric-", "ViaVersion-", "ViaBackwards-")
+    for old in sorted(mods.glob("*.jar")):
+        if old.name.startswith(managed_prefixes) and old.name not in pinned_mod_names:
+            old.unlink()
 
     resources = ROOT / "bedrock/resource_pack"
     files = {p.relative_to(resources).as_posix(): p.read_bytes() for p in resources.rglob("*") if p.is_file()}
@@ -126,7 +130,7 @@ def prepare():
     bridge = server / "geyser/extensions/InfinityCreativeBridge.jar"
     from build_creative_bridge import PIN, digest
     receipt = json.loads((ROOT / "research/integration/creative-bridge/build.json").read_text())
-    expected_inputs = [ROOT / "geyser-extension/extension.yml", ROOT / "tools/build_creative_bridge.py", ROOT / "tools/snapshot5_dependencies.py",
+    expected_inputs = [ROOT / "geyser-extension/extension.yml", ROOT / "tools/build_creative_bridge.py", ROOT / "tools/runtime_dependencies.py",
                        *sorted((ROOT / "geyser-extension/src/main/java").rglob("*.java"))]
     assert receipt["geyser_sha256"] == PIN == digest(server / "geyser/Geyser-Standalone.jar")
     assert receipt["source_hashes"] == {p.relative_to(ROOT).as_posix(): digest(p) for p in expected_inputs}, \
@@ -134,11 +138,11 @@ def prepare():
     assert receipt["extension_sha256"] == digest(bridge), "Creative bridge jar differs from its build receipt"
     lock["version"] = VERSION
     lock["minecraft"] = MINECRAFT
-    lock["snapshot5"] = {"experimental": True, "protocol": PROTOCOL, "source_inputs": fork_sources}
+    lock.pop("snapshot5", None)
+    lock["downloads"] = [dict(entry) for entry in LOCK_DOWNLOADS]
     lock["creative_bridge"] = {key: receipt[key] for key in ("format_version", "geyser_sha256", "source_hashes", "extension_sha256")}
     lock["bundled"] = [{"path": str(p.relative_to(server)), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-        for p in [mods / mod.name, mods / api.name, pack, bridge, *(mods / name for name in forks)]]
-    assert snapshot_inputs() == fork_sources, "Local port provenance changed while preparing"
+        for p in [mods / mod.name, pack, bridge]]
     lock_path.write_text(json.dumps(lock, indent=2) + "\n")
     print("Prepared crossplay server artifacts and bundled file checksums.")
 

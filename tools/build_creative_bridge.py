@@ -17,10 +17,9 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
-from snapshot5_dependencies import MINECRAFT
+from runtime_dependencies import GEYSER_SHA256 as PIN, MINECRAFT
 
 ROOT = Path(__file__).resolve().parents[1]
-PIN = "17a9e00f3be106c797066664679ca73ebf25af693a750f378a9669ca93b4c07e"
 
 
 def digest(path: Path) -> str:
@@ -100,7 +99,7 @@ def main() -> None:
     if not sources or len(sources) > 32 or any(p.stat().st_size > 262_144 for p in sources):
         raise SystemExit("Missing or oversized bridge sources")
     manifest = extension / "extension.yml"
-    input_paths = [Path(__file__).resolve(), ROOT / "tools/snapshot5_dependencies.py", manifest, *sources]
+    input_paths = [Path(__file__).resolve(), ROOT / "tools/runtime_dependencies.py", manifest, *sources]
     inputs = {str(p.relative_to(ROOT)): digest(p) for p in input_paths}
     catalogue = validate_catalogue(args.catalogue.resolve()) if args.catalogue else None
     if args.validate_only:
