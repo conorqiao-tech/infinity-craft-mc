@@ -189,6 +189,66 @@ class RuntimeDependencyTests(unittest.TestCase):
                 "ViaFabric-old.jar",
             ])
 
+    def test_check_crossplay_refuses_linked_disposable_runtime_and_mods_with_sentinels_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            outside_runtime = temp / "outside_runtime"
+            (outside_runtime / "world").mkdir(parents=True)
+            world_sentinel = outside_runtime / "world/level.dat"
+            world_sentinel.write_bytes(b"keep-world")
+            root_one = temp / "checkout_one"
+            (root_one / "research").mkdir(parents=True)
+            (root_one / "research/integration").symlink_to(outside_runtime)
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                check_crossplay.clean_disposable_runtime(root_one, ["default", "exclusive-0"])
+            self.assertEqual(world_sentinel.read_bytes(), b"keep-world")
+
+            outside_mods = temp / "outside_mods"
+            outside_mods.mkdir(parents=True)
+            jar_sentinel = outside_mods / "sentinel.jar"
+            jar_sentinel.write_bytes(b"keep-jar")
+            root_two = temp / "checkout_two"
+            (root_two / "research/integration").mkdir(parents=True)
+            (root_two / "research/integration/mods").symlink_to(outside_mods)
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                check_crossplay.clean_disposable_runtime(root_two, ["default", "exclusive-0"])
+            self.assertEqual(jar_sentinel.read_bytes(), b"keep-jar")
+
+    def test_prepare_preserves_old_jars_on_malformed_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_root = Path(directory) / "checkout"
+            mods = fake_root / "server/fabric/mods"
+            mods.mkdir(parents=True)
+            old_mod = mods / "Infinity-Armor-0.0.1.jar"
+            old_via = mods / "ViaFabric-old.jar"
+            old_mod.write_bytes(b"old-mod")
+            old_via.write_bytes(b"old-via")
+            (fake_root / "server/dependencies.lock.json").write_text("{malformed", encoding="utf-8")
+            with patch.object(prepare_crossplay, "ROOT", fake_root):
+                with self.assertRaises(json.JSONDecodeError):
+                    prepare_crossplay.prepare()
+            self.assertEqual(old_mod.read_bytes(), b"old-mod")
+            self.assertEqual(old_via.read_bytes(), b"old-via")
+
+    def test_prepare_preserves_all_old_jars_when_last_prune_candidate_is_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            external_sentinel = temp / "external.jar"
+            external_sentinel.write_bytes(b"keep-external")
+            fake_root = temp / "checkout"
+            mods = fake_root / "server/fabric/mods"
+            mods.mkdir(parents=True)
+            old_mod = mods / "Infinity-Armor-0.0.1.jar"
+            old_mod.write_bytes(b"old-mod")
+            linked_last = mods / "ViaVersion-old.jar"
+            linked_last.symlink_to(external_sentinel)
+            (fake_root / "server/dependencies.lock.json").write_text("{}", encoding="utf-8")
+            with patch.object(prepare_crossplay, "ROOT", fake_root):
+                with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                    prepare_crossplay.prepare()
+            self.assertEqual(old_mod.read_bytes(), b"old-mod")
+            self.assertEqual(external_sentinel.read_bytes(), b"keep-external")
+
     def test_runtime_mod_inputs_refuses_linked_ancestor(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)

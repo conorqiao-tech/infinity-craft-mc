@@ -62,7 +62,8 @@ def prepare():
     # Validate every mutation target and ancestor from ROOT before any side effect.
     server = require_contained_regular_path(ROOT, "server")
     mods = require_contained_regular_path(ROOT, "server/fabric/mods")
-    mod_dst = require_contained_regular_path(ROOT, f"server/fabric/mods/Infinity-Armor-{VERSION}.jar")
+    mod_name = f"Infinity-Armor-{VERSION}.jar"
+    mod_dst = require_contained_regular_path(ROOT, f"server/fabric/mods/{mod_name}")
     for entry in UPSTREAM_MODS:
         require_contained_regular_path(ROOT, f"server/{entry['path']}")
     pack = require_contained_regular_path(ROOT, "server/geyser/packs/Infinity_Armor_Crossplay.mcpack")
@@ -77,10 +78,27 @@ def prepare():
     if launcher_lock.exists():
         raise RuntimeError("Stop the live server before installing a new mod build.")
 
+    # Parse existing lock and validate the full dynamic prune set BEFORE any mutation.
+    existing_lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    if not isinstance(existing_lock, dict):
+        raise ValueError("Existing dependencies.lock.json must be a JSON object")
+    pinned_mod_names = {mod_name, *(entry["filename"] for entry in UPSTREAM_MODS)}
+    managed_prefixes = ("fabric-api-", "polymer-bundled-", "Floodgate-Fabric-", "floodgate-fabric-",
+                        "ViaFabric-", "ViaVersion-", "ViaBackwards-")
+    prune_candidates: list[Path] = []
+    if mods.is_dir():
+        for old in sorted(mods.glob("*.jar")):
+            is_old_mod = old.name.startswith("Infinity-Armor-") and old.name != mod_name
+            is_old_managed = old.name.startswith(managed_prefixes) and old.name not in pinned_mod_names
+            if is_old_mod or is_old_managed:
+                checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
+                _require(not checked.is_symlink(), f"Refusing to prune symlinked mod: {checked}")
+                prune_candidates.append(checked)
+
     verify_odyssey()
 
     # Validate candidate mod, creative bridge receipt, and resource pack before mutating server/.
-    mod = ROOT / f"java/build/libs/Infinity-Armor-{VERSION}.jar"
+    mod = ROOT / f"java/build/libs/{mod_name}"
     _require(not mod.is_symlink() and mod.is_file(), f"Missing or symlinked built mod jar: {mod}")
     with zipfile.ZipFile(mod) as jar:
         manifest_mod = json.loads(jar.read("fabric.mod.json"))
@@ -163,7 +181,7 @@ def prepare():
     with zipfile.ZipFile(io.BytesIO(pack_bytes)) as check_zip:
         _require(check_zip.testzip() is None, "Generated Bedrock resource pack failed integrity check")
 
-    # Stage replacements and verify against pinned digests before pruning old jars.
+    # Stage and verify every replacement (jars, pack, credits, and lock) before pruning old jars.
     mods.mkdir(parents=True, exist_ok=True)
     mods = require_contained_regular_path(ROOT, "server/fabric/mods")
     runtime_mods = runtime_mod_inputs(ROOT, allow_download=True, cache_dir=mods)
@@ -179,27 +197,13 @@ def prepare():
             f"Installed upstream mod failed pin verification: {filename}",
         )
 
-    # Prune superseded jars only after every replacement is verified on disk.
-    pinned_mod_names = {mod.name, *(filename for filename, _ in runtime_mods)}
-    managed_prefixes = ("fabric-api-", "polymer-bundled-", "Floodgate-Fabric-", "floodgate-fabric-",
-                        "ViaFabric-", "ViaVersion-", "ViaBackwards-")
-    for old in sorted(mods.glob("*.jar")):
-        if old.name.startswith("Infinity-Armor-") and old.name != mod.name:
-            checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
-            _require(not checked.is_symlink(), f"Refusing to unlink symlinked mod: {checked}")
-            checked.unlink()
-        elif old.name.startswith(managed_prefixes) and old.name not in pinned_mod_names:
-            checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
-            _require(not checked.is_symlink(), f"Refusing to unlink symlinked managed mod: {checked}")
-            checked.unlink()
-
     atomic_write_bytes(pack, pack_bytes, root=ROOT)
     atomic_copy_verified(ROOT / "TEXTURE_CREDITS.md", credits_dst, root=ROOT)
     for file in (start_mac, start_sh):
         checked_script = require_contained_regular_path(ROOT, file.relative_to(ROOT).as_posix())
         _require(not checked_script.is_symlink(), f"Refusing to chmod symlinked launcher script: {checked_script}")
         checked_script.chmod(0o755)
-    lock = json.loads(lock_path.read_text())
+    lock = dict(existing_lock)
     lock["version"] = VERSION
     lock["minecraft"] = MINECRAFT
     lock.pop("snapshot5", None)
@@ -209,6 +213,12 @@ def prepare():
         for p in [mod_dst, pack, bridge]]
     verify_lock(lock, ROOT)
     atomic_write_bytes(lock_path, (json.dumps(lock, indent=2) + "\n").encode("utf-8"), root=ROOT)
+
+    # Prune validated superseded jars only after replacements and lock are safely published.
+    for old in prune_candidates:
+        checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
+        _require(not checked.is_symlink(), f"Refusing to unlink symlinked mod: {checked}")
+        checked.unlink(missing_ok=True)
     print("Prepared crossplay server artifacts and bundled file checksums.")
 
 

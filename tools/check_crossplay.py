@@ -20,6 +20,7 @@ from runtime_dependencies import (
     atomic_write_bytes,
     digest as bounded_digest,
     framework_input,
+    require_contained_regular_path,
     runtime_inputs_manifest,
 )
 
@@ -124,10 +125,74 @@ def selected_test_jar(source, destination, classes):
             result.writestr(item, data)
 
 
+def validate_disposable_runtime(root, labels):
+    """Validate every disposable runtime path and ancestor from root before any cleanup."""
+    fixed = (
+        "research",
+        "research/integration",
+        "research/integration/world",
+        "research/integration/mods",
+        "research/integration/config",
+        "research/integration/config/polymer",
+        "research/integration/config/polymer/auto-host.json",
+        "research/integration/fabric-server-launch.jar",
+        "research/integration/results.xml",
+        "research/integration/provenance.json",
+        "research/integration/integration.log",
+        f"research/integration/mods/{FRAMEWORK}",
+    )
+    for relative in fixed:
+        require_contained_regular_path(root, relative)
+    mods = require_contained_regular_path(root, "research/integration/mods")
+    if mods.is_dir():
+        for jar in sorted(mods.glob("*.jar")):
+            checked = require_contained_regular_path(root, f"research/integration/mods/{jar.name}")
+            if checked.is_symlink():
+                raise ValueError("Refusing symbolic-link disposable jar: " + str(checked))
+    for label in labels:
+        require_contained_regular_path(root, f"research/integration/results-{label}.xml")
+        require_contained_regular_path(root, f"research/integration/integration-{label}.log")
+        if label != "default":
+            base = f"research/integration-{label}"
+            for suffix in ("", "/world", "/libraries", "/versions", "/.fabric", "/.fabric/server",
+                           "/mods", "/config", "/config/polymer", "/config/polymer/auto-host.json"):
+                require_contained_regular_path(root, base + suffix)
+
+
+def clean_disposable_runtime(root, labels):
+    """Clean only root-contained disposable GameTest world and jar entries."""
+    validate_disposable_runtime(root, labels)
+    world = require_contained_regular_path(root, "research/integration/world")
+    if world.exists():
+        if world.is_symlink():
+            raise ValueError("Refusing symbolic-link disposable world: " + str(world))
+        shutil.rmtree(world)
+    mods = require_contained_regular_path(root, "research/integration/mods")
+    mods.mkdir(parents=True, exist_ok=True)
+    mods = require_contained_regular_path(root, "research/integration/mods")
+    jars = []
+    for jar in sorted(mods.glob("*.jar")):
+        checked = require_contained_regular_path(root, f"research/integration/mods/{jar.name}")
+        if checked.is_symlink():
+            raise ValueError("Refusing symbolic-link disposable jar: " + str(checked))
+        jars.append(checked)
+    for checked in jars:
+        if checked.is_symlink():
+            raise ValueError("Refusing symbolic-link disposable jar: " + str(checked))
+        checked.unlink()
+    return require_contained_regular_path(root, "research/integration"), mods
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--java", required=True, help="Java 25 executable")
     args = parser.parse_args()
+    manifest = json.loads((ROOT / "java/src/gametest/resources/fabric.mod.json").read_text())
+    mod_id = manifest["id"]
+    groups = test_groups(manifest)
+    labels = [label for label, _ in groups]
+    validate_disposable_runtime(ROOT, labels)
+
     def source_hashes():
         return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in (ROOT / "java/src").rglob("*") if p.is_file()}
@@ -146,66 +211,68 @@ def main():
     lock_hash = hashlib.sha256((ROOT / "server/dependencies.lock.json").read_bytes()).hexdigest()
     release_dependencies = {p.relative_to(ROOT / "server/fabric").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                             for p in [ROOT / "server/fabric/fabric-server-launch.jar", *sorted((ROOT / "server/fabric/mods").glob("*.jar"))]}
-    runtime = ROOT / "research/integration"
     # Native tests must not inherit a generated lobby marker from an earlier build.
     # This is the disposable GameTest world, never the playable server/fabric/world.
-    shutil.rmtree(runtime / "world", ignore_errors=True)
-    mods = runtime / "mods"
-    mods.mkdir(parents=True, exist_ok=True)
-    for file in mods.glob("*.jar"):
-        file.unlink()  # Only our disposable test folder.
+    runtime, mods = clean_disposable_runtime(ROOT, labels)
     for file in (ROOT / "server/fabric/mods").glob("*.jar"):
-        atomic_copy_verified(file, mods / file.name, bounded_digest(file))
+        atomic_copy_verified(file, mods / file.name, bounded_digest(file), root=ROOT)
     release_mod = ROOT / f"server/fabric/mods/Infinity-Armor-{VERSION}.jar"
     tested_mod_sha = hashlib.sha256(release_mod.read_bytes()).hexdigest()
     _require(hashlib.sha256((mods / release_mod.name).read_bytes()).hexdigest() == tested_mod_sha, "Copied release mod hash mismatch")
     test_mod = ROOT / f"java/build/libs/Infinity-Armor-{VERSION}-gametest.jar"
     tested_test_sha = hashlib.sha256(test_mod.read_bytes()).hexdigest()
-    atomic_copy_verified(test_mod, mods / test_mod.name, tested_test_sha)
+    atomic_copy_verified(test_mod, mods / test_mod.name, tested_test_sha, root=ROOT)
     expected = (ROOT / "tools/gametest-framework.sha256").read_text().split()[0]
     _require(expected == FRAMEWORK_SHA256, "GameTest framework pin differs from the pinned runtime")
     # Reuse Gradle's cached copy or download via the shared HTTPS-only bounded resolver.
     framework_src = framework_input(ROOT, allow_download=True, cache_dir=mods)
-    framework_dst = mods / FRAMEWORK
+    framework_dst = require_contained_regular_path(ROOT, f"research/integration/mods/{FRAMEWORK}")
     if framework_src.resolve() != framework_dst.resolve():
-        atomic_copy_verified(framework_src, framework_dst, FRAMEWORK_SHA256)
+        atomic_copy_verified(framework_src, framework_dst, FRAMEWORK_SHA256, root=ROOT)
     _require(not framework_dst.is_symlink() and bounded_digest(framework_dst) == FRAMEWORK_SHA256,
              "Pinned GameTest framework failed SHA-256 verification")
     atomic_copy_verified(ROOT / "server/fabric/fabric-server-launch.jar", runtime / "fabric-server-launch.jar",
-                         release_dependencies["fabric-server-launch.jar"])
-    (runtime / "config/polymer").mkdir(parents=True, exist_ok=True)
-    (runtime / "config/polymer/auto-host.json").write_text('{"enabled":false}')
-    manifest = json.loads((ROOT / "java/src/gametest/resources/fabric.mod.json").read_text())
-    mod_id = manifest["id"]
-    groups = test_groups(manifest)
+                         release_dependencies["fabric-server-launch.jar"], root=ROOT)
+    auto_host = require_contained_regular_path(ROOT, "research/integration/config/polymer/auto-host.json")
+    atomic_write_bytes(auto_host, b'{"enabled":false}', root=ROOT)
     expected_count = expected_native_tests()
-    (runtime / "results.xml").unlink(missing_ok=True)
-    (runtime / "provenance.json").unlink(missing_ok=True)
+    results_path = require_contained_regular_path(ROOT, "research/integration/results.xml")
+    provenance_path = require_contained_regular_path(ROOT, "research/integration/provenance.json")
+    results_path.unlink(missing_ok=True)
+    provenance_path.unlink(missing_ok=True)
     combined = ET.Element("testsuites")
     group_records = []
     group_results = []
-    with (runtime / "integration.log").open("w") as combined_log:
+    integration_log = require_contained_regular_path(ROOT, "research/integration/integration.log")
+    with integration_log.open("w") as combined_log:
         for label, classes in groups:
             target = runtime
             if label != "default":
                 from benchmark_helpers import copy_cached_runtime
-                target = ROOT / ("research/integration-" + label)
+                base = f"research/integration-{label}"
+                target = require_contained_regular_path(ROOT, base)
                 target.mkdir(parents=True, exist_ok=True)
-                shutil.rmtree(target / "world", ignore_errors=True)
-                # Only this disposable runtime is replaced; no playable settings or saves.
-                for folder in ("libraries", "versions", ".fabric/server", "mods"):
-                    shutil.rmtree(target / folder, ignore_errors=True)
+                target = require_contained_regular_path(ROOT, base)
+                # Validate every folder before removing anything in this disposable runtime.
+                rm_targets = [
+                    require_contained_regular_path(ROOT, f"{base}/{folder}")
+                    for folder in ("world", "libraries", "versions", ".fabric/server", "mods")
+                ]
+                for rm_path in rm_targets:
+                    if rm_path.exists():
+                        _require(not rm_path.is_symlink(), f"Refusing symbolic-link disposable path: {rm_path}")
+                        shutil.rmtree(rm_path)
                 copy_cached_runtime(runtime, target)
-                shutil.copytree(mods, target / "mods")
-                (target / "config/polymer").mkdir(parents=True, exist_ok=True)
-                (target / "config/polymer/auto-host.json").write_text('{"enabled":false}')
+                shutil.copytree(mods, require_contained_regular_path(ROOT, f"{base}/mods"))
+                group_auto_host = require_contained_regular_path(ROOT, f"{base}/config/polymer/auto-host.json")
+                atomic_write_bytes(group_auto_host, b'{"enabled":false}', root=ROOT)
             _require(hashlib.sha256(test_mod.read_bytes()).hexdigest() == tested_test_sha, "Test jar changed between native groups")
-            selected = target / "mods" / test_mod.name
+            selected = require_contained_regular_path(ROOT, f"research/integration/mods/{test_mod.name}" if label == "default" else f"research/integration-{label}/mods/{test_mod.name}")
             selected_test_jar(test_mod, selected, classes)
             selected_sha = hashlib.sha256(selected.read_bytes()).hexdigest()
-            group_report = runtime / ("results-" + label + ".xml")
+            group_report = require_contained_regular_path(ROOT, f"research/integration/results-{label}.xml")
             group_report.unlink(missing_ok=True)
-            group_log = runtime / ("integration-" + label + ".log")
+            group_log = require_contained_regular_path(ROOT, f"research/integration/integration-{label}.log")
             with group_log.open("w") as log:
                 tmp = os.environ.get("GAMETEST_TMPDIR")
                 paced = label.startswith("exclusive-")
@@ -239,10 +306,9 @@ def main():
             combined.append(tree.getroot())
     all_declared_ids = expected_case_ids(ROOT / "java/src", manifest["entrypoints"]["fabric-gametest"], mod_id=mod_id)
     validate_total(group_results, expected_count, expected_names=all_declared_ids)
-    report = runtime / "results.xml"
     report_bytes = ET.tostring(combined, encoding="utf-8", xml_declaration=True)
-    atomic_write_bytes(report, report_bytes)
-    verify_aggregate_report(report, ROOT)
+    atomic_write_bytes(results_path, report_bytes, root=ROOT)
+    verify_aggregate_report(results_path, ROOT)
     if (source_hashes() != checked_sources or runtime_inputs_manifest() != checked_runtime
         or hashlib.sha256((ROOT / "server/dependencies.lock.json").read_bytes()).hexdigest() != lock_hash
         or any(hashlib.sha256((ROOT / "server/fabric" / name).read_bytes()).hexdigest() != value for name, value in release_dependencies.items())
@@ -250,11 +316,11 @@ def main():
         or hashlib.sha256(test_mod.read_bytes()).hexdigest() != tested_test_sha):
         raise RuntimeError("Source or mod changed during native checks; rerun validation")
     provenance_data = json.dumps({"format": 1, "java_sources": checked_sources,
-        "mod_sha256": tested_mod_sha, "report_sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
+        "mod_sha256": tested_mod_sha, "report_sha256": hashlib.sha256(results_path.read_bytes()).hexdigest(),
         "native_tests": expected_count, "test_groups": group_records, "runtime_inputs": checked_runtime,
         "dependency_lock_sha256": lock_hash, "release_dependencies": release_dependencies,
         "test_mod_sha256": tested_test_sha}, indent=2) + "\n"
-    atomic_write_bytes(runtime / "provenance.json", provenance_data.encode("utf-8"))
+    atomic_write_bytes(provenance_path, provenance_data.encode("utf-8"), root=ROOT)
     print(f"All {expected_count} native tests passed with release dependencies.")
 
 
