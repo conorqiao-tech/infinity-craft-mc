@@ -130,52 +130,79 @@ def selected_test_jar(source, destination, classes, *, root=None):
     atomic_write_bytes(destination, buffer.getvalue(), root=root)
 
 
+def _require_optional_dir(root, relative):
+    checked = require_contained_regular_path(root, relative)
+    if checked.is_symlink() or (checked.exists() and not checked.is_dir()):
+        raise ValueError("Refusing symbolic-link or non-directory disposable path: " + str(checked))
+    return checked
+
+
+def _require_optional_file(root, relative):
+    checked = require_contained_regular_path(root, relative)
+    if checked.is_symlink() or (checked.exists() and not checked.is_file()):
+        raise ValueError("Refusing symbolic-link or non-regular disposable file: " + str(checked))
+    return checked
+
+
 def validate_disposable_runtime(root, labels):
-    """Validate every disposable runtime path and ancestor from root before any cleanup."""
-    fixed = (
+    """Validate every disposable runtime path, ancestor, and existing file type from root before any cleanup."""
+    fixed_dirs = (
         "research",
         "research/integration",
         "research/integration/world",
         "research/integration/mods",
         "research/integration/config",
         "research/integration/config/polymer",
+        "research/integration/libraries",
+        "research/integration/versions",
+        "research/integration/.fabric",
+        "research/integration/.fabric/server",
+    )
+    fixed_files = (
         "research/integration/config/polymer/auto-host.json",
         "research/integration/fabric-server-launch.jar",
         "research/integration/results.xml",
         "research/integration/provenance.json",
         "research/integration/integration.log",
         f"research/integration/mods/{FRAMEWORK}",
+        f"research/integration/.fabric/server/{MINECRAFT}-server.jar",
+        f"research/integration/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
     )
-    for relative in fixed:
-        require_contained_regular_path(root, relative)
-    mods = require_contained_regular_path(root, "research/integration/mods")
+    for relative in fixed_dirs:
+        _require_optional_dir(root, relative)
+    for relative in fixed_files:
+        _require_optional_file(root, relative)
+    mods = _require_optional_dir(root, "research/integration/mods")
     if mods.is_dir():
         for jar in sorted(mods.glob("*.jar")):
             checked = require_contained_regular_path(root, f"research/integration/mods/{jar.name}")
             if checked.is_symlink() or not checked.is_file():
                 raise ValueError("Refusing symbolic-link or non-regular disposable jar: " + str(checked))
     for label in labels:
-        require_contained_regular_path(root, f"research/integration/results-{label}.xml")
-        require_contained_regular_path(root, f"research/integration/integration-{label}.log")
+        _require_optional_file(root, f"research/integration/results-{label}.xml")
+        _require_optional_file(root, f"research/integration/integration-{label}.log")
         if label != "default":
             base = f"research/integration-{label}"
             for suffix in (
                 "",
-                "/fabric-server-launch.jar",
                 "/world",
                 "/libraries",
                 "/versions",
                 "/.fabric",
                 "/.fabric/server",
-                f"/.fabric/server/{MINECRAFT}-server.jar",
-                f"/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
                 "/mods",
-                f"/mods/Infinity-Armor-{VERSION}-gametest.jar",
                 "/config",
                 "/config/polymer",
+            ):
+                _require_optional_dir(root, base + suffix)
+            for suffix in (
+                "/fabric-server-launch.jar",
+                f"/.fabric/server/{MINECRAFT}-server.jar",
+                f"/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
+                f"/mods/Infinity-Armor-{VERSION}-gametest.jar",
                 "/config/polymer/auto-host.json",
             ):
-                require_contained_regular_path(root, base + suffix)
+                _require_optional_file(root, base + suffix)
 
 
 def clean_disposable_runtime(root, labels):
@@ -245,38 +272,48 @@ def main():
     _require(expected == FRAMEWORK_SHA256, "GameTest framework pin differs from the pinned runtime")
     # Reuse Gradle's cached copy or download via the shared HTTPS-only bounded resolver.
     framework_src = framework_input(ROOT, allow_download=True, cache_dir=mods)
-    framework_dst = require_contained_regular_path(ROOT, f"research/integration/mods/{FRAMEWORK}")
+    framework_dst = _require_optional_file(ROOT, f"research/integration/mods/{FRAMEWORK}")
     if framework_src.resolve() != framework_dst.resolve():
         atomic_copy_verified(framework_src, framework_dst, FRAMEWORK_SHA256, root=ROOT)
     _require(not framework_dst.is_symlink() and bounded_digest(framework_dst) == FRAMEWORK_SHA256,
              "Pinned GameTest framework failed SHA-256 verification")
-    atomic_copy_verified(ROOT / "server/fabric/fabric-server-launch.jar", runtime / "fabric-server-launch.jar",
+    launch_dst = _require_optional_file(ROOT, "research/integration/fabric-server-launch.jar")
+    atomic_copy_verified(ROOT / "server/fabric/fabric-server-launch.jar", launch_dst,
                          release_dependencies["fabric-server-launch.jar"], root=ROOT)
-    auto_host = require_contained_regular_path(ROOT, "research/integration/config/polymer/auto-host.json")
+    auto_host = _require_optional_file(ROOT, "research/integration/config/polymer/auto-host.json")
     atomic_write_bytes(auto_host, b'{"enabled":false}', root=ROOT)
     expected_count = expected_native_tests()
-    results_path = require_contained_regular_path(ROOT, "research/integration/results.xml")
-    provenance_path = require_contained_regular_path(ROOT, "research/integration/provenance.json")
+    results_path = _require_optional_file(ROOT, "research/integration/results.xml")
+    provenance_path = _require_optional_file(ROOT, "research/integration/provenance.json")
     results_path.unlink(missing_ok=True)
     provenance_path.unlink(missing_ok=True)
     combined = ET.Element("testsuites")
     group_records = []
     group_results = []
-    integration_log = require_contained_regular_path(ROOT, "research/integration/integration.log")
+    integration_log = _require_optional_file(ROOT, "research/integration/integration.log")
     with integration_log.open("w") as combined_log:
         for label, classes in groups:
             target = runtime
             if label != "default":
                 from benchmark_helpers import copy_cached_runtime
                 base = f"research/integration-{label}"
-                target = require_contained_regular_path(ROOT, base)
+                target = _require_optional_dir(ROOT, base)
                 target.mkdir(parents=True, exist_ok=True)
-                target = require_contained_regular_path(ROOT, base)
-                # Validate every folder before removing anything in this disposable runtime.
+                target = _require_optional_dir(ROOT, base)
+                # Validate every removal target and copy destination before removing anything in this disposable runtime.
+                for suffix in ("/.fabric", "/config", "/config/polymer"):
+                    _require_optional_dir(ROOT, base + suffix)
                 rm_targets = [
-                    require_contained_regular_path(ROOT, f"{base}/{folder}")
+                    _require_optional_dir(ROOT, f"{base}/{folder}")
                     for folder in ("world", "libraries", "versions", ".fabric/server", "mods")
                 ]
+                for suffix in (
+                    "/fabric-server-launch.jar",
+                    f"/.fabric/server/{MINECRAFT}-server.jar",
+                    f"/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
+                    "/config/polymer/auto-host.json",
+                ):
+                    _require_optional_file(ROOT, base + suffix)
                 for rm_path in rm_targets:
                     if rm_path.exists():
                         _require(not rm_path.is_symlink() and rm_path.is_dir(), f"Refusing symbolic-link or non-directory disposable path: {rm_path}")
@@ -286,18 +323,18 @@ def main():
                     f"/.fabric/server/{MINECRAFT}-server.jar",
                     f"/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
                 ):
-                    require_contained_regular_path(ROOT, base + suffix)
+                    _require_optional_file(ROOT, base + suffix)
                 copy_cached_runtime(runtime, target, root=ROOT)
                 shutil.copytree(mods, require_contained_regular_path(ROOT, f"{base}/mods"))
-                group_auto_host = require_contained_regular_path(ROOT, f"{base}/config/polymer/auto-host.json")
+                group_auto_host = _require_optional_file(ROOT, f"{base}/config/polymer/auto-host.json")
                 atomic_write_bytes(group_auto_host, b'{"enabled":false}', root=ROOT)
             _require(hashlib.sha256(test_mod.read_bytes()).hexdigest() == tested_test_sha, "Test jar changed between native groups")
-            selected = require_contained_regular_path(ROOT, f"research/integration/mods/{test_mod.name}" if label == "default" else f"research/integration-{label}/mods/{test_mod.name}")
+            selected = _require_optional_file(ROOT, f"research/integration/mods/{test_mod.name}" if label == "default" else f"research/integration-{label}/mods/{test_mod.name}")
             selected_test_jar(test_mod, selected, classes, root=ROOT)
             selected_sha = hashlib.sha256(selected.read_bytes()).hexdigest()
-            group_report = require_contained_regular_path(ROOT, f"research/integration/results-{label}.xml")
+            group_report = _require_optional_file(ROOT, f"research/integration/results-{label}.xml")
             group_report.unlink(missing_ok=True)
-            group_log = require_contained_regular_path(ROOT, f"research/integration/integration-{label}.log")
+            group_log = _require_optional_file(ROOT, f"research/integration/integration-{label}.log")
             with group_log.open("w") as log:
                 tmp = os.environ.get("GAMETEST_TMPDIR")
                 paced = label.startswith("exclusive-")

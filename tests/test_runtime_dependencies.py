@@ -242,6 +242,51 @@ class RuntimeDependencyTests(unittest.TestCase):
                 benchmark_helpers.copy_cached_runtime(source_runtime, group_dir, root=fake_root)
             self.assertEqual(external_sentinel.read_bytes(), b"keep-external-launcher")
 
+    def test_check_crossplay_refuses_directory_group_launcher_and_file_removal_target_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            fake_root = temp / "checkout"
+            default_world = fake_root / "research/integration/world"
+            default_world.mkdir(parents=True)
+            default_world_sentinel = default_world / "level.dat"
+            default_world_sentinel.write_bytes(b"keep-default-world")
+            group_dir = fake_root / "research/integration-exclusive-0"
+            (group_dir / "world").mkdir(parents=True)
+            group_world_sentinel = group_dir / "world/level.dat"
+            group_world_sentinel.write_bytes(b"keep-group-world")
+            group_launcher_dir = group_dir / "fabric-server-launch.jar"
+            group_launcher_dir.mkdir()
+            group_launcher_sentinel = group_launcher_dir / "keep.txt"
+            group_launcher_sentinel.write_bytes(b"keep-dir")
+
+            with self.assertRaisesRegex(ValueError, "non-regular"):
+                check_crossplay.validate_disposable_runtime(fake_root, ["default", "exclusive-0"])
+            with self.assertRaisesRegex(ValueError, "non-regular"):
+                check_crossplay.clean_disposable_runtime(fake_root, ["default", "exclusive-0"])
+            self.assertEqual(default_world_sentinel.read_bytes(), b"keep-default-world")
+            self.assertEqual(group_world_sentinel.read_bytes(), b"keep-group-world")
+            self.assertEqual(group_launcher_sentinel.read_bytes(), b"keep-dir")
+
+            fake_root_two = temp / "checkout_two"
+            default_world_two_dir = fake_root_two / "research/integration/world"
+            default_world_two_dir.mkdir(parents=True)
+            default_world_two = default_world_two_dir / "level.dat"
+            default_world_two.write_bytes(b"keep-default-world-2")
+            group_dir_two = fake_root_two / "research/integration-exclusive-0"
+            (group_dir_two / "world").mkdir(parents=True)
+            group_world_two = group_dir_two / "world/level.dat"
+            group_world_two.write_bytes(b"keep-group-world-2")
+            bad_libraries = group_dir_two / "libraries"
+            bad_libraries.write_bytes(b"not-a-directory")
+
+            with self.assertRaisesRegex(ValueError, "non-directory"):
+                check_crossplay.validate_disposable_runtime(fake_root_two, ["default", "exclusive-0"])
+            with self.assertRaisesRegex(ValueError, "non-directory"):
+                check_crossplay.clean_disposable_runtime(fake_root_two, ["default", "exclusive-0"])
+            self.assertEqual(default_world_two.read_bytes(), b"keep-default-world-2")
+            self.assertEqual(group_world_two.read_bytes(), b"keep-group-world-2")
+            self.assertEqual(bad_libraries.read_bytes(), b"not-a-directory")
+
     def test_prepare_preserves_lock_and_old_jars_when_last_prune_candidate_is_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             fake_root = Path(directory) / "checkout"
