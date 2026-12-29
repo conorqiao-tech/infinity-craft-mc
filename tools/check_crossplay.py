@@ -2,19 +2,99 @@
 """Run native GameTests with the exact release server mods, in an isolated test folder."""
 import argparse
 import hashlib
-import importlib.util
 import json
+import os
 from pathlib import Path
 import re
-from prepare_crossplay import VERSION, expected_native_tests
-from runtime_dependencies import FRAMEWORK, FRAMEWORK_SHA256, FRAMEWORK_URL, runtime_inputs_manifest
 import shutil
 import subprocess
-import urllib.request
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
+from prepare_crossplay import VERSION, expected_native_tests
+from runtime_dependencies import (
+    FRAMEWORK,
+    FRAMEWORK_SHA256,
+    atomic_copy_verified,
+    atomic_write_bytes,
+    digest as bounded_digest,
+    framework_input,
+    runtime_inputs_manifest,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
+VANILLA = "minecraft:always_pass"
+GAMETEST_METHOD_RE = re.compile(
+    r"@GameTest(?:\([^)]*\))?\s+(?:(?:public|protected|private|static|final)\s+)*void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
+
+
+def _require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def expected_case_ids(source_root, classes, mod_id="convergence_tests"):
+    """Compute exact Fabric GameTest XML case identifiers declared in Java sources."""
+    expected = set()
+    for class_name in classes:
+        java_file = source_root / "gametest/java" / (class_name.replace(".", "/") + ".java")
+        text = java_file.read_text(encoding="utf-8")
+        raw_count = len(re.findall(r"@GameTest\b", text))
+        methods = GAMETEST_METHOD_RE.findall(text)
+        if len(methods) != raw_count:
+            raise ValueError(f"Could not parse every @GameTest method in {class_name}: {len(methods)} != {raw_count}")
+        simple = class_name.rsplit(".", 1)[-1]
+        for method in methods:
+            snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", f"{simple}_{method}").lower()
+            identifier = f"{mod_id}:{snake}"
+            if identifier in expected:
+                raise ValueError(f"Duplicate declared GameTest identifier: {identifier}")
+            expected.add(identifier)
+    return expected
+
+
+def group_cases(report, expected, expected_names=None):
+    cases = list(ET.parse(report).getroot().iter("testcase"))
+    names = [case.get("name") for case in cases]
+    failed = [case.get("name") for case in cases
+              if any(case.find(kind) is not None for kind in ("failure", "error", "skipped"))]
+    if (len(cases) != expected or names.count(VANILLA) != 1 or None in names
+            or len(set(names)) != len(names) or failed):
+        raise ValueError(f"Expected {expected} unique passing cases with a vanilla control; "
+                         f"found {len(cases)}, failing or skipped: {failed}")
+    observed = [name for name in names if name != VANILLA]
+    if expected_names is not None:
+        expected_set = set(expected_names)
+        if set(observed) != expected_set:
+            missing = sorted(expected_set - set(observed))
+            unexpected = sorted(set(observed) - expected_set)
+            raise ValueError(
+                f"Observed GameTest case IDs differ from declared cases (missing={missing[:5]}, unexpected={unexpected[:5]})"
+            )
+    return observed
+
+
+def validate_total(groups, expected, expected_names=None):
+    names = [name for group in groups for name in group]
+    if len(names) + 1 != expected or len(set(names)) != len(names):
+        raise ValueError(f"Expected {expected} unique cases including one vanilla control")
+    if expected_names is not None and set(names) != set(expected_names):
+        missing = sorted(set(expected_names) - set(names))
+        unexpected = sorted(set(names) - set(expected_names))
+        raise ValueError(
+            f"Aggregated GameTest case IDs differ from declared suite (missing={missing[:5]}, unexpected={unexpected[:5]})"
+        )
+    return len(names) + 1
+
+
+def verify_aggregate_report(report_path, root=ROOT):
+    """Validate an aggregate GameTest XML report against exact declared case IDs."""
+    manifest = json.loads((root / "java/src/gametest/resources/fabric.mod.json").read_text(encoding="utf-8"))
+    classes = manifest["entrypoints"]["fabric-gametest"]
+    declared_ids = expected_case_ids(root / "java/src", classes, mod_id=manifest["id"])
+    return group_cases(report_path, 1 + len(declared_ids), expected_names=declared_ids)
 
 
 def test_groups(manifest):
@@ -57,12 +137,12 @@ def main():
     # The test-only preset includes the exact production dimension JSON definitions.
     fixture = json.loads((ROOT / "java/src/gametest/resources/data/minecraft/worldgen/world_preset/flat_all_dimensions.json").read_text())["dimensions"]
     for file in (ROOT / "java/src/main/resources/data/convergence/dimension").glob("*.json"):
-        assert fixture["convergence:" + file.stem] == json.loads(file.read_text()), "Dimension test fixture drift"
+        _require(fixture["convergence:" + file.stem] == json.loads(file.read_text()), "Dimension test fixture drift")
 
     subprocess.run([str(ROOT / "java/gradlew"), "-p", str(ROOT / "java"), "--no-daemon", "build", "gametestJar"],
-        env={**__import__("os").environ, "JAVA_HOME": str(Path(args.java).resolve().parents[1])}, check=True)
-    subprocess.run([__import__("sys").executable, str(ROOT / "tools/prepare_crossplay.py")], check=True)
-    subprocess.run([__import__("sys").executable, str(ROOT / "server/server.py"), "--setup"], check=True)
+        env={**os.environ, "JAVA_HOME": str(Path(args.java).resolve().parents[1])}, check=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/prepare_crossplay.py")], check=True)
+    subprocess.run([sys.executable, str(ROOT / "server/server.py"), "--setup"], check=True)
     lock_hash = hashlib.sha256((ROOT / "server/dependencies.lock.json").read_bytes()).hexdigest()
     release_dependencies = {p.relative_to(ROOT / "server/fabric").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                             for p in [ROOT / "server/fabric/fabric-server-launch.jar", *sorted((ROOT / "server/fabric/mods").glob("*.jar"))]}
@@ -75,35 +155,35 @@ def main():
     for file in mods.glob("*.jar"):
         file.unlink()  # Only our disposable test folder.
     for file in (ROOT / "server/fabric/mods").glob("*.jar"):
-        shutil.copy2(file, mods / file.name)
+        atomic_copy_verified(file, mods / file.name, bounded_digest(file))
     release_mod = ROOT / f"server/fabric/mods/Infinity-Armor-{VERSION}.jar"
     tested_mod_sha = hashlib.sha256(release_mod.read_bytes()).hexdigest()
-    assert hashlib.sha256((mods / release_mod.name).read_bytes()).hexdigest() == tested_mod_sha
+    _require(hashlib.sha256((mods / release_mod.name).read_bytes()).hexdigest() == tested_mod_sha, "Copied release mod hash mismatch")
     test_mod = ROOT / f"java/build/libs/Infinity-Armor-{VERSION}-gametest.jar"
     tested_test_sha = hashlib.sha256(test_mod.read_bytes()).hexdigest()
-    shutil.copy2(test_mod, mods / test_mod.name)
+    atomic_copy_verified(test_mod, mods / test_mod.name, tested_test_sha)
     expected = (ROOT / "tools/gametest-framework.sha256").read_text().split()[0]
-    assert expected == FRAMEWORK_SHA256, "GameTest framework pin differs from the snapshot runtime"
-    # Reuse Gradle's cached copy when it matches the pinned checksum; download only otherwise.
-    gradle_home = Path(__import__("os").environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
-    cached = [p.read_bytes() for p in (gradle_home / "caches/modules-2/files-2.1").glob("net.fabricmc.fabric-api/fabric-gametest-api-v1/*/*/" + FRAMEWORK)]
-    framework = next((data for data in cached if hashlib.sha256(data).hexdigest() == expected), None)
-    if framework is None:
-        framework = urllib.request.urlopen(FRAMEWORK_URL, timeout=60).read()
-    if hashlib.sha256(framework).hexdigest() != expected:
-        raise RuntimeError("Unexpected GameTest framework download")
-    # 26.x is unobfuscated, so the framework's annotation defaults need no repair.
-    (mods / FRAMEWORK).write_bytes(framework)
-    shutil.copy2(ROOT / "server/fabric/fabric-server-launch.jar", runtime / "fabric-server-launch.jar")
+    _require(expected == FRAMEWORK_SHA256, "GameTest framework pin differs from the pinned runtime")
+    # Reuse Gradle's cached copy or download via the shared HTTPS-only bounded resolver.
+    framework_src = framework_input(ROOT, allow_download=True, cache_dir=mods)
+    framework_dst = mods / FRAMEWORK
+    if framework_src.resolve() != framework_dst.resolve():
+        atomic_copy_verified(framework_src, framework_dst, FRAMEWORK_SHA256)
+    _require(not framework_dst.is_symlink() and bounded_digest(framework_dst) == FRAMEWORK_SHA256,
+             "Pinned GameTest framework failed SHA-256 verification")
+    atomic_copy_verified(ROOT / "server/fabric/fabric-server-launch.jar", runtime / "fabric-server-launch.jar",
+                         release_dependencies["fabric-server-launch.jar"])
     (runtime / "config/polymer").mkdir(parents=True, exist_ok=True)
     (runtime / "config/polymer/auto-host.json").write_text('{"enabled":false}')
     manifest = json.loads((ROOT / "java/src/gametest/resources/fabric.mod.json").read_text())
+    mod_id = manifest["id"]
     groups = test_groups(manifest)
     expected_count = expected_native_tests()
     (runtime / "results.xml").unlink(missing_ok=True)
     (runtime / "provenance.json").unlink(missing_ok=True)
     combined = ET.Element("testsuites")
     group_records = []
+    group_results = []
     with (runtime / "integration.log").open("w") as combined_log:
         for label, classes in groups:
             target = runtime
@@ -119,7 +199,7 @@ def main():
                 shutil.copytree(mods, target / "mods")
                 (target / "config/polymer").mkdir(parents=True, exist_ok=True)
                 (target / "config/polymer/auto-host.json").write_text('{"enabled":false}')
-            assert hashlib.sha256(test_mod.read_bytes()).hexdigest() == tested_test_sha, "Test jar changed between native groups"
+            _require(hashlib.sha256(test_mod.read_bytes()).hexdigest() == tested_test_sha, "Test jar changed between native groups")
             selected = target / "mods" / test_mod.name
             selected_test_jar(test_mod, selected, classes)
             selected_sha = hashlib.sha256(selected.read_bytes()).hexdigest()
@@ -127,52 +207,55 @@ def main():
             group_report.unlink(missing_ok=True)
             group_log = runtime / ("integration-" + label + ".log")
             with group_log.open("w") as log:
-                tmp = __import__("os").environ.get("GAMETEST_TMPDIR")
+                tmp = os.environ.get("GAMETEST_TMPDIR")
                 paced = label.startswith("exclusive-")
                 result = subprocess.run([args.java, "-Xmx2G", *(["-Djava.io.tmpdir=" + tmp] if tmp else []),
                     *(["-Dinfinity.gametest.paced=true"] if paced else []), "-Dfabric-api.gametest",
                     "-Dfabric-api.gametest.report-file=" + str(group_report), "-jar", "fabric-server-launch.jar", "nogui"],
                     cwd=target, stdout=log, stderr=subprocess.STDOUT, timeout=300)
-            assert all(hashlib.sha256((target / name).read_bytes()).hexdigest() == value
-                       for name, value in release_dependencies.items()), "Executed release dependencies changed during native group"
+            _require(all(hashlib.sha256((target / name).read_bytes()).hexdigest() == value
+                         for name, value in release_dependencies.items()), "Executed release dependencies changed during native group")
             combined_log.write(group_log.read_text()); combined_log.flush()
-            tree = ET.parse(group_report) if group_report.exists() else None
-            cases = list(tree.getroot().iter("testcase")) if tree is not None else []
-            expected_group = 1 + sum(len(re.findall(r"@GameTest\b", (ROOT / "java/src/gametest/java" /
-                (name.replace(".", "/") + ".java")).read_text())) for name in classes)
-            failures = [t.get("name") for t in cases if any(t.find(kind) is not None for kind in ("failure", "error", "skipped"))]
-            if result.returncode or len(cases) != expected_group or failures:
-                raise RuntimeError(f"Native group {label} failed: {len(cases)}/{expected_group} cases, {failures}; see {group_log}")
-            assert hashlib.sha256(selected.read_bytes()).hexdigest() == selected_sha, "Selected native test jar changed during its group"
-            group_records.append(dict(name=label, registered_classes=classes, native_tests=len(cases), pacing_ms=50 if paced else 0,
+            _require(group_report.exists(), f"Native group {label} did not produce a report; see {group_log}")
+            declared_group_ids = expected_case_ids(ROOT / "java/src", classes, mod_id=mod_id)
+            expected_group = 1 + len(declared_group_ids)
+            if result.returncode:
+                raise RuntimeError(f"Native group {label} exited {result.returncode}; see {group_log}")
+            observed = group_cases(group_report, expected_group, expected_names=declared_group_ids)
+            group_results.append(observed)
+            _require(hashlib.sha256(selected.read_bytes()).hexdigest() == selected_sha, "Selected native test jar changed during its group")
+            group_records.append(dict(name=label, registered_classes=classes, native_tests=expected_group, pacing_ms=50 if paced else 0,
                 report_sha256=hashlib.sha256(group_report.read_bytes()).hexdigest(), selected_test_sha256=selected_sha))
+            tree = ET.parse(group_report)
+            cases = list(tree.getroot().iter("testcase"))
             # Each independent world runs Vanilla's same baseline. Verify it every
             # time, then include it once in the aggregate instead of inflating coverage.
             if len(group_records) > 1:
-                baseline = [t for t in cases if t.get("name") == "minecraft:always_pass"]
-                assert len(baseline) == 1
+                baseline = [t for t in cases if t.get("name") == VANILLA]
+                _require(len(baseline) == 1, f"Expected exactly one vanilla baseline in group {label}")
                 for parent in tree.getroot().iter():
                     for child in list(parent):
                         if child is baseline[0]: parent.remove(child)
             combined.append(tree.getroot())
+    all_declared_ids = expected_case_ids(ROOT / "java/src", manifest["entrypoints"]["fabric-gametest"], mod_id=mod_id)
+    validate_total(group_results, expected_count, expected_names=all_declared_ids)
     report = runtime / "results.xml"
-    ET.ElementTree(combined).write(report, encoding="utf-8", xml_declaration=True)
-    tests = list(combined.iter("testcase"))
-    failures = [t.get("name") for t in tests if t.find("failure") is not None or t.find("error") is not None]
-    if len(tests) != expected_count or len({t.get("name") for t in tests}) != len(tests) or failures or any(t.find('skipped') is not None for t in tests):
-        raise RuntimeError(f"Native test failure: {len(tests)} tests, {failures}; see {runtime / 'integration.log'}")
+    report_bytes = ET.tostring(combined, encoding="utf-8", xml_declaration=True)
+    atomic_write_bytes(report, report_bytes)
+    verify_aggregate_report(report, ROOT)
     if (source_hashes() != checked_sources or runtime_inputs_manifest() != checked_runtime
         or hashlib.sha256((ROOT / "server/dependencies.lock.json").read_bytes()).hexdigest() != lock_hash
         or any(hashlib.sha256((ROOT / "server/fabric" / name).read_bytes()).hexdigest() != value for name, value in release_dependencies.items())
         or hashlib.sha256(release_mod.read_bytes()).hexdigest() != tested_mod_sha
         or hashlib.sha256(test_mod.read_bytes()).hexdigest() != tested_test_sha):
         raise RuntimeError("Source or mod changed during native checks; rerun validation")
-    (runtime / "provenance.json").write_text(json.dumps({"format": 1, "java_sources": checked_sources,
+    provenance_data = json.dumps({"format": 1, "java_sources": checked_sources,
         "mod_sha256": tested_mod_sha, "report_sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
-        "native_tests": len(tests), "test_groups": group_records, "runtime_inputs": checked_runtime,
+        "native_tests": expected_count, "test_groups": group_records, "runtime_inputs": checked_runtime,
         "dependency_lock_sha256": lock_hash, "release_dependencies": release_dependencies,
-        "test_mod_sha256": tested_test_sha}, indent=2) + "\n")
-    print(f"All {len(tests)} native tests passed with release dependencies.")
+        "test_mod_sha256": tested_test_sha}, indent=2) + "\n"
+    atomic_write_bytes(runtime / "provenance.json", provenance_data.encode("utf-8"))
+    print(f"All {expected_count} native tests passed with release dependencies.")
 
 
 if __name__ == "__main__":

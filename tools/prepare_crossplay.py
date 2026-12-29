@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import os
 import re
 from pathlib import Path
 import uuid
@@ -14,10 +13,13 @@ from combined_wing_resources import ATTACHABLE as COMBINED_ELYTRA, RENDERERS as 
 from runtime_dependencies import (
     LOCK_DOWNLOADS,
     MINECRAFT,
+    UPSTREAM_MODS,
+    UPSTREAM_MOD_SHAS,
     atomic_copy_verified,
     atomic_write_bytes,
     digest as bounded_digest,
     fabric_api_input as resolve_fabric_api,
+    require_contained_regular_path,
     runtime_mod_inputs,
     verify_lock,
 )
@@ -57,18 +59,29 @@ def _require(condition: bool, message: str) -> None:
 
 
 def prepare():
-    verify_odyssey()
-    server = ROOT / "server"
-    if (server / "launcher.lock").exists():
+    # Validate every mutation target and ancestor from ROOT before any side effect.
+    server = require_contained_regular_path(ROOT, "server")
+    mods = require_contained_regular_path(ROOT, "server/fabric/mods")
+    mod_dst = require_contained_regular_path(ROOT, f"server/fabric/mods/Infinity-Armor-{VERSION}.jar")
+    for entry in UPSTREAM_MODS:
+        require_contained_regular_path(ROOT, f"server/{entry['path']}")
+    pack = require_contained_regular_path(ROOT, "server/geyser/packs/Infinity_Armor_Crossplay.mcpack")
+    bridge = require_contained_regular_path(ROOT, "server/geyser/extensions/InfinityCreativeBridge.jar")
+    geyser_jar = require_contained_regular_path(ROOT, "server/geyser/Geyser-Standalone.jar")
+    credits_dst = require_contained_regular_path(ROOT, "server/TEXTURE_CREDITS.md")
+    lock_path = require_contained_regular_path(ROOT, "server/dependencies.lock.json")
+    start_mac = require_contained_regular_path(ROOT, "server/Start-Mac.command")
+    start_sh = require_contained_regular_path(ROOT, "server/start.sh")
+    launcher_lock = require_contained_regular_path(ROOT, "server/launcher.lock")
+
+    if launcher_lock.exists():
         raise RuntimeError("Stop the live server before installing a new mod build.")
-    mods = server / "fabric/mods"
-    mods.mkdir(parents=True, exist_ok=True)
-    runtime_mods = runtime_mod_inputs(ROOT, allow_download=True, cache_dir=mods)
-    # Only replace older builds of this same mod, not third-party mods.
-    for old in mods.glob("Infinity-Armor-*.jar"):
-        if old.name != f"Infinity-Armor-{VERSION}.jar":
-            old.unlink()
+
+    verify_odyssey()
+
+    # Validate candidate mod, creative bridge receipt, and resource pack before mutating server/.
     mod = ROOT / f"java/build/libs/Infinity-Armor-{VERSION}.jar"
+    _require(not mod.is_symlink() and mod.is_file(), f"Missing or symlinked built mod jar: {mod}")
     with zipfile.ZipFile(mod) as jar:
         manifest_mod = json.loads(jar.read("fabric.mod.json"))
         _require(manifest_mod["version"] == VERSION, f"Mod version mismatch: {manifest_mod['version']!r}")
@@ -81,17 +94,24 @@ def prepare():
             "Production mod jar must not bundle GameTests or net/minecraft classes",
         )
     mod_sha = bounded_digest(mod)
-    atomic_copy_verified(mod, mods / mod.name, mod_sha)
-    for filename, source_path in runtime_mods:
-        target = mods / filename
-        if source_path.resolve() != target.resolve():
-            atomic_copy_verified(source_path, target, bounded_digest(source_path))
-    pinned_mod_names = {mod.name, *(filename for filename, _ in runtime_mods)}
-    managed_prefixes = ("fabric-api-", "polymer-bundled-", "Floodgate-Fabric-", "floodgate-fabric-",
-                        "ViaFabric-", "ViaVersion-", "ViaBackwards-")
-    for old in sorted(mods.glob("*.jar")):
-        if old.name.startswith(managed_prefixes) and old.name not in pinned_mod_names:
-            old.unlink()
+
+    from build_creative_bridge import PIN, digest
+    receipt = json.loads((ROOT / "research/integration/creative-bridge/build.json").read_text())
+    expected_inputs = [ROOT / "geyser-extension/extension.yml", ROOT / "tools/build_creative_bridge.py", ROOT / "tools/runtime_dependencies.py",
+                       *sorted((ROOT / "geyser-extension/src/main/java").rglob("*.java"))]
+    _require(
+        receipt["geyser_sha256"] == PIN == digest(geyser_jar),
+        "Pinned Geyser standalone jar differs from creative bridge build receipt",
+    )
+    _require(
+        receipt["source_hashes"] == {p.relative_to(ROOT).as_posix(): digest(p) for p in expected_inputs},
+        "Creative bridge source changed; rebuild it before preparing",
+    )
+    bridge_sha = digest(bridge)
+    _require(
+        receipt["extension_sha256"] == bridge_sha,
+        "Creative bridge jar differs from its build receipt",
+    )
 
     resources = ROOT / "bedrock/resource_pack"
     files = {p.relative_to(resources).as_posix(): p.read_bytes() for p in resources.rglob("*") if p.is_file()}
@@ -133,7 +153,6 @@ def prepare():
     files["textures/terrain_texture.json"] = (json.dumps(terrain, indent=2) + "\n").encode()
     language = json.loads((ROOT / "java/src/main/resources/assets/convergence/lang/en_us.json").read_text())
     files["texts/en_US.lang"] += ("\n" + "\n".join(k + "=" + v for k, v in language.items()) + "\n").encode()
-    pack = server / "geyser/packs/Infinity_Armor_Crossplay.mcpack"
     pack_buffer = io.BytesIO()
     with zipfile.ZipFile(pack_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):
@@ -143,40 +162,53 @@ def prepare():
     pack_bytes = pack_buffer.getvalue()
     with zipfile.ZipFile(io.BytesIO(pack_bytes)) as check_zip:
         _require(check_zip.testzip() is None, "Generated Bedrock resource pack failed integrity check")
-    atomic_write_bytes(pack, pack_bytes)
-    atomic_copy_verified(ROOT / "TEXTURE_CREDITS.md", server / "TEXTURE_CREDITS.md")
-    for file in [server / "Start-Mac.command", server / "start.sh"]:
-        file.chmod(0o755)
-    lock_path = server / "dependencies.lock.json"
+
+    # Stage replacements and verify against pinned digests before pruning old jars.
+    mods.mkdir(parents=True, exist_ok=True)
+    mods = require_contained_regular_path(ROOT, "server/fabric/mods")
+    runtime_mods = runtime_mod_inputs(ROOT, allow_download=True, cache_dir=mods)
+    atomic_copy_verified(mod, mod_dst, mod_sha, root=ROOT)
+    _require(not mod_dst.is_symlink() and bounded_digest(mod_dst) == mod_sha, "Installed mod failed checksum verification")
+    for filename, source_path in runtime_mods:
+        expected_sha = UPSTREAM_MOD_SHAS[filename]
+        target = require_contained_regular_path(ROOT, f"server/fabric/mods/{filename}")
+        if source_path.resolve() != target.resolve():
+            atomic_copy_verified(source_path, target, expected_sha, root=ROOT)
+        _require(
+            not target.is_symlink() and bounded_digest(target) == expected_sha,
+            f"Installed upstream mod failed pin verification: {filename}",
+        )
+
+    # Prune superseded jars only after every replacement is verified on disk.
+    pinned_mod_names = {mod.name, *(filename for filename, _ in runtime_mods)}
+    managed_prefixes = ("fabric-api-", "polymer-bundled-", "Floodgate-Fabric-", "floodgate-fabric-",
+                        "ViaFabric-", "ViaVersion-", "ViaBackwards-")
+    for old in sorted(mods.glob("*.jar")):
+        if old.name.startswith("Infinity-Armor-") and old.name != mod.name:
+            checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
+            _require(not checked.is_symlink(), f"Refusing to unlink symlinked mod: {checked}")
+            checked.unlink()
+        elif old.name.startswith(managed_prefixes) and old.name not in pinned_mod_names:
+            checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
+            _require(not checked.is_symlink(), f"Refusing to unlink symlinked managed mod: {checked}")
+            checked.unlink()
+
+    atomic_write_bytes(pack, pack_bytes, root=ROOT)
+    atomic_copy_verified(ROOT / "TEXTURE_CREDITS.md", credits_dst, root=ROOT)
+    for file in (start_mac, start_sh):
+        checked_script = require_contained_regular_path(ROOT, file.relative_to(ROOT).as_posix())
+        _require(not checked_script.is_symlink(), f"Refusing to chmod symlinked launcher script: {checked_script}")
+        checked_script.chmod(0o755)
     lock = json.loads(lock_path.read_text())
-    # The adapter depends on the exact Geyser internals. Refuse stale or unbuilt
-    # source instead of packaging Creative entries that cannot become real gear.
-    bridge = server / "geyser/extensions/InfinityCreativeBridge.jar"
-    from build_creative_bridge import PIN, digest
-    receipt = json.loads((ROOT / "research/integration/creative-bridge/build.json").read_text())
-    expected_inputs = [ROOT / "geyser-extension/extension.yml", ROOT / "tools/build_creative_bridge.py", ROOT / "tools/runtime_dependencies.py",
-                       *sorted((ROOT / "geyser-extension/src/main/java").rglob("*.java"))]
-    _require(
-        receipt["geyser_sha256"] == PIN == digest(server / "geyser/Geyser-Standalone.jar"),
-        "Pinned Geyser standalone jar differs from creative bridge build receipt",
-    )
-    _require(
-        receipt["source_hashes"] == {p.relative_to(ROOT).as_posix(): digest(p) for p in expected_inputs},
-        "Creative bridge source changed; rebuild it before preparing",
-    )
-    _require(
-        receipt["extension_sha256"] == digest(bridge),
-        "Creative bridge jar differs from its build receipt",
-    )
     lock["version"] = VERSION
     lock["minecraft"] = MINECRAFT
     lock.pop("snapshot5", None)
     lock["downloads"] = [dict(entry) for entry in LOCK_DOWNLOADS]
     lock["creative_bridge"] = {key: receipt[key] for key in ("format_version", "geyser_sha256", "source_hashes", "extension_sha256")}
     lock["bundled"] = [{"path": str(p.relative_to(server)), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-        for p in [mods / mod.name, pack, bridge]]
+        for p in [mod_dst, pack, bridge]]
     verify_lock(lock, ROOT)
-    atomic_write_bytes(lock_path, (json.dumps(lock, indent=2) + "\n").encode("utf-8"))
+    atomic_write_bytes(lock_path, (json.dumps(lock, indent=2) + "\n").encode("utf-8"), root=ROOT)
     print("Prepared crossplay server artifacts and bundled file checksums.")
 
 

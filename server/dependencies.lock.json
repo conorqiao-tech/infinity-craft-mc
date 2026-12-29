@@ -52,7 +52,7 @@
     "geyser_sha256": "4bf5b58ff1b56508c1df0059f2954d31611305d7f7ca622cbb28bc578206c2be",
     "source_hashes": {
       "tools/build_creative_bridge.py": "4ae05f41739d9fa9332dc80a44fe352f7fab7e20e7c9986ff34d21051927426e",
-      "tools/runtime_dependencies.py": "7b54b1b7efc58a77fe287580a05228fa33b939feae0d3d30bcbeddf7d39d5733",
+      "tools/runtime_dependencies.py": "cfb2a4c7e41e560a4c40edcec1d17ff06b03b9b9892127277628a3626703da00",
       "geyser-extension/extension.yml": "bd9996c39e24863b6c103a869f0e5354ba79b77ec6abf4c32aa0319676a750a0",
       "geyser-extension/src/main/java/dev/infinityhub/geyser/Catalogue.java": "87eafbb0903b331c0c398557782329b83a9f1aa551abf1f0ccef2af8dfdb29ce",
       "geyser-extension/src/main/java/dev/infinityhub/geyser/CatalogueItem.java": "f8604c26dd42d4f9db0c32eda425f2716766ce82ab46e96099d26d58dafa9329",

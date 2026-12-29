@@ -89,6 +89,8 @@ UPSTREAM_MODS = (
     },
 )
 
+UPSTREAM_MOD_SHAS: dict[str, str] = {entry["filename"]: entry["sha256"] for entry in UPSTREAM_MODS}
+
 LOCK_DOWNLOADS = (
     {
         "path": f"fabric/{FABRIC_SERVER_LAUNCH}",
@@ -149,6 +151,17 @@ def require_regular_destination(destination: Path) -> None:
         raise ValueError("Refusing symbolic-link destination directory: " + str(destination.parent))
 
 
+def _check_destination(destination: Path, root: Path | None = None) -> Path:
+    if root is not None:
+        try:
+            relative = destination.relative_to(root).as_posix()
+        except ValueError as exc:
+            raise ValueError("Refusing destination outside base directory: " + str(destination)) from exc
+        return require_contained_regular_path(root, relative)
+    require_regular_destination(destination)
+    return destination
+
+
 def require_contained_regular_path(base: Path, relative: str) -> Path:
     if base.is_symlink():
         raise ValueError("Refusing symbolic-link base directory: " + str(base))
@@ -189,10 +202,16 @@ def digest(path: Path, limit: int = 256 * 1024 * 1024) -> str:
     return result.hexdigest()
 
 
-def atomic_write_bytes(destination: Path, data: bytes, *, mode: int = 0o644) -> Path:
-    require_regular_destination(destination)
+def atomic_write_bytes(
+    destination: Path,
+    data: bytes,
+    *,
+    mode: int = 0o644,
+    root: Path | None = None,
+) -> Path:
+    _check_destination(destination, root)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    require_regular_destination(destination)
+    _check_destination(destination, root)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -222,14 +241,15 @@ def atomic_copy_verified(
     *,
     mode: int = 0o644,
     limit: int = 256 * 1024 * 1024,
+    root: Path | None = None,
 ) -> Path:
     if source.is_symlink() or not source.is_file():
         raise ValueError("Refusing missing or symbolic-link source artifact: " + str(source))
     if expected_sha256 is not None and not SHA256_HEX.fullmatch(expected_sha256):
         raise ValueError("Invalid expected SHA-256 digest: " + expected_sha256)
-    require_regular_destination(destination)
+    _check_destination(destination, root)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    require_regular_destination(destination)
+    _check_destination(destination, root)
     tmp_path: Path | None = None
     try:
         hasher = hashlib.sha256()
@@ -274,14 +294,15 @@ def download_verified(
     *,
     limit: int = 256 * 1024 * 1024,
     opener: urllib.request.OpenerDirector | None = None,
+    root: Path | None = None,
 ) -> Path:
     if not isinstance(url, str) or not url.startswith("https://"):
         raise ValueError("Runtime dependency downloads must use HTTPS: " + repr(url))
     if not SHA256_HEX.fullmatch(expected_sha256):
         raise ValueError("Invalid expected SHA-256 digest: " + expected_sha256)
-    require_regular_destination(destination)
+    _check_destination(destination, root)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    require_regular_destination(destination)
+    _check_destination(destination, root)
     client = opener if opener is not None else urllib.request.build_opener(_HttpsOnlyRedirectHandler())
     tmp_path: Path | None = None
     try:
@@ -338,6 +359,7 @@ def resolve_artifact(
     gradle_glob: str | None = None,
     cache_dir: Path | None = None,
     allow_download: bool = True,
+    root: Path | None = None,
 ) -> Path:
     candidates: list[Path] = [Path(directory) / filename for directory in search_dirs]
     if gradle_glob:
@@ -352,7 +374,8 @@ def resolve_artifact(
             f"Missing verified {MINECRAFT} runtime artifact {filename} ({expected_sha256}) in offline mode"
         )
     target_dir = cache_dir if cache_dir is not None else (ROOT / "server/fabric/mods")
-    return download_verified(url, target_dir / filename, expected_sha256)
+    target_root = root if root is not None else (ROOT if cache_dir is None else None)
+    return download_verified(url, target_dir / filename, expected_sha256, root=target_root)
 
 
 def runtime_mod_inputs(
@@ -362,8 +385,28 @@ def runtime_mod_inputs(
     allow_download: bool = True,
     cache_dir: Path | None = None,
 ) -> list[tuple[str, Path]]:
-    dirs = (*search_dirs, root / "server/fabric/mods")
-    target = cache_dir if cache_dir is not None else (root / "server/fabric/mods")
+    mods_dir = require_contained_regular_path(root, "server/fabric/mods")
+    for entry in UPSTREAM_MODS:
+        require_contained_regular_path(root, f"server/{entry['path']}")
+    target_root: Path | None = None
+    if cache_dir is None:
+        target = mods_dir
+        target_root = root
+    else:
+        target = cache_dir
+        try:
+            rel_cache = target.relative_to(root).as_posix()
+        except ValueError:
+            if target.is_symlink():
+                raise ValueError("Refusing symbolic-link cache directory: " + str(target))
+            for entry in UPSTREAM_MODS:
+                require_regular_destination(target / entry["filename"])
+        else:
+            require_contained_regular_path(root, rel_cache)
+            target_root = root
+            for entry in UPSTREAM_MODS:
+                require_contained_regular_path(root, f"{rel_cache}/{entry['filename']}")
+    dirs = (*search_dirs, mods_dir)
     resolved: list[tuple[str, Path]] = []
     for entry in UPSTREAM_MODS:
         path = resolve_artifact(
@@ -374,6 +417,7 @@ def runtime_mod_inputs(
             gradle_glob=entry["gradle_glob"],
             cache_dir=target,
             allow_download=allow_download,
+            root=target_root,
         )
         resolved.append((entry["filename"], path))
     return resolved
@@ -429,7 +473,7 @@ def stage_downloads(root: Path = ROOT, *, allow_download: bool = True) -> dict[s
     staged: dict[str, str] = {}
     for entry in LOCK_DOWNLOADS:
         destination = require_contained_regular_path(server, entry["path"])
-        if destination.is_file() and digest(destination) == entry["sha256"]:
+        if not destination.is_symlink() and destination.is_file() and digest(destination) == entry["sha256"]:
             staged[entry["path"]] = entry["sha256"]
             continue
         source = resolve_artifact(
@@ -440,9 +484,10 @@ def stage_downloads(root: Path = ROOT, *, allow_download: bool = True) -> dict[s
             gradle_glob=gradle_globs.get(entry["path"]),
             cache_dir=destination.parent,
             allow_download=allow_download,
+            root=root,
         )
         if source.resolve() != destination.resolve():
-            atomic_copy_verified(source, destination, entry["sha256"])
+            atomic_copy_verified(source, destination, entry["sha256"], root=root)
         elif destination.is_symlink() or digest(destination) != entry["sha256"]:
             raise RuntimeError("Staged artifact failed symlink or SHA-256 verification: " + entry["path"])
         staged[entry["path"]] = entry["sha256"]

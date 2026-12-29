@@ -10,6 +10,7 @@ import runpy
 import shutil
 import xml.etree.ElementTree as ET
 import zipfile
+from check_crossplay import verify_aggregate_report
 from generate_odyssey_assets import verify as verify_odyssey
 from prepare_crossplay import ROOT, VERSION, expected_native_tests
 from release_python_tests import verify_receipt as verify_launcher_receipt
@@ -348,10 +349,10 @@ def main():
     verify_odyssey()
     runpy.run_path(str(ROOT / "artwork/relic44/validate.py"), run_name="__main__")
     report = ROOT / "research/integration/results.xml"
+    observed_cases = verify_aggregate_report(report, ROOT)
     tests = list(ET.parse(report).getroot().iter("testcase"))
     _require(
-        len(tests) == expected_native_tests()
-        and all(t.find("failure") is None and t.find("error") is None and t.find("skipped") is None for t in tests),
+        len(observed_cases) + 1 == expected_native_tests() and len(tests) == expected_native_tests(),
         "Native GameTest report must pass every declared test without failures, errors, or skips",
     )
     _require(

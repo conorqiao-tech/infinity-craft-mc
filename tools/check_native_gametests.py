@@ -13,73 +13,23 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from benchmark_helpers import copy_cached_runtime, runtime_inputs
-from check_crossplay import selected_test_jar, test_groups
+from check_crossplay import (
+    GAMETEST_METHOD_RE,
+    VANILLA,
+    expected_case_ids,
+    group_cases,
+    selected_test_jar,
+    test_groups,
+    validate_total,
+)
 from prepare_crossplay import VERSION, expected_native_tests
 from runtime_dependencies import FRAMEWORK, FRAMEWORK_SHA256, runtime_mod_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
-VANILLA = "minecraft:always_pass"
-GAMETEST_METHOD_RE = re.compile(
-    r"@GameTest(?:\([^)]*\))?\s+(?:(?:public|protected|private|static|final)\s+)*void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("
-)
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def expected_case_ids(source_root, classes, mod_id="convergence_tests"):
-    """Compute exact Fabric GameTest XML case identifiers declared in Java sources."""
-    expected = set()
-    for class_name in classes:
-        java_file = source_root / "gametest/java" / (class_name.replace(".", "/") + ".java")
-        text = java_file.read_text(encoding="utf-8")
-        raw_count = len(re.findall(r"@GameTest\b", text))
-        methods = GAMETEST_METHOD_RE.findall(text)
-        if len(methods) != raw_count:
-            raise ValueError(f"Could not parse every @GameTest method in {class_name}: {len(methods)} != {raw_count}")
-        simple = class_name.rsplit(".", 1)[-1]
-        for method in methods:
-            snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", f"{simple}_{method}").lower()
-            identifier = f"{mod_id}:{snake}"
-            if identifier in expected:
-                raise ValueError(f"Duplicate declared GameTest identifier: {identifier}")
-            expected.add(identifier)
-    return expected
-
-
-def group_cases(report, expected, expected_names=None):
-    cases = list(ET.parse(report).getroot().iter("testcase"))
-    names = [case.get("name") for case in cases]
-    failed = [case.get("name") for case in cases
-              if any(case.find(kind) is not None for kind in ("failure", "error", "skipped"))]
-    if (len(cases) != expected or names.count(VANILLA) != 1 or None in names
-            or len(set(names)) != len(names) or failed):
-        raise ValueError(f"Expected {expected} unique passing cases with a vanilla control; "
-                         f"found {len(cases)}, failing or skipped: {failed}")
-    observed = [name for name in names if name != VANILLA]
-    if expected_names is not None:
-        expected_set = set(expected_names)
-        if set(observed) != expected_set:
-            missing = sorted(expected_set - set(observed))
-            unexpected = sorted(set(observed) - expected_set)
-            raise ValueError(
-                f"Observed GameTest case IDs differ from declared cases (missing={missing[:5]}, unexpected={unexpected[:5]})"
-            )
-    return observed
-
-
-def validate_total(groups, expected, expected_names=None):
-    names = [name for group in groups for name in group]
-    if len(names) + 1 != expected or len(set(names)) != len(names):
-        raise ValueError(f"Expected {expected} unique cases including one vanilla control")
-    if expected_names is not None and set(names) != set(expected_names):
-        missing = sorted(set(expected_names) - set(names))
-        unexpected = sorted(set(names) - set(expected_names))
-        raise ValueError(
-            f"Aggregated GameTest case IDs differ from declared suite (missing={missing[:5]}, unexpected={unexpected[:5]})"
-        )
-    return len(names) + 1
 
 
 def main():

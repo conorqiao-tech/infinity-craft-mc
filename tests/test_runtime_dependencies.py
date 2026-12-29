@@ -8,10 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import check_crossplay
+import prepare_crossplay
 import runtime_dependencies as pins
 
 
@@ -160,32 +163,104 @@ class RuntimeDependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symbolic-link"):
                 pins.stage_downloads(fake_root, allow_download=False)
 
+    def test_prepare_refuses_linked_ancestor_before_any_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            outside = temp / "outside"
+            outside_mods = outside / "mods"
+            outside_mods.mkdir(parents=True)
+            sentinel_old = outside_mods / "Infinity-Armor-0.0.1.jar"
+            sentinel_via = outside_mods / "ViaFabric-old.jar"
+            sentinel_old.write_bytes(b"keep-old-mod")
+            sentinel_via.write_bytes(b"keep-old-via")
+
+            fake_root = temp / "checkout"
+            (fake_root / "server").mkdir(parents=True)
+            (fake_root / "server/fabric").symlink_to(outside)
+
+            with patch.object(prepare_crossplay, "ROOT", fake_root):
+                with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                    prepare_crossplay.prepare()
+
+            self.assertEqual(sentinel_old.read_bytes(), b"keep-old-mod")
+            self.assertEqual(sentinel_via.read_bytes(), b"keep-old-via")
+            self.assertEqual(sorted(p.name for p in outside_mods.iterdir()), [
+                "Infinity-Armor-0.0.1.jar",
+                "ViaFabric-old.jar",
+            ])
+
+    def test_runtime_mod_inputs_refuses_linked_ancestor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            outside = temp / "outside"
+            (outside / "mods").mkdir(parents=True)
+            fake_root = temp / "checkout"
+            (fake_root / "server").mkdir(parents=True)
+            (fake_root / "server/fabric").symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                pins.runtime_mod_inputs(fake_root, allow_download=False)
+
+    def test_check_crossplay_rejects_same_count_wrong_case_id(self):
+        manifest = json.loads((ROOT / "java/src/gametest/resources/fabric.mod.json").read_text(encoding="utf-8"))
+        declared = sorted(check_crossplay.expected_case_ids(
+            ROOT / "java/src",
+            manifest["entrypoints"]["fabric-gametest"],
+            mod_id=manifest["id"],
+        ))
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            good_xml = temp / "good.xml"
+            good_body = "".join(f'<testcase name="{name}"/>' for name in ["minecraft:always_pass", *declared])
+            good_xml.write_text(f"<testsuites><testsuite>{good_body}</testsuite></testsuites>", encoding="utf-8")
+            self.assertEqual(len(check_crossplay.verify_aggregate_report(good_xml, ROOT)), len(declared))
+
+            bad_ids = ["convergence_tests:substituted_fake_case", *declared[1:]]
+            self.assertEqual(len(bad_ids), len(declared))
+            bad_xml = temp / "bad.xml"
+            bad_body = "".join(f'<testcase name="{name}"/>' for name in ["minecraft:always_pass", *bad_ids])
+            bad_xml.write_text(f"<testsuites><testsuite>{bad_body}</testsuite></testsuites>", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "differ from declared cases"):
+                check_crossplay.verify_aggregate_report(bad_xml, ROOT)
+
     def test_release_checks_survive_optimized_python_mode(self):
-        code = "\n".join([
-            "import sys",
-            "sys.path.insert(0, 'tools')",
-            "import package_crossplay, prepare_crossplay, runtime_dependencies",
-            "if __debug__:",
-            "    raise SystemExit('EXPECTED_OPTIMIZED_MODE')",
-            "try:",
-            "    package_crossplay._require(False, 'boom')",
-            "    raise SystemExit('FAILED_TO_RAISE')",
-            "except RuntimeError:",
-            "    pass",
-            "try:",
-            "    prepare_crossplay._require(False, 'boom')",
-            "    raise SystemExit('PREPARE_FAILED_TO_RAISE')",
-            "except RuntimeError:",
-            "    pass",
-            "try:",
-            "    runtime_dependencies.verify_lock({'minecraft': '26.4.1', 'version': '2.13.0-explore.52', 'downloads': [], 'bundled': []})",
-            "    raise SystemExit('LOCK_FAILED_TO_RAISE')",
-            "except ValueError:",
-            "    pass",
-            "print('OPTIMIZED_OK')",
-        ])
-        run = subprocess.run([sys.executable, "-O", "-c", code], cwd=ROOT, text=True, capture_output=True, check=True)
-        self.assertIn("OPTIMIZED_OK", run.stdout)
+        manifest = json.loads((ROOT / "java/src/gametest/resources/fabric.mod.json").read_text(encoding="utf-8"))
+        declared = sorted(check_crossplay.expected_case_ids(
+            ROOT / "java/src",
+            manifest["entrypoints"]["fabric-gametest"],
+            mod_id=manifest["id"],
+        ))
+        with tempfile.TemporaryDirectory() as directory:
+            bad_xml = Path(directory) / "bad.xml"
+            bad_ids = ["convergence_tests:substituted_fake_case", *declared[1:]]
+            bad_body = "".join(f'<testcase name="{name}"/>' for name in ["minecraft:always_pass", *bad_ids])
+            bad_xml.write_text(f"<testsuites><testsuite>{bad_body}</testsuite></testsuites>", encoding="utf-8")
+            code = "\n".join([
+                "import sys",
+                "from pathlib import Path",
+                "sys.path.insert(0, 'tools')",
+                "import check_crossplay, package_crossplay, prepare_crossplay, runtime_dependencies",
+                "if __debug__:",
+                "    raise SystemExit('EXPECTED_OPTIMIZED_MODE')",
+                "for mod, name in ((check_crossplay, 'CHECK'), (package_crossplay, 'PACKAGE'), (prepare_crossplay, 'PREPARE')):",
+                "    try:",
+                "        mod._require(False, 'boom')",
+                "        raise SystemExit(name + '_FAILED_TO_RAISE')",
+                "    except RuntimeError:",
+                "        pass",
+                "try:",
+                "    runtime_dependencies.verify_lock({'minecraft': '26.4.1', 'version': '2.13.0-explore.52', 'downloads': [], 'bundled': []})",
+                "    raise SystemExit('LOCK_FAILED_TO_RAISE')",
+                "except ValueError:",
+                "    pass",
+                "try:",
+                f"    check_crossplay.verify_aggregate_report(Path({str(bad_xml)!r}), Path.cwd())",
+                "    raise SystemExit('ID_FAILED_TO_RAISE')",
+                "except ValueError:",
+                "    pass",
+                "print('OPTIMIZED_OK')",
+            ])
+            run = subprocess.run([sys.executable, "-O", "-c", code], cwd=ROOT, text=True, capture_output=True, check=True)
+            self.assertIn("OPTIMIZED_OK", run.stdout)
 
     def test_checked_in_lock_and_framework_pin_match_26_4_1(self):
         lock = json.loads((ROOT / "server/dependencies.lock.json").read_text(encoding="utf-8"))
