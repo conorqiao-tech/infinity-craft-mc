@@ -14,6 +14,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import check_crossplay
+import benchmark_helpers
 import prepare_crossplay
 import runtime_dependencies as pins
 
@@ -213,6 +214,51 @@ class RuntimeDependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symbolic-link"):
                 check_crossplay.clean_disposable_runtime(root_two, ["default", "exclusive-0"])
             self.assertEqual(jar_sentinel.read_bytes(), b"keep-jar")
+
+    def test_check_crossplay_refuses_linked_group_launcher_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            external_sentinel = temp / "external-launcher.jar"
+            external_sentinel.write_bytes(b"keep-external-launcher")
+            fake_root = temp / "checkout"
+            group_dir = fake_root / "research/integration-exclusive-0"
+            (group_dir / "world").mkdir(parents=True)
+            world_sentinel = group_dir / "world/level.dat"
+            world_sentinel.write_bytes(b"keep-group-world")
+            group_launcher = group_dir / "fabric-server-launch.jar"
+            group_launcher.symlink_to(external_sentinel)
+
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                check_crossplay.validate_disposable_runtime(fake_root, ["default", "exclusive-0"])
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                check_crossplay.clean_disposable_runtime(fake_root, ["default", "exclusive-0"])
+            self.assertEqual(external_sentinel.read_bytes(), b"keep-external-launcher")
+            self.assertEqual(world_sentinel.read_bytes(), b"keep-group-world")
+
+            source_runtime = temp / "source_runtime"
+            source_runtime.mkdir()
+            (source_runtime / "fabric-server-launch.jar").write_bytes(b"new-launcher")
+            with self.assertRaisesRegex(ValueError, "symbolic-link"):
+                benchmark_helpers.copy_cached_runtime(source_runtime, group_dir, root=fake_root)
+            self.assertEqual(external_sentinel.read_bytes(), b"keep-external-launcher")
+
+    def test_prepare_preserves_lock_and_old_jars_when_last_prune_candidate_is_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_root = Path(directory) / "checkout"
+            mods = fake_root / "server/fabric/mods"
+            mods.mkdir(parents=True)
+            old_mod = mods / "Infinity-Armor-0.0.1.jar"
+            old_mod.write_bytes(b"old-mod")
+            bad_dir = mods / "ViaVersion-old.jar"
+            bad_dir.mkdir()
+            lock_path = fake_root / "server/dependencies.lock.json"
+            lock_path.write_text('{"keep": true}\n', encoding="utf-8")
+            with patch.object(prepare_crossplay, "ROOT", fake_root):
+                with self.assertRaisesRegex(ValueError, "non-regular"):
+                    prepare_crossplay.prepare()
+            self.assertEqual(old_mod.read_bytes(), b"old-mod")
+            self.assertEqual(lock_path.read_text(encoding="utf-8"), '{"keep": true}\n')
+            self.assertTrue(bad_dir.is_dir())
 
     def test_prepare_preserves_old_jars_on_malformed_lock(self):
         with tempfile.TemporaryDirectory() as directory:

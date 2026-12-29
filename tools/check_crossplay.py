@@ -2,6 +2,7 @@
 """Run native GameTests with the exact release server mods, in an isolated test folder."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,8 @@ from prepare_crossplay import VERSION, expected_native_tests
 from runtime_dependencies import (
     FRAMEWORK,
     FRAMEWORK_SHA256,
+    LOADER,
+    MINECRAFT,
     atomic_copy_verified,
     atomic_write_bytes,
     digest as bounded_digest,
@@ -114,8 +117,9 @@ def test_groups(manifest):
     return shared + [("exclusive-" + str(i), [name]) for i, name in enumerate(exclusive)]
 
 
-def selected_test_jar(source, destination, classes):
-    with zipfile.ZipFile(source) as original, zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as result:
+def selected_test_jar(source, destination, classes, *, root=None):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as result:
         for item in original.infolist():
             data = original.read(item.filename)
             if item.filename == "fabric.mod.json":
@@ -123,6 +127,7 @@ def selected_test_jar(source, destination, classes):
                 manifest["entrypoints"]["fabric-gametest"] = classes
                 data = json.dumps(manifest, indent=2).encode()
             result.writestr(item, data)
+    atomic_write_bytes(destination, buffer.getvalue(), root=root)
 
 
 def validate_disposable_runtime(root, labels):
@@ -147,15 +152,29 @@ def validate_disposable_runtime(root, labels):
     if mods.is_dir():
         for jar in sorted(mods.glob("*.jar")):
             checked = require_contained_regular_path(root, f"research/integration/mods/{jar.name}")
-            if checked.is_symlink():
-                raise ValueError("Refusing symbolic-link disposable jar: " + str(checked))
+            if checked.is_symlink() or not checked.is_file():
+                raise ValueError("Refusing symbolic-link or non-regular disposable jar: " + str(checked))
     for label in labels:
         require_contained_regular_path(root, f"research/integration/results-{label}.xml")
         require_contained_regular_path(root, f"research/integration/integration-{label}.log")
         if label != "default":
             base = f"research/integration-{label}"
-            for suffix in ("", "/world", "/libraries", "/versions", "/.fabric", "/.fabric/server",
-                           "/mods", "/config", "/config/polymer", "/config/polymer/auto-host.json"):
+            for suffix in (
+                "",
+                "/fabric-server-launch.jar",
+                "/world",
+                "/libraries",
+                "/versions",
+                "/.fabric",
+                "/.fabric/server",
+                f"/.fabric/server/{MINECRAFT}-server.jar",
+                f"/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
+                "/mods",
+                f"/mods/Infinity-Armor-{VERSION}-gametest.jar",
+                "/config",
+                "/config/polymer",
+                "/config/polymer/auto-host.json",
+            ):
                 require_contained_regular_path(root, base + suffix)
 
 
@@ -164,8 +183,8 @@ def clean_disposable_runtime(root, labels):
     validate_disposable_runtime(root, labels)
     world = require_contained_regular_path(root, "research/integration/world")
     if world.exists():
-        if world.is_symlink():
-            raise ValueError("Refusing symbolic-link disposable world: " + str(world))
+        if world.is_symlink() or not world.is_dir():
+            raise ValueError("Refusing symbolic-link or non-directory disposable world: " + str(world))
         shutil.rmtree(world)
     mods = require_contained_regular_path(root, "research/integration/mods")
     mods.mkdir(parents=True, exist_ok=True)
@@ -173,12 +192,12 @@ def clean_disposable_runtime(root, labels):
     jars = []
     for jar in sorted(mods.glob("*.jar")):
         checked = require_contained_regular_path(root, f"research/integration/mods/{jar.name}")
-        if checked.is_symlink():
-            raise ValueError("Refusing symbolic-link disposable jar: " + str(checked))
+        if checked.is_symlink() or not checked.is_file():
+            raise ValueError("Refusing symbolic-link or non-regular disposable jar: " + str(checked))
         jars.append(checked)
     for checked in jars:
-        if checked.is_symlink():
-            raise ValueError("Refusing symbolic-link disposable jar: " + str(checked))
+        if checked.is_symlink() or not checked.is_file():
+            raise ValueError("Refusing symbolic-link or non-regular disposable jar: " + str(checked))
         checked.unlink()
     return require_contained_regular_path(root, "research/integration"), mods
 
@@ -260,15 +279,21 @@ def main():
                 ]
                 for rm_path in rm_targets:
                     if rm_path.exists():
-                        _require(not rm_path.is_symlink(), f"Refusing symbolic-link disposable path: {rm_path}")
+                        _require(not rm_path.is_symlink() and rm_path.is_dir(), f"Refusing symbolic-link or non-directory disposable path: {rm_path}")
                         shutil.rmtree(rm_path)
-                copy_cached_runtime(runtime, target)
+                for suffix in (
+                    "/fabric-server-launch.jar",
+                    f"/.fabric/server/{MINECRAFT}-server.jar",
+                    f"/.fabric/server/fabric-loader-server-{LOADER}-minecraft-{MINECRAFT}.jar",
+                ):
+                    require_contained_regular_path(ROOT, base + suffix)
+                copy_cached_runtime(runtime, target, root=ROOT)
                 shutil.copytree(mods, require_contained_regular_path(ROOT, f"{base}/mods"))
                 group_auto_host = require_contained_regular_path(ROOT, f"{base}/config/polymer/auto-host.json")
                 atomic_write_bytes(group_auto_host, b'{"enabled":false}', root=ROOT)
             _require(hashlib.sha256(test_mod.read_bytes()).hexdigest() == tested_test_sha, "Test jar changed between native groups")
             selected = require_contained_regular_path(ROOT, f"research/integration/mods/{test_mod.name}" if label == "default" else f"research/integration-{label}/mods/{test_mod.name}")
-            selected_test_jar(test_mod, selected, classes)
+            selected_test_jar(test_mod, selected, classes, root=ROOT)
             selected_sha = hashlib.sha256(selected.read_bytes()).hexdigest()
             group_report = require_contained_regular_path(ROOT, f"research/integration/results-{label}.xml")
             group_report.unlink(missing_ok=True)

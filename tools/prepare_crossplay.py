@@ -93,11 +93,16 @@ def prepare():
             if is_old_mod or is_old_managed:
                 checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
                 _require(not checked.is_symlink(), f"Refusing to prune symlinked mod: {checked}")
+                if not checked.is_file():
+                    raise ValueError(f"Refusing non-regular file prune candidate: {checked}")
                 prune_candidates.append(checked)
 
     verify_odyssey()
 
-    # Validate candidate mod, creative bridge receipt, and resource pack before mutating server/.
+    # Validate candidate mod, scripts, creative bridge receipt, and resource pack before mutating server/.
+    for script_path in (start_mac, start_sh):
+        if script_path.is_symlink() or not script_path.is_file():
+            raise ValueError(f"Missing, symlinked, or non-regular launcher script: {script_path}")
     mod = ROOT / f"java/build/libs/{mod_name}"
     _require(not mod.is_symlink() and mod.is_file(), f"Missing or symlinked built mod jar: {mod}")
     with zipfile.ZipFile(mod) as jar:
@@ -217,7 +222,8 @@ def prepare():
     # Prune validated superseded jars only after replacements and lock are safely published.
     for old in prune_candidates:
         checked = require_contained_regular_path(ROOT, f"server/fabric/mods/{old.name}")
-        _require(not checked.is_symlink(), f"Refusing to unlink symlinked mod: {checked}")
+        if checked.exists() and (checked.is_symlink() or not checked.is_file()):
+            raise ValueError(f"Refusing to unlink symbolic-link or non-regular mod: {checked}")
         checked.unlink(missing_ok=True)
     print("Prepared crossplay server artifacts and bundled file checksums.")
 
