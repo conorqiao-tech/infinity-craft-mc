@@ -2,20 +2,9 @@ package dev.convergence;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.viaversion.viaversion.api.Via;
-import com.viaversion.viaversion.api.protocol.packet.Direction;
-import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
-import com.viaversion.viaversion.api.protocol.packet.State;
-import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
-import com.viaversion.viaversion.connection.UserConnectionImpl;
-import com.viaversion.viaversion.protocol.ProtocolPipelineImpl;
-import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ServerboundPackets26_1;
-import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
-import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ServerboundPackets26_3;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
-import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -29,6 +18,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -38,7 +28,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
-import net.minecraft.network.protocol.game.ClientboundPlayerAbilitiesPacket;
+import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
@@ -54,6 +44,10 @@ import net.minecraft.world.level.storage.TagValueInput;
  * this class never calls a Creative listener or a Polymer restoration utility.
  */
 public class CreativeBridgePersistenceGameTests {
+    static final String EXPECTED_MINECRAFT = "26.4.1";
+    static final int EXPECTED_PROTOCOL = 779;
+    static final String TRANSPORT_MODE = "direct_native_26_4_1";
+
     @GameTest(maxTicks=1200)
     public void actualInboundCreativeSelectionsSurviveNativeDiskAndSavedReconnect(GameTestHelper c) {
         NativeSessionFixture.startSerialized(c,()->new Scenario(c));
@@ -69,10 +63,7 @@ public class CreativeBridgePersistenceGameTests {
         final HashSet<String> canonicalPaths=new HashSet<>();
         final HashSet<String> persistedPaths=new HashSet<>();
         final int expectedDistinct,expectedHotbar,expectedBatches;
-        Snapshot5ViaFixture protocol;
         Joined owner,observer;
-        EmbeddedChannel viaChannel;
-        UserConnectionImpl via;
         byte[] observerBefore;
         ItemStack expectedInbound;
         int observed,hotbarCases,diskCases,rejoinCases,saveBatches,rejoins,variantInputs;
@@ -80,6 +71,8 @@ public class CreativeBridgePersistenceGameTests {
 
         Scenario(GameTestHelper c) {
             super(c);
+            c.assertValueEqual(SharedConstants.getCurrentVersion().id(),EXPECTED_MINECRAFT,"The persistence proof boots exact Minecraft 26.4.1");
+            c.assertValueEqual(SharedConstants.getCurrentVersion().protocolVersion(),EXPECTED_PROTOCOL,"Native protocol is exact 26.4.1 (779)");
             captureBytes=read(required("infinity.creative.capture"));
             catalogueBytes=read(required("infinity.creative.catalogue"));
             capture=parse(captureBytes);
@@ -93,7 +86,7 @@ public class CreativeBridgePersistenceGameTests {
             c.assertValueEqual(byPath(c,actual),byPath(c,expected),"All native catalogue entry fields match, independent of iteration order");
             c.assertValueEqual(exactInt(capture,"items"),Convergence.ITEMS.size(),"Capture covers the current canonical set");
             var registries=capture.getAsJsonObject("protocols");
-            c.assertValueEqual(registries.keySet(),Set.of("1001","2168","2193"),"Every pinned Bedrock registry is independently required");
+            c.assertValueEqual(registries.keySet(),Set.of("2168","2193","2225","2259"),"Every pinned Bedrock registry is independently required");
             for(var bedrock:registries.keySet())c.assertValueEqual(exactInt(registries,bedrock),Convergence.ITEMS.size(),"Every pinned registry covers the canonical catalogue");
             int countCases=0;
             for(var entry:Convergence.ITEMS.entrySet()) {
@@ -189,10 +182,6 @@ public class CreativeBridgePersistenceGameTests {
         }
 
         void attachActualIngress() {
-            if(viaChannel!=null)viaChannel.finishAndReleaseAll();
-            viaChannel=new EmbeddedChannel();via=new UserConnectionImpl(viaChannel,false);
-            var info=via.getProtocolInfo();info.setUuid(owner.player.getUUID());
-            protocol=new Snapshot5ViaFixture(c,via);abilities();
             owner.wire.channel.pipeline().addBefore("packet_handler","observe_canonical_creative",new ChannelInboundHandlerAdapter() {
                 @Override public void channelRead(ChannelHandlerContext context,Object value) throws Exception {
                     if(value instanceof ServerboundSetCreativeModeSlotPacket packet) {
@@ -206,15 +195,13 @@ public class CreativeBridgePersistenceGameTests {
             });
         }
 
-        void abilities() {
+        static int nativeCreativePacketId(ServerPlayer player) {
             var bytes=Unpooled.buffer();
             try {
-                var wrapper=Snapshot5ViaFixture.nativeAbilities(owner.player,via,bytes);
-                protocol.transform(Direction.CLIENTBOUND,State.PLAY,wrapper);
-                c.assertFalse(wrapper.isCancelled(),"Pinned Via accepts actual native abilities");
-                c.assertTrue(protocol.canInstaBuild(),"Actual native abilities authorize the Via Creative session");
-            }catch(Exception error){throw new IllegalStateException("Actual native abilities translation failed",error);}
-            finally{bytes.release();}
+                GameProtocols.SERVERBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(player.registryAccess()),player.connection)
+                    .codec().encode(bytes,new ServerboundSetCreativeModeSlotPacket((short)36,ItemStack.EMPTY));
+                return VarInt.read(bytes);
+            } finally {bytes.release();}
         }
 
         ItemStack admit(JsonObject sample) {
@@ -222,24 +209,24 @@ public class CreativeBridgePersistenceGameTests {
             c.assertTrue(owner.player.containerMenu==owner.player.inventoryMenu&&owner.player.containerMenu.getCarried().isEmpty(),"Framed Creative selection has no open-container/cursor ambiguity");
             c.assertTrue(owner.wire.connection.isConnected()&&server.getPlayerList().getPlayer(owner.player.getUUID())==owner.player,"Framed input uses the exact current native session");
             expectedInbound=Convergence.ITEMS.get("convergence:"+path).getDefaultInstance().copyWithCount(count);
-            var input=Unpooled.wrappedBuffer(Base64.getDecoder().decode(sample.get("payload_base64").getAsString()));
-            var translated=Unpooled.buffer();
+            byte[] payload=Base64.getDecoder().decode(sample.get("payload_base64").getAsString());
+            var wirePacket=Unpooled.buffer();
             try {
-                var wrapper=PacketWrapper.create(ServerboundPackets26_1.SET_CREATIVE_MODE_SLOT,input,via);
-                protocol.transform(Direction.SERVERBOUND,State.PLAY,wrapper);
-                c.assertFalse(wrapper.isCancelled(),"Actual ViaBackwards preserves the accepted Creative input");wrapper.writeToBuffer(translated);
+                int packetId=nativeCreativePacketId(owner.player);
+                VarInt.write(wirePacket,packetId);
+                wirePacket.writeBytes(payload);
                 // This unscoped decode proves the wire still contains its vanilla base.
                 // The native pipeline below must independently restore it using the actual receiving connection context.
-                var verify=new RegistryFriendlyByteBuf(translated.duplicate(),owner.player.registryAccess());
-                c.assertValueEqual(verify.readVarInt(),Snapshot5ViaFixture.nativeCreativePacketId(owner.player),"Via emits the actual native Creative packet ID");
+                var verify=new RegistryFriendlyByteBuf(wirePacket.duplicate(),owner.player.registryAccess());
+                c.assertValueEqual(verify.readVarInt(),packetId,"Framed packet carries exact native 26.4.1 Creative packet ID");
                 var wire=ServerboundSetCreativeModeSlotPacket.STREAM_CODEC.decode(verify).itemStack();
-                c.assertFalse(verify.isReadable(),"Actual native codec consumes every translated component byte");
+                c.assertFalse(verify.isReadable(),"Actual native 26.4.1 codec consumes every captured component byte");
                 c.assertTrue(wire.is(CrossplaySupport.BASES.get(path)),"Pre-context native decode still contains the actual vanilla wire base");
-                c.assertValueEqual(wire.getCount(),count,"Via preserves the exact captured count");
+                c.assertValueEqual(wire.getCount(),count,"Capture preserves the exact count");
                 var identity=wire.get(DataComponents.CUSTOM_DATA).copyTag().getCompoundOrEmpty("$polymer:stack");
-                c.assertValueEqual(identity.getStringOr("id",""),"convergence:"+path,"Via preserves the exact trusted Polymer identity");
+                c.assertValueEqual(identity.getStringOr("id",""),"convergence:"+path,"Capture preserves the exact trusted Polymer identity");
                 int before=observed;var frame=Unpooled.buffer();
-                VarInt.write(frame,translated.readableBytes());frame.writeBytes(translated,translated.readerIndex(),translated.readableBytes());
+                VarInt.write(frame,wirePacket.readableBytes());frame.writeBytes(wirePacket,wirePacket.readerIndex(),wirePacket.readableBytes());
                 owner.wire.channel.writeInbound(frame);owner.wire.channel.runPendingTasks();owner.wire.channel.checkException();owner.drain();
                 c.assertValueEqual(observed,before+1,"Actual framed native inbound decoding observes exactly one canonical Creative packet");
                 var granted=owner.player.getInventory().getItem(0);
@@ -248,7 +235,7 @@ public class CreativeBridgePersistenceGameTests {
                 c.assertValueEqual(granted.get(DataComponents.ITEM_NAME).getString(),GearNames.label(path),"Granted default item has its readable canonical name");
                 return granted;
             }catch(Exception error){throw new IllegalStateException("Framed Creative ingress failed for "+path+":"+count,error);}
-            finally{expectedInbound=null;input.release();translated.release();}
+            finally{expectedInbound=null;wirePacket.release();}
         }
 
         void moveScratch(int destination) {
@@ -311,12 +298,11 @@ public class CreativeBridgePersistenceGameTests {
             report.addProperty("personal_backpack_preserved",true);report.addProperty("observer_file_unchanged",true);
             report.addProperty("observer_check_scope","before fixture cleanup and ordinary server shutdown saves");
             report.addProperty("observer_file_sha256",sha(observerBefore));
-            try{Snapshot5ViaFixture.dependencies(report);}
-            catch(Exception error){throw new IllegalStateException("Cannot bind executed snapshot Via bytes",error);}
+            report.addProperty("native_minecraft",SharedConstants.getCurrentVersion().id());
+            report.addProperty("native_protocol",SharedConstants.getCurrentVersion().protocolVersion());
+            report.addProperty("transport_mode",TRANSPORT_MODE);
             write(required("infinity.creative.persistence.report"),report.toString()+"\n");succeed();
         }
-
-        @Override void cleanup(){if(viaChannel!=null)viaChannel.finishAndReleaseAll();}
     }
 
     private static final class Snapshot {

@@ -17,7 +17,13 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
-from runtime_dependencies import GEYSER_SHA256 as PIN, MINECRAFT
+from runtime_dependencies import (
+    GEYSER_SHA256 as PIN,
+    MINECRAFT,
+    atomic_copy_verified,
+    atomic_write_bytes,
+    require_regular_destination,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,7 +113,10 @@ def main() -> None:
         return
     if not args.javac or not Path(args.javac).is_file():
         raise SystemExit("Select the documented JDK compiler with --javac")
-    output = args.output.resolve(); output.parent.mkdir(parents=True, exist_ok=True)
+    output = args.output
+    require_regular_destination(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    require_regular_destination(output)
     with tempfile.TemporaryDirectory(prefix="infinity-creative-build-") as temp:
         work = Path(temp); classes = work / "classes"; classes.mkdir()
         subprocess.run([args.javac, "--release", "21", "-encoding", "UTF-8", "-classpath", str(geyser), "-d", str(classes), *map(str, sources)], check=True, cwd=ROOT)
@@ -122,14 +131,14 @@ def main() -> None:
                 entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
                 entry.compress_type = zipfile.ZIP_DEFLATED; entry.external_attr = 0o644 << 16
                 archive.writestr(entry, body)
-        shutil.copyfile(temporary, output)
+        jar_sha256 = digest(temporary)
+        atomic_copy_verified(temporary, output, jar_sha256)
     receipt = {"format_version": 1, "geyser_sha256": PIN, "source_hashes": inputs,
                "extension_sha256": digest(output), "catalogue": catalogue,
-               "proof_status": "not run by build; isolated Geyser startup proof and Via/Fabric validation required"}
+               "proof_status": "not run by build; isolated Geyser startup proof and native Fabric validation required"}
     if args.receipt:
-        args.receipt.parent.mkdir(parents=True, exist_ok=True)
-        args.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"output": str(output), **receipt}, indent=2))
+        atomic_write_bytes(args.receipt, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
+    print(json.dumps({"output": str(output.resolve()), **receipt}, indent=2))
 
 
 if __name__ == "__main__":

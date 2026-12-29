@@ -19,13 +19,36 @@ from runtime_dependencies import FRAMEWORK, FRAMEWORK_SHA256, runtime_mod_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 VANILLA = "minecraft:always_pass"
+GAMETEST_METHOD_RE = re.compile(
+    r"@GameTest(?:\([^)]*\))?\s+(?:(?:public|protected|private|static|final)\s+)*void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def group_cases(report, expected):
+def expected_case_ids(source_root, classes, mod_id="convergence_tests"):
+    """Compute exact Fabric GameTest XML case identifiers declared in Java sources."""
+    expected = set()
+    for class_name in classes:
+        java_file = source_root / "gametest/java" / (class_name.replace(".", "/") + ".java")
+        text = java_file.read_text(encoding="utf-8")
+        raw_count = len(re.findall(r"@GameTest\b", text))
+        methods = GAMETEST_METHOD_RE.findall(text)
+        if len(methods) != raw_count:
+            raise ValueError(f"Could not parse every @GameTest method in {class_name}: {len(methods)} != {raw_count}")
+        simple = class_name.rsplit(".", 1)[-1]
+        for method in methods:
+            snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", f"{simple}_{method}").lower()
+            identifier = f"{mod_id}:{snake}"
+            if identifier in expected:
+                raise ValueError(f"Duplicate declared GameTest identifier: {identifier}")
+            expected.add(identifier)
+    return expected
+
+
+def group_cases(report, expected, expected_names=None):
     cases = list(ET.parse(report).getroot().iter("testcase"))
     names = [case.get("name") for case in cases]
     failed = [case.get("name") for case in cases
@@ -34,13 +57,28 @@ def group_cases(report, expected):
             or len(set(names)) != len(names) or failed):
         raise ValueError(f"Expected {expected} unique passing cases with a vanilla control; "
                          f"found {len(cases)}, failing or skipped: {failed}")
-    return [name for name in names if name != VANILLA]
+    observed = [name for name in names if name != VANILLA]
+    if expected_names is not None:
+        expected_set = set(expected_names)
+        if set(observed) != expected_set:
+            missing = sorted(expected_set - set(observed))
+            unexpected = sorted(set(observed) - expected_set)
+            raise ValueError(
+                f"Observed GameTest case IDs differ from declared cases (missing={missing[:5]}, unexpected={unexpected[:5]})"
+            )
+    return observed
 
 
-def validate_total(groups, expected):
+def validate_total(groups, expected, expected_names=None):
     names = [name for group in groups for name in group]
     if len(names) + 1 != expected or len(set(names)) != len(names):
         raise ValueError(f"Expected {expected} unique cases including one vanilla control")
+    if expected_names is not None and set(names) != set(expected_names):
+        missing = sorted(set(expected_names) - set(names))
+        unexpected = sorted(set(names) - set(expected_names))
+        raise ValueError(
+            f"Aggregated GameTest case IDs differ from declared suite (missing={missing[:5]}, unexpected={unexpected[:5]})"
+        )
     return len(names) + 1
 
 
@@ -62,7 +100,9 @@ def main():
     # Validate pinned launcher, loader, classpath and framework before copying any files.
     cache_before = runtime_inputs(cached)
     manifest_path = ROOT / "java/src/gametest/resources/fabric.mod.json"
-    all_groups = test_groups(json.loads(manifest_path.read_text()))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    mod_id = manifest["id"]
+    all_groups = test_groups(manifest)
     if args.selected_groups:
         by_label = dict(all_groups)
         missing = [label for label in args.selected_groups if label not in by_label]
@@ -116,8 +156,8 @@ def main():
                 raise RuntimeError(f"Mod input changed while preparing {label}: {filename}")
         selected_test_jar(test_jar, target / "mods" / test_jar.name, classes)
         report, log = output / (label + ".xml"), output / (label + ".log")
-        count = 1 + sum(len(re.findall(r"@GameTest\b", (source / "gametest/java" /
-                        (name.replace(".", "/") + ".java")).read_text())) for name in classes)
+        declared_ids = expected_case_ids(source, classes, mod_id=mod_id)
+        count = 1 + len(declared_ids)
         try:
             with log.open("w") as sink:
                 run = subprocess.run([str(java), "-Xmx2G",
@@ -126,7 +166,7 @@ def main():
                     "-Dfabric-api.gametest", f"-Dfabric-api.gametest.report-file={report}",
                     "-jar", "fabric-server-launch.jar", "nogui"], cwd=target,
                     stdout=sink, stderr=subprocess.STDOUT, timeout=300)
-            names = group_cases(report, count)
+            names = group_cases(report, count, expected_names=declared_ids)
             if run.returncode:
                 raise ValueError(f"GameTest process exited {run.returncode}")
         except (OSError, ValueError, ET.ParseError, subprocess.TimeoutExpired) as exc:
@@ -152,14 +192,11 @@ def main():
                 failures.append(str(exc))
     if failures:
         raise SystemExit("\n".join(failures))
+    expected_ids = expected_case_ids(source, [cls for _, classes in groups for cls in classes], mod_id=mod_id)
     if args.selected_groups:
-        selected_expected = 1 + sum(
-            len(re.findall(r"@GameTest\b", (source / "gametest/java" / (name.replace(".", "/") + ".java")).read_text()))
-            for _, classes in groups for name in classes
-        )
-        total = validate_total(results, selected_expected)
+        total = validate_total(results, 1 + len(expected_ids), expected_names=expected_ids)
     else:
-        total = validate_total(results, expected)
+        total = validate_total(results, expected, expected_names=expected_ids)
     if (before != {path: digest(path) for path in source.rglob("*") if path.is_file()}
             or hashes != {path: digest(path) for path in hashes}
             or runtime_inputs(cached) != cache_before):

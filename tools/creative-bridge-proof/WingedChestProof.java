@@ -20,9 +20,10 @@ import org.cloudburstmc.protocol.bedrock.BedrockPeer;
 import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
-import org.cloudburstmc.protocol.bedrock.codec.v1001.Bedrock_v1001;
 import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168_hotfix4;
 import org.cloudburstmc.protocol.bedrock.codec.v2193.Bedrock_v2193;
+import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225;
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
 import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ContainerSlotType;
@@ -53,11 +54,11 @@ import org.geysermc.geyser.network.bedrock.GameProtocol;
 import org.geysermc.geyser.platform.standalone.GeyserStandaloneBootstrap;
 import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.registry.Registries;
+import org.geysermc.geyser.registry.java.JavaRegistries;
 import org.geysermc.geyser.registry.mappings.BuiltInMappings;
 import org.geysermc.geyser.registry.type.ItemMappings;
 import org.geysermc.geyser.session.GeyserSession;
-import org.geysermc.geyser.session.cache.RegistryCache;
-import org.geysermc.geyser.session.cache.registry.JavaRegistries;
+import org.geysermc.geyser.session.cache.registry.JavaRegistryTagCache;
 import org.geysermc.geyser.translator.text.MessageTranslator;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.data.game.RegistryEntry;
@@ -79,7 +80,8 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.C
 public final class WingedChestProof {
     static final String PROPERTY = "infinityhub:winged_chest";
     static final String INFINITY_PROPERTY = "infinityhub:infinity_winged_chest";
-    static final int EXPECTED_CASES = 192;
+    static final List<Integer> PROTOCOLS = List.of(2168, 2193, 2225, 2259);
+    static final int EXPECTED_CASES = 64 * PROTOCOLS.size();
     static final List<String> CANONICAL_IDS = List.of("convergence:chestplate", "convergence:infinity_chestplate");
     static final java.util.LinkedHashSet<String> caseLabels = new java.util.LinkedHashSet<>();
     static int cases;
@@ -91,8 +93,8 @@ public final class WingedChestProof {
         GeyserImpl geyser = GeyserImpl.load(bootstrap);
         geyser.eventBus().subscribe(geyser, GeyserDefineCustomBlocksEvent.class, BuiltInMappings::registerBlocks);
         geyser.eventBus().subscribe(geyser, GeyserDefineCustomItemsEvent.class, BuiltInMappings::registerItems);
-        Registries.load(); BlockRegistries.populate(); Registries.populate(); RegistryCache.init();
-        VanillaEntities.init(); MessageTranslator.init(); Registries.RESOURCE_PACKS.load(); Registries.WAYPOINT_STYLE_MAPPINGS.load();
+        Registries.load(); JavaRegistryTagCache.bootstrap();
+        MessageTranslator.init(); Registries.RESOURCE_PACKS.load(); Registries.WAYPOINT_STYLE_MAPPINGS.load();
         geyser.eventBus().fire(new GeyserPostInitializeEvent(geyser.extensionManager(), geyser.eventBus()));
         require(!Files.exists(work.resolve("extensions/infinitycreativebridge/failed.json")), "Actual extension failed startup");
         var schemas = Registries.BEDROCK_ENTITY_PROPERTIES.get().stream().filter(n -> n.getString("type").equals("minecraft:player")).toList();
@@ -101,7 +103,7 @@ public final class WingedChestProof {
         int[] propertyIndices = {propertyIndex(schema, PROPERTY), propertyIndex(schema, INFINITY_PROPERTY)};
         require(propertyIndices[0] != propertyIndices[1], "The two Boolean properties have distinct schema indices");
         var observed = new com.google.gson.JsonArray();
-        for (int protocol : List.of(1001, 2168, 2193)) {
+        for (int protocol : PROTOCOLS) {
             int beforeCases = cases;
             UUID identity = UUID.randomUUID();
             try (var s = new CaptureSession(Registries.ITEMS.get(protocol), protocol)) {
@@ -207,7 +209,7 @@ public final class WingedChestProof {
                     dispatch(s,new ClientboundContainerSetContentPacket(0,25+suit,inventory,null));
                     consumePair(s,self,propertyIndices);require(pairEquals(s,self,true,isInfinity),"Death fixture begins with its own canonical suit");
                     String sourceWorld=suit==0?"minecraft:overworld":"minecraft:the_nether";
-                    var info=new PlayerSpawnInfo(suit,Key.key(sourceWorld),0,GameMode.CREATIVE,GameMode.CREATIVE,false,false,null,0,63);
+                    var info=new PlayerSpawnInfo(suit,Key.key(sourceWorld),GameMode.CREATIVE,GameMode.CREATIVE,false,null,0,63);
                     dispatch(s,new ClientboundRespawnPacket(info,false,false));
                     assertPair(s,self,propertyIndices,false,false,name+" native death clears both markers");
                     dispatch(s,new ClientboundSetPlayerInventoryPacket(0,plain));
@@ -216,10 +218,10 @@ public final class WingedChestProof {
                     dispatch(s,new ClientboundContainerSetContentPacket(0,30+suit,inventory,null));
                     assertPair(s,self,propertyIndices,true,isInfinity,name+" authoritative postdeath restore");
                     int targetDimension=suit==0?1:0;String targetWorld=suit==0?"minecraft:the_nether":"minecraft:overworld";
-                    var moved=new PlayerSpawnInfo(targetDimension,Key.key(targetWorld),0,GameMode.CREATIVE,GameMode.CREATIVE,false,false,null,0,63);
+                    var moved=new PlayerSpawnInfo(targetDimension,Key.key(targetWorld),GameMode.CREATIVE,GameMode.CREATIVE,false,null,0,63);
                     dispatch(s,new ClientboundRespawnPacket(moved,true,true));
                     assertPairUnchanged(s,self,propertyIndices,true,isInfinity,name+" actual metadata-retaining dimension switch");
-                    require(s.getWorldName().equals(Key.key(targetWorld))&&s.getDimensionType()==s.getRegistryCache().registry(JavaRegistries.DIMENSION_TYPE).byId(targetDimension),
+                    require(s.getWorldName().equals(Key.key(targetWorld))&&s.getDimensionType()==s.javaRegistries().registry(JavaRegistries.DIMENSION_TYPE).getOrThrow(targetDimension),
                         "The original translator actually changes the native world and dimension");
                     var change=s.upstreamPackets.stream().filter(ChangeDimensionPacket.class::isInstance).map(ChangeDimensionPacket.class::cast).reduce((first,last)->last).orElseThrow();
                     require(((ChangeDimensionPacket)wire(s,change)).getDimension()==targetDimension,"The actual dimension-change packet survives the pinned client codec");
@@ -266,9 +268,11 @@ public final class WingedChestProof {
     private static void prepareDimension(CaptureSession s) {
         var data=NbtMap.builder().putInt("min_y",-64).putInt("height",384).putString("skybox","overworld").build();
         var nether=NbtMap.builder().putInt("min_y",0).putInt("height",256).putString("skybox","nether").build();
-        s.getRegistryCache().load(new ClientboundRegistryDataPacket(Key.key("minecraft:dimension_type"),List.of(
+        var cache=(JavaRegistryTagCache)s.javaRegistries();
+        cache.loadRegistryData(new ClientboundRegistryDataPacket(Key.key("minecraft:dimension_type"),List.of(
             new RegistryEntry(Key.key("minecraft:overworld"),data),new RegistryEntry(Key.key("minecraft:the_nether"),nether))));
-        s.setDimensionType(s.getRegistryCache().registry(JavaRegistries.DIMENSION_TYPE).byId(0));s.setWorldName(Key.key("minecraft:overworld"));
+        cache.freeze();
+        s.setDimensionType(s.javaRegistries().registry(JavaRegistries.DIMENSION_TYPE).getOrThrow(0));s.setWorldName(Key.key("minecraft:overworld"));
     }
     private static <P extends Packet> void dispatch(CaptureSession s,P packet) {
         s.upstreamPackets.clear();require(Registries.JAVA_PACKET_TRANSLATORS.translate(packet.getClass(),packet,s,true),"No registered Java translator for "+packet.getClass());flush(s);
@@ -343,7 +347,7 @@ public final class WingedChestProof {
         CaptureSession(ItemMappings mappings,Transport t){
             super(GeyserImpl.getInstance(),t.session(),t.channel().eventLoop());channel=t.channel();setItemMappings(mappings);setBlockMappings(BlockRegistries.BLOCKS.get(protocolVersion()));
             getUpstream().getCodecHelper().setItemDefinitions(mappings);getUpstream().getCodecHelper().setBlockDefinitions(getBlockMappings());
-            clientCodec=switch(protocolVersion()){case 1001->Bedrock_v1001.CODEC;case 2168->Bedrock_v2168_hotfix4.CODEC;case 2193->Bedrock_v2193.CODEC;default->throw new IllegalStateException();};
+            clientCodec=switch(protocolVersion()){case 2168->Bedrock_v2168_hotfix4.CODEC;case 2193->Bedrock_v2193.CODEC;case 2225->Bedrock_v2225.CODEC;case 2259->Bedrock_v2259.CODEC;default->throw new IllegalStateException();};
             clientHelper=clientCodec.createHelper();clientHelper.setItemDefinitions(mappings);clientHelper.setBlockDefinitions(getBlockMappings());clientHelper.setEncodingSettings(EncodingSettings.CLIENT);setInventoryHolder(getPlayerInventoryHolder());
         }
         @Override public GameMode getGameMode(){return GameMode.CREATIVE;}

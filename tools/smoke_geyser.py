@@ -120,7 +120,7 @@ def main():
     print("Geyser mappings, localhost listener, and launcher shutdown passed. Player login was not tested.")
     print(f"Creative bridge transport passed: {receipt['items']} items across {len(receipt['protocols'])} protocols; "
           f"{expected_selections} actual hotbar selections and {expected_selections * 2} cursor/drop requests. "
-          "Via/Fabric acceptance and rendered device appearance are separate checks.")
+          "Native Fabric acceptance and rendered device appearance are separate checks.")
     print(f"Stale Creative request guard passed: {stale} Survival, {protocols * 2} Adventure/Spectator "
           f"and {protocols} mixed ordinary batches; {guard['native_response_and_resync_wire_packets']} native codec response/resync packets.")
     print(f"Original held equipment transport passed: {equipment['items']} items across {equipment['protocols']} protocols; "

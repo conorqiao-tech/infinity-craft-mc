@@ -21,9 +21,10 @@ import org.cloudburstmc.protocol.bedrock.BedrockPeer;
 import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
-import org.cloudburstmc.protocol.bedrock.codec.v1001.Bedrock_v1001;
 import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168_hotfix4;
 import org.cloudburstmc.protocol.bedrock.codec.v2193.Bedrock_v2193;
+import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225;
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
 import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
@@ -46,7 +47,7 @@ import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.registry.mappings.BuiltInMappings;
 import org.geysermc.geyser.registry.type.ItemMappings;
 import org.geysermc.geyser.session.GeyserSession;
-import org.geysermc.geyser.session.cache.RegistryCache;
+import org.geysermc.geyser.session.cache.registry.JavaRegistryTagCache;
 import org.geysermc.geyser.translator.item.ItemTranslator;
 import org.geysermc.geyser.translator.protocol.java.entity.JavaSetEquipmentTranslator;
 import org.geysermc.geyser.translator.text.MessageTranslator;
@@ -62,7 +63,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.Clie
 /** Runs only local registries, embedded sessions and real translators/codecs. No listener,
  * authentication, asset fetch, live-world access or Bedrock rendering is started here. */
 public final class ArmorEquipmentProof {
-    private static final List<Integer> PROTOCOLS = List.of(1001, 2168, 2193);
+    private static final List<Integer> PROTOCOLS = List.of(2168, 2193, 2225, 2259);
     private static final List<String> SLOTS = List.of("head", "chest", "legs", "feet");
     private static final List<EquipmentSlot> JAVA_SLOTS = List.of(EquipmentSlot.HELMET,
             EquipmentSlot.CHESTPLATE, EquipmentSlot.LEGGINGS, EquipmentSlot.BOOTS);
@@ -83,8 +84,8 @@ public final class ArmorEquipmentProof {
         // excluding its asset-cache fetch, authentication and network startup.
         geyser.eventBus().subscribe(geyser, GeyserDefineCustomBlocksEvent.class, BuiltInMappings::registerBlocks);
         geyser.eventBus().subscribe(geyser, GeyserDefineCustomItemsEvent.class, BuiltInMappings::registerItems);
-        Registries.load(); BlockRegistries.populate(); Registries.populate();
-        RegistryCache.init(); VanillaEntities.init(); MessageTranslator.init();
+        Registries.load();
+        JavaRegistryTagCache.bootstrap(); MessageTranslator.init();
         Registries.RESOURCE_PACKS.load(); Registries.WAYPOINT_STYLE_MAPPINGS.load();
         geyser.eventBus().fire(new GeyserPostInitializeEvent(geyser.extensionManager(), geyser.eventBus()));
         Path failed = work.resolve("extensions/infinitycreativebridge/failed.json");
@@ -177,7 +178,8 @@ public final class ArmorEquipmentProof {
                 }
             }
         }
-        require(definitionCases == 120 && nativeGliderDefinitionCases == 3 && fullSuitCases == 30 && singleSlotCases == 120 && clearCases == 30 && componentPackets == 3, "Incomplete armor proof coverage");
+        int pCount = PROTOCOLS.size();
+        require(definitionCases == 40 * pCount && nativeGliderDefinitionCases == pCount && fullSuitCases == 10 * pCount && singleSlotCases == 40 * pCount && clearCases == 10 * pCount && componentPackets == pCount, "Incomplete armor proof coverage");
         JsonObject receipt = new JsonObject(); receipt.addProperty("format_version", 1);
         receipt.add("protocols", new com.google.gson.Gson().toJsonTree(PROTOCOLS)); receipt.addProperty("suits", 5);
         receipt.addProperty("armor_identities", 20); receipt.addProperty("canonical_and_alias_definition_cases", definitionCases);
@@ -270,7 +272,7 @@ public final class ArmorEquipmentProof {
             super(GeyserImpl.getInstance(), transport.session, transport.channel.eventLoop()); channel = transport.channel;
             setItemMappings(mappings); setBlockMappings(BlockRegistries.BLOCKS.get(protocolVersion()));
             getUpstream().getCodecHelper().setItemDefinitions(mappings); getUpstream().getCodecHelper().setBlockDefinitions(getBlockMappings());
-            clientCodec = switch(protocolVersion()) { case 1001 -> Bedrock_v1001.CODEC; case 2168 -> Bedrock_v2168_hotfix4.CODEC; case 2193 -> Bedrock_v2193.CODEC; default -> throw new IllegalStateException("Unexpected codec"); };
+            clientCodec = switch(protocolVersion()) { case 2168 -> Bedrock_v2168_hotfix4.CODEC; case 2193 -> Bedrock_v2193.CODEC; case 2225 -> Bedrock_v2225.CODEC; case 2259 -> Bedrock_v2259.CODEC; default -> throw new IllegalStateException("Unexpected codec"); };
             clientHelper = clientCodec.createHelper(); clientHelper.setItemDefinitions(mappings); clientHelper.setBlockDefinitions(getBlockMappings()); clientHelper.setEncodingSettings(EncodingSettings.CLIENT);
             setInventoryHolder(getPlayerInventoryHolder());
         }

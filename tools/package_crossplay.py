@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Package only validated crossplay artifacts; exclude all runtime state and credentials."""
-import hashlib
 import argparse
+import hashlib
+import io
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -12,9 +13,19 @@ import zipfile
 from generate_odyssey_assets import verify as verify_odyssey
 from prepare_crossplay import ROOT, VERSION, expected_native_tests
 from release_python_tests import verify_receipt as verify_launcher_receipt
+from runtime_dependencies import (
+    MINECRAFT,
+    atomic_copy_verified,
+    atomic_write_bytes,
+    runtime_inputs_manifest,
+    verify_lock,
+)
 from verify_owned_equipment import creative_capture_counts, verify_owned_equipment
-from runtime_dependencies import MINECRAFT, runtime_inputs_manifest, verify_lock
-from snapshot5_dependencies import snapshot_inputs
+
+
+def _require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def verified_test_hash(provenance, test_mod):
@@ -151,13 +162,14 @@ def verified_creative_bridge(root, lock):
 
 
 def verified_creative_wire(root, lock, provenance):
-    """Require actual captured Geyser bytes, Via conversion and native refusal evidence."""
-    from smoke_creative_wire import bounded_json, digest, NESTED, VIAFABRIC, VIABACKWARDS, wire_sources, verify_native_snapshot
+    """Require actual captured Geyser 26.4.1 bytes and authoritative native Fabric refusal evidence."""
+    from smoke_creative_wire import bounded_json, digest, verify_native_runtime, wire_sources
     checks = root / "research/integration/creative-bridge"
     receipt = bounded_json(checks / "wire-proof.json")
     if receipt["source_hashes"] != wire_sources(root):
         raise RuntimeError("Creative wire source differs from its proof; rerun the supplemental native check")
-    if (receipt.get("snapshot5_inputs") != snapshot_inputs(root) or receipt["java_sources"] != provenance["java_sources"]
+    if (receipt.get("runtime_inputs") != runtime_inputs_manifest(root)
+            or receipt["java_sources"] != provenance["java_sources"]
             or receipt["mod_sha256"] != provenance["mod_sha256"]
             or receipt["original_test_mod_sha256"] != provenance["test_mod_sha256"]):
         raise RuntimeError("Creative wire proof differs from the current native-tested source/jars")
@@ -168,7 +180,7 @@ def verified_creative_wire(root, lock, provenance):
     report = runtime / "results.xml"
     native_file = runtime / "native-wire.json"
     native = bounded_json(native_file)
-    verify_native_snapshot(native)
+    verify_native_runtime(native)
     ready_file = checks / "ready.json"
     ready = bounded_json(ready_file)
     verify_owned_equipment(ready)
@@ -193,21 +205,18 @@ def verified_creative_wire(root, lock, provenance):
     hotbar = expected_counts["hotbar_cases"]
     overflow = len(ready["proof"]["encoded_oversized_packets"])
     if (hotbar <= 0 or overflow <= 0 or native["hotbar_cases"] != hotbar
-            or native["survival_cases"] != hotbar or native["via_survival_cases"] != hotbar
+            or native["survival_cases"] != hotbar
             or native["overflow_cases"] != overflow or native["catalogue_equivalent"] is not True
             or native["capture_sha256"] != actual_hashes["capture_sha256"]
             or native["catalogue_sha256"] != actual_hashes["captured_catalogue_sha256"]
             or native["native_catalogue_sha256"] != actual_hashes["native_catalogue_sha256"]):
         raise RuntimeError("Creative wire proof does not cover its captured packets and catalogue")
+    verify_lock(lock, root)
     pinned = {entry["path"]: entry["sha256"] for entry in lock["downloads"] + lock["bundled"]}
-    for name, field in ((VIAFABRIC, "viafabric_sha256"), (VIABACKWARDS, "viabackwards_sha256")):
-        if (native[field] != pinned["fabric/mods/" + name]
-                or native[field] != digest(root / "server/fabric/mods" / name)
-                or native[field] != digest(runtime / "mods" / name)):
-            raise RuntimeError("Creative wire proof uses a different Via dependency")
-    with zipfile.ZipFile(root / "server/fabric/mods" / VIAFABRIC) as archive:
-        if native["viaversion_nested_sha256"] != hashlib.sha256(archive.read(NESTED)).hexdigest():
-            raise RuntimeError("Creative wire proof uses a different nested ViaVersion dependency")
+    if (ready["geyser_sha256"] != pinned["geyser/Geyser-Standalone.jar"]
+            or actual_hashes["extension_sha256"] != pinned["geyser/extensions/InfinityCreativeBridge.jar"]
+            or actual_hashes["mod_sha256"] != pinned[f"fabric/mods/Infinity-Armor-{VERSION}.jar"]):
+        raise RuntimeError("Creative wire proof does not match the pinned 26.4.1 artifacts")
     return {"checks/creative-bridge-wire-proof.json": (checks / "wire-proof.json").read_bytes(),
             "checks/creative-bridge-native-wire.json": native_file.read_bytes(),
             "checks/creative-bridge-wire-results.xml": report.read_bytes(),
@@ -218,23 +227,22 @@ def verified_creative_wire(root, lock, provenance):
 
 
 def verified_creative_persistence(root, lock, provenance):
-    """Bind real receive hooks, disk writes and saved reconnects to this package."""
-    from smoke_creative_wire import bounded_json, digest, VIAFABRIC, VIABACKWARDS, NESTED, verify_native_snapshot
+    """Bind real receive hooks, disk writes and saved reconnects to this 26.4.1 package."""
+    from smoke_creative_wire import bounded_json, digest, verify_native_runtime
     from benchmark_helpers import runtime_inputs
     checks = root / "research/integration/creative-bridge"
     receipt_file = checks / "persistence-proof.json"
     receipt = bounded_json(receipt_file)
     if type(receipt.get("format_version")) is not int or receipt["format_version"] != 1:
         raise RuntimeError("Unsupported Creative persistence proof format")
-    if set(receipt.get("executed_via_dependencies", {})) != {VIAFABRIC, VIABACKWARDS}:
-        raise RuntimeError("Creative persistence must record both executed Via dependencies")
     sources = ["tools/smoke_creative_persistence.py", "tools/native_checks/CreativeBridgePersistenceGameTests.java",
                "tools/benchmark_helpers.py", "tools/prepare_crossplay.py", "tools/package_crossplay.py",
                "tools/smoke_creative_wire.py", "tools/verify_owned_equipment.py", "tools/crossplay_resources.py",
-               "tools/native_checks/Snapshot5ViaFixture.java", "tools/snapshot5_dependencies.py"]
+               "tools/runtime_dependencies.py"]
     if receipt["source_hashes"] != {name: digest(root / name) for name in sources}:
         raise RuntimeError("Creative persistence source differs from its proof; rerun the isolated check")
-    if (receipt.get("snapshot5_inputs") != snapshot_inputs(root) or receipt["version"] != VERSION or receipt["java_sources"] != provenance["java_sources"]
+    if (receipt.get("runtime_inputs") != runtime_inputs_manifest(root) or receipt["version"] != VERSION
+            or receipt["java_sources"] != provenance["java_sources"]
             or receipt["mod_sha256"] != provenance["mod_sha256"]
             or receipt["original_test_mod_sha256"] != provenance["test_mod_sha256"]
             or receipt["native_provenance_sha256"] != digest(root / "research/integration/provenance.json")):
@@ -249,7 +257,7 @@ def verified_creative_persistence(root, lock, provenance):
     runtime = root / relative
     report = runtime / "results.xml"; native_file = runtime / "native-persistence.json"
     native = bounded_json(native_file)
-    verify_native_snapshot(native)
+    verify_native_runtime(native)
     actual = {
         "report_sha256": digest(report), "native_proof_sha256": digest(native_file),
         "log_sha256": digest(runtime / "persistence.log"), "capture_sha256": digest(checks / "ready.json"),
@@ -282,40 +290,31 @@ def verified_creative_persistence(root, lock, provenance):
     if (digest(runtime / "captured-ready.json") != actual["capture_sha256"]
             or digest(runtime / "captured-catalogue.json") != actual["captured_catalogue_sha256"]):
         raise RuntimeError("Creative persistence executed capture differs from its bound inputs")
-    expected_runtime = dict(receipt["runtime_inputs"])
+    expected_runtime = dict(receipt["runtime_inputs_snapshot"])
     expected_runtime[f"mods/Infinity-Armor-{VERSION}-gametest.jar"] = actual["persistence_test_mod_sha256"]
     if runtime_inputs(runtime) != expected_runtime:
         raise RuntimeError("Creative persistence executed runtime differs from the recorded inputs")
-    pinned = {entry["path"]:entry["sha256"] for entry in lock["downloads"] + lock["bundled"]}
-    for name, value in receipt["executed_via_dependencies"].items():
-        if value != pinned["fabric/mods/" + name] or value != digest(runtime / "mods" / name):
-            raise RuntimeError("Creative persistence uses a different executed Via dependency")
-    if (native["viafabric_sha256"] != receipt["executed_via_dependencies"][VIAFABRIC]
-            or native["viabackwards_sha256"] != receipt["executed_via_dependencies"][VIABACKWARDS]):
-        raise RuntimeError("Creative persistence native Via bindings differ from the executed jars")
-    with zipfile.ZipFile(runtime / "mods" / VIAFABRIC) as via:
-        nested_hash = hashlib.sha256(via.read(NESTED)).hexdigest()
-    if (native["viaversion_nested_sha256"] != nested_hash
-            or digest(runtime / "viaversion-pinned.jar") != nested_hash):
-        raise RuntimeError("Creative persistence uses a different nested ViaVersion dependency")
-    return {"checks/creative-persistence-proof.json":receipt_file.read_bytes(),
-            "checks/creative-persistence-native.json":native_file.read_bytes(),
-            "checks/creative-persistence-native-catalogue.json":(runtime / "crossplay-export/infinity-catalogue.json").read_bytes(),
-            "checks/creative-persistence-results.xml":report.read_bytes(),
-            "checks/creative-persistence-test.jar":(runtime / "mods" / f"Infinity-Armor-{VERSION}-gametest.jar").read_bytes(),
-            "checks/creative-persistence-log.txt":(runtime / "persistence.log").read_bytes()}
+    return {"checks/creative-persistence-proof.json": receipt_file.read_bytes(),
+            "checks/creative-persistence-native.json": native_file.read_bytes(),
+            "checks/creative-persistence-native-catalogue.json": (runtime / "crossplay-export/infinity-catalogue.json").read_bytes(),
+            "checks/creative-persistence-results.xml": report.read_bytes(),
+            "checks/creative-persistence-test.jar": (runtime / "mods" / f"Infinity-Armor-{VERSION}-gametest.jar").read_bytes(),
+            "checks/creative-persistence-log.txt": (runtime / "persistence.log").read_bytes()}
 
 
 def archive(path, entries, prefix):
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as output:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as output:
         for name, data in sorted(entries.items()):
-            assert not name.endswith(("key.pem", "eula.txt"))
+            _require(not name.endswith(("key.pem", "eula.txt")), "Refusing secret or EULA entry in archive: " + name)
             info = zipfile.ZipInfo(prefix + "/" + name, (2026, 9, 24, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o755 if name.startswith(".githooks/") or name.endswith((".sh", ".command", "/gradlew")) else 0o644) << 16
             output.writestr(info, data)
-    with zipfile.ZipFile(path) as output:
-        assert output.testzip() is None
+    raw = buffer.getvalue()
+    with zipfile.ZipFile(io.BytesIO(raw)) as output:
+        _require(output.testzip() is None, "Generated release archive failed integrity check: " + str(path))
+    atomic_write_bytes(path, raw)
 
 
 def verified_armor_packets(root):
@@ -350,8 +349,15 @@ def main():
     runpy.run_path(str(ROOT / "artwork/relic44/validate.py"), run_name="__main__")
     report = ROOT / "research/integration/results.xml"
     tests = list(ET.parse(report).getroot().iter("testcase"))
-    assert len(tests) == expected_native_tests() and all(t.find("failure") is None and t.find("error") is None and t.find("skipped") is None for t in tests)
-    assert report.stat().st_mtime >= max(p.stat().st_mtime for p in (ROOT / "java/src").rglob("*") if p.is_file())
+    _require(
+        len(tests) == expected_native_tests()
+        and all(t.find("failure") is None and t.find("error") is None and t.find("skipped") is None for t in tests),
+        "Native GameTest report must pass every declared test without failures, errors, or skips",
+    )
+    _require(
+        report.stat().st_mtime >= max(p.stat().st_mtime for p in (ROOT / "java/src").rglob("*") if p.is_file()),
+        "Native GameTest report is older than java/src; rerun native checks",
+    )
     launcher_receipts = {}
     for platform in ("darwin", "linux"):
         path = ROOT / "research" / f"launcher-{platform}.json"
@@ -361,59 +367,83 @@ def main():
     mod = ROOT / f"server/fabric/mods/Infinity-Armor-{VERSION}.jar"
     # Bind every package to the exact tested source, mod and report, including ordinary releases.
     provenance = json.loads((ROOT / "research/integration/provenance.json").read_text())
-    assert provenance.get("runtime_inputs") == runtime_inputs_manifest(), "Native proof uses different runtime dependency pins"
-    assert provenance["java_sources"] == {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                                           for p in (ROOT / "java/src").rglob("*") if p.is_file()}
-    assert provenance["mod_sha256"] == hashlib.sha256(mod.read_bytes()).hexdigest()
-    assert provenance["report_sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
-    assert provenance["native_tests"] == len(tests)
+    _require(provenance.get("runtime_inputs") == runtime_inputs_manifest(), "Native proof uses different runtime dependency pins")
+    _require(
+        provenance["java_sources"] == {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                                       for p in (ROOT / "java/src").rglob("*") if p.is_file()},
+        "Java sources changed after native validation; rerun native checks",
+    )
+    _require(provenance["mod_sha256"] == hashlib.sha256(mod.read_bytes()).hexdigest(), "Production mod jar differs from native provenance")
+    _require(provenance["report_sha256"] == hashlib.sha256(report.read_bytes()).hexdigest(), "Native report differs from provenance")
+    _require(provenance["native_tests"] == len(tests), "Native test count differs from provenance")
     tested_test_sha = verified_test_hash(provenance, ROOT / f"java/build/libs/Infinity-Armor-{VERSION}-gametest.jar")
     if not options.launcher_patch:
-        assert mod.stat().st_mtime >= max(p.stat().st_mtime for p in (ROOT / "java/src/main").rglob("*") if p.is_file())
-    assert report.stat().st_mtime >= mod.stat().st_mtime
+        _require(
+            mod.stat().st_mtime >= max(p.stat().st_mtime for p in (ROOT / "java/src/main").rglob("*") if p.is_file()),
+            "Mod jar is older than java/src/main; rebuild and rerun checks",
+        )
+    _require(report.stat().st_mtime >= mod.stat().st_mtime, "Native report is older than mod jar")
     geyser_log_file = ROOT / "research/geyser-smoke.log"
     smokelog = geyser_log_file.read_text()
-    assert "Geyser mappings, localhost listener, and launcher shutdown passed." in smokelog and "ERROR" not in smokelog
-    assert geyser_log_file.stat().st_mtime >= mod.stat().st_mtime
+    _require(
+        "Geyser mappings, localhost listener, and launcher shutdown passed." in smokelog and "ERROR" not in smokelog,
+        "Geyser smoke log did not pass cleanly",
+    )
+    _require(geyser_log_file.stat().st_mtime >= mod.stat().st_mtime, "Geyser smoke log is older than mod jar")
     textures = json.loads((ROOT / "TEXTURE_SHA256.json").read_text())
     for name, expected in textures.items():
         if (ROOT / name).exists():
-            assert hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == expected
+            _require(hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == expected, "Texture checksum mismatch: " + name)
     server = ROOT / "server"
     lock = json.loads((server / "dependencies.lock.json").read_text())
     verify_lock(lock)
-    assert provenance.get("dependency_lock_sha256") == hashlib.sha256((server / "dependencies.lock.json").read_bytes()).hexdigest(), "Native dependency lock differs from the package"
-    assert provenance.get("release_dependencies") == {p.relative_to(server / "fabric").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in [server / "fabric/fabric-server-launch.jar", *sorted((server / "fabric/mods").glob("*.jar"))]}, "Native release dependencies differ from the package"
-    assert lock["version"] == VERSION
-    assert lock["minecraft"] == MINECRAFT
+    _require(
+        provenance.get("dependency_lock_sha256") == hashlib.sha256((server / "dependencies.lock.json").read_bytes()).hexdigest(),
+        "Native dependency lock differs from the package",
+    )
+    _require(
+        provenance.get("release_dependencies") == {
+            p.relative_to(server / "fabric").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in [server / "fabric/fabric-server-launch.jar", *sorted((server / "fabric/mods").glob("*.jar"))]
+        },
+        "Native release dependencies differ from the package",
+    )
+    _require(lock["version"] == VERSION, "Dependency lock version mismatch")
+    _require(lock["minecraft"] == MINECRAFT, "Dependency lock Minecraft version mismatch")
     bridge = verified_creative_bridge(ROOT, lock)
     creative_checks = ROOT / "research/integration/creative-bridge"
     startup = json.loads((creative_checks / "startup.json").read_text())
     ready_file = creative_checks / "ready.json"
     ready = json.loads(ready_file.read_text())
-    assert startup["extension_sha256"] == bridge["extension_sha256"]
-    assert startup["ready_sha256"] == hashlib.sha256(ready_file.read_bytes()).hexdigest()
-    assert ready["geyser_sha256"] == bridge["geyser_sha256"]
-    assert startup["catalogue_sha256"] == ready["catalogue_sha256"] == hashlib.sha256(
-        (ROOT / "research/integration/crossplay-export/infinity-catalogue.json").read_bytes()).hexdigest()
-    assert ready_file.stat().st_mtime >= mod.stat().st_mtime
-    assert ready["unowned_primary_and_java_items_unchanged"] is True
+    _require(startup["extension_sha256"] == bridge["extension_sha256"], "Startup extension hash mismatch")
+    _require(startup["ready_sha256"] == hashlib.sha256(ready_file.read_bytes()).hexdigest(), "Startup ready hash mismatch")
+    _require(ready["geyser_sha256"] == bridge["geyser_sha256"], "Ready Geyser hash mismatch")
+    _require(
+        startup["catalogue_sha256"] == ready["catalogue_sha256"] == hashlib.sha256(
+            (ROOT / "research/integration/crossplay-export/infinity-catalogue.json").read_bytes()
+        ).hexdigest(),
+        "Catalogue hash mismatch across Geyser startup and ready proofs",
+    )
+    _require(ready_file.stat().st_mtime >= mod.stat().st_mtime, "Creative ready proof is older than mod jar")
+    _require(ready["unowned_primary_and_java_items_unchanged"] is True, "Unowned primary or Java items changed")
     creative_capture_counts(json.loads(
         (ROOT / "research/integration/crossplay-export/infinity-catalogue.json").read_text()), ready)
     verify_owned_equipment(ready)
     guard = ready["proof"]["stale_request_guard"]
     protocols = len(ready["protocols"])
     stale = ready["items"] * protocols * 3
-    assert guard["stale_survival_alias_requests"] == stale
-    assert guard["adventure_and_spectator_requests"] == protocols * 2
-    assert guard["mixed_ordinary_survival_batches"] == protocols
-    assert guard["request_metadata_preservation_cases"] == stale
-    assert guard["native_response_and_resync_wire_packets"] == (stale + protocols * 3) * 9
-    assert all(guard[name] is True for name in (
-        "complete_cached_components_counts_and_network_ids_preserved",
-        "native_error_cursor_inventory_armor_offhand_and_crafting_resync",
-        "ordinary_requests_and_unowned_creative_entries_unchanged"))
+    _require(guard["stale_survival_alias_requests"] == stale, "Incomplete stale Survival alias request guard coverage")
+    _require(guard["adventure_and_spectator_requests"] == protocols * 2, "Incomplete Adventure/Spectator guard coverage")
+    _require(guard["mixed_ordinary_survival_batches"] == protocols, "Incomplete mixed Survival batch guard coverage")
+    _require(guard["request_metadata_preservation_cases"] == stale, "Incomplete request metadata preservation coverage")
+    _require(guard["native_response_and_resync_wire_packets"] == (stale + protocols * 3) * 9, "Incomplete guard resync wire coverage")
+    _require(
+        all(guard[name] is True for name in (
+            "complete_cached_components_counts_and_network_ids_preserved",
+            "native_error_cursor_inventory_armor_offhand_and_crafting_resync",
+            "ordinary_requests_and_unowned_creative_entries_unchanged")),
+        "Creative request guard invariants failed",
+    )
     wire_entries = verified_creative_wire(ROOT, lock, provenance)
     persistence_entries = verified_creative_persistence(ROOT, lock, provenance)
     from check_winged_chest import verified as verified_winged_chest
@@ -433,7 +463,7 @@ def main():
         entries["setup/" + pin.name] = pin.read_bytes()
     for file in lock["bundled"]:
         data = (server / file["path"]).read_bytes()
-        assert hashlib.sha256(data).hexdigest() == file["sha256"]
+        _require(hashlib.sha256(data).hexdigest() == file["sha256"], "Bundled file differs from locked SHA-256: " + file["path"])
         entries[file["path"]] = data
     entries["checks/runtime-inputs.json"] = (json.dumps(runtime_inputs_manifest(), indent=2) + "\n").encode()
     entries["checks/java-gametest-results.xml"] = report.read_bytes()
@@ -458,29 +488,29 @@ def main():
         from benchmark_capacity import capacity_labels, evidence_hashes, validate_measurement
         measured = json.loads((capacity_checks / "provenance.json").read_text())
         samples = json.loads((capacity_checks / "summary.json").read_text())
-        assert measured["inputs"]["optimized"] == provenance["mod_sha256"]
-        assert measured["inputs"]["tests"] == tested_test_sha
-        assert measured["java_sources"] == provenance["java_sources"]
+        _require(measured["inputs"]["optimized"] == provenance["mod_sha256"], "Capacity benchmark mod hash mismatch")
+        _require(measured["inputs"]["tests"] == tested_test_sha, "Capacity benchmark test jar hash mismatch")
+        _require(measured["java_sources"] == provenance["java_sources"], "Capacity benchmark Java sources mismatch")
         labels = capacity_labels(measured["repeats"])
-        assert set(samples) == labels
-        assert measured["artifacts"] == evidence_hashes(capacity_checks, labels)
+        _require(set(samples) == labels, "Capacity benchmark sample labels mismatch")
+        _require(measured["artifacts"] == evidence_hashes(capacity_checks, labels), "Capacity benchmark artifact hash mismatch")
         for label, sample in samples.items():
             validate_measurement(sample)
-            assert json.loads((capacity_checks / (label + ".json")).read_text()) == sample
+            _require(json.loads((capacity_checks / (label + ".json")).read_text()) == sample, "Capacity sample file mismatch: " + label)
             cases = list(ET.parse(capacity_checks / (label + ".xml")).getroot().iter("testcase"))
-            assert len(cases) == 2 and all(t.find(kind) is None for t in cases for kind in ("failure", "error", "skipped"))
+            _require(len(cases) == 2 and all(t.find(kind) is None for t in cases for kind in ("failure", "error", "skipped")), "Capacity sample XML failed: " + label)
         for name in ("summary.json", "provenance.json"):
             entries["checks/capacity-performance-" + name] = (capacity_checks / name).read_bytes()
     fullstack_log_file = ROOT / "research/fullstack-smoke.log"
     fullstack = fullstack_log_file.read_text()
-    assert "Full-stack lifecycle passed:" in fullstack and "ERROR" not in fullstack
-    assert f"convergence {VERSION}" in fullstack
-    assert fullstack_log_file.stat().st_mtime >= mod.stat().st_mtime
+    _require("Full-stack lifecycle passed:" in fullstack and "ERROR" not in fullstack, "Full-stack smoke log did not pass cleanly")
+    _require(f"convergence {VERSION}" in fullstack, "Full-stack smoke log version mismatch")
+    _require(fullstack_log_file.stat().st_mtime >= mod.stat().st_mtime, "Full-stack smoke log is older than mod jar")
     entries["checks/fullstack-smoke.txt"] = ("\n".join(line for line in fullstack.splitlines() if line.startswith("Full-stack")) + "\n").encode()
     if options.launcher_patch:
         # Output of `python3 tools/smoke_fullstack.py --terrain-refresh --java ...`, bound by
         # SHA-256 to the exact bytes archived below rather than to file timestamps.
-        assert json.loads(entries["dependencies.lock.json"]) == lock, "Dependency lock changed during packaging"
+        _require(json.loads(entries["dependencies.lock.json"]) == lock, "Dependency lock changed during packaging")
         tested = world_preservation_inputs(ROOT, entries)
         entries["checks/world-preservation-smoke.txt"] = verified_world_preservation(
             ROOT / "research/world-preservation-fullstack.log", tested)
@@ -493,7 +523,7 @@ def main():
     source_archive = dist / f"Infinity_Armor_Lobbies_Source_v{VERSION}.zip"
     archive(server_archive, entries, "Infinity_Armor_Lobbies_Server")
     source = {"server/" + k: v for k, v in entries.items()}
-    for directory in ["java/src", "java/gradle", "bedrock/resource_pack", "bedrock/structures", "artwork/refresh19", "artwork/refresh27", "artwork/elemental41", "artwork/armor42", "artwork/astral43", "artwork/relic44", "artwork/odyssey", "geyser-extension/src", "vendor"]:
+    for directory in ["java/src", "java/gradle", "bedrock/resource_pack", "bedrock/structures", "artwork/refresh19", "artwork/refresh27", "artwork/elemental41", "artwork/armor42", "artwork/astral43", "artwork/relic44", "artwork/odyssey", "geyser-extension/src"]:
         for file in (ROOT / directory).rglob("*"):
             if file.is_file():
                 source[file.relative_to(ROOT).as_posix()] = file.read_bytes()
@@ -509,31 +539,37 @@ def main():
         source[name] = (ROOT / name).read_bytes()
     if options.launcher_patch:
         # Archive the verified bytes of tested sources, never a later reread.
-        assert all(name in source for name in WORLD_PRESERVATION_SOURCES)
+        _require(all(name in source for name in WORLD_PRESERVATION_SOURCES), "Missing world-preservation source from archive")
         source.update({name: data for name, data in tested.items() if name in source})
     source["README.md"] = (ROOT / "docs/CROSSPLAY_SOURCE.md").read_bytes()
     source["ORIGINAL_GUIDE_2.3.0.md"] = (ROOT / "README.md").read_bytes()
     archive(source_archive, source, "Infinity_Armor_Lobbies_Source")
-    shutil.copy2(server / "README.md", dist / "Infinity_Armor_Lobbies_Guide.md")
-    shutil.copy2(server / "HOSTING.md", dist / "Infinity_Armor_Public_Hosting.md")
-    shutil.copy2(server / "MODES.md", dist / "Infinity_Armor_Game_Modes.md")
-    shutil.copy2(server / "LOBBIES.md", dist / "Infinity_Armor_Lobbies.md")
-    shutil.copy2(server / "MEMBERSHIPS.md", dist / "Infinity_Armor_Memberships.md")
-    shutil.copy2(server / "SUBSCRIPTIONS.md", dist / "Infinity_Armor_Subscriptions.md")
-    shutil.copy2(server / "REWARDS.md", dist / "Infinity_Armor_Rewards.md")
-    shutil.copy2(server / "TRADING.md", dist / "Infinity_Armor_Trading.md")
-    shutil.copy2(server / "AGENTS_GUIDE.md", dist / "Infinity_Armor_Agents.md")
-    shutil.copy2(server / "EXPANSION.md", dist / "Infinity_Armor_Expansion.md")
-    shutil.copy2(server / "ELEMENTAL_FORGE.md", dist / "Infinity_Armor_Elemental_Forge.md")
-    shutil.copy2(server / "EXPLORATION.md", dist / "Infinity_Armor_Exploration.md")
-    shutil.copy2(server / "ODYSSEY.md", dist / "Infinity_Armor_Odyssey.md")
-    shutil.copy2(server / "PINGGY_JOINING.md", dist / "Infinity_Armor_Pinggy_Joining.md")
-    shutil.copy2(server / "DYNU_JOINING.md", dist / "Infinity_Armor_Dynu_Joining.md")
-    shutil.copy2(server / "PLAYER_TRADING.md", dist / "Infinity_Armor_Player_Trading.md")
+    for src_name, dst_name in (
+        ("README.md", "Infinity_Armor_Lobbies_Guide.md"),
+        ("HOSTING.md", "Infinity_Armor_Public_Hosting.md"),
+        ("MODES.md", "Infinity_Armor_Game_Modes.md"),
+        ("LOBBIES.md", "Infinity_Armor_Lobbies.md"),
+        ("MEMBERSHIPS.md", "Infinity_Armor_Memberships.md"),
+        ("SUBSCRIPTIONS.md", "Infinity_Armor_Subscriptions.md"),
+        ("REWARDS.md", "Infinity_Armor_Rewards.md"),
+        ("TRADING.md", "Infinity_Armor_Trading.md"),
+        ("AGENTS_GUIDE.md", "Infinity_Armor_Agents.md"),
+        ("EXPANSION.md", "Infinity_Armor_Expansion.md"),
+        ("ELEMENTAL_FORGE.md", "Infinity_Armor_Elemental_Forge.md"),
+        ("EXPLORATION.md", "Infinity_Armor_Exploration.md"),
+        ("ODYSSEY.md", "Infinity_Armor_Odyssey.md"),
+        ("PINGGY_JOINING.md", "Infinity_Armor_Pinggy_Joining.md"),
+        ("DYNU_JOINING.md", "Infinity_Armor_Dynu_Joining.md"),
+        ("PLAYER_TRADING.md", "Infinity_Armor_Player_Trading.md"),
+    ):
+        atomic_copy_verified(server / src_name, dist / dst_name)
     files = sorted([server_archive, source_archive, *(dist / name for name in [
         "Infinity_Armor_Lobbies_Guide.md", "Infinity_Armor_Public_Hosting.md",
         "Infinity_Armor_Game_Modes.md", "Infinity_Armor_Lobbies.md", "Infinity_Armor_Memberships.md", "Infinity_Armor_Subscriptions.md", "Infinity_Armor_Rewards.md", "Infinity_Armor_Trading.md", "Infinity_Armor_Agents.md", "Infinity_Armor_Expansion.md", "Infinity_Armor_Elemental_Forge.md", "Infinity_Armor_Exploration.md", "Infinity_Armor_Odyssey.md", "Infinity_Armor_Pinggy_Joining.md", "Infinity_Armor_Dynu_Joining.md", "Infinity_Armor_Player_Trading.md"])])
-    (dist / "SHA256SUMS.txt").write_text("\n".join(hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name for p in files) + "\n")
+    atomic_write_bytes(
+        dist / "SHA256SUMS.txt",
+        ("\n".join(hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name for p in files) + "\n").encode("utf-8"),
+    )
     for file in files:
         print(file.name, file.stat().st_size, "bytes")
 

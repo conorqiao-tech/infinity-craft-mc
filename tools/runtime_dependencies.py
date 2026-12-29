@@ -9,9 +9,9 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
-import shutil
+import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,11 +114,70 @@ LOCK_DOWNLOADS = (
 )
 
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse any redirect to a non-HTTPS URL before following it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not isinstance(newurl, str) or not newurl.startswith("https://"):
+            raise ValueError("Runtime dependency redirect must use HTTPS: " + repr(newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def validate_relative_path(path: object) -> PurePosixPath:
+    if not isinstance(path, str):
+        raise ValueError("Dependency path must be a canonical relative POSIX string: " + repr(path))
+    parts = PurePosixPath(path).parts
+    if (
+        not parts
+        or path.startswith("/")
+        or "\\" in path
+        or ".." in parts
+        or "." in parts
+        or PurePosixPath(*parts).as_posix() != path
+    ):
+        raise ValueError("Unsafe or non-canonical dependency path: " + repr(path))
+    return PurePosixPath(*parts)
+
+
+def require_regular_destination(destination: Path) -> None:
+    if destination.is_symlink():
+        raise ValueError("Refusing symbolic-link destination: " + str(destination))
+    if destination.parent.is_symlink():
+        raise ValueError("Refusing symbolic-link destination directory: " + str(destination.parent))
+
+
+def require_contained_regular_path(base: Path, relative: str) -> Path:
+    if base.is_symlink():
+        raise ValueError("Refusing symbolic-link base directory: " + str(base))
+    rel = validate_relative_path(relative)
+    current = base
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Refusing symbolic-link path segment: " + str(current))
+    resolved_base = base.resolve()
+    resolved_target = current.resolve()
+    if not resolved_target.is_relative_to(resolved_base):
+        raise ValueError("Refusing path outside base directory: " + relative)
+    return current
+
+
+def expected_bundled_paths(version: str) -> set[str]:
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        raise ValueError("Invalid mod version string: " + repr(version))
+    return {
+        f"fabric/mods/Infinity-Armor-{version}.jar",
+        "geyser/packs/Infinity_Armor_Crossplay.mcpack",
+        "geyser/extensions/InfinityCreativeBridge.jar",
+    }
 
 
 def digest(path: Path, limit: int = 256 * 1024 * 1024) -> str:
-    if not path.is_file() or not 0 < path.stat().st_size <= limit:
-        raise ValueError("Missing or oversized runtime dependency input: " + str(path))
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= limit:
+        raise ValueError("Missing, symlinked, or oversized runtime dependency input: " + str(path))
     result = hashlib.sha256()
     with path.open("rb") as stream:
         total = 0
@@ -130,33 +189,139 @@ def digest(path: Path, limit: int = 256 * 1024 * 1024) -> str:
     return result.hexdigest()
 
 
-def download_verified(url: str, destination: Path, expected_sha256: str, *, limit: int = 256 * 1024 * 1024) -> Path:
-    if not url.startswith("https://"):
-        raise ValueError("Runtime dependency downloads must use HTTPS: " + url)
+def atomic_write_bytes(destination: Path, data: bytes, *, mode: int = 0o644) -> Path:
+    require_regular_destination(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    require_regular_destination(destination)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, destination)
+        tmp_path = None
+        return destination
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def atomic_copy_verified(
+    source: Path,
+    destination: Path,
+    expected_sha256: str | None = None,
+    *,
+    mode: int = 0o644,
+    limit: int = 256 * 1024 * 1024,
+) -> Path:
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("Refusing missing or symbolic-link source artifact: " + str(source))
+    if expected_sha256 is not None and not SHA256_HEX.fullmatch(expected_sha256):
+        raise ValueError("Invalid expected SHA-256 digest: " + expected_sha256)
+    require_regular_destination(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    require_regular_destination(destination)
+    tmp_path: Path | None = None
+    try:
+        hasher = hashlib.sha256()
+        total = 0
+        with (
+            source.open("rb") as reader,
+            tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=destination.parent,
+                prefix=f".{destination.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as writer,
+        ):
+            tmp_path = Path(writer.name)
+            for block in iter(lambda: reader.read(65_536), b""):
+                total += len(block)
+                if total > limit:
+                    raise ValueError("Copied runtime dependency exceeded bounded size: " + destination.name)
+                hasher.update(block)
+                writer.write(block)
+            writer.flush()
+            os.fsync(writer.fileno())
+        actual = hasher.hexdigest()
+        if expected_sha256 is not None and actual != expected_sha256:
+            raise ValueError(
+                f"Checksum mismatch for {destination.name}: expected {expected_sha256}, got {actual}"
+            )
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, destination)
+        tmp_path = None
+        return destination
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def download_verified(
+    url: str,
+    destination: Path,
+    expected_sha256: str,
+    *,
+    limit: int = 256 * 1024 * 1024,
+    opener: urllib.request.OpenerDirector | None = None,
+) -> Path:
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise ValueError("Runtime dependency downloads must use HTTPS: " + repr(url))
     if not SHA256_HEX.fullmatch(expected_sha256):
         raise ValueError("Invalid expected SHA-256 digest: " + expected_sha256)
+    require_regular_destination(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(destination.suffix + ".download")
+    require_regular_destination(destination)
+    client = opener if opener is not None else urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    tmp_path: Path | None = None
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "InfinityArmor-Crossplay/2.13.0"})
         hasher = hashlib.sha256()
         total = 0
-        with urllib.request.urlopen(request, timeout=90) as response, temporary.open("wb") as output:
+        with (
+            client.open(request, timeout=90) as response,
+            tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=destination.parent,
+                prefix=f".{destination.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as output,
+        ):
+            tmp_path = Path(output.name)
+            final_url = response.geturl()
+            if not isinstance(final_url, str) or not final_url.startswith("https://"):
+                raise ValueError("Runtime dependency final URL must use HTTPS: " + repr(final_url))
             for block in iter(lambda: response.read(65_536), b""):
                 total += len(block)
                 if total > limit:
                     raise ValueError("Downloaded runtime dependency exceeded bounded size: " + destination.name)
                 hasher.update(block)
                 output.write(block)
+            output.flush()
+            os.fsync(output.fileno())
         actual = hasher.hexdigest()
         if actual != expected_sha256:
             raise ValueError(
                 f"Checksum mismatch for {destination.name}: expected {expected_sha256}, got {actual}"
             )
-        temporary.replace(destination)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, destination)
+        tmp_path = None
         return destination
     finally:
-        temporary.unlink(missing_ok=True)
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def _gradle_cache_root() -> Path:
@@ -180,7 +345,7 @@ def resolve_artifact(
         if cache.is_dir():
             candidates.extend(sorted(cache.glob(gradle_glob)))
     for candidate in candidates:
-        if candidate.is_file() and digest(candidate) == expected_sha256:
+        if not candidate.is_symlink() and candidate.is_file() and digest(candidate) == expected_sha256:
             return candidate
     if not allow_download:
         raise RuntimeError(
@@ -258,10 +423,12 @@ def framework_input(
 def stage_downloads(root: Path = ROOT, *, allow_download: bool = True) -> dict[str, str]:
     """Ensure every pinned upstream 26.4.1 download exists in server/ with exact SHA-256."""
     server = root / "server"
+    if server.is_symlink():
+        raise ValueError("Refusing symbolic-link server directory: " + str(server))
     gradle_globs = {entry["path"]: entry["gradle_glob"] for entry in UPSTREAM_MODS}
     staged: dict[str, str] = {}
     for entry in LOCK_DOWNLOADS:
-        destination = server / entry["path"]
+        destination = require_contained_regular_path(server, entry["path"])
         if destination.is_file() and digest(destination) == entry["sha256"]:
             staged[entry["path"]] = entry["sha256"]
             continue
@@ -275,10 +442,9 @@ def stage_downloads(root: Path = ROOT, *, allow_download: bool = True) -> dict[s
             allow_download=allow_download,
         )
         if source.resolve() != destination.resolve():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-            if digest(destination) != entry["sha256"]:
-                raise RuntimeError("Copied artifact failed SHA-256 verification: " + entry["path"])
+            atomic_copy_verified(source, destination, entry["sha256"])
+        elif destination.is_symlink() or digest(destination) != entry["sha256"]:
+            raise RuntimeError("Staged artifact failed symlink or SHA-256 verification: " + entry["path"])
         staged[entry["path"]] = entry["sha256"]
     return staged
 
@@ -295,19 +461,62 @@ def verify_lock(lock: dict, root: Path = ROOT) -> None:
         raise ValueError(f"Dependency lock targets {lock.get('minecraft')!r}, expected {MINECRAFT!r}")
     if "snapshot5" in lock:
         raise ValueError("Minecraft 26.4.1 dependency lock must not include legacy snapshot5 metadata")
+    version = lock.get("version")
+    expected_bundled = expected_bundled_paths(version)
     downloads = lock.get("downloads")
     bundled = lock.get("bundled")
     if not isinstance(downloads, list) or not isinstance(bundled, list):
         raise ValueError("Dependency lock requires downloads and bundled lists")
-    by_path = {entry.get("path"): entry for entry in downloads if isinstance(entry, dict)}
-    if len(by_path) != len(downloads):
-        raise ValueError("Dependency lock contains duplicate or malformed download entries")
+
+    by_path: dict[str, dict] = {}
+    for entry in downloads:
+        if not isinstance(entry, dict):
+            raise ValueError("Dependency lock download entry must be an object")
+        path = entry.get("path")
+        validate_relative_path(path)
+        url = entry.get("url")
+        sha = entry.get("sha256")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError("Dependency lock download URL must use HTTPS: " + repr(path))
+        if not isinstance(sha, str) or not SHA256_HEX.fullmatch(sha):
+            raise ValueError("Dependency lock download SHA-256 is invalid: " + repr(path))
+        if path in by_path:
+            raise ValueError("Dependency lock contains duplicate download path: " + path)
+        by_path[path] = entry
+
+    expected_download_paths = {entry["path"] for entry in LOCK_DOWNLOADS}
+    if set(by_path) != expected_download_paths:
+        missing = sorted(expected_download_paths - set(by_path))
+        extra = sorted(set(by_path) - expected_download_paths)
+        raise ValueError(
+            f"Dependency lock download set mismatch (missing={missing}, extra={extra})"
+        )
     for expected in LOCK_DOWNLOADS:
-        actual = by_path.get(expected["path"])
-        if actual is None:
-            raise ValueError("Dependency lock is missing pinned upstream download: " + expected["path"])
+        actual = by_path[expected["path"]]
         if actual.get("url") != expected["url"] or actual.get("sha256") != expected["sha256"]:
             raise ValueError("Dependency lock differs from pinned upstream artifact: " + expected["path"])
+
+    bundled_by_path: dict[str, dict] = {}
+    for entry in bundled:
+        if not isinstance(entry, dict):
+            raise ValueError("Dependency lock bundled entry must be an object")
+        path = entry.get("path")
+        validate_relative_path(path)
+        sha = entry.get("sha256")
+        if not isinstance(sha, str) or not SHA256_HEX.fullmatch(sha):
+            raise ValueError("Dependency lock bundled SHA-256 is invalid: " + repr(path))
+        if path in by_path:
+            raise ValueError("Dependency lock bundled path overlaps downloads: " + path)
+        if path in bundled_by_path:
+            raise ValueError("Dependency lock contains duplicate bundled path: " + path)
+        bundled_by_path[path] = entry
+
+    if set(bundled_by_path) != expected_bundled:
+        missing = sorted(expected_bundled - set(bundled_by_path))
+        extra = sorted(set(bundled_by_path) - expected_bundled)
+        raise ValueError(
+            f"Dependency lock bundled set mismatch (missing={missing}, extra={extra})"
+        )
 
 
 def main() -> None:

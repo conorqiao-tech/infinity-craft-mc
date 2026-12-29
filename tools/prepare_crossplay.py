@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """Refresh playable files and checksums after building the Java crossplay mod."""
 import hashlib
+import io
 import json
 import os
 import re
 from pathlib import Path
-import shutil
 import uuid
 import zipfile
 from generate_odyssey_assets import verify as verify_odyssey
 from crossplay_resources import NATIVE_SPRITE_ATTACHABLES, resource_version, vanilla_equipment_override
 from combined_wing_resources import ATTACHABLE as COMBINED_ELYTRA, RENDERERS as COMBINED_RENDERERS, validate as validate_combined_wings
 from runtime_dependencies import (
-    LOCK_DOWNLOADS, MINECRAFT, digest as bounded_digest,
-    fabric_api_input as resolve_fabric_api, runtime_mod_inputs,
+    LOCK_DOWNLOADS,
+    MINECRAFT,
+    atomic_copy_verified,
+    atomic_write_bytes,
+    digest as bounded_digest,
+    fabric_api_input as resolve_fabric_api,
+    runtime_mod_inputs,
+    verify_lock,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,8 +38,10 @@ def expected_native_tests():
                  for p in sources.rglob("*.java") if re.search(r"@GameTest\b", p.read_text())}
     registered = set(manifest["entrypoints"]["fabric-gametest"])
     opt_in = set(manifest.get("custom", {}).get("infinity-opt-in-gametests", []))
-    assert not registered & opt_in, "Opt-in benchmarks must stay outside the normal native suite"
-    assert annotated == registered | opt_in, "Register every native test class or explicitly declare its opt-in benchmark"
+    if registered & opt_in:
+        raise AssertionError("Opt-in benchmarks must stay outside the normal native suite")
+    if annotated != (registered | opt_in):
+        raise AssertionError("Register every native test class or explicitly declare its opt-in benchmark")
     return 1 + sum(len(re.findall(r"@GameTest\b", (ROOT / "java/src/gametest/java" / (name.replace(".", "/") + ".java")).read_text()))
                    for name in manifest["entrypoints"]["fabric-gametest"])
 
@@ -41,6 +49,11 @@ def expected_native_tests():
 def expected_launcher_tests():
     import unittest
     return unittest.TestLoader().discover(str(ROOT / "tests"), pattern="test_*.py").countTestCases()
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
 
 
 def prepare():
@@ -58,14 +71,21 @@ def prepare():
     mod = ROOT / f"java/build/libs/Infinity-Armor-{VERSION}.jar"
     with zipfile.ZipFile(mod) as jar:
         manifest_mod = json.loads(jar.read("fabric.mod.json"))
-        assert manifest_mod["version"] == VERSION
-        assert manifest_mod["depends"]["minecraft"] == f"={MINECRAFT}"
-        assert not any("GameTests" in name or name.startswith("net/minecraft/") for name in jar.namelist())
-    shutil.copy2(mod, mods / mod.name)
+        _require(manifest_mod["version"] == VERSION, f"Mod version mismatch: {manifest_mod['version']!r}")
+        _require(
+            manifest_mod["depends"]["minecraft"] == f"={MINECRAFT}",
+            f"Mod minecraft dependency mismatch: {manifest_mod['depends'].get('minecraft')!r}",
+        )
+        _require(
+            not any("GameTests" in name or name.startswith("net/minecraft/") for name in jar.namelist()),
+            "Production mod jar must not bundle GameTests or net/minecraft classes",
+        )
+    mod_sha = bounded_digest(mod)
+    atomic_copy_verified(mod, mods / mod.name, mod_sha)
     for filename, source_path in runtime_mods:
         target = mods / filename
         if source_path.resolve() != target.resolve():
-            shutil.copy2(source_path, target)
+            atomic_copy_verified(source_path, target, bounded_digest(source_path))
     pinned_mod_names = {mod.name, *(filename for filename, _ in runtime_mods)}
     managed_prefixes = ("fabric-api-", "polymer-bundled-", "Floodgate-Fabric-", "floodgate-fabric-",
                         "ViaFabric-", "ViaVersion-", "ViaBackwards-")
@@ -114,13 +134,17 @@ def prepare():
     language = json.loads((ROOT / "java/src/main/resources/assets/convergence/lang/en_us.json").read_text())
     files["texts/en_US.lang"] += ("\n" + "\n".join(k + "=" + v for k, v in language.items()) + "\n").encode()
     pack = server / "geyser/packs/Infinity_Armor_Crossplay.mcpack"
-    pack.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(pack, "w", zipfile.ZIP_DEFLATED) as archive:
+    pack_buffer = io.BytesIO()
+    with zipfile.ZipFile(pack_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, (2026, 9, 22, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data)
-    shutil.copy2(ROOT / "TEXTURE_CREDITS.md", server / "TEXTURE_CREDITS.md")
+    pack_bytes = pack_buffer.getvalue()
+    with zipfile.ZipFile(io.BytesIO(pack_bytes)) as check_zip:
+        _require(check_zip.testzip() is None, "Generated Bedrock resource pack failed integrity check")
+    atomic_write_bytes(pack, pack_bytes)
+    atomic_copy_verified(ROOT / "TEXTURE_CREDITS.md", server / "TEXTURE_CREDITS.md")
     for file in [server / "Start-Mac.command", server / "start.sh"]:
         file.chmod(0o755)
     lock_path = server / "dependencies.lock.json"
@@ -132,10 +156,18 @@ def prepare():
     receipt = json.loads((ROOT / "research/integration/creative-bridge/build.json").read_text())
     expected_inputs = [ROOT / "geyser-extension/extension.yml", ROOT / "tools/build_creative_bridge.py", ROOT / "tools/runtime_dependencies.py",
                        *sorted((ROOT / "geyser-extension/src/main/java").rglob("*.java"))]
-    assert receipt["geyser_sha256"] == PIN == digest(server / "geyser/Geyser-Standalone.jar")
-    assert receipt["source_hashes"] == {p.relative_to(ROOT).as_posix(): digest(p) for p in expected_inputs}, \
-        "Creative bridge source changed; rebuild it before preparing"
-    assert receipt["extension_sha256"] == digest(bridge), "Creative bridge jar differs from its build receipt"
+    _require(
+        receipt["geyser_sha256"] == PIN == digest(server / "geyser/Geyser-Standalone.jar"),
+        "Pinned Geyser standalone jar differs from creative bridge build receipt",
+    )
+    _require(
+        receipt["source_hashes"] == {p.relative_to(ROOT).as_posix(): digest(p) for p in expected_inputs},
+        "Creative bridge source changed; rebuild it before preparing",
+    )
+    _require(
+        receipt["extension_sha256"] == digest(bridge),
+        "Creative bridge jar differs from its build receipt",
+    )
     lock["version"] = VERSION
     lock["minecraft"] = MINECRAFT
     lock.pop("snapshot5", None)
@@ -143,7 +175,8 @@ def prepare():
     lock["creative_bridge"] = {key: receipt[key] for key in ("format_version", "geyser_sha256", "source_hashes", "extension_sha256")}
     lock["bundled"] = [{"path": str(p.relative_to(server)), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
         for p in [mods / mod.name, pack, bridge]]
-    lock_path.write_text(json.dumps(lock, indent=2) + "\n")
+    verify_lock(lock, ROOT)
+    atomic_write_bytes(lock_path, (json.dumps(lock, indent=2) + "\n").encode("utf-8"))
     print("Prepared crossplay server artifacts and bundled file checksums.")
 
 

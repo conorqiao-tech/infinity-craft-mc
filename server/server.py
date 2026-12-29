@@ -279,9 +279,13 @@ def configure(args, root=ROOT):
             "type": "polymer:automatic", "settings": {}, "resource_pack_status_dialog": False,
             "message": "Download Infinity Armor's textures for this shared world."}, indent=2) + "\n")
     # This config is launcher-managed; extra server gameplay settings live in server.properties.
+    webrtc_port = args.bedrock_port + 1 if args.bedrock_port < 65535 else args.bedrock_port - 1
+    stun_discovery = "false" if args.bind in ("127.0.0.1", "::1", "localhost") else "true"
     (geyser / "config.yml").write_text(
-        "config-version: 8\n"
-        "bedrock:\n  address: " + json.dumps(args.bind) + "\n  port: " + str(args.bedrock_port) + "\n"
+        "config-version: 12\n"
+        "bedrock:\n  address: " + json.dumps(args.bind) + "\n  port: " + str(args.bedrock_port)
+        + "\n  webrtc-port: " + str(webrtc_port) + "\n  transport: both\n"
+        "  signaling:\n    mode: builtin\n    stun-discovery: " + stun_discovery + "\n"
         "java:\n  address: 127.0.0.1\n  port: " + str(args.java_port) + "\n  auth-type: floodgate\n"
         "gameplay:\n  enable-custom-content: true\n  force-resource-packs: true\n  server-name: "
         + json.dumps(community_settings["server_name"] if community_settings else "Infinity Armor") + "\n"

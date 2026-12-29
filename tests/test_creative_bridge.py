@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import package_crossplay
 from verify_owned_equipment import creative_capture_counts, PROTOCOLS
-from smoke_creative_wire import VIAFABRIC, VIABACKWARDS
 
 PINNED_GEYSER_SHA256 = "4bf5b58ff1b56508c1df0059f2954d31611305d7f7ca622cbb28bc578206c2be"
 SPEC = importlib.util.spec_from_file_location(
@@ -229,14 +228,14 @@ class CreativeWirePackagingTests(unittest.TestCase):
         provenance = json.loads((ROOT / required[1]).read_text(encoding="utf-8"))
         for relative in receipt["source_hashes"]:
             self.copy_file(relative)
-        for relative in receipt["snapshot5_inputs"]:
+        for relative in receipt["runtime_inputs"]:
             self.copy_file(relative)
         self.assertEqual(receipt["source_hashes"],
                          {relative: sha256(self.isolated / relative)
                           for relative in receipt["source_hashes"]},
                          "The rejection fixture must start from the genuinely validated supplementary source")
         self.assertEqual(receipt["java_sources"], provenance["java_sources"])
-        self.assertEqual(receipt["snapshot5_inputs"], provenance["snapshot5_inputs"])
+        self.assertEqual(receipt["runtime_inputs"], provenance["runtime_inputs"])
         self.assertEqual(receipt["mod_sha256"], provenance["mod_sha256"])
         self.assertEqual(receipt["original_test_mod_sha256"], provenance["test_mod_sha256"])
         return receipt, provenance
@@ -286,12 +285,8 @@ class CreativeWirePackagingTests(unittest.TestCase):
             runtime / "crossplay-export/infinity-catalogue.json",
             runtime / "mods" / f"Infinity-Armor-{package_crossplay.VERSION}.jar",
             runtime / "mods" / f"Infinity-Armor-{package_crossplay.VERSION}-gametest.jar",
-            runtime / "mods" / VIAFABRIC,
-            runtime / "mods" / VIABACKWARDS,
             Path("server/fabric/mods") / f"Infinity-Armor-{package_crossplay.VERSION}.jar",
             Path("server/geyser/extensions/InfinityCreativeBridge.jar"),
-            Path("server/fabric/mods") / VIAFABRIC,
-            Path("server/fabric/mods") / VIABACKWARDS,
         ]
         for relative in relative_files:
             self.copy_file(relative)
@@ -312,7 +307,6 @@ class CreativeWirePackagingTests(unittest.TestCase):
         self.assertEqual(receipt["proof"]["hotbar_cases"], expected["hotbar_cases"])
         self.assertEqual(receipt["proof"]["overflow_cases"], expected["canonical_identities"] * len(PROTOCOLS))
         self.assertEqual(receipt["proof"]["survival_cases"], expected["hotbar_cases"])
-        self.assertEqual(receipt["proof"]["via_survival_cases"], expected["hotbar_cases"])
 
 
 if __name__ == "__main__":

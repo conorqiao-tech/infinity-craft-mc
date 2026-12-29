@@ -17,7 +17,6 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import package_crossplay
-from smoke_creative_wire import VIAFABRIC, VIABACKWARDS
 
 CHECKS = Path("research/integration/creative-bridge")
 PROVENANCE = Path("research/integration/provenance.json")
@@ -54,14 +53,14 @@ class CreativePersistencePackagingTests(unittest.TestCase):
         provenance = json.loads(self.copy_file(PROVENANCE).read_text(encoding="utf-8"))
         for relative in receipt["source_hashes"]:
             self.copy_file(relative)
-        for relative in receipt["snapshot5_inputs"]:
+        for relative in receipt["runtime_inputs"]:
             self.copy_file(relative)
         self.assertEqual(receipt["source_hashes"],
                          {name:digest(self.isolated / name) for name in receipt["source_hashes"]},
                          "Negative fixtures must begin with the actually validated source bytes")
         self.assertEqual(receipt["version"],package_crossplay.VERSION)
         self.assertEqual(receipt["java_sources"],provenance["java_sources"])
-        self.assertEqual(receipt["snapshot5_inputs"],provenance["snapshot5_inputs"])
+        self.assertEqual(receipt["runtime_inputs"],provenance["runtime_inputs"])
         self.assertEqual(receipt["mod_sha256"],provenance["mod_sha256"])
         self.assertEqual(receipt["original_test_mod_sha256"],provenance["test_mod_sha256"])
         self.assertEqual(receipt["native_provenance_sha256"],digest(self.isolated / PROVENANCE))
@@ -73,7 +72,7 @@ class CreativePersistencePackagingTests(unittest.TestCase):
         self.assertEqual(digest(wire_path),receipt["wire_receipt_sha256"])
         for relative in wire["source_hashes"]:
             self.copy_file(relative)
-        for relative in wire["snapshot5_inputs"]:
+        for relative in wire["runtime_inputs"]:
             self.copy_file(relative)
         self.assertEqual(wire["source_hashes"],
                          {name:digest(self.isolated / name) for name in wire["source_hashes"]},
@@ -89,8 +88,6 @@ class CreativePersistencePackagingTests(unittest.TestCase):
             runtime / "mods" / f"Infinity-Armor-{package_crossplay.VERSION}-gametest.jar",
             Path("server/geyser/extensions/InfinityCreativeBridge.jar"),
         ]
-        for dependency in (VIAFABRIC,VIABACKWARDS):
-            relative_files.extend((runtime / "mods" / dependency,Path("server/fabric/mods") / dependency))
         for relative in relative_files:
             self.copy_file(relative)
         return json.loads((ROOT / "server/dependencies.lock.json").read_text(encoding="utf-8"))
@@ -139,22 +136,14 @@ class CreativePersistencePackagingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"Unsupported Creative persistence proof format"):
                     package_crossplay.verified_creative_persistence(self.isolated,{},provenance)
 
-    def test_empty_missing_or_extra_executed_via_binding_is_refused_before_artifact_reads(self):
+    def test_altered_runtime_inputs_binding_is_refused_before_artifact_reads(self):
         receipt,provenance = self.proof_header()
-        original = receipt["executed_via_dependencies"]
-        self.assertEqual(set(original),{VIAFABRIC,VIABACKWARDS},"The real proof must record both exact executed translators")
-        variants = [({},"empty"),
-                    ({VIAFABRIC:original[VIAFABRIC]},"missing ViaBackwards"),
-                    ({VIABACKWARDS:original[VIABACKWARDS]},"missing ViaFabric"),
-                    (dict(original,unrelated_dependency="0"*64),"extra dependency")]
-        for bindings,label in variants:
-            with self.subTest(bindings=label):
-                changed = copy.deepcopy(receipt)
-                changed["executed_via_dependencies"] = bindings
-                self.write_receipt(changed)
-                self.assertFalse((self.isolated / CHECKS / "wire-proof.json").exists())
-                with self.assertRaisesRegex(RuntimeError,"Creative persistence must record both executed Via dependencies"):
-                    package_crossplay.verified_creative_persistence(self.isolated,{},provenance)
+        changed = copy.deepcopy(receipt)
+        changed["runtime_inputs"] = {"tools/runtime_dependencies.py": "0" * 64}
+        self.write_receipt(changed)
+        self.assertFalse((self.isolated / CHECKS / "wire-proof.json").exists())
+        with self.assertRaisesRegex(RuntimeError,"Creative persistence proof differs from the native-tested source/jars"):
+            package_crossplay.verified_creative_persistence(self.isolated,{},provenance)
 
     def test_changed_supplementary_or_imported_source_rejects_before_wire_or_runtime(self):
         receipt,provenance = self.proof_header()

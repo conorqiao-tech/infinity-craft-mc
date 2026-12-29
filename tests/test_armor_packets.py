@@ -16,21 +16,23 @@ SPEC.loader.exec_module(VERIFIER)
 
 
 def evidence():
+    protocols = list(VERIFIER.PROTOCOLS)
+    p = len(protocols)
     suits = [("helmet", "cuirass", "leggings", "boots")]
     for family in ("aurora", "ember", "elemental", "infinity"):
         suits.append(tuple(family + "_" + part for part in ("helmet", "chestplate", "leggings", "boots")))
-    return {"format_version": 1, "protocols": [1001, 2168, 2193], "suits": 5,
-            "armor_identities": 20, "canonical_and_alias_definition_cases": 120,
-            "native_glider_definition_cases": 3,
+    return {"format_version": 1, "protocols": protocols, "suits": 5,
+            "armor_identities": 20, "canonical_and_alias_definition_cases": 40 * p,
+            "native_glider_definition_cases": p,
             "native_glider_definition_observations": [
                 {"protocol": protocol, "canonical_identifier": "convergence:infinity_chestplate",
                  "native_wire_identifier": "minecraft:elytra", "native_runtime_id": 500,
                  "creative_alias_identifier": "infinity_catalog:infinity_chestplate",
                  "creative_alias_runtime_id": 10000, "canonical_custom_definition_absent": True}
-                for protocol in (1001, 2168, 2193)],
-            "native_login_component_packets": 3, "native_full_suit_packets": 30,
-            "native_independent_slot_packets": 120, "native_clear_packets": 30,
-            "native_intermediate_clear_packets": 120, "wire_roundtrips": 303,
+                for protocol in protocols],
+            "native_login_component_packets": p, "native_full_suit_packets": 10 * p,
+            "native_independent_slot_packets": 40 * p, "native_clear_packets": 10 * p,
+            "native_intermediate_clear_packets": 40 * p, "wire_roundtrips": 101 * p,
             "device_rendering_verified": False, "network_listener_started": False,
             "full_suit_observations": [
                 {"protocol": protocol, "source": source, "encoded_armor_payload": "AA==",
@@ -40,7 +42,7 @@ def evidence():
                  "equipment": dict(zip(("head", "chest", "legs", "feet"),
                                        ("minecraft:elytra" if name == "infinity_chestplate"
                                         else "convergence:" + name for name in suit)))}
-                for protocol in (1001, 2168, 2193)
+                for protocol in protocols
                 for source in ("canonical_model_stack", "native_creative_reverse_translation")
                 for suit in suits]}
 
