@@ -1,8 +1,8 @@
 package dev.convergence;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -11,7 +11,8 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.NonNullList;
@@ -2007,12 +2008,11 @@ final class StonecutterCraft {
     // Commands: /cutter (Java & Bedrock/Geyser friendly)
     // -------------------------------------------------------------------------
 
-    private static final SuggestionProvider<CommandSourceStack> TAB_SUGGESTIONS = (ctx, builder) ->
-        SharedSuggestionProvider.suggest(List.of(TAB_HAND, TAB_STONECUTTER, TAB_CRAFTING), builder);
+    private static final SuggestionProvider<CommandSourceStack> TAB_SUGGESTIONS = SuggestionProviders.serverOnly((server, ctx, builder) ->
+        SuggestionContext.suggest(List.of(TAB_HAND, TAB_STONECUTTER, TAB_CRAFTING), builder));
 
-    private static final SuggestionProvider<CommandSourceStack> RECIPE_SUGGESTIONS = (ctx, builder) -> {
-        ServerPlayer player = ctx.getSource().getPlayer();
-        if (player == null || !canUseCommand(player, false)) return builder.buildFuture();
+    private static final SuggestionProvider<CommandSourceStack> RECIPE_SUGGESTIONS = SuggestionProviders.serverOnly((server, ctx, builder) -> {
+        if (!(ctx.getSource().entity() instanceof ServerPlayer player) || !canUseCommand(player, false)) return builder.buildFuture();
         Set<String> ordered = new LinkedHashSet<>();
         for (RecipeEntry r : filterRecipes(player, TAB_HAND)) {
             ordered.add(r.id());
@@ -2020,8 +2020,8 @@ final class StonecutterCraft {
         for (RecipeEntry r : recipes(player.level())) {
             ordered.add(r.id());
         }
-        return SharedSuggestionProvider.suggest(ordered, builder);
-    };
+        return SuggestionContext.suggest(ordered, builder);
+    });
 
     private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("cutter")
@@ -2042,12 +2042,12 @@ final class StonecutterCraft {
                     if (p == null) return 0;
                     return openMenu(p, null) ? 1 : 0;
                 })
-                .then(Commands.argument("tab", StringArgumentType.word())
+                .then(Commands.argument("tab", StringArgument.word())
                     .suggests(TAB_SUGGESTIONS)
                     .executes(ctx -> {
                         ServerPlayer p = ctx.getSource().getPlayer();
                         if (p == null) return 0;
-                        return openMenu(p, StringArgumentType.getString(ctx, "tab")) ? 1 : 0;
+                        return openMenu(p, StringArgument.getString(ctx, "tab")) ? 1 : 0;
                     })))
             .then(Commands.literal("list")
                 .executes(ctx -> {
@@ -2055,34 +2055,34 @@ final class StonecutterCraft {
                     if (p == null) return 0;
                     return listRecipes(p, null, 1) ? 1 : 0;
                 })
-                .then(Commands.argument("tab", StringArgumentType.word())
+                .then(Commands.argument("tab", StringArgument.word())
                     .suggests(TAB_SUGGESTIONS)
                     .executes(ctx -> {
                         ServerPlayer p = ctx.getSource().getPlayer();
                         if (p == null) return 0;
-                        return listRecipes(p, StringArgumentType.getString(ctx, "tab"), 1) ? 1 : 0;
+                        return listRecipes(p, StringArgument.getString(ctx, "tab"), 1) ? 1 : 0;
                     })
-                    .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                    .then(Commands.argument("page", IntegerArgument.integer(1))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayer();
                             if (p == null) return 0;
-                            return listRecipes(p, StringArgumentType.getString(ctx, "tab"),
-                                IntegerArgumentType.getInteger(ctx, "page")) ? 1 : 0;
+                            return listRecipes(p, StringArgument.getString(ctx, "tab"),
+                                IntegerArgument.getInteger(ctx, "page")) ? 1 : 0;
                         }))))
             .then(Commands.literal("craft")
-                .then(Commands.argument("recipe", StringArgumentType.word())
+                .then(Commands.argument("recipe", StringArgument.word())
                     .suggests(RECIPE_SUGGESTIONS)
                     .executes(ctx -> {
                         ServerPlayer p = ctx.getSource().getPlayer();
                         if (p == null) return 0;
-                        return craft(p, StringArgumentType.getString(ctx, "recipe"), 1, false) == Outcome.CRAFTED ? 1 : 0;
+                        return craft(p, StringArgument.getString(ctx, "recipe"), 1, false) == Outcome.CRAFTED ? 1 : 0;
                     })
-                    .then(Commands.argument("count", IntegerArgumentType.integer(1, MAX_CRAFT_COUNT))
+                    .then(Commands.argument("count", IntegerArgument.integer(1, MAX_CRAFT_COUNT))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayer();
                             if (p == null) return 0;
-                            return craft(p, StringArgumentType.getString(ctx, "recipe"),
-                                IntegerArgumentType.getInteger(ctx, "count"), false) == Outcome.CRAFTED ? 1 : 0;
+                            return craft(p, StringArgument.getString(ctx, "recipe"),
+                                IntegerArgument.getInteger(ctx, "count"), false) == Outcome.CRAFTED ? 1 : 0;
                         }))))
             .then(Commands.literal("status")
                 .executes(ctx -> {

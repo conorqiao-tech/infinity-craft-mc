@@ -110,7 +110,7 @@ final class BackpackStorage {
         if(stacks.size()!=SIZE)throw new IllegalArgumentException("Backpack size");
         var problems=new ProblemReporter.Collector();
         var view=TagValueOutput.createWithContext(problems,p.registryAccess());view.store("items",ItemStack.OPTIONAL_CODEC.listOf(),stacks);
-        if(!problems.isEmpty())throw new IllegalStateException("Backpack serialization failed; original storage preserved: "+problems.getReport());
+        if(problems.hasAnyProblems())throw new IllegalStateException("Backpack serialization failed; original storage preserved: "+problems.getReport());
         if(stacks.stream().anyMatch(s->!s.isEmpty()&&(s.getCount()<1||s.getCount()>s.getMaxStackSize())))
             throw new IllegalStateException("Invalid saved backpack size/count; original storage preserved");
         var all=GameModes.state(p).getCompoundOrEmpty(STORAGE);all.put(mode,view.buildResult());GameModes.state(p).put(STORAGE,all);

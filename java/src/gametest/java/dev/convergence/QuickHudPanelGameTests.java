@@ -132,8 +132,8 @@ public class QuickHudPanelGameTests {
         List<ClientboundSoundPacket> sounds = new ArrayList<>();
         int code;
         try {
-            code = joined.player.level().getServer().getCommands().getDispatcher()
-                .execute(command, joined.player.createCommandSourceStack());
+            code = GameTestCommands.execute(joined.player.level().getServer(),
+                command, joined.player.createCommandSourceStack());
         } catch (CommandSyntaxException ex) {
             chat.add(ex.getMessage());
             code = 0;

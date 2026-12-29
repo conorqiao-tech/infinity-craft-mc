@@ -1,27 +1,35 @@
-plugins { id 'net.fabricmc.fabric-loom' version '1.18.2' }
+plugins { id 'net.fabricmc.fabric-loom' version '1.20.2' }
 version = project.mod_version
 group = 'dev.convergence'
 base { archivesName = 'Infinity-Armor' }
 repositories {
- maven { url = uri('../vendor/snapshot5/maven'); content { includeGroup 'eu.pb4' } }
  mavenCentral()
- maven { url 'https://maven.nucleoid.xyz' }
- maven { url 'https://api.modrinth.com/maven' }
+ maven { url = 'https://maven.nucleoid.xyz' }
+ maven { url = 'https://api.modrinth.com/maven' }
 }
-def snapshotFloodgate = file('../vendor/snapshot5/floodgate-fabric-2.2.7-infinity-snapshot5.jar')
+configurations {
+ floodgatePinned { transitive = false }
+}
+def expectedFloodgateSha256 = '9b14ec94c1a49afc6e14f20709f92781b7da9eb280ee4b62a78940a161fa0794'
+def verifiedFloodgate = provider {
+ def jar = configurations.floodgatePinned.singleFile
+ def actual = java.security.MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
+ assert actual == expectedFloodgateSha256: "Floodgate SHA-256 mismatch: expected ${expectedFloodgateSha256}, got ${actual}"
+ jar
+}
 dependencies {
- minecraft 'com.mojang:minecraft:26.4-snapshot-5'
+ minecraft 'com.mojang:minecraft:26.4.1'
  implementation 'net.fabricmc:fabric-loader:0.20.1'
- implementation 'net.fabricmc.fabric-api:fabric-api:0.164.1+26.4'
- implementation 'eu.pb4:polymer-core:0.18.5-infinity-snapshot5+26.4-snapshot-5'
- implementation 'eu.pb4:polymer-blocks:0.18.5-infinity-snapshot5+26.4-snapshot-5'
- implementation 'eu.pb4:polymer-resource-pack:0.18.5-infinity-snapshot5+26.4-snapshot-5'
- implementation files(snapshotFloodgate)
+ implementation 'net.fabricmc.fabric-api:fabric-api:0.170.1+26.4.1'
+ implementation 'eu.pb4:polymer-core:0.19.1+26.4.1'
+ implementation 'eu.pb4:polymer-blocks:0.19.1+26.4.1'
+ implementation 'eu.pb4:polymer-resource-pack:0.19.1+26.4.1'
+ floodgatePinned 'maven.modrinth:floodgate:B2A3nP6t'
+ implementation files(verifiedFloodgate)
  // Compile against the exact Cumulus library bundled by our pinned Floodgate.
  // Fabric loads that same nested library at runtime; do not bundle a second copy.
- compileOnly files(provider {
-  assert snapshotFloodgate.isFile(): 'Build the pinned Snapshot 5 dependencies first.'
-  zipTree(snapshotFloodgate).matching { include 'META-INF/jars/cumulus-1.1.2.jar' }.singleFile
+ compileOnly files(verifiedFloodgate.map { jar ->
+  zipTree(jar).matching { include 'META-INF/jars/cumulus-1.1.2.jar' }.singleFile
  })
 }
 
@@ -36,6 +44,10 @@ processResources {
  filesMatching('fabric.mod.json') { expand 'version': project.version }
 }
 tasks.withType(JavaCompile).configureEach { options.release = 25 }
+tasks.withType(AbstractArchiveTask).configureEach {
+ preserveFileTimestamps = false
+ reproducibleFileOrder = true
+}
 java { withSourcesJar(); sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaVersion.VERSION_25 }
 sourceSets {
  gametest {

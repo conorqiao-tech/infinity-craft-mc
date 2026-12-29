@@ -38,7 +38,7 @@ import org.geysermc.geyser.registry.type.ItemMappings;
 
 /** A deliberately pinned compatibility adapter, not a global vanilla item translator replacement. */
 public final class InfinityCreativeBridge implements Extension {
-    public static final String GEYSER_SHA256 = "17a9e00f3be106c797066664679ca73ebf25af693a750f378a9669ca93b4c07e";
+    public static final String GEYSER_SHA256 = "4bf5b58ff1b56508c1df0059f2954d31611305d7f7ca622cbb28bc578206c2be";
     private Catalogue catalogue;
     private Exception failure;
     private final Map<String, Integer> aliasIds = new LinkedHashMap<>();
@@ -65,7 +65,7 @@ public final class InfinityCreativeBridge implements Extension {
             event.nonVanillaCustomItemDefinitions().values().forEach(definitions -> definitions.forEach(d -> {
                 bedrockIds.add(identifier(d.bedrockIdentifier())); javaIds.add(identifier(d.identifier())); numbers.add(d.javaId());
             }));
-            int next = Math.max(8192, Registries.JAVA_ITEMS.get().size());
+            int next = Math.max(8192, NativeItemsSnapshot.size());
             if (!numbers.isEmpty()) next = Math.max(next, numbers.stream().mapToInt(Integer::intValue).max().orElseThrow() + 1);
             if (next < 0 || next + catalogue.items.size() > 32768) throw new IllegalStateException("Custom item alias range is not available");
             List<NonVanillaCustomItemDefinition> definitions = new ArrayList<>();
@@ -113,7 +113,7 @@ public final class InfinityCreativeBridge implements Extension {
             Map<Integer, CatalogueItem> replacements = new HashMap<>();
             Map<Integer, List<ItemMapping>> prepared = new LinkedHashMap<>();
             Map<Integer, ItemMapping[]> originalMappings = new HashMap<>();
-            List<Item> originalJavaItems = new ArrayList<>(Registries.JAVA_ITEMS.get());
+            Map<Integer, Item> originalJavaItems = NativeItemsSnapshot.capture();
             if (Registries.ITEMS.get().isEmpty()) throw new IllegalStateException("No Bedrock protocol mappings were initialized");
             for (Int2ObjectMap.Entry<ItemMappings> protocol : Registries.ITEMS.get().int2ObjectEntrySet()) {
                 ItemMappings mappings = protocol.getValue(); List<ItemMapping> aliases = new ArrayList<>();
@@ -122,8 +122,8 @@ public final class InfinityCreativeBridge implements Extension {
                     int id = aliasIds.get(entry.path());
                     ItemMapping old = mappings.getMapping(id);
                     ItemMapping base = mappings.getMapping(entry.base());
-                    Item registeredAlias = Registries.JAVA_ITEM_IDENTIFIERS.get().get(entry.alias());
-                    Item registeredBase = Registries.JAVA_ITEM_IDENTIFIERS.get().get(entry.base());
+                    Item registeredAlias = NativeItemsSnapshot.find(entry.alias());
+                    Item registeredBase = NativeItemsSnapshot.find(entry.base());
                     if (old == ItemMapping.AIR || !old.getBedrockIdentifier().equals(entry.alias()) || old.getJavaItem().javaId() != id
                             || base == ItemMapping.AIR || base.getJavaItem() == Items.AIR
                             || registeredAlias == null || registeredAlias.javaId() != id || registeredBase == null)
@@ -135,8 +135,9 @@ public final class InfinityCreativeBridge implements Extension {
                     if (replacement == null) {
                         Item originalItem = old.getJavaItem(); Item baseItem = base.getJavaItem();
                         replacement = new CatalogueItem(entry, originalItem, baseItem); replacements.put(id, replacement);
+                        replacement.setJavaId(id);
                     }
-                    if (!replacement.javaIdentifier().equals(entry.alias()) || base.getJavaItem().javaId() != registeredBase.javaId())
+                    if (!replacement.javaKey().asString().equals(entry.alias()) || base.getJavaItem().javaId() != registeredBase.javaId())
                         throw new IllegalStateException("Protocol base item inconsistency");
                     ItemMapping aliasMapping = ItemMapping.builder()
                             .bedrockIdentifier(old.getBedrockIdentifier()).bedrockDefinition(old.getBedrockDefinition())
@@ -151,9 +152,10 @@ public final class InfinityCreativeBridge implements Extension {
             // owned custom definitions. Ordinary native items/arrow IDs stay intact.
             OwnedEquipmentSupport equipment = OwnedEquipmentSupport.install(catalogue);
             // Atomic validation boundary: only our newly registered aliases are changed after every protocol passes.
-            for (Catalogue.Entry entry : catalogue.items) {
-                int id = aliasIds.get(entry.path()); Items.register(replacements.get(id), id);
-            }
+            // Build 1294 freezes the native Java item registry before this event.
+            // Reverse Bedrock translation uses the per-protocol ItemMapping;
+            // the wrapper immediately emits a canonical native base item, so
+            // no synthetic item needs to enter or replace the native registry.
             for (Map.Entry<Integer, List<ItemMapping>> protocol : prepared.entrySet()) {
                 ItemMappings mappings = Registries.ITEMS.get().get(protocol.getKey());
                 for (ItemMapping alias : protocol.getValue()) mappings.getItems()[alias.getJavaItem().javaId()] = alias;
@@ -167,8 +169,7 @@ public final class InfinityCreativeBridge implements Extension {
                 for (int i = 0; i < previous.length; i++) if (!ownedIds.contains(i) && current[i] != previous[i])
                     throw new IllegalStateException("An unowned primary item mapping changed");
             }
-            for (int i = 0; i < originalJavaItems.size(); i++) if (!ownedIds.contains(i) && Registries.JAVA_ITEMS.get().get(i) != originalJavaItems.get(i))
-                throw new IllegalStateException("An unowned Java item changed");
+            NativeItemsSnapshot.verify(originalJavaItems);
             CreativeRequestGuard guard = CreativeRequestGuard.install(catalogue, aliasIds);
             if (wingedChest == null) throw new IllegalStateException("Winged-chest entity property registration did not run");
             wingedChest.install();

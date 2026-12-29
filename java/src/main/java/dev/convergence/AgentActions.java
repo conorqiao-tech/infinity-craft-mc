@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.convergence.mixin.AgentConsoleSourceAccess;
 import java.io.IOException;
@@ -517,29 +517,29 @@ final class AgentActions {
     }
 
     static void attach(LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(Commands.literal("target").then(Commands.argument("player", StringArgumentType.string())
+        root.then(Commands.literal("target").then(Commands.argument("player", StringArgument.string())
             .executes(c -> {
-                String name = StringArgumentType.getString(c, "player");
+                String name = StringArgument.getString(c, "player");
                 var target = name.startsWith("@") ? null : c.getSource().getServer().getPlayerList().getPlayerByName(name);
                 if (target == null) return AgentCompanions.reply(c.getSource().getPlayerOrException(), "Use an exact online player name, not a selector.");
                 return get(c.getSource().getServer()).target(c.getSource().getPlayerOrException(), target);
             })));
         root.then(Commands.literal("ceasefire").executes(c -> get(c.getSource().getServer()).ceasefire(c.getSource().getPlayerOrException())));
-        root.then(Commands.literal("suggest").then(Commands.argument("request", StringArgumentType.greedyString())
-            .executes(c -> get(c.getSource().getServer()).suggest(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "request")))));
+        root.then(Commands.literal("suggest").then(Commands.argument("request", StringArgument.greedyString())
+            .executes(c -> get(c.getSource().getServer()).suggest(c.getSource().getPlayerOrException(), StringArgument.getString(c, "request")))));
         root.then(Commands.literal("pending").executes(c -> get(c.getSource().getServer()).pending(c.getSource().getPlayerOrException())));
-        root.then(Commands.literal("approve").then(Commands.argument("id", StringArgumentType.word())
-            .executes(c -> get(c.getSource().getServer()).ownerApprove(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "id")))));
-        root.then(Commands.literal("cancel").then(Commands.argument("id", StringArgumentType.word())
-            .executes(c -> get(c.getSource().getServer()).cancel(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "id")))));
+        root.then(Commands.literal("approve").then(Commands.argument("id", StringArgument.word())
+            .executes(c -> get(c.getSource().getServer()).ownerApprove(c.getSource().getPlayerOrException(), StringArgument.getString(c, "id")))));
+        root.then(Commands.literal("cancel").then(Commands.argument("id", StringArgument.word())
+            .executes(c -> get(c.getSource().getServer()).cancel(c.getSource().getPlayerOrException(), StringArgument.getString(c, "id")))));
     }
 
     static void registerConsole(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("agent-codex-pending").requires(AgentActions::localConsole)
+        dispatcher.register(Commands.literal("agent-codex-pending").requires(CommunityServer.requireSource(AgentActions::localConsole))
             .executes(c -> get(c.getSource().getServer()).consolePending(c.getSource())));
-        dispatcher.register(Commands.literal("agent-codex-approve").requires(AgentActions::localConsole)
-            .then(Commands.argument("id", StringArgumentType.word())
-                .executes(c -> get(c.getSource().getServer()).codexApprove(c.getSource(), StringArgumentType.getString(c, "id")))));
+        dispatcher.register(Commands.literal("agent-codex-approve").requires(CommunityServer.requireSource(AgentActions::localConsole))
+            .then(Commands.argument("id", StringArgument.word())
+                .executes(c -> get(c.getSource().getServer()).codexApprove(c.getSource(), StringArgument.getString(c, "id")))));
     }
 
     static void initialize() {

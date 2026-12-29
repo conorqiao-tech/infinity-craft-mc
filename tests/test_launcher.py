@@ -190,7 +190,12 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(props["online-mode"], "true")
         self.assertEqual(props["server-port"], "25599")
         self.assertEqual(props["server-ip"], "127.0.0.1")
-        self.assertIn("auth-type: floodgate", (self.root / "geyser/config.yml").read_text())
+        geyser_config = (self.root / "geyser/config.yml").read_text()
+        self.assertIn("config-version: 12", geyser_config)
+        self.assertIn("transport: both", geyser_config)
+        self.assertIn("webrtc-port: 19200", geyser_config)
+        self.assertIn("stun-discovery: false", geyser_config)
+        self.assertIn("auth-type: floodgate", geyser_config)
         self.assertFalse((fabric / "eula.txt").exists())
 
     def test_properties_follow_java_syntax(self):

@@ -15,7 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from snapshot5_dependencies import MINECRAFT, LOADER, FRAMEWORK, FRAMEWORK_SHA256
+from runtime_dependencies import MINECRAFT, LOADER, FRAMEWORK, FRAMEWORK_SHA256, atomic_copy_verified
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,13 +64,19 @@ def runtime_inputs(runtime):
     return {path.relative_to(runtime).as_posix(): sha256(path) for path in sorted(paths)}
 
 
-def copy_cached_runtime(source, destination):
-    shutil.copy2(source/'fabric-server-launch.jar', destination/'fabric-server-launch.jar')
+def copy_cached_runtime(source, destination, *, root=None):
+    atomic_copy_verified(source/'fabric-server-launch.jar', destination/'fabric-server-launch.jar', root=root)
     for folder in ['libraries', 'versions']:
-        shutil.copytree(source/folder, destination/folder)
-    cache = destination/'.fabric/server'; cache.mkdir(parents=True)
+        target_folder = destination/folder
+        if target_folder.is_symlink():
+            raise ValueError('Refusing symbolic-link runtime folder: '+str(target_folder))
+        shutil.copytree(source/folder, target_folder)
+    cache = destination/'.fabric/server'
+    if cache.is_symlink() or cache.parent.is_symlink():
+        raise ValueError('Refusing symbolic-link runtime cache directory: '+str(cache))
+    cache.mkdir(parents=True)
     for name in [MINECRAFT+'-server.jar', 'fabric-loader-server-'+LOADER+'-minecraft-'+MINECRAFT+'.jar']:
-        shutil.copy2(source/'.fabric/server'/name, cache/name)
+        atomic_copy_verified(source/'.fabric/server'/name, cache/name, root=root)
 
 
 def benchmark_test_jar(source, destination):

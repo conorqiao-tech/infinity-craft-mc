@@ -410,7 +410,7 @@ final class SoulGraves {
         var problems = new ProblemReporter.Collector();
         var output = TagValueOutput.createWithContext(problems, player.registryAccess());
         output.store("items", ItemStack.OPTIONAL_CODEC.listOf(), stacks);
-        if (!problems.isEmpty()) {
+        if (problems.hasAnyProblems()) {
             System.err.println("[Infinity SoulGraves] Serialization failed for " + player.getUUID() + ": " + problems.getReport());
             return null;
         }
@@ -704,7 +704,7 @@ final class SoulGraves {
         var read = TagValueInput.create(problems, player.registryAccess(), payload)
             .read("items", ItemStack.OPTIONAL_CODEC.listOf())
             .orElse(null);
-        if (!problems.isEmpty() || read == null) return null;
+        if (problems.hasAnyProblems() || read == null) return null;
         var out = new ArrayList<ItemStack>(read.size());
         for (ItemStack stack : read) {
             if (stack.isEmpty()) continue;

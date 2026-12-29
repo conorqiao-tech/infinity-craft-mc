@@ -85,7 +85,7 @@ public class AutoToolSwapGameTests {
 
         int command(ServerPlayer p, String cmd) {
             try {
-                return server.getCommands().getDispatcher().execute(cmd, p.createCommandSourceStack());
+                return GameTestCommands.execute(server, cmd, p.createCommandSourceStack());
             } catch (Exception e) {
                 throw new RuntimeException("Command failed: " + cmd, e);
             }

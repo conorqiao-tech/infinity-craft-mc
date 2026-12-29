@@ -2,7 +2,7 @@ package dev.convergence;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -210,18 +210,18 @@ final class BuilderTorchAssist {
                     .then(Commands.literal("off")
                         .executes(ctx -> setSkipOpenSky(ctx.getSource().getPlayerOrException(), false))))
                 .then(Commands.literal("threshold")
-                    .then(Commands.argument("light", IntegerArgumentType.integer(MIN_THRESHOLD, MAX_THRESHOLD))
+                    .then(Commands.argument("light", IntegerArgument.integer(MIN_THRESHOLD, MAX_THRESHOLD))
                         .executes(ctx -> setThreshold(
                             ctx.getSource().getPlayerOrException(),
-                            IntegerArgumentType.getInteger(ctx, "light")))))
+                            IntegerArgument.getInteger(ctx, "light")))))
                 .then(Commands.literal("check")
                     .executes(ctx -> checkLight(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("scan")
                     .executes(ctx -> scanArea(ctx.getSource().getPlayerOrException(), DEFAULT_SCAN_RADIUS))
-                    .then(Commands.argument("radius", IntegerArgumentType.integer(MIN_SCAN_RADIUS, MAX_SCAN_RADIUS))
+                    .then(Commands.argument("radius", IntegerArgument.integer(MIN_SCAN_RADIUS, MAX_SCAN_RADIUS))
                         .executes(ctx -> scanArea(
                             ctx.getSource().getPlayerOrException(),
-                            IntegerArgumentType.getInteger(ctx, "radius")))))
+                            IntegerArgument.getInteger(ctx, "radius")))))
                 .then(Commands.literal("place")
                     .executes(ctx -> placeCommand(ctx.getSource().getPlayerOrException()))
                     .then(Commands.literal("feet")

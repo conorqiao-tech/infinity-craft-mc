@@ -158,7 +158,7 @@ public class HardcoreExitGameTests {
             later(1, () -> await(label, remaining - 1, ready, waiting, done));
         }
         void command(String command) {
-            try { c.assertValueEqual(server.getCommands().getDispatcher().execute(command, owner.player.createCommandSourceStack()),
+            try { c.assertValueEqual(GameTestCommands.execute(server, command, owner.player.createCommandSourceStack()),
                 1, "The registered player command returns normally: " + command); }
             catch (com.mojang.brigadier.exceptions.CommandSyntaxException failure) { throw new IllegalStateException(failure); }
         }

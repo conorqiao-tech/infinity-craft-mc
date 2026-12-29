@@ -35,61 +35,62 @@ public class PlaygroundGameTests {
     }
     @GameTest public void shortCommandsRunNativeArgumentsSuggestionsAndPermissions(GameTestHelper c) throws Exception {
         var p = new OperatorGameTests().operator(c, "short-commands");
-        var dispatcher = c.getLevel().getServer().getCommands().getDispatcher();
+        var server = c.getLevel().getServer();
         try {
             p.setGameMode(GameType.SURVIVAL);
-            var root = dispatcher.getRoot();
+            var root = GameTestCommands.root(server);
             c.assertTrue(root.getChild("gm").getRedirect() == root.getChild("gamemode"), "Alias uses the actual native command node");
             c.assertTrue(root.getChild("ai").getRedirect() == null, "Existing answer-only AI chat command is preserved");
-            var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse("gm ", p.createCommandSourceStack())).get().getList();
+            var suggestions = GameTestCommands.suggestions(server, p, "gm ").get().getList();
             c.assertTrue(suggestions.stream().anyMatch(s -> s.getText().equals("creative")), "Native mode suggestions work through the alias");
-            c.assertValueEqual(dispatcher.execute("gm creative", p.createCommandSourceStack()), 1, "Native gamemode parser executes through alias");
+            c.assertValueEqual(GameTestCommands.execute(server, "gm creative", p.createCommandSourceStack()), 1, "Native gamemode parser executes through alias");
             c.assertTrue(p.isCreative(), "Real abilities change");
-            c.assertValueEqual(dispatcher.execute("gms @s", p.createCommandSourceStack()), 1, "Preset accepts a real selector");
+            c.assertValueEqual(GameTestCommands.execute(server, "gms @s", p.createCommandSourceStack()), 1, "Preset accepts a real selector");
             c.assertValueEqual(p.gameMode(), GameType.SURVIVAL, "Preset changes actual selected player's mode");
-            dispatcher.execute("i @s minecraft:diamond 3", p.createCommandSourceStack());
+            GameTestCommands.execute(server, "i @s minecraft:diamond 3", p.createCommandSourceStack());
             c.assertValueEqual(java.util.stream.IntStream.range(0,36).mapToObj(i -> p.getInventory().getItem(i)).filter(s -> s.is(Items.DIAMOND)).mapToInt(ItemStack::getCount).sum(), 3, "Native give arguments deliver real inventory items");
-            dispatcher.execute("fx give @s minecraft:night_vision 30", p.createCommandSourceStack());
+            GameTestCommands.execute(server, "fx give @s minecraft:night_vision 30", p.createCommandSourceStack());
             c.assertTrue(p.hasEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION), "Native effect arguments change actual effects");
-            dispatcher.execute("ag", p.createCommandSourceStack());
+            GameTestCommands.execute(server, "ag", p.createCommandSourceStack());
             c.assertTrue(p.containerMenu instanceof AgentMenu.Handler, "Bare helper shortcut executes the original menu command");
             p.closeContainer(); OperatorGameTests.deop(p);
             var source = p.createCommandSourceStack();
             c.assertFalse(root.getChild("gm").canUse(source) || root.getChild("gmc").canUse(source), "No vanilla permission bypass");
             c.assertFalse(root.getChild("ag").canUse(source), "Helper shortcut loses actual OP4 access");
-            try { dispatcher.execute("gmc", source); throw new AssertionError("Deopped player executed Creative preset"); }
+            try { GameTestCommands.execute(server, "gmc", source); throw new AssertionError("Deopped player executed Creative preset"); }
             catch (com.mojang.brigadier.exceptions.CommandSyntaxException expected) { }
             c.assertValueEqual(p.gameMode(), GameType.SURVIVAL, "Rejected preset keeps current abilities");
-            c.assertValueEqual(dispatcher.execute("shortcuts", source), 1, "Ordinary players can read only their allowed shortcuts");
+            c.assertValueEqual(GameTestCommands.execute(server, "shortcuts", source), 1, "Ordinary players can read only their allowed shortcuts");
         } finally { p.closeContainer(); OperatorGameTests.deop(p); p.level().getServer().getPlayerList().remove(p); }
         c.succeed();
     }
     @GameTest public void buildingShortcutsEditRealBlocksAndRejectDeoppedPlayers(GameTestHelper c) throws Exception {
         var p = new OperatorGameTests().operator(c, "build-shortcuts");
-        var dispatcher = c.getLevel().getServer().getCommands().getDispatcher();
+        var server = c.getLevel().getServer();
         var position = c.absolutePos(new BlockPos(1, 2, 1));
         var before = c.getLevel().getBlockState(position);
         String coordinates = position.getX()+" "+position.getY()+" "+position.getZ();
         try {
             p.setGameMode(GameType.SURVIVAL);
             var source = p.createCommandSourceStack();
-            c.assertValueEqual(dispatcher.execute("fl "+coordinates+" "+coordinates+" minecraft:diamond_block", source), 1,
+            c.assertValueEqual(GameTestCommands.execute(server, "fl "+coordinates+" "+coordinates+" minecraft:diamond_block", source), 1,
                 "Fill shortcut executes the native parser and changes a loaded block");
             c.assertTrue(c.getLevel().getBlockState(position).is(Blocks.DIAMOND_BLOCK), "Real block changes");
-            c.assertValueEqual(dispatcher.execute("exec run fl "+coordinates+" "+coordinates+" minecraft:gold_block", source), 1,
+            c.assertValueEqual(GameTestCommands.execute(server, "exec run fl "+coordinates+" "+coordinates+" minecraft:gold_block", source), 1,
                 "Execute shortcut redirects to the actual native command tree");
             c.assertTrue(c.getLevel().getBlockState(position).is(Blocks.GOLD_BLOCK), "Nested native fill changes the block");
-            c.assertValueEqual(dispatcher.execute("stats", source), 1, "Short stats command opens the real editor");
+            c.assertValueEqual(GameTestCommands.execute(server, "stats", source), 1, "Short stats command opens the real editor");
             c.assertTrue(p.containerMenu != p.inventoryMenu, "Actual admin stat controls are shown");
             p.closeContainer();
             OperatorGameTests.deop(p);
             var denied = p.createCommandSourceStack();
+            var root = GameTestCommands.root(server);
             for (String alias : java.util.List.of("fl", "cl", "exec", "dt", "summ", "wb", "sb", "tk", "fn", "stats", "st")) {
-                var node = dispatcher.getRoot().getChild(alias);
+                var node = root.getChild(alias);
                 c.assertTrue(node != null && !node.canUse(denied), "Native permissions apply to /"+alias);
             }
             try {
-                dispatcher.execute("fl "+coordinates+" "+coordinates+" minecraft:air", denied);
+                GameTestCommands.execute(server, "fl "+coordinates+" "+coordinates+" minecraft:air", denied);
                 throw new AssertionError("Ordinary player executed fill shortcut");
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException expected) { }
             c.assertTrue(c.getLevel().getBlockState(position).is(Blocks.GOLD_BLOCK), "Rejected fill preserves terrain");

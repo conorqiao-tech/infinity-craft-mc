@@ -354,7 +354,7 @@ final class ShulkerPeek {
 
     private static final class ShulkerPeekSlot extends Slot {
         ShulkerPeekSlot(Container container, int slot, int x, int y) {
-            super(container, slot, x, y);
+            super(container, slot, x, y, Slot.Section.CONTAINER);
         }
 
         @Override
@@ -365,7 +365,7 @@ final class ShulkerPeek {
 
     private static final class LockedHotbarSlot extends Slot {
         LockedHotbarSlot(Container container, int slot, int x, int y) {
-            super(container, slot, x, y);
+            super(container, slot, x, y, Slot.Section.HOTBAR);
         }
 
         @Override

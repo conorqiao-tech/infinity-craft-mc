@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -12,6 +12,8 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.PermissionCheck;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.level.storage.LevelResource;
 
 /** Durable review requests, never executable patches or shell input. */
@@ -128,14 +130,14 @@ final class AgentCodeRequests {
     static void initialize() {
         ServerLifecycleEvents.SERVER_STARTED.register(AgentCodeRequests::get);ServerLifecycleEvents.SERVER_STOPPED.register(INSTANCES::remove);
         CommandRegistrationCallback.EVENT.register((d,a,e)->{
-            var root=Commands.literal("agent").requires(AgentCompanions::operator);
-            root.then(Commands.literal("code").then(Commands.argument("name",StringArgumentType.word()).then(Commands.argument("request",StringArgumentType.greedyString()).executes(c->get(c.getSource().getServer()).propose(c.getSource().getPlayerOrException(),StringArgumentType.getString(c,"name"),StringArgumentType.getString(c,"request"))))));
+            var root=Commands.literal("agent").requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)));
+            root.then(Commands.literal("code").then(Commands.argument("name",StringArgument.word()).then(Commands.argument("request",StringArgument.greedyString()).executes(c->get(c.getSource().getServer()).propose(c.getSource().getPlayerOrException(),StringArgument.getString(c,"name"),StringArgument.getString(c,"request"))))));
             root.then(Commands.literal("code-pending").executes(c->get(c.getSource().getServer()).pending(c.getSource().getPlayerOrException())));
-            root.then(Commands.literal("code-approve").then(Commands.argument("id",StringArgumentType.word()).executes(c->get(c.getSource().getServer()).approve(c.getSource().getPlayerOrException(),StringArgumentType.getString(c,"id")))));
-            root.then(Commands.literal("code-cancel").then(Commands.argument("id",StringArgumentType.word()).executes(c->get(c.getSource().getServer()).cancel(c.getSource().getPlayerOrException(),StringArgumentType.getString(c,"id")))));d.register(root);
-            d.register(Commands.literal("agent-code-pending").requires(AgentActions::localConsole).executes(c->get(c.getSource().getServer()).consolePending(c.getSource())));
-            d.register(Commands.literal("agent-code-review").requires(AgentActions::localConsole).then(Commands.argument("id",StringArgumentType.word()).executes(c->get(c.getSource().getServer()).review(c.getSource(),StringArgumentType.getString(c,"id")))));
-            d.register(Commands.literal("agent-code-complete").requires(AgentActions::localConsole).then(Commands.argument("id",StringArgumentType.word()).then(Commands.argument("commit",StringArgumentType.word()).executes(c->get(c.getSource().getServer()).complete(c.getSource(),StringArgumentType.getString(c,"id"),StringArgumentType.getString(c,"commit"))))));
+            root.then(Commands.literal("code-approve").then(Commands.argument("id",StringArgument.word()).executes(c->get(c.getSource().getServer()).approve(c.getSource().getPlayerOrException(),StringArgument.getString(c,"id")))));
+            root.then(Commands.literal("code-cancel").then(Commands.argument("id",StringArgument.word()).executes(c->get(c.getSource().getServer()).cancel(c.getSource().getPlayerOrException(),StringArgument.getString(c,"id")))));d.register(root);
+            d.register(Commands.literal("agent-code-pending").requires(CommunityServer.requireSource(AgentActions::localConsole)).executes(c->get(c.getSource().getServer()).consolePending(c.getSource())));
+            d.register(Commands.literal("agent-code-review").requires(CommunityServer.requireSource(AgentActions::localConsole)).then(Commands.argument("id",StringArgument.word()).executes(c->get(c.getSource().getServer()).review(c.getSource(),StringArgument.getString(c,"id")))));
+            d.register(Commands.literal("agent-code-complete").requires(CommunityServer.requireSource(AgentActions::localConsole)).then(Commands.argument("id",StringArgument.word()).then(Commands.argument("commit",StringArgument.word()).executes(c->get(c.getSource().getServer()).complete(c.getSource(),StringArgument.getString(c,"id"),StringArgument.getString(c,"commit"))))));
         });
     }
 }

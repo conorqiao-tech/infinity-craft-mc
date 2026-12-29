@@ -6,11 +6,14 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from runtime_dependencies import BEDROCK_PROTOCOLS
 BED = ROOT / "bedrock/resource_pack"
 SPEC = importlib.util.spec_from_file_location("original_held_resources", ROOT / "artwork/refresh27/held_models.py")
 HELD = importlib.util.module_from_spec(SPEC)
@@ -116,6 +119,9 @@ class HeldArtworkTests(unittest.TestCase):
 
     def test_shield_sprite_fallback_retains_native_offhand_mapping_and_blocking_evidence(self):
         exported = ROOT / "research/integration/crossplay-export"
+        ready_path = ROOT / "research/integration/creative-bridge/ready.json"
+        if not (exported / "infinity-catalogue.json").is_file() or not (exported / "infinity-items.json").is_file() or not ready_path.is_file():
+            self.skipTest("Prepared crossplay exports and creative bridge receipt are unavailable in this source-only checkout")
         catalogue = json.loads((exported / "infinity-catalogue.json").read_text())
         shields = [item for item in catalogue["items"] if item["path"] == "shield"]
         self.assertEqual(len(shields), 1)
@@ -134,10 +140,10 @@ class HeldArtworkTests(unittest.TestCase):
         self.assertEqual(owned[0]["components"]["minecraft:max_damage"], shields[0]["max_damage"])
         # Require the existing actual native hand/use proof, rather than equating
         # a resource-file exclusion with server blocking or device input.
-        ready = json.loads((ROOT / "research/integration/creative-bridge/ready.json").read_text())
+        ready = json.loads(ready_path.read_text())
         proof = ready["owned_equipment_proof"]
-        self.assertEqual(proof["native_shield_main_and_offhand_cases"], 21)
-        self.assertEqual(proof["native_mixed_shield_cases"], 9)
+        self.assertEqual(proof["native_shield_main_and_offhand_cases"], 7 * len(BEDROCK_PROTOCOLS))
+        self.assertEqual(proof["native_mixed_shield_cases"], 3 * len(BEDROCK_PROTOCOLS))
         self.assertTrue(proof["complete_cached_components_and_network_ids_preserved"])
         self.assertTrue(proof["ordinary_vanilla_definitions_unchanged"])
         self.assertFalse(proof["device_input_or_rendering_proven_here"])

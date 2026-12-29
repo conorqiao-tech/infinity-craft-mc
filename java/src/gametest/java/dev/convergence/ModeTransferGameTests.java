@@ -197,7 +197,7 @@ public class ModeTransferGameTests {
             later(1, () -> await(label, remaining - 1, ready, waiting, done));
         }
         void command(String text) {
-            try { c.assertValueEqual(server.getCommands().getDispatcher().execute(text, owner.player.createCommandSourceStack()),
+            try { c.assertValueEqual(GameTestCommands.execute(server, text, owner.player.createCommandSourceStack()),
                 1, "The real player command is accepted: " + text); }
             catch (com.mojang.brigadier.exceptions.CommandSyntaxException failure) { throw new IllegalStateException(failure); }
         }

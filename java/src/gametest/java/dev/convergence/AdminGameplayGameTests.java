@@ -57,7 +57,7 @@ public class AdminGameplayGameTests {
             c.assertTrue(Memberships.operator(p) && Memberships.owner(p.createCommandSourceStack()), "Admin gains actual vanilla OP4");
             c.assertTrue(CommunityServer.staff(p.createCommandSourceStack()), "Admin has community administration");
             c.assertTrue(AgentCompanions.operator(p.createCommandSourceStack()), "Admin can use helper controls");
-            var root = c.getLevel().getServer().getCommands().getDispatcher().getRoot();
+            var root = GameTestCommands.root(c.getLevel().getServer());
             for (String command : List.of("op", "gamemode", "membership", "community", "agent"))
                 c.assertTrue(root.getChild(command).canUse(p.createCommandSourceStack()), "Admin unlocks privileged command " + command);
             c.assertFalse(root.getChild("agent-codex-approve").canUse(p.createCommandSourceStack()), "Admin cannot impersonate the separate live Codex review");

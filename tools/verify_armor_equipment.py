@@ -14,12 +14,14 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PIN = "17a9e00f3be106c797066664679ca73ebf25af693a750f378a9669ca93b4c07e"
-PROTOCOLS = [1001, 2168, 2193]
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+from runtime_dependencies import BEDROCK_PROTOCOLS as PROTOCOLS, GEYSER_SHA256 as PIN
 SUITS = (("helmet", "cuirass", "leggings", "boots"),) + tuple(
     tuple(prefix + "_" + piece for piece in ("helmet", "chestplate", "leggings", "boots"))
     for prefix in ("aurora", "ember", "elemental", "infinity"))
@@ -35,13 +37,14 @@ def digest(path):
 
 
 def validate_receipt(receipt):
+    p = len(PROTOCOLS)
     expected = {"format_version": 1, "suits": 5, "armor_identities": 20,
-                "canonical_and_alias_definition_cases": 120,
-                "native_glider_definition_cases": 3,
-                "native_login_component_packets": 3, "native_full_suit_packets": 30,
-                "native_independent_slot_packets": 120, "native_clear_packets": 30,
-                "native_intermediate_clear_packets": 120,
-                "wire_roundtrips": 303}
+                "canonical_and_alias_definition_cases": 40 * p,
+                "native_glider_definition_cases": p,
+                "native_login_component_packets": p, "native_full_suit_packets": 10 * p,
+                "native_independent_slot_packets": 40 * p, "native_clear_packets": 10 * p,
+                "native_intermediate_clear_packets": 40 * p,
+                "wire_roundtrips": 101 * p}
     if not isinstance(receipt, dict) or receipt.get("protocols") != PROTOCOLS:
         raise ValueError("Armor proof must cover every pinned protocol")
     for key, value in expected.items():

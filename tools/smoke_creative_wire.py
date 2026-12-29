@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prove captured Geyser Creative bytes through pinned Via and the native Fabric handler.
+"""Prove captured Geyser 26.4.1 Creative bytes directly through the native Fabric handler.
 
 This supplementary check never rebuilds or changes java/src. It compiles one
 outside-source GameTest, adds it to a private copy of the exact already-tested
 test jar, and runs that copy in a fresh disposable world. No downloads or live
 server controls are used. Missing captures, stale native provenance and failed
-translation are failures, not substitutes for client/device testing.
+decoding are failures, not substitutes for client/device testing.
 """
 from __future__ import annotations
 
@@ -22,17 +22,12 @@ import zipfile
 
 from benchmark_helpers import copy_cached_runtime, runtime_inputs
 from prepare_crossplay import VERSION, expected_native_tests
-from snapshot5_dependencies import MINECRAFT, PROTOCOL, snapshot_inputs, verify_lock
+from runtime_dependencies import MINECRAFT, PROTOCOL, atomic_write_bytes, runtime_inputs_manifest, verify_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "tools/native_checks/CreativeBridgeWireGameTests.java"
 CLASS = "dev.convergence.CreativeBridgeWireGameTests"
-VIA_SOURCE = ROOT / "tools/native_checks/Snapshot5ViaFixture.java"
-NESTED = "META-INF/jars/viaversion-common-5.13.0-infinity-snapshot5.2.jar"
-VIAFABRIC = "ViaFabric-0.4.22-infinity-snapshot5.1.jar"
-VIABACKWARDS = "ViaBackwards-5.13.0-infinity-snapshot5.2.jar"
-TRANSLATION_STAGES = ["com.viaversion.viabackwards.protocol.v26_3to26_2.Protocol26_3To26_2",
-                      "com.viaversion.viabackwards.protocol.v26_4to26_3.Protocol26_4To26_3"]
+TRANSPORT_MODE = "direct_native_26_4_1"
 
 
 def digest(path: Path) -> str:
@@ -44,24 +39,19 @@ def java_sources() -> dict[str, str]:
             for p in (ROOT / "java/src").rglob("*") if p.is_file()}
 
 
-
 def wire_sources(root=ROOT):
     paths = ["tools/smoke_creative_wire.py", "tools/native_checks/CreativeBridgeWireGameTests.java",
-             "tools/native_checks/Snapshot5ViaFixture.java", "tools/snapshot5_dependencies.py",
-             "tools/benchmark_helpers.py", "tools/prepare_crossplay.py", "tools/crossplay_resources.py"]
+             "tools/runtime_dependencies.py", "tools/benchmark_helpers.py",
+             "tools/prepare_crossplay.py", "tools/crossplay_resources.py"]
     return {name: digest(root / name) for name in paths}
 
 
-def verify_native_snapshot(proof):
-    if (proof.get("native_minecraft") != MINECRAFT or proof.get("native_protocol") != PROTOCOL
-            or proof.get("translation_stages") != TRANSLATION_STAGES):
-        raise ValueError("Creative proof must execute the full exact native snapshot translation path")
-
-
-def via_properties():
-    return ["-Dinfinity.creative.viafabric=" + VIAFABRIC,
-            "-Dinfinity.creative.viabackwards=" + VIABACKWARDS,
-            "-Dinfinity.creative.viaversion=" + NESTED]
+def verify_native_runtime(proof):
+    if (proof.get("native_minecraft") != MINECRAFT
+            or type(proof.get("native_protocol")) is not int
+            or proof.get("native_protocol") != PROTOCOL
+            or proof.get("transport_mode") != TRANSPORT_MODE):
+        raise ValueError("Creative proof must execute the exact direct native 26.4.1 protocol path")
 
 
 def bounded_json(path: Path, limit: int = 8 * 1024 * 1024) -> dict:
@@ -118,12 +108,12 @@ def main() -> None:
     if ROOT / "research" not in receipt_path.parents:
         raise ValueError("The supplemental receipt must stay in the research directory")
     source_hashes = wire_sources()
-    frozen_snapshot = snapshot_inputs()
+    frozen_runtime_inputs = runtime_inputs_manifest()
     frozen_sources = java_sources()
     provenance = bounded_json(runtime / "provenance.json")
     report = runtime / "results.xml"
     if (provenance["java_sources"] != frozen_sources or provenance["report_sha256"] != digest(report)
-            or provenance.get("snapshot5_inputs") != frozen_snapshot):
+            or provenance.get("runtime_inputs") != frozen_runtime_inputs):
         raise ValueError("Native source/report provenance is stale; finish the normal native check first")
     native_cases = list(ET.parse(report).getroot().iter("testcase"))
     if (len(native_cases) != expected_native_tests() or any(case.find(kind) is not None
@@ -146,10 +136,6 @@ def main() -> None:
     lock = bounded_json(ROOT / "server/dependencies.lock.json")
     verify_lock(lock)
     pinned = {entry["path"]: entry["sha256"] for entry in lock["downloads"] + lock["bundled"]}
-    for name in [VIAFABRIC, VIABACKWARDS]:
-        for path in [ROOT / "server/fabric/mods" / name, runtime / "mods" / name]:
-            if digest(path) != pinned["fabric/mods/" + name]:
-                raise ValueError("Pinned Via dependency differs: " + str(path))
     geyser = ROOT / "server/geyser/Geyser-Standalone.jar"
     extension = ROOT / "server/geyser/extensions/InfinityCreativeBridge.jar"
     if (captured["geyser_sha256"] != digest(geyser) or digest(geyser) != pinned["geyser/Geyser-Standalone.jar"]
@@ -171,9 +157,6 @@ def main() -> None:
     shutil.copy2(catalogue, captured_catalogue)
     if digest(captured_catalogue) != catalogue_hash:
         raise RuntimeError("Captured catalogue changed while copying the exact native fixture")
-    with zipfile.ZipFile(target / "mods" / VIAFABRIC) as archive:
-        via_version = target / "viaversion-pinned.jar"
-        via_version.write_bytes(archive.read(NESTED))
     classpath = args.compile_classpath
     if not classpath:
         init = target / "compile-classpath.gradle"
@@ -184,14 +167,14 @@ def main() -> None:
         if len(values) != 1:
             raise RuntimeError("Cannot read the exact existing gametest compile classpath")
         classpath = values[0]
-    classpath = os.pathsep.join([classpath, str(original_tests), str(via_version), str(target / "mods" / VIABACKWARDS)])
-    subprocess.run([str(javac), "--release", "25", "-encoding", "UTF-8", "-classpath", classpath, "-d", str(compiled), str(VIA_SOURCE), str(SOURCE)], check=True, timeout=120)
+    classpath = os.pathsep.join([classpath, str(original_tests)])
+    subprocess.run([str(javac), "--release", "25", "-encoding", "UTF-8", "-classpath", classpath, "-d", str(compiled), str(SOURCE)], check=True, timeout=120)
     selected = target / "mods" / original_tests.name
     augment_test_jar(original_tests, selected, compiled)
     selected_hash = digest(selected)
     native_report = target / "results.xml"; native_proof = target / "native-wire.json"; log_path = target / "wire.log"
     with log_path.open("w") as log:
-        result = subprocess.run([str(java), "-Xmx2G", "-Dinfinity.gametest.paced=true", "-Dfabric-api.gametest", *via_properties(),
+        result = subprocess.run([str(java), "-Xmx2G", "-Dinfinity.gametest.paced=true", "-Dfabric-api.gametest",
             "-Dinfinity.creative.capture=" + str(capture), "-Dinfinity.creative.wire.report=" + str(native_proof),
             "-Dinfinity.creative.catalogue=" + str(captured_catalogue),
             "-Dfabric-api.gametest.report-file=" + str(native_report), "-jar", "fabric-server-launch.jar", "nogui"],
@@ -199,36 +182,31 @@ def main() -> None:
     cases = list(ET.parse(native_report).getroot().iter("testcase")) if native_report.is_file() else []
     if (result.returncode or len(cases) != 2 or any(case.find(kind) is not None
             for case in cases for kind in ["failure", "error", "skipped"])):
-        raise RuntimeError(f"Supplemental Via/Fabric wire proof failed ({len(cases)}/2 cases); see {log_path}")
+        raise RuntimeError(f"Supplemental native Fabric wire proof failed ({len(cases)}/2 cases); see {log_path}")
     native = bounded_json(native_proof)
-    verify_native_snapshot(native)
+    verify_native_runtime(native)
     proof = captured["proof"]
     if (native["capture_sha256"] != digest(capture) or native["catalogue_sha256"] != captured["catalogue_sha256"]
             or native["catalogue_equivalent"] is not True
             or native["native_catalogue_sha256"] != digest(target / "crossplay-export/infinity-catalogue.json")
             or native["hotbar_cases"] != len(proof["encoded_hotbar_packets"])
             or native["overflow_cases"] != len(proof["encoded_oversized_packets"])
-            or native["survival_cases"] != len(proof["encoded_hotbar_packets"])
-            or native["via_survival_cases"] != len(proof["encoded_hotbar_packets"])
-            or native["viabackwards_sha256"] != pinned["fabric/mods/" + VIABACKWARDS]
-            or native["viafabric_sha256"] != pinned["fabric/mods/" + VIAFABRIC]
-            or native["viaversion_nested_sha256"] != digest(via_version)):
-        raise RuntimeError("Actual native proof does not match its required captures or pinned dependencies")
-    if (java_sources() != frozen_sources or wire_sources() != source_hashes or snapshot_inputs() != frozen_snapshot
+            or native["survival_cases"] != len(proof["encoded_hotbar_packets"])):
+        raise RuntimeError("Actual native proof does not match its required captures")
+    if (java_sources() != frozen_sources or wire_sources() != source_hashes or runtime_inputs_manifest() != frozen_runtime_inputs
             or digest(mod) != provenance["mod_sha256"] or digest(original_tests) != provenance["test_mod_sha256"]
             or digest(selected_mod) != provenance["mod_sha256"]
             or digest(selected) != selected_hash or runtime_inputs(runtime) != runtime_hashes
             or digest(capture) != startup["ready_sha256"] or digest(catalogue) != catalogue_hash
             or digest(captured_catalogue) != catalogue_hash):
         raise RuntimeError("Inputs changed during supplemental proof; rerun the frozen source snapshot")
-    output = {"format_version": 1, "source_hashes": source_hashes, "java_sources": frozen_sources, "snapshot5_inputs": frozen_snapshot,
+    output = {"format_version": 1, "source_hashes": source_hashes, "java_sources": frozen_sources, "runtime_inputs": frozen_runtime_inputs,
         "mod_sha256": digest(mod), "original_test_mod_sha256": digest(original_tests), "wire_test_mod_sha256": selected_hash,
         "capture_sha256": digest(capture), "geyser_startup_sha256": digest(capture.with_name("startup.json")),
         "captured_catalogue_sha256": catalogue_hash, "native_catalogue_sha256": native["native_catalogue_sha256"],
         "extension_sha256": digest(extension), "native_tests": len(cases), "report_sha256": digest(native_report),
         "native_proof_sha256": digest(native_proof), "log_sha256": digest(log_path), "runtime": target.relative_to(ROOT).as_posix(), "proof": native}
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    receipt_path.write_text(json.dumps(output, indent=2) + "\n")
+    atomic_write_bytes(receipt_path, (json.dumps(output, indent=2) + "\n").encode("utf-8"))
     print(f"Supplemental wire proof passed: {native['hotbar_cases']} actual hotbar packets, {native['overflow_cases']} overflow refusals, {native['survival_cases']} Survival refusals; {receipt_path}")
 
 

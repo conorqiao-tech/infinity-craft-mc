@@ -213,8 +213,9 @@ final class OwnedEquipmentProof {
             }
         }
         support.verifyUnowned();
-        require(mandatory[0] == 3 && mandatory[1] == 12 && mandatory[2] == 3 && slotCases == 30 && arrowCases == 9
-                && chargedCases == 18 && rangedCases == 24 && shieldCases == 21 && mixedShieldCases == 9 && totemCases == 12 && wirePackets == 69,
+        int n = OwnedEquipmentSupport.PROTOCOLS.size();
+        require(mandatory[0] == n && mandatory[1] == 4 * n && mandatory[2] == n && slotCases == 10 * n && arrowCases == 3 * n
+                && chargedCases == 6 * n && rangedCases == 8 * n && shieldCases == 7 * n && mixedShieldCases == 3 * n && totemCases == 4 * n && wirePackets == 23 * n,
                 "Owned equipment native proof case counts incomplete");
         JsonObject receipt = new JsonObject();
         receipt.addProperty("component_packet_roundtrips", mandatory[0]); receipt.addProperty("owned_model_cases", mandatory[1]);
@@ -247,7 +248,7 @@ final class OwnedEquipmentProof {
 
     private static void resetHands(CreativeProtocolProof.CaptureSession session) {
         session.getPlayerEntity().setFlag(EntityFlag.BLOCKING, false); session.getPlayerEntity().setFlag(EntityFlag.USING_ITEM, false);
-        session.setLastChargedProjectilesTime(0); session.getPlayerInventory().setItem(36, GeyserItemStack.EMPTY, session);
+        session.getPlayerInventory().setItem(36, GeyserItemStack.EMPTY, session);
         session.getPlayerInventory().setItem(45, GeyserItemStack.EMPTY, session);
     }
     private static Map<Integer, ItemDefinition> definitionsById(ItemComponentPacket packet) {

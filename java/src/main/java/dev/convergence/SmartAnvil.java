@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -107,10 +107,10 @@ final class SmartAnvil {
                 .then(Commands.literal("item").executes(ctx -> repairItemCommand(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("cost").executes(ctx -> costCommand(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("rename")
-                    .then(Commands.argument("text", StringArgumentType.greedyString())
+                    .then(Commands.argument("text", StringArgument.greedyString())
                         .executes(ctx -> renameCommand(
                             ctx.getSource().getPlayerOrException(),
-                            StringArgumentType.getString(ctx, "text")))))));
+                            StringArgument.getString(ctx, "text")))))));
     }
 
     // ---- Player, world, and item guards ---------------------------------------------------------

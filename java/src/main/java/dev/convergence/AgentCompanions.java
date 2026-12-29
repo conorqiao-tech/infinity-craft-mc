@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.world.entity.EntityTypes;
 import com.google.gson.JsonParser;
 import dev.convergence.mixin.AgentGoalAccess;
@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -24,7 +25,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.permissions.Permission.HasCommandLevel;
+import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -1912,24 +1915,24 @@ public final class AgentCompanions {
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> allowIncomingDamage(entity, source));
         ServerTickEvents.END_SERVER_TICK.register(server -> get(server).tick());
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
-            var root = Commands.literal("agent").requires(AgentCompanions::operator)
+            var root = Commands.literal("agent").requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)))
                 .executes(c -> c.getSource().getEntity() instanceof ServerPlayer player ? AgentMenu.open(player) : CommunityServer.info(c.getSource(), HELP));
             root.then(Commands.literal("help").executes(c -> CommunityServer.info(c.getSource(), HELP)));
             root.then(Commands.literal("menu").executes(c -> AgentMenu.open(c.getSource().getPlayerOrException())));
-            root.then(Commands.literal("spawn").then(Commands.argument("name", StringArgumentType.word()).executes(c -> get(c.getSource().getServer()).spawn(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
-            root.then(Commands.literal("recall").then(Commands.argument("name", StringArgumentType.word()).executes(c -> get(c.getSource().getServer()).recall(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
-            for (Mode mode : Mode.values()) root.then(Commands.literal(mode.name().toLowerCase(Locale.ROOT)).then(Commands.argument("name", StringArgumentType.word()).executes(c -> get(c.getSource().getServer()).mode(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"), mode))));
-            root.then(Commands.literal("profile").then(Commands.argument("name", StringArgumentType.word())
-                .then(Commands.argument("profile", StringArgumentType.word()).suggests((c, builder) -> {
+            root.then(Commands.literal("spawn").then(Commands.argument("name", StringArgument.word()).executes(c -> get(c.getSource().getServer()).spawn(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name")))));
+            root.then(Commands.literal("recall").then(Commands.argument("name", StringArgument.word()).executes(c -> get(c.getSource().getServer()).recall(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name")))));
+            for (Mode mode : Mode.values()) root.then(Commands.literal(mode.name().toLowerCase(Locale.ROOT)).then(Commands.argument("name", StringArgument.word()).executes(c -> get(c.getSource().getServer()).mode(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name"), mode))));
+            root.then(Commands.literal("profile").then(Commands.argument("name", StringArgument.word())
+                .then(Commands.argument("profile", StringArgument.word()).suggests(SuggestionProviders.serverOnly((server, c, builder) -> {
                     for (Profile profile : Profile.values()) if (profile.id().startsWith(builder.getRemainingLowerCase())) builder.suggest(profile.id());
                     return builder.buildFuture();
-                }).executes(c -> get(c.getSource().getServer()).profile(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"), Profile.parse(StringArgumentType.getString(c, "profile")))))));
-            root.then(Commands.literal("status").then(Commands.argument("name", StringArgumentType.word()).executes(c -> get(c.getSource().getServer()).status(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
+                })).executes(c -> get(c.getSource().getServer()).profile(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name"), Profile.parse(StringArgument.getString(c, "profile")))))));
+            root.then(Commands.literal("status").then(Commands.argument("name", StringArgument.word()).executes(c -> get(c.getSource().getServer()).status(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name")))));
             var squad = Commands.literal("squad");
             for (Mode mode : Mode.values()) squad.then(Commands.literal(mode.name().toLowerCase(Locale.ROOT)).executes(c -> get(c.getSource().getServer()).squad(c.getSource().getPlayerOrException(), mode)));
             root.then(squad);
             // Opens the edition's confirmation for the caller's exact current helper; only Confirm removes it.
-            root.then(Commands.literal("dismiss").then(Commands.argument("name", StringArgumentType.word()).executes(c -> AgentMenu.confirmDismiss(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
+            root.then(Commands.literal("dismiss").then(Commands.argument("name", StringArgument.word()).executes(c -> AgentMenu.confirmDismiss(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name")))));
             root.then(Commands.literal("list").executes(c -> get(c.getSource().getServer()).list(c.getSource().getPlayerOrException())));
             AgentActions.attach(root);
             dispatcher.register(root);

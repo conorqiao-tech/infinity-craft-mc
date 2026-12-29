@@ -1,6 +1,6 @@
 package dev.convergence;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonArray;
 import java.util.ArrayDeque;
@@ -15,9 +15,12 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.permissions.PermissionCheck;
+import net.minecraft.server.permissions.Permissions;
 
 /** Named helper guidance. Only the explicitly selected API profile sends external questions. */
 final class AgentChat {
@@ -269,26 +272,26 @@ final class AgentChat {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(TRACKING::remove);
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
-            Commands.literal("agent").requires(AgentCompanions::operator)
+            Commands.literal("agent").requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)))
                 .then(Commands.literal("profiles").executes(c -> profiles(c.getSource())))
                 .then(Commands.literal("plan").executes(c -> GptSquadMenu.open(c.getSource().getPlayerOrException()))
-                    .then(Commands.argument("goal", StringArgumentType.greedyString())
-                        .executes(c -> GptSquadPlanner.request(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "goal")))))
-                .then(Commands.literal("data").then(Commands.argument("name", StringArgumentType.word())
-                    .executes(c -> data(c.getSource(), StringArgumentType.getString(c, "name")))))
-                .then(Commands.literal("history").then(Commands.argument("name", StringArgumentType.word())
-                    .executes(c -> history(c.getSource(), StringArgumentType.getString(c, "name")))))
+                    .then(Commands.argument("goal", StringArgument.greedyString())
+                        .executes(c -> GptSquadPlanner.request(c.getSource().getPlayerOrException(), StringArgument.getString(c, "goal")))))
+                .then(Commands.literal("data").then(Commands.argument("name", StringArgument.word())
+                    .executes(c -> data(c.getSource(), StringArgument.getString(c, "name")))))
+                .then(Commands.literal("history").then(Commands.argument("name", StringArgument.word())
+                    .executes(c -> history(c.getSource(), StringArgument.getString(c, "name")))))
                 .then(Commands.literal("ask")
-                    .then(Commands.argument("name", StringArgumentType.word())
-                        .suggests((c, builder) -> {
-                            if (c.getSource().getEntity() instanceof ServerPlayer owner) {
-                                AgentCompanions.get(c.getSource().getServer()).data.agents.values().stream()
+                    .then(Commands.argument("name", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, c, builder) -> {
+                            if (c.getSource().entity() instanceof ServerPlayer owner) {
+                                AgentCompanions.get(server).data.agents.values().stream()
                                     .filter(a -> a.owner().equals(owner.getStringUUID()))
                                     .map(AgentCompanions.Agent::name).sorted().filter(n -> n.startsWith(builder.getRemaining())).forEach(builder::suggest);
                             }
                             return builder.buildFuture();
-                        })
-                        .then(Commands.argument("question", StringArgumentType.greedyString())
-                            .executes(c -> ask(c.getSource(), StringArgumentType.getString(c, "name"), StringArgumentType.getString(c, "question"))))))));
+                        }))
+                        .then(Commands.argument("question", StringArgument.greedyString())
+                            .executes(c -> ask(c.getSource(), StringArgument.getString(c, "name"), StringArgument.getString(c, "question"))))))));
     }
 }

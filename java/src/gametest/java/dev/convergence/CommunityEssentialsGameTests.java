@@ -128,11 +128,8 @@ public class CommunityEssentialsGameTests {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+        NativeSessionFixture.seedPacketContext(wire.connection, server, c.getLevel().registryAccess(), profile);
         server.getPlayerList().placeNewPlayer(wire.connection, player, CommonListenerCookie.createInitial(profile, false));
-        var context = player.connection.getPacketContext();
-        context.set(PacketContextImpl.SERVER_INSTANCE, server);
-        context.set(PacketContextImpl.REGISTRY_ACCESS, c.getLevel().registryAccess());
-        context.set(PacketContextImpl.GAME_PROFILE, profile);
         var feet = c.absolutePos(new BlockPos(x, 2, z));
         player.setPos(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
         player.setNoGravity(true);

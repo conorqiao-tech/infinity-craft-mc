@@ -341,7 +341,7 @@ public class AgentMenuGameTests {
 
     /** Dispatches through the registered Brigadier tree; a refused requirement reports -1. */
     private int command(net.minecraft.commands.CommandSourceStack source, String text) {
-        try { return source.getServer().getCommands().getDispatcher().execute(text, source); }
+        try { return GameTestCommands.execute(source.getServer(), text, source); }
         catch (com.mojang.brigadier.exceptions.CommandSyntaxException refused) { return -1; }
     }
 

@@ -235,7 +235,7 @@ public class BountyBoardGameTests {
 
     private static int command(ServerPlayer p, String cmd) {
         try {
-            return p.level().getServer().getCommands().getDispatcher().execute(cmd, p.createCommandSourceStack());
+            return GameTestCommands.execute(p.level().getServer(), cmd, p.createCommandSourceStack());
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
             throw new RuntimeException("Command failed: " + cmd, e);
         }

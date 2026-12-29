@@ -646,21 +646,20 @@ public class XpVaultGameTests {
             }
 
             // /xpvault command fallback works without any table (great for Bedrock/iPad).
-            var brigadier = s.server.getCommands().getDispatcher();
             var src = p.createCommandSourceStack();
             try {
-                c.assertValueEqual(brigadier.execute("xpvault deposit 40", src), 1, "/xpvault deposit 40 succeeds");
+                c.assertValueEqual(GameTestCommands.execute(s.server, "xpvault deposit 40", src), 1, "/xpvault deposit 40 succeeds");
                 c.assertValueEqual(XpVault.balance(p), 40, "40 XP stored via command");
                 c.assertValueEqual(XpVault.totalXp(p), 60, "60 XP remains on player");
-                c.assertValueEqual(brigadier.execute("xpvault balance", src), 1, "/xpvault balance succeeds");
-                c.assertValueEqual(brigadier.execute("xpvault withdraw 15", src), 1, "/xpvault withdraw 15 succeeds");
+                c.assertValueEqual(GameTestCommands.execute(s.server, "xpvault balance", src), 1, "/xpvault balance succeeds");
+                c.assertValueEqual(GameTestCommands.execute(s.server, "xpvault withdraw 15", src), 1, "/xpvault withdraw 15 succeeds");
                 c.assertValueEqual(XpVault.balance(p), 25, "25 XP remains in vault");
                 c.assertValueEqual(XpVault.totalXp(p), 75, "75 XP on player");
-                c.assertValueEqual(brigadier.execute("xpvault deposit all", src), 1, "/xpvault deposit all succeeds");
+                c.assertValueEqual(GameTestCommands.execute(s.server, "xpvault deposit all", src), 1, "/xpvault deposit all succeeds");
                 c.assertValueEqual(XpVault.balance(p), 100, "100 XP stored after deposit all");
-                c.assertValueEqual(brigadier.execute("xpvault withdraw all", src), 1, "/xpvault withdraw all succeeds");
+                c.assertValueEqual(GameTestCommands.execute(s.server, "xpvault withdraw all", src), 1, "/xpvault withdraw all succeeds");
                 c.assertValueEqual(XpVault.totalXp(p), 100, "100 XP restored after withdraw all");
-                c.assertValueEqual(brigadier.execute("xpvault", src), 1, "/xpvault command opens menu");
+                c.assertValueEqual(GameTestCommands.execute(s.server, "xpvault", src), 1, "/xpvault command opens menu");
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
                 throw new AssertionError("Valid /xpvault command failed", ex);
             }
@@ -671,7 +670,7 @@ public class XpVaultGameTests {
             for (String invalid : List.of("xpvault deposit 0", "xpvault withdraw -10")) {
                 boolean rejected = false;
                 try {
-                    brigadier.execute(invalid, src);
+                    GameTestCommands.execute(s.server, invalid, src);
                 } catch (com.mojang.brigadier.exceptions.CommandSyntaxException expected) {
                     rejected = true;
                 }

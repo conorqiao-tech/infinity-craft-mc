@@ -253,8 +253,8 @@ public class PetRecallWhistleGameTests {
             boolean[] openedScreen = {false};
             int code;
             try {
-                code = server.getCommands().getDispatcher()
-                    .execute(command, joined.player.createCommandSourceStack());
+                code = GameTestCommands.execute(server,
+                    command, joined.player.createCommandSourceStack());
             } catch (CommandSyntaxException ex) {
                 chat.add(ex.getMessage());
                 code = 0;
@@ -834,25 +834,38 @@ public class PetRecallWhistleGameTests {
                 border.setSize(oldSize);
             }
 
-            // [Codex Warm/Cold Chunk Edge] Find a loaded chunk immediately adjacent to an unloaded neighbor.
+            // Warm/cold chunk edge: verify rejection at both the warm-entity boundary and the unloaded-chunk boundary.
             int baseCx = p.chunkPosition().x();
             int baseCz = p.chunkPosition().z();
-            BlockPos boundaryTile = null;
-            int coldCx = 0;
-            int coldCz = baseCz;
-            for (int dx = 0; dx <= 32 && boundaryTile == null; dx++) {
+            BlockPos chunkBoundaryTile = null;
+            int coldChunkCx = 0;
+            BlockPos entityBoundaryTile = null;
+            int coldEntityCx = 0;
+            for (int dx = 0; dx <= 64 && (chunkBoundaryTile == null || entityBoundaryTile == null); dx++) {
                 int cx = baseCx + dx;
-                if (PetRecallWhistle.isChunkAndEntitiesLoaded(s.level, cx, baseCz)
+                if (chunkBoundaryTile == null
+                    && s.level.getChunkSource().getChunkNow(cx, baseCz) != null
                     && s.level.getChunkSource().getChunkNow(cx + 1, baseCz) == null) {
-                    boundaryTile = new BlockPos((cx << 4) + 15, edgePos.getY(), (baseCz << 4) + 8);
-                    coldCx = cx + 1;
+                    chunkBoundaryTile = new BlockPos((cx << 4) + 15, edgePos.getY(), (baseCz << 4) + 8);
+                    coldChunkCx = cx + 1;
+                }
+                if (entityBoundaryTile == null
+                    && PetRecallWhistle.isChunkAndEntitiesLoaded(s.level, cx, baseCz)
+                    && !PetRecallWhistle.isChunkAndEntitiesLoaded(s.level, cx + 1, baseCz)) {
+                    entityBoundaryTile = new BlockPos((cx << 4) + 15, edgePos.getY(), (baseCz << 4) + 8);
+                    coldEntityCx = cx + 1;
                 }
             }
-            c.assertTrue(boundaryTile != null, "Located warm/cold chunk edge adjacent to landing box");
-            c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w1, boundaryTile),
-                "[Codex] isSafeLandingSpot rejects loaded chunk edge touching unloaded neighbor");
-            c.assertTrue(s.level.getChunkSource().getChunkNow(coldCx, coldCz) == null,
-                "[Codex] Checking warm/cold chunk edge did NOT load cold neighbor");
+            c.assertTrue(chunkBoundaryTile != null, "Located loaded/unloaded chunk edge adjacent to landing box");
+            c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w1, chunkBoundaryTile),
+                "isSafeLandingSpot rejects loaded chunk edge touching unloaded neighbor");
+            c.assertTrue(s.level.getChunkSource().getChunkNow(coldChunkCx, baseCz) == null,
+                "Checking loaded/unloaded chunk edge did NOT load cold neighbor");
+            c.assertTrue(entityBoundaryTile != null, "Located warm/cold entity-chunk edge adjacent to landing box");
+            c.assertTrue(!PetRecallWhistle.isSafeLandingSpot(p, s.level, w1, entityBoundaryTile),
+                "isSafeLandingSpot rejects entity-loaded chunk edge touching non-entity-loaded neighbor");
+            c.assertTrue(!PetRecallWhistle.isChunkAndEntitiesLoaded(s.level, coldEntityCx, baseCz),
+                "Checking entity-chunk edge did NOT load neighbor entities");
 
             // [Codex P1-02] Active NETHER_PORTAL adjacent + safe stone tile -> multi-tick same-level retention.
             s.clearArena();

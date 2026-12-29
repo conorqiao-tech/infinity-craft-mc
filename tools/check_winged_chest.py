@@ -17,8 +17,8 @@ from combined_wing_resources import validate as validate_resources
 from prepare_crossplay import ROOT, VERSION
 from verify_armor_equipment import PIN, PROTOCOLS, digest
 
-EXPECTED_CASES = 192
 CASES_PER_PROTOCOL = 64
+EXPECTED_CASES = CASES_PER_PROTOCOL * len(PROTOCOLS)
 PROPERTIES = ["infinityhub:winged_chest", "infinityhub:infinity_winged_chest"]
 CANONICAL_ITEM_IDS = ["convergence:chestplate", "convergence:infinity_chestplate"]
 

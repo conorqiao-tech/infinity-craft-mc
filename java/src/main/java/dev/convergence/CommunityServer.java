@@ -2,8 +2,8 @@ package dev.convergence;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +15,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -28,7 +30,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permission.HasCommandLevel;
+import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.level.storage.LevelResource;
@@ -178,6 +182,12 @@ final class CommunityServer {
     }
     static boolean validName(String name) { return name != null && name.matches("[a-z0-9_-]{1,24}"); }
     static boolean staff(CommandSourceStack source) { return source.permissions().hasPermission(new HasCommandLevel(PermissionLevel.GAMEMASTERS)); }
+    static java.util.function.Predicate<CommandSourceStack> requireSource(java.util.function.Predicate<CommandSourceStack> predicate) {
+        return PermissionPredicates.custom(ctx -> {
+            var source = ctx.get(PermissionContext.COMMAND_SOURCE_STACK);
+            return source != null && predicate.test(source);
+        }, false);
+    }
     static int say(ServerPlayer p, String message) { p.sendSystemMessage(Component.literal("[Infinity] ").withStyle(ChatFormatting.AQUA).append(Component.literal(message).withStyle(ChatFormatting.WHITE))); return 1; }
     static int info(CommandSourceStack source, String message) { source.sendSuccess(() -> Component.literal(message), false); return 1; }
 
@@ -225,42 +235,42 @@ final class CommunityServer {
             dispatcher.register(Commands.literal("rules").executes(c -> info(c.getSource(), String.join("\n", get(c.getSource().getServer()).settings.rules))));
             dispatcher.register(Commands.literal("spawn").executes(c -> get(c.getSource().getServer()).spawn(c.getSource().getPlayerOrException())));
             dispatcher.register(Commands.literal("sethome").executes(c -> get(c.getSource().getServer()).setHome(c.getSource().getPlayerOrException(), "home"))
-                .then(Commands.argument("name", StringArgumentType.word()).executes(c -> get(c.getSource().getServer()).setHome(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
+                .then(Commands.argument("name", StringArgument.word()).executes(c -> get(c.getSource().getServer()).setHome(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name")))));
             dispatcher.register(Commands.literal("home").executes(c -> get(c.getSource().getServer()).home(c.getSource().getPlayerOrException(), "home"))
-                .then(Commands.argument("name", StringArgumentType.word()).executes(c -> get(c.getSource().getServer()).home(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
+                .then(Commands.argument("name", StringArgument.word()).executes(c -> get(c.getSource().getServer()).home(c.getSource().getPlayerOrException(), StringArgument.getString(c, "name")))));
             dispatcher.register(Commands.literal("homes").executes(c -> {
                 var p = c.getSource().getPlayerOrException(); return say(p, (Memberships.gameplayBypass(p)?"Your homes (Admin/OP has no limit): ":"Your homes (3 max): ") + String.join(", ", get(c.getSource().getServer()).homes(p).keySet()));
             }));
-            dispatcher.register(Commands.literal("delhome").then(Commands.argument("name", StringArgumentType.word()).executes(c -> {
+            dispatcher.register(Commands.literal("delhome").then(Commands.argument("name", StringArgument.word()).executes(c -> {
                 var p = c.getSource().getPlayerOrException(); var s = get(c.getSource().getServer());
-                if (s.homes(p).remove(StringArgumentType.getString(c, "name")) == null) return say(p, "That home does not exist.");
+                if (s.homes(p).remove(StringArgument.getString(c, "name")) == null) return say(p, "That home does not exist.");
                 s.save(); return say(p, "Home deleted.");
             })));
             dispatcher.register(Commands.literal("warps").executes(c -> info(c.getSource(), "Warps: " + String.join(", ", get(c.getSource().getServer()).data.warps.keySet()))));
-            dispatcher.register(Commands.literal("warp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> {
-                var s = get(c.getSource().getServer()); return s.queue(c.getSource().getPlayerOrException(), s.data.warps.get(StringArgumentType.getString(c, "name")), null);
+            dispatcher.register(Commands.literal("warp").then(Commands.argument("name", StringArgument.word()).executes(c -> {
+                var s = get(c.getSource().getServer()); return s.queue(c.getSource().getPlayerOrException(), s.data.warps.get(StringArgument.getString(c, "name")), null);
             })));
             dispatcher.register(Commands.literal("tpa").then(Commands.argument("player", EntityArgument.player()).executes(c -> get(c.getSource().getServer()).request(c.getSource().getPlayerOrException(), EntityArgument.getPlayer(c, "player")))));
             dispatcher.register(Commands.literal("tpaccept").executes(c -> get(c.getSource().getServer()).answer(c.getSource().getPlayerOrException(), true)));
             dispatcher.register(Commands.literal("tpdeny").executes(c -> get(c.getSource().getServer()).answer(c.getSource().getPlayerOrException(), false)));
-            dispatcher.register(Commands.literal("community").requires(CommunityServer::staff)
+            dispatcher.register(Commands.literal("community").requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
                 .then(Commands.literal("setspawn").executes(c -> get(c.getSource().getServer()).setSpawn(c.getSource().getPlayerOrException())))
                 .then(Commands.literal("buildspawn").executes(c -> get(c.getSource().getServer()).buildSpawn(c.getSource().getPlayerOrException())))
-                .then(Commands.literal("setwarp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> {
-                    var s = get(c.getSource().getServer()); var p = c.getSource().getPlayerOrException(); String name = StringArgumentType.getString(c, "name");
+                .then(Commands.literal("setwarp").then(Commands.argument("name", StringArgument.word()).executes(c -> {
+                    var s = get(c.getSource().getServer()); var p = c.getSource().getPlayerOrException(); String name = StringArgument.getString(c, "name");
                     if (!validName(name) || (!Memberships.operator(p)&&!s.data.warps.containsKey(name) && s.data.warps.size() >= 64)) return say(p, "Use 1–24 lowercase letters/numbers, - or _. Maximum 64 warps.");
                     if (!Place.of(p).valid()||(!Memberships.operator(p)&&!safe(p.level(), Place.of(p)))) return say(p, "Stand on safe solid ground first.");
                     s.data.warps.put(name, Place.of(p)); s.save(); return say(p, "Warp saved: " + name);
                 })))
-                .then(Commands.literal("delwarp").then(Commands.argument("name", StringArgumentType.word()).executes(c -> {
-                    var s = get(c.getSource().getServer()); s.data.warps.remove(StringArgumentType.getString(c, "name")); s.save(); return info(c.getSource(), "Warp removed.");
+                .then(Commands.literal("delwarp").then(Commands.argument("name", StringArgument.word()).executes(c -> {
+                    var s = get(c.getSource().getServer()); s.data.warps.remove(StringArgument.getString(c, "name")); s.save(); return info(c.getSource(), "Warp removed.");
                 })))
-                .then(Commands.literal("broadcast").then(Commands.argument("message", StringArgumentType.greedyString()).executes(c -> {
-                    c.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.literal("[Announcement] " + StringArgumentType.getString(c, "message")).withStyle(ChatFormatting.GOLD), false); return 1;
+                .then(Commands.literal("broadcast").then(Commands.argument("message", StringArgument.greedyString()).executes(c -> {
+                    c.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.literal("[Announcement] " + StringArgument.getString(c, "message")).withStyle(ChatFormatting.GOLD), false); return 1;
                 })))
-                .then(Commands.literal("mute").then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("minutes", IntegerArgumentType.integer(1, 1440)).executes(c -> {
+                .then(Commands.literal("mute").then(Commands.argument("player", EntityArgument.player()).then(Commands.argument("minutes", IntegerArgument.integer(1, 1440)).executes(c -> {
                     var s = get(c.getSource().getServer()); var p = EntityArgument.getPlayer(c, "player");
-                    s.data.mutedUntil.put(p.getStringUUID(), System.currentTimeMillis() + IntegerArgumentType.getInteger(c, "minutes") * 60_000L); s.save();
+                    s.data.mutedUntil.put(p.getStringUUID(), System.currentTimeMillis() + IntegerArgument.getInteger(c, "minutes") * 60_000L); s.save();
                     say(p, "Your public chat was muted by staff."); return info(c.getSource(), "Public chat muted. Private messages are unaffected.");
                 }))))
                 .then(Commands.literal("unmute").then(Commands.argument("player", EntityArgument.player()).executes(c -> {

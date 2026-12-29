@@ -443,8 +443,8 @@ public class TrailShrineGameTests {
         List<String> overlay = new ArrayList<>();
         int code;
         try {
-            code = joined.player.level().getServer().getCommands().getDispatcher()
-                .execute(command, joined.player.createCommandSourceStack());
+            code = GameTestCommands.execute(joined.player.level().getServer(),
+                command, joined.player.createCommandSourceStack());
         } catch (CommandSyntaxException rejected) {
             chat.add(rejected.getMessage());
             code = 0;
@@ -927,11 +927,11 @@ public class TrailShrineGameTests {
                         .withEntity(op.player).withSource(consoleCapture);
                     c.assertFalse(TrailShrine.hasCommandPermission(delegatedStack),
                         "Delegated execute-as source fails hasCommandPermission");
-                    var root = server.getCommands().getDispatcher().getRoot().getChild("shrine");
+                    var root = GameTestCommands.root(server).getChild("shrine");
                     c.assertTrue(root != null, "/shrine command is registered");
                     int execAsCode = 0;
                     try {
-                        execAsCode = server.getCommands().getDispatcher().execute(
+                        execAsCode = GameTestCommands.execute(server,
                             "execute as " + op.player.getScoreboardName() + " run shrine place Delegated",
                             server.createCommandSourceStack().withSource(consoleCapture));
                     } catch (CommandSyntaxException ignored) {
