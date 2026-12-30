@@ -1,0 +1,1012 @@
+namespace infinity_companion
+
+pub const DEFAULT_SERVER_ROOT: str = "."
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Command {
+    Status,
+    Probe,
+    Doctor,
+    Serve,
+    Watch,
+    Catalogue,
+    Worlds,
+    Snapshot,
+    Audit,
+    Crashes,
+    Leaderboards,
+    History,
+    Realm,
+    BackupCheck,
+    Crossplay,
+    Metrics,
+    VerifyLock,
+    Logs,
+    Backups,
+    Help,
+}
+
+@derive(std.Eq, std.Show)
+pub struct CliOptions {
+    pub cmd: Command,
+    pub root: str,
+    pub json_out: bool,
+    pub lines: u64,
+    pub limit: u64,
+    pub port: u64,
+    pub max_requests: u64,
+    pub interval: u64,
+    pub count: u64,
+    pub category: str,
+    pub search: str,
+}
+
+@derive(std.Eq, std.Show)
+pub struct CliError {
+    pub message: str,
+}
+
+pub fn usage_text() -> str {
+    let out = "infinity-companion — Read-only InfinityCraft server companion (Blood 0.0.26)\n"
+    out.push("usage: infinity-companion <command> [options]\n\n")
+    out.push("commands:\n")
+    out.push("  status       Show server config, launcher PID, lock summary, backups, and log health\n")
+    out.push("  probe        Live TCP Minecraft Status Ping + UDP Bedrock RakNet Ping on localhost\n")
+    out.push("  doctor       Run all 9 read-only health checks (lock, EULA, SHA-256, logs, live probes, backup ZIP, crossplay sync)\n")
+    out.push("  serve        Start read-only loopback HTTP dashboard & JSON API on 127.0.0.1\n")
+    out.push("  watch        Stream live one-line status & probe ticks at a fixed interval\n")
+    out.push("  catalogue    Inspect custom InfinityCraft items exported for crossplay\n")
+    out.push("  worlds       Inspect Minecraft & InfinityCraft world dimension sizes and crash reports\n")
+    out.push("  snapshot     Print or export a unified JSON/text snapshot of status, probes, doctor, worlds, and catalogue\n")
+    out.push("  audit        Audit allowlisted fabric/server.properties security & crossplay settings (no secrets)\n")
+    out.push("  crashes      List and summarize Minecraft crash reports under fabric/crash-reports\n")
+    out.push("  leaderboards Show InfinityCraft minigame speedrun boards\n")
+    out.push("  history      Decompress rotated .log.gz archives and summarize boot & session history\n")
+    out.push("  realm        Decode gzipped level.dat NBT and inspect lobbies, maps, helper agents, and roster\n")
+    out.push("  backup-check Verify latest world backup ZIP structure and world files via random-access pread\n")
+    out.push("  crossplay    Audit Geyser config allowlist, Floodgate key sync, catalogue sync, bridge & pack\n")
+    out.push("  metrics      Emit Prometheus / OpenMetrics 0.0.4 text exposition of server & companion metrics\n")
+    out.push("  verify-lock  Verify SHA-256 digests of every pinned file in dependencies.lock.json\n")
+    out.push("  logs         Show parsed health summary and tail of fabric/logs/latest.log\n")
+    out.push("  backups      List newest world backup ZIP archives sorted by modified time\n")
+    out.push("  help         Show this help text\n\n")
+    out.push("options:\n")
+    out.push("  --root DIR          Server directory (env INFINITY_SERVER_ROOT, default current directory)\n")
+    out.push("  --json              Emit pretty-printed JSON output\n")
+    out.push("  --lines N           Number of latest.log tail lines (default 12)\n")
+    out.push("  --limit N           Number of recent backups to show (default 10)\n")
+    out.push("  --port N            Loopback HTTP port for serve (default 8787)\n")
+    out.push("  --max-requests N    Exit serve cleanly after N HTTP requests (default 0 = unlimited)\n")
+    out.push("  --interval N        Seconds between watch ticks (default 3, min 1)\n")
+    out.push("  --count N           Exit watch cleanly after N ticks (default 0 = unlimited)\n")
+    out.push("  --category NAME     Filter catalogue output to a single category\n")
+    out.push("  --search TEXT       Filter catalogue output by name, ID, slot, or vanilla base\n")
+    out.push("  -h, --help          Show this help text\n")
+    out
+}
+
+pub fn parse_cli_args(args: Vec<str>, env_root: Option<str>) -> CliOptions fails { CliError } {
+    let default_root: str = match env_root {
+        .Some(v) => v.clone()
+        .None => DEFAULT_SERVER_ROOT.clone()
+    }
+    let cmd: Command = .Status
+    let root: str = default_root
+    let json_out: bool = false
+    let lines: u64 = 12
+    let limit: u64 = 10
+    let port: u64 = 8787
+    let max_requests: u64 = 0
+    let interval: u64 = 3
+    let count: u64 = 0
+    let category: str = ""
+    let search: str = ""
+    let seen_cmd: bool = false
+
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "-h" || arg == "--help" || arg == "help" {
+            return CliOptions {
+                cmd: .Help,
+                root: root,
+                json_out: json_out,
+                lines: lines,
+                limit: limit,
+                port: port,
+                max_requests: max_requests,
+                interval: interval,
+                count: count,
+                category: category,
+                search: search,
+            }
+        } else if arg == "--json" {
+            json_out = true
+        } else if arg == "--root" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--root requires a directory path" }
+            }
+            root = args[i].clone()
+        } else if arg == "--lines" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--lines requires a positive integer" }
+            }
+            lines = try {
+                std.num.parse_u64(args[i])?
+            } catch {
+                _ => { fail CliError { message: "invalid --lines value: ${args[i]}" } }
+            }
+        } else if arg == "--limit" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--limit requires a positive integer" }
+            }
+            limit = try {
+                std.num.parse_u64(args[i])?
+            } catch {
+                _ => { fail CliError { message: "invalid --limit value: ${args[i]}" } }
+            }
+        } else if arg == "--port" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--port requires a port number (0..65535)" }
+            }
+            port = try {
+                std.num.parse_u64(args[i])?
+            } catch {
+                _ => { fail CliError { message: "invalid --port value: ${args[i]}" } }
+            }
+        } else if arg == "--max-requests" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--max-requests requires a non-negative integer" }
+            }
+            max_requests = try {
+                std.num.parse_u64(args[i])?
+            } catch {
+                _ => { fail CliError { message: "invalid --max-requests value: ${args[i]}" } }
+            }
+        } else if arg == "--interval" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--interval requires a positive integer (seconds)" }
+            }
+            interval = try {
+                std.num.parse_u64(args[i])?
+            } catch {
+                _ => { fail CliError { message: "invalid --interval value: ${args[i]}" } }
+            }
+            if interval < 1 {
+                fail CliError { message: "--interval must be at least 1 second" }
+            }
+        } else if arg == "--count" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--count requires a non-negative integer" }
+            }
+            count = try {
+                std.num.parse_u64(args[i])?
+            } catch {
+                _ => { fail CliError { message: "invalid --count value: ${args[i]}" } }
+            }
+        } else if arg == "--category" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--category requires a category name" }
+            }
+            category = args[i].clone()
+        } else if arg == "--search" {
+            i += 1
+            if i >= args.len() {
+                fail CliError { message: "--search requires search text" }
+            }
+            search = args[i].clone()
+        } else if !seen_cmd {
+            seen_cmd = true
+            if arg == "status" {
+                cmd = .Status
+            } else if arg == "probe" {
+                cmd = .Probe
+            } else if arg == "doctor" {
+                cmd = .Doctor
+            } else if arg == "serve" {
+                cmd = .Serve
+            } else if arg == "watch" {
+                cmd = .Watch
+            } else if arg == "catalogue" {
+                cmd = .Catalogue
+            } else if arg == "worlds" {
+                cmd = .Worlds
+            } else if arg == "snapshot" {
+                cmd = .Snapshot
+            } else if arg == "audit" {
+                cmd = .Audit
+            } else if arg == "crashes" {
+                cmd = .Crashes
+            } else if arg == "leaderboards" {
+                cmd = .Leaderboards
+            } else if arg == "history" {
+                cmd = .History
+            } else if arg == "realm" {
+                cmd = .Realm
+            } else if arg == "backup-check" {
+                cmd = .BackupCheck
+            } else if arg == "crossplay" {
+                cmd = .Crossplay
+            } else if arg == "metrics" {
+                cmd = .Metrics
+            } else if arg == "verify-lock" {
+                cmd = .VerifyLock
+            } else if arg == "logs" {
+                cmd = .Logs
+            } else if arg == "backups" {
+                cmd = .Backups
+            } else {
+                fail CliError { message: "unknown command: $arg" }
+            }
+        } else {
+            fail CliError { message: "unexpected argument: $arg" }
+        }
+        i += 1
+    }
+
+    CliOptions {
+        cmd: cmd,
+        root: root,
+        json_out: json_out,
+        lines: lines,
+        limit: limit,
+        port: port,
+        max_requests: max_requests,
+        interval: interval,
+        count: count,
+        category: category,
+        search: search,
+    }
+}
+
+priv fn pretty_json<T: std.Json>(value: T) -> str {
+    let compact = std.json.encode(value)
+    let out = try {
+        std.json.format_pretty(compact)?
+    } catch {
+        std.json.Bad { .. } => compact.clone()
+    }
+    "$out\n"
+}
+
+priv fn format_size(bytes: u64) -> str {
+    if bytes >= 1073741824 {
+        let whole = bytes / 1073741824
+        let hundredths = (((bytes % 1073741824) * 100) + 536870912) / 1073741824
+        if hundredths >= 100 {
+            "${whole + 1}.00 GiB"
+        } else if hundredths < 10 {
+            "${whole}.0${hundredths} GiB"
+        } else {
+            "${whole}.${hundredths} GiB"
+        }
+    } else if bytes >= 1048576 {
+        let whole = bytes / 1048576
+        let tenths = ((bytes % 1048576) * 10) / 1048576
+        "${whole}.${tenths} MiB"
+    } else if bytes >= 1024 {
+        let kb = bytes / 1024
+        "${kb} KiB"
+    } else {
+        "${bytes} B"
+    }
+}
+
+pub fn format_tick_us(us: u64) -> str {
+    let rounded_hundredths = (us + 5) / 10
+    let whole = rounded_hundredths / 100
+    let frac = rounded_hundredths % 100
+    if frac < 10 {
+        "${whole}.0${frac} ms"
+    } else {
+        "${whole}.${frac} ms"
+    }
+}
+
+pub fn format_status(s: ServerStatus) -> str {
+    let pid_text = match s.launcher_pid {
+        .Some(pid) => if s.launcher_alive { "running (PID $pid)" } else { stale_lock_detail(pid, s.launcher_state) }
+        .None => if s.lock_present { "lock file present (unparsed PID)" } else { "stopped (no launcher.lock)" }
+    }
+    let eula_text = if s.eula_accepted { "accepted" } else { "not accepted" }
+    let state_text = if s.log.ready && s.log.crossplay_ready {
+        if s.log.paused { "ready (idle paused)" } else { "ready" }
+    } else if s.log.present {
+        "starting/partial"
+    } else {
+        "no latest.log"
+    }
+    let out = "InfinityCraft Companion (Blood 0.0.26)\n"
+    out.push("Server:    ${s.settings.server_name} (Minecraft ${s.minecraft}, mod ${s.mod_version})\n")
+    out.push("Root:      ${s.root}\n")
+    out.push("Launcher:  $pid_text\n")
+    out.push("Ports:     Java TCP ${s.settings.java_port}, Bedrock UDP ${s.settings.bedrock_port} (bind ${s.settings.bind})\n")
+    out.push("Settings:  memory=${s.settings.memory}, max_players=${s.settings.max_players}, difficulty=${s.settings.difficulty}, whitelist=${s.settings.whitelist}\n")
+    if s.community.present {
+        out.push("Tick:      ${format_tick_us(s.community.tick_us)} (online=${s.community.online_players.len()})\n")
+    }
+    if s.packs.mod_count > 0 || s.packs.polymer_pack_bytes > 0 || s.packs.bedrock_pack_bytes > 0 {
+        out.push("Packs:     polymer=${format_size(s.packs.polymer_pack_bytes)}, bedrock=${format_size(s.packs.bedrock_pack_bytes)}, mods=${s.packs.mod_count}\n")
+    }
+    out.push("EULA:      $eula_text\n")
+    out.push("Lock:      ${s.pinned_artifacts} pinned artifacts (run verify-lock to hash)\n")
+    out.push("Backups:   ${s.backups.count} ZIP archives (${s.backups.world_count} world backups, ${format_size(s.backups.total_bytes)})")
+    if !s.backups.latest_world.is_empty() {
+        out.push(" (latest world: ${s.backups.latest_world}, ${format_size(s.backups.latest_world_bytes)})")
+    } else if !s.backups.latest.is_empty() {
+        out.push(" (latest: ${s.backups.latest})")
+    }
+    out.push("\n")
+    if s.geyser.present {
+        out.push("Geyser:    ${s.geyser.version}, items=${s.geyser.custom_items}, blocks=${s.geyser.custom_blocks}, overrides=${s.geyser.custom_block_overrides}, bridge=${s.geyser.bridge_summary}, stun_mapped=${s.geyser.stun_mapped}\n")
+        if !s.geyser.lan_java.is_empty() || !s.geyser.lan_bedrock.is_empty() {
+            out.push("LAN Join:  Java ${s.geyser.lan_java} | Bedrock ${s.geyser.lan_bedrock}\n")
+        }
+    }
+    out.push("Log:       $state_text (${s.log.total_lines} lines, errors=${s.log.error_count}, warns=${s.log.warn_count}, polymer_stub_warns=${s.log.known_polymer_warn_count})\n")
+    out
+}
+
+pub fn format_probe(p: LiveProbeReport) -> str {
+    let out = "Live Network Probe (${p.root})\n"
+    if p.java.reachable {
+        out.push("  [OK] Java TCP    ${p.java.host}:${p.java.port} (${p.java.latency_ms} ms) — ${p.java.version_name} (protocol ${p.java.protocol}), players ${p.java.online_players}/${p.java.max_players}, motd=\"${p.java.motd}\"\n")
+    } else {
+        out.push("  [FAIL] Java TCP  ${p.java.host}:${p.java.port} — ${p.java.error}\n")
+    }
+    if p.bedrock.reachable {
+        out.push("  [OK] Bedrock UDP ${p.bedrock.host}:${p.bedrock.port} (${p.bedrock.latency_ms} ms) — ${p.bedrock.edition} ${p.bedrock.version} (protocol ${p.bedrock.protocol}), players ${p.bedrock.online_players}/${p.bedrock.max_players}, mode=${p.bedrock.gamemode}, motd=\"${p.bedrock.motd}\"\n")
+    } else {
+        out.push("  [FAIL] Bedrock UDP ${p.bedrock.host}:${p.bedrock.port} — ${p.bedrock.error}\n")
+    }
+    out
+}
+
+pub fn format_doctor(d: DoctorReport) -> str {
+    let verdict = if d.healthy { "HEALTHY" } else { "UNHEALTHY" }
+    let out = "InfinityCraft Doctor: $verdict (${d.passed}/${d.checks.len()} checks passed, ${d.failed} failed)\n"
+    out.push("Root: ${d.root}\n")
+    let i: u64 = 0
+    while i < d.checks.len() {
+        let c = d.checks[i].clone()
+        let tag = if c.ok { "[PASS]" } else { "[FAIL]" }
+        out.push("  $tag ${c.name}: ${c.detail}\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_lock_verification(v: LockVerification) -> str {
+    let verdict = if v.failed == 0 { "OK" } else { "FAILED" }
+    let out = "Dependency lock verification: $verdict (Minecraft ${v.minecraft}, mod ${v.version})\n"
+    out.push("Artifacts: ${v.passed}/${v.total} verified, ${v.failed} failed\n")
+    let i: u64 = 0
+    while i < v.results.len() {
+        let r = v.results[i].clone()
+        let tag = if r.status == "ok" { "[OK]" } else { "[FAIL:${r.status}]" }
+        out.push("  $tag ${r.section}/${r.path} (${r.bytes} bytes)\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_logs(log: LogHealth) -> str {
+    if !log.present {
+        return "No fabric/logs/latest.log found.\n"
+    }
+    let out = "Log health: lines=${log.total_lines} ready=${log.ready} crossplay=${log.crossplay_ready} pack=${log.resource_pack_ready} paused=${log.paused}\n"
+    out.push("Diagnostics: errors=${log.error_count} warns=${log.warn_count} known_polymer_stub_warns=${log.known_polymer_warn_count}\n")
+    let i: u64 = 0
+    while i < log.tail_lines.len() {
+        out.push("  ${log.tail_lines[i]}\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_backups(b: BackupSummary) -> str {
+    let out = "World backups: ${b.count} ZIP archive(s) (${b.world_count} Infinity-World-*, ${format_size(b.total_bytes)} total)\n"
+    let i: u64 = 0
+    while i < b.recent.len() {
+        let entry = b.recent[i].clone()
+        out.push("  ${entry.name} (${format_size(entry.bytes)})\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_watch_tick(tick: u64, s: ServerStatus, p: LiveProbeReport) -> str {
+    let state = if p.java.reachable && p.bedrock.reachable { "ONLINE" } else { "DEGRADED" }
+    let java_part = if p.java.reachable {
+        "Java ${p.java.version_name} ${p.java.latency_ms}ms (${p.java.online_players}/${p.java.max_players})"
+    } else {
+        "Java DOWN"
+    }
+    let bedrock_part = if p.bedrock.reachable {
+        "Bedrock ${p.bedrock.edition} ${p.bedrock.version} ${p.bedrock.latency_ms}ms (${p.bedrock.online_players}/${p.bedrock.max_players})"
+    } else {
+        "Bedrock DOWN"
+    }
+    let pid_part = match s.launcher_pid {
+        .Some(pid) => if s.launcher_alive { "PID $pid" } else { "PID $pid (stale)" }
+        .None => "PID stopped"
+    }
+    "[#$tick] $state | $java_part | $bedrock_part | $pid_part | errs=${s.log.error_count} | backups=${s.backups.count} (${format_size(s.backups.total_bytes)})\n"
+}
+
+pub fn format_worlds(w: WorldSummary) -> str {
+    let out = "World dimensions: ${w.dimensions.len()} dimension(s), ${format_size(w.total_dimension_bytes)} total\n"
+    out.push("Crash reports: ${w.crash_report_count}")
+    if !w.latest_crash_report.is_empty() {
+        out.push(" (latest: ${w.latest_crash_report})")
+    }
+    out.push("\n")
+    let i: u64 = 0
+    while i < w.dimensions.len() {
+        let d = w.dimensions[i].clone()
+        out.push("  ${d.id} — ${format_size(d.bytes)} (${d.region_files} .mca region files)\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_snapshot(snap: SnapshotPayload) -> str {
+    let pid_text = match snap.status.launcher_pid {
+        .Some(pid) => if snap.status.launcher_alive { "PID $pid" } else { "PID $pid (stale)" }
+        .None => "stopped"
+    }
+    let tick_text = if snap.status.community.present {
+        format_tick_us(snap.status.community.tick_us)
+    } else {
+        "n/a"
+    }
+    let java_text = if snap.probe.java.reachable {
+        "OK (${snap.probe.java.version_name}, ${snap.probe.java.latency_ms} ms)"
+    } else {
+        "DOWN (${snap.probe.java.error})"
+    }
+    let bedrock_text = if snap.probe.bedrock.reachable {
+        "OK (${snap.probe.bedrock.edition} ${snap.probe.bedrock.version}, ${snap.probe.bedrock.latency_ms} ms)"
+    } else {
+        "DOWN (${snap.probe.bedrock.error})"
+    }
+    let doc_verdict = if snap.doctor.healthy { "HEALTHY" } else { "UNHEALTHY" }
+    let out = "InfinityCraft Companion Snapshot (Blood 0.0.26)\n"
+    out.push("Server:    ${snap.status.settings.server_name} (MC ${snap.status.minecraft} / ${snap.status.mod_version}, $pid_text, tick=$tick_text)\n")
+    out.push("Probes:    Java $java_text | Bedrock $bedrock_text\n")
+    out.push("Doctor:    $doc_verdict (${snap.doctor.passed}/${snap.doctor.checks.len()} passed, ${snap.doctor.failed} failed)\n")
+    out.push("Worlds:    ${snap.worlds.dimensions.len()} dimensions (${format_size(snap.worlds.total_dimension_bytes)}, ${snap.worlds.crash_report_count} historical crashes)\n")
+    out.push("Catalogue: ${snap.catalogue.total} custom items, ${snap.catalogue.block_total} custom blocks\n")
+    if snap.realm.level.present {
+        out.push("Realm:     ${snap.realm.level.level_name} (MC ${snap.realm.level.version_name}, ${snap.realm.level.game_type}, ${snap.realm.lobbies.len()} lobbies, ${snap.realm.maps.len()} maps, ${snap.realm.agents.total} helpers)\n")
+    }
+    let bz_verdict = if snap.backup_check.ok { "OK" } else { "FAIL" }
+    if snap.backup_check.present {
+        out.push("BackupZIP: $bz_verdict (${snap.backup_check.filename}: ${snap.backup_check.entry_count} entries, ${snap.backup_check.mca_count} .mca, ${format_size(snap.backup_check.bytes_inspected)} read)\n")
+    }
+    let cp_verdict = if snap.crossplay.ok { "OK" } else { "DRIFT" }
+    out.push("Crossplay: $cp_verdict (auth=${snap.crossplay.geyser_config.auth_type}, key_synced=${snap.crossplay.floodgate_key_synced}, catalogue_synced=${snap.crossplay.catalogue_synced})\n")
+    out.push("Backups:   ${snap.status.backups.count} ZIP archives (${format_size(snap.status.backups.total_bytes)})\n")
+    out
+}
+
+pub fn format_audit(r: ConfigAuditReport) -> str {
+    if !r.present {
+        return "No fabric/server.properties found.\n"
+    }
+    let out = "Server Properties Audit (allowlisted, no secrets)\n"
+    let i: u64 = 0
+    while i < r.findings.len() {
+        let f = r.findings[i].clone()
+        let tag = if f.status == "ok" { "[OK]" } else if f.status == "warn" { "[WARN]" } else { "[INFO]" }
+        out.push("  $tag ${f.key}=${f.value} — ${f.note}\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_crashes(c: CrashReportList) -> str {
+    let out = "Crash reports: ${c.total} total (${c.crashes_on_current_version} on MC ${c.current_mc_version})\n"
+    let i: u64 = 0
+    while i < c.reports.len() {
+        let r = c.reports[i].clone()
+        out.push("  ${r.filename} (${format_size(r.bytes)}) — MC ${r.minecraft_version} @ ${r.time}\n")
+        if !r.description.is_empty() {
+            out.push("    desc:  ${r.description}\n")
+        }
+        if !r.cause.is_empty() {
+            out.push("    cause: ${r.cause}\n")
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn format_millis(ms: u64) -> str {
+    let rounded_hundredths = (ms + 5) / 10
+    let secs = rounded_hundredths / 100
+    let hundredths = rounded_hundredths % 100
+    if hundredths < 10 {
+        "${secs}.0${hundredths}s"
+    } else {
+        "${secs}.${hundredths}s"
+    }
+}
+
+pub fn format_leaderboards(lb: LeaderboardReport) -> str {
+    if !lb.present {
+        return "No fabric/world/infinity-minigame-records.json found.\n"
+    }
+    let out = "Minigame Leaderboards: ${lb.boards.len()} board(s), ${lb.total_records} record(s)\n"
+    let i: u64 = 0
+    while i < lb.boards.len() {
+        let b = lb.boards[i].clone()
+        out.push("  ${b.game}:")
+        if b.records.len() == 0 {
+            out.push(" (no records yet)\n")
+        } else {
+            out.push("\n")
+            let j: u64 = 0
+            while j < b.records.len() {
+                let rec = b.records[j].clone()
+                out.push("    #${j + 1} ${rec.name} — ${format_millis(rec.millis)}\n")
+                j += 1
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn format_label_counts(items: Vec<LabelCount>) -> str {
+    let parts: Vec<str> = []
+    let i: u64 = 0
+    while i < items.len() {
+        parts.push("${items[i].label}=${items[i].count}")
+        i += 1
+    }
+    if parts.len() == 0 {
+        "none"
+    } else {
+        std.text.join(parts, ", ")
+    }
+}
+
+pub fn format_realm(r: RealmReport) -> str {
+    let out = "InfinityCraft Realm, World NBT & Roster\n"
+    if r.level.present {
+        out.push("World NBT:     ${r.level.level_name} — MC ${r.level.version_name} (DataVersion ${r.level.data_version}), ${r.level.game_type}, was_modded=${r.level.was_modded}, allow_commands=${r.level.allow_commands}\n")
+        out.push("World age:     ${r.level.in_game_days} in-game day(s) (${r.level.world_ticks} ticks)\n")
+        if r.level.has_spawn {
+            out.push("Spawn:         ${r.level.spawn_dimension} (${r.level.spawn_x}, ${r.level.spawn_y}, ${r.level.spawn_z})\n")
+        }
+    } else {
+        out.push("World NBT:     unavailable (fabric/world/level.dat missing or unreadable)\n")
+    }
+    let lobby_txt = if r.lobbies.len() > 0 { std.text.join(r.lobbies, ", ") } else { "none" }
+    out.push("Lobbies (${r.lobbies.len()}):   $lobby_txt\n")
+    let map_txt = if r.maps.len() > 0 { std.text.join(r.maps, ", ") } else { "none" }
+    out.push("Maps (${r.maps.len()}):     $map_txt")
+    if r.installing_maps.len() > 0 {
+        out.push(" (installing: ${r.installing_maps.len()})")
+    }
+    out.push("\n")
+    if r.agents.present {
+        out.push("Helper Agents: ${r.agents.total} (profiles: ${format_label_counts(r.agents.profiles)}; modes: ${format_label_counts(r.agents.modes)}; dims: ${format_label_counts(r.agents.dimensions)})\n")
+    } else {
+        out.push("Helper Agents: none\n")
+    }
+    let op_parts: Vec<str> = []
+    let i: u64 = 0
+    while i < r.roster.ops.len() {
+        let op = r.roster.ops[i].clone()
+        op_parts.push("${op.name} (L${op.level})")
+        i += 1
+    }
+    let op_txt = if op_parts.len() > 0 { std.text.join(op_parts, ", ") } else { "none" }
+    out.push("Roster:        ops=[$op_txt], whitelist=${r.roster.whitelist_count}, banned_players=${r.roster.banned_player_count}, banned_ips=${r.roster.banned_ip_count}\n")
+    out
+}
+
+pub fn format_crossplay(r: CrossplaySyncReport) -> str {
+    let verdict = if r.ok { "OK" } else { "DRIFT" }
+    let out = "Crossplay Sync Audit: $verdict\n"
+    let i: u64 = 0
+    while i < r.findings.len() {
+        let f = r.findings[i].clone()
+        let tag = if f.status == "ok" { "[OK]" } else if f.status == "warn" { "[WARN]" } else { "[INFO]" }
+        out.push("  $tag ${f.key}=${f.value} — ${f.note}\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_backup_check(b: BackupZipCheck) -> str {
+    let verdict = if b.ok { "OK" } else { "FAILED" }
+    let out = "Backup ZIP Integrity Check: $verdict\n"
+    if !b.present {
+        out.push("  Error: ${b.error}\n")
+        return out
+    }
+    out.push("  Archive:    ${b.filename} (${format_size(b.file_bytes)} archive -> ${format_size(b.uncompressed_bytes)} uncompressed)\n")
+    out.push("  Read cost:  ${format_size(b.bytes_inspected)} inspected via pread (central directory only)\n")
+    out.push("  Contents:   ${b.entry_count} entries, ${b.mca_count} .mca region files, unsafe_entries=${b.unsafe_entries}\n")
+    out.push("  Key files:  level.dat=${b.has_level_dat}, leaderboards=${b.has_leaderboards}, agents=${b.has_agents}, lobbies=${b.has_lobbies}, maps=${b.has_maps}\n")
+    if !b.error.is_empty() {
+        out.push("  Error:      ${b.error}\n")
+    }
+    out
+}
+
+pub fn format_history(h: BootHistoryReport) -> str {
+    if !h.present {
+        return "No logs found under fabric/logs.\n"
+    }
+    let out = "Boot history: ${h.inspected}/${h.total_archives} log(s), avg boot ${format_millis(h.avg_boot_ms)}, ${h.clean_shutdowns}/${h.inspected} clean shutdowns, ${h.total_errors} errors\n"
+    let i: u64 = 0
+    while i < h.sessions.len() {
+        let s = h.sessions[i].clone()
+        let ver = if s.minecraft_version.is_empty() { "unknown" } else { s.minecraft_version.clone() }
+        let boot_txt = if s.boot_ms > 0 { format_millis(s.boot_ms) } else { "n/a" }
+        let sd_txt = if s.clean_shutdown { "clean" } else { "unclean" }
+        out.push("  ${s.filename} — MC $ver, boot $boot_txt, $sd_txt, errs=${s.error_count}")
+        if s.players.len() > 0 {
+            out.push(", players=[${std.text.join(s.players, ", ")}]")
+        }
+        out.push("\n")
+        i += 1
+    }
+    out
+}
+
+pub fn format_catalogue(report: CatalogueReport, query: str, category: str) -> str {
+    if !report.present {
+        return "No infinity-catalogue.json found.\n"
+    }
+    let blocks_mode = ascii_lower(category.trim()) == "blocks"
+    if blocks_mode {
+        let blocks = filter_blocks(report, query)
+        let out = "InfinityCraft Crossplay Blocks: ${blocks.len()}/${report.block_total} blocks (MC ${report.minecraft})\n"
+        let b: u64 = 0
+        while b < blocks.len() {
+            let blk = blocks[b].clone()
+            out.push("  [block] ${blk.display_name} (${blk.name}) — ${blk.host_block} [${blk.state_key}]")
+            let specs: Vec<str> = []
+            if blk.light_emission > 0 {
+                specs.push("light=${blk.light_emission}")
+            }
+            if !blk.texture.is_empty() {
+                specs.push("tex=${blk.texture}")
+            }
+            if !blk.render_method.is_empty() {
+                specs.push(blk.render_method)
+            }
+            if specs.len() > 0 {
+                out.push(" [${std.text.join(specs, ", ")}]")
+            }
+            out.push("\n")
+            b += 1
+        }
+        return out
+    }
+    let filtered = filter_catalogue(report, query, category)
+    let out = "InfinityCraft Crossplay Catalogue: ${filtered.len()}/${report.total} items"
+    if report.block_total > 0 {
+        out.push(" (${report.block_total} custom blocks)")
+    }
+    out.push(" (MC ${report.minecraft})\n")
+    if report.categories.len() > 0 {
+        out.push("Categories:")
+        let c: u64 = 0
+        while c < report.categories.len() {
+            out.push(" ${report.categories[c].category}=${report.categories[c].count}")
+            c += 1
+        }
+        out.push("\n")
+    }
+    let i: u64 = 0
+    while i < filtered.len() {
+        let item = filtered[i].clone()
+        out.push("  [${item.category}] ${item.name} (${item.path}) — ${item.base}")
+        let specs: Vec<str> = []
+        if !item.slot.is_empty() {
+            specs.push("slot=${item.slot}")
+        }
+        if item.protection > 0 {
+            specs.push("prot=${item.protection}")
+        }
+        if item.handheld {
+            specs.push("handheld")
+        }
+        if item.max_stack_size > 1 {
+            specs.push("stack=${item.max_stack_size}")
+        }
+        if specs.len() > 0 {
+            out.push(" [${std.text.join(specs, ", ")}]")
+        }
+        out.push("\n")
+        i += 1
+    }
+    out
+}
+
+priv fn run_watch(
+    root: str,
+    interval: u64,
+    count: u64,
+    json_out: bool,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let tick: u64 = 1
+    loop {
+        let status = try {
+            inspect_status(root, 5)?
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("infinity-companion: I/O error reading $path ($kind)")
+                return 1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("infinity-companion: invalid UTF-8 in server metadata")
+                return 1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("infinity-companion: malformed JSON in dependencies.lock.json")
+                return 1
+            }
+        }
+        let probe = probe_server(root)
+        let line = if json_out {
+            let compact = std.json.encode(OverviewPayload { status: status, probe: probe })
+            "$compact\n"
+        } else {
+            format_watch_tick(tick, status, probe)
+        }
+        let write_rc = write_stdout_quiet(line)
+        if write_rc != 0 {
+            return write_rc
+        }
+        if count > 0 && tick >= count {
+            return 0
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: interval.to_i64() * 1000000000 })
+        tick += 1
+    }
+}
+
+priv fn write_stdout_quiet(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let env_root = std.sys.Env.var("INFINITY_SERVER_ROOT")
+    let opts = try {
+        parse_cli_args(args, env_root)?
+    } catch {
+        CliError { message } => {
+            std.sys.Stdio.eprintln("infinity-companion: $message")
+            std.sys.Stdio.eprintln("run 'infinity-companion --help' for usage")
+            return 2
+        }
+    }
+
+    match opts.cmd {
+        .Help => write_stdout_quiet(usage_text())
+        .Probe => {
+            let report = probe_server(opts.root)
+            let exit_code: u8 = if report.java.reachable && report.bedrock.reachable { 0 } else { 1 }
+            let output = if opts.json_out { pretty_json(report) } else { format_probe(report) }
+            let write_rc = write_stdout_quiet(output)
+            if write_rc != 0 { write_rc } else { exit_code }
+        }
+        .Doctor => {
+            let report = run_doctor(opts.root)
+            let exit_code: u8 = if report.healthy { 0 } else { 1 }
+            let output = if opts.json_out { pretty_json(report) } else { format_doctor(report) }
+            let write_rc = write_stdout_quiet(output)
+            if write_rc != 0 { write_rc } else { exit_code }
+        }
+        .Serve => serve_dashboard(opts.root, opts.port, opts.max_requests)
+        .Watch => run_watch(opts.root, opts.interval, opts.count, opts.json_out)
+        .Catalogue => {
+            let report = inspect_catalogue(opts.root)
+            if opts.json_out {
+                let payload = if opts.category.is_empty() && opts.search.is_empty() {
+                    report
+                } else if ascii_lower(opts.category.trim()) == "blocks" {
+                    let blocks = filter_blocks(report, opts.search)
+                    CatalogueReport {
+                        present: report.present,
+                        minecraft: report.minecraft,
+                        format_version: report.format_version,
+                        total: report.total,
+                        categories: report.categories,
+                        items: report.items,
+                        block_total: blocks.len(),
+                        blocks: blocks,
+                    }
+                } else {
+                    let filtered = filter_catalogue(report, opts.search, opts.category)
+                    let blocks = filter_blocks(report, opts.search)
+                    CatalogueReport {
+                        present: report.present,
+                        minecraft: report.minecraft,
+                        format_version: report.format_version,
+                        total: filtered.len(),
+                        categories: report.categories,
+                        items: filtered,
+                        block_total: blocks.len(),
+                        blocks: blocks,
+                    }
+                }
+                write_stdout_quiet(pretty_json(payload))
+            } else {
+                write_stdout_quiet(format_catalogue(report, opts.search, opts.category))
+            }
+        }
+        .Worlds => {
+            let worlds = inspect_worlds(opts.root)
+            let output = if opts.json_out { pretty_json(worlds) } else { format_worlds(worlds) }
+            write_stdout_quiet(output)
+        }
+        .Snapshot => {
+            let snap = try {
+                build_snapshot(opts.root)?
+            } catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("infinity-companion: I/O error reading $path ($kind)")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: invalid UTF-8 in server metadata")
+                    return 1
+                }
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: malformed JSON in server metadata")
+                    return 1
+                }
+            }
+            let output = if opts.json_out { pretty_json(snap) } else { format_snapshot(snap) }
+            write_stdout_quiet(output)
+        }
+        .Audit => {
+            let report = inspect_config_audit(opts.root)
+            let output = if opts.json_out { pretty_json(report) } else { format_audit(report) }
+            write_stdout_quiet(output)
+        }
+        .Crashes => {
+            let report = inspect_crashes(opts.root)
+            let output = if opts.json_out { pretty_json(report) } else { format_crashes(report) }
+            write_stdout_quiet(output)
+        }
+        .Leaderboards => {
+            let report = inspect_leaderboards(opts.root)
+            let output = if opts.json_out { pretty_json(report) } else { format_leaderboards(report) }
+            write_stdout_quiet(output)
+        }
+        .History => {
+            let report = inspect_boot_history(opts.root, opts.limit)
+            let output = if opts.json_out { pretty_json(report) } else { format_history(report) }
+            write_stdout_quiet(output)
+        }
+        .Realm => {
+            let report = inspect_realm(opts.root)
+            let output = if opts.json_out { pretty_json(report) } else { format_realm(report) }
+            write_stdout_quiet(output)
+        }
+        .BackupCheck => {
+            let report = verify_latest_backup(opts.root)
+            let exit_code: u8 = if report.ok { 0 } else { 1 }
+            let output = if opts.json_out { pretty_json(report) } else { format_backup_check(report) }
+            let write_rc = write_stdout_quiet(output)
+            if write_rc != 0 { write_rc } else { exit_code }
+        }
+        .Crossplay => {
+            let report = inspect_crossplay_sync(opts.root)
+            let exit_code: u8 = if report.ok { 0 } else { 1 }
+            let output = if opts.json_out { pretty_json(report) } else { format_crossplay(report) }
+            let write_rc = write_stdout_quiet(output)
+            if write_rc != 0 { write_rc } else { exit_code }
+        }
+        .Metrics => {
+            let body = try {
+                collect_prometheus_metrics(opts.root)?
+            } catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("infinity-companion: I/O error reading $path ($kind)")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: invalid UTF-8 in server metadata")
+                    return 1
+                }
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: malformed JSON in server metadata")
+                    return 1
+                }
+            }
+            write_stdout_quiet(body)
+        }
+        .Status => {
+            let status = try {
+                inspect_status(opts.root, opts.lines)?
+            } catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("infinity-companion: I/O error reading $path ($kind)")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: invalid UTF-8 in server metadata")
+                    return 1
+                }
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: malformed JSON in dependencies.lock.json")
+                    return 1
+                }
+            }
+            let output = if opts.json_out { pretty_json(status) } else { format_status(status) }
+            write_stdout_quiet(output)
+        }
+        .VerifyLock => {
+            let result = try {
+                verify_lock(opts.root)?
+            } catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("infinity-companion: I/O error reading $path ($kind)")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: invalid UTF-8 in dependencies.lock.json")
+                    return 1
+                }
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: malformed JSON in dependencies.lock.json")
+                    return 1
+                }
+            }
+            let exit_code: u8 = if result.failed == 0 { 0 } else { 1 }
+            let output = if opts.json_out { pretty_json(result) } else { format_lock_verification(result) }
+            let write_rc = write_stdout_quiet(output)
+            if write_rc != 0 { write_rc } else { exit_code }
+        }
+        .Logs => {
+            let log_path = std.path.join(opts.root, "fabric/logs/latest.log")
+            let log = try {
+                let text = std.sys.Fs.read_text(log_path)?
+                analyze_latest_log(text, opts.lines)
+            } catch {
+                std.sys.IoError { .. } => empty_log_health()
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("infinity-companion: invalid UTF-8 in $log_path")
+                    return 1
+                }
+            }
+            let output = if opts.json_out { pretty_json(log) } else { format_logs(log) }
+            write_stdout_quiet(output)
+        }
+        .Backups => {
+            let backups = inspect_backups(opts.root, opts.limit)
+            let output = if opts.json_out { pretty_json(backups) } else { format_backups(backups) }
+            write_stdout_quiet(output)
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        run_cli(args)
+    }
+}

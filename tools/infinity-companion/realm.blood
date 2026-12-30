@@ -1,0 +1,599 @@
+namespace infinity_companion
+
+pub const MAX_LEVEL_DAT_COMPRESSED_BYTES: u64 = 1048576
+pub const MAX_LEVEL_DAT_UNCOMPRESSED_BYTES: u64 = 4194304
+pub const MAX_REALM_JSON_BYTES: u64 = 1048576
+priv const MAX_NBT_DEPTH: u64 = 16
+priv const MAX_NBT_ARRAY_LEN: i64 = 1048576
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LevelMetadata {
+    pub present: bool,
+    pub level_name: str,
+    pub version_name: str,
+    pub data_version: i64,
+    pub game_type: str,
+    pub world_ticks: i64,
+    pub in_game_days: u64,
+    pub was_modded: bool,
+    pub allow_commands: bool,
+    pub has_spawn: bool,
+    pub spawn_dimension: str,
+    pub spawn_x: i64,
+    pub spawn_y: i64,
+    pub spawn_z: i64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LabelCount {
+    pub label: str,
+    pub count: u64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AgentSummary {
+    pub present: bool,
+    pub total: u64,
+    pub modes: Vec<LabelCount>,
+    pub profiles: Vec<LabelCount>,
+    pub dimensions: Vec<LabelCount>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct OpEntry {
+    pub name: str,
+    pub level: u64,
+    pub bypasses_player_limit: bool,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct RosterSummary {
+    pub ops: Vec<OpEntry>,
+    pub whitelist_count: u64,
+    pub banned_player_count: u64,
+    pub banned_ip_count: u64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct RealmReport {
+    pub level: LevelMetadata,
+    pub lobbies: Vec<str>,
+    pub maps: Vec<str>,
+    pub installing_maps: Vec<str>,
+    pub agents: AgentSummary,
+    pub roster: RosterSummary,
+}
+
+priv fn empty_level_metadata() -> LevelMetadata {
+    LevelMetadata {
+        present: false,
+        level_name: "",
+        version_name: "",
+        data_version: 0,
+        game_type: "",
+        world_ticks: 0,
+        in_game_days: 0,
+        was_modded: false,
+        allow_commands: false,
+        has_spawn: false,
+        spawn_dimension: "",
+        spawn_x: 0,
+        spawn_y: 0,
+        spawn_z: 0,
+    }
+}
+
+priv fn empty_agent_summary() -> AgentSummary {
+    AgentSummary {
+        present: false,
+        total: 0,
+        modes: [],
+        profiles: [],
+        dimensions: [],
+    }
+}
+
+priv fn game_type_label(code: i32) -> str {
+    if code == 0 {
+        "Survival"
+    } else if code == 1 {
+        "Creative"
+    } else if code == 2 {
+        "Adventure"
+    } else if code == 3 {
+        "Spectator"
+    } else {
+        "Unknown"
+    }
+}
+
+priv fn read_nbt_string(mut r: std.bytes.Reader) -> Option<str> {
+    let .Some(str_len) = r.u16_be() else { return .None }
+    let .Some(slice) = r.take(str_len.to_u64()) else { return .None }
+    .Some(std.text.from_utf8_lossy(slice))
+}
+
+priv fn skip_nbt_string(mut r: std.bytes.Reader) -> Option<()> {
+    let .Some(str_len) = r.u16_be() else { return .None }
+    r.skip(str_len.to_u64())
+}
+
+priv fn skip_nbt_payload(mut r: std.bytes.Reader, tag: u8, depth: u64) -> Option<()> {
+    if depth > MAX_NBT_DEPTH {
+        return .None
+    }
+    if tag == 1u8 {
+        r.skip(1)
+    } else if tag == 2u8 {
+        r.skip(2)
+    } else if tag == 3u8 {
+        r.skip(4)
+    } else if tag == 4u8 {
+        r.skip(8)
+    } else if tag == 5u8 {
+        r.skip(4)
+    } else if tag == 6u8 {
+        r.skip(8)
+    } else if tag == 7u8 {
+        let .Some(len_i32) = r.i32_be() else { return .None }
+        let len_i64 = len_i32.to_i64()
+        if len_i64 < 0 || len_i64 > MAX_NBT_ARRAY_LEN {
+            return .None
+        }
+        r.skip(len_i64.to_u64())
+    } else if tag == 8u8 {
+        skip_nbt_string(mut r)
+    } else if tag == 9u8 {
+        let .Some(elem_tag) = r.u8() else { return .None }
+        let .Some(len_i32) = r.i32_be() else { return .None }
+        let len_i64 = len_i32.to_i64()
+        if len_i64 < 0 || len_i64 > MAX_NBT_ARRAY_LEN {
+            return .None
+        }
+        let count = len_i64.to_u64()
+        let i: u64 = 0
+        while i < count {
+            let .Some(_) = skip_nbt_payload(mut r, elem_tag, depth + 1) else { return .None }
+            i += 1
+        }
+        .Some(())
+    } else if tag == 10u8 {
+        loop {
+            let .Some(sub_tag) = r.u8() else { return .None }
+            if sub_tag == 0u8 {
+                return .Some(())
+            }
+            let .Some(_) = skip_nbt_string(mut r) else { return .None }
+            let .Some(_) = skip_nbt_payload(mut r, sub_tag, depth + 1) else { return .None }
+        }
+    } else if tag == 11u8 {
+        let .Some(len_i32) = r.i32_be() else { return .None }
+        let len_i64 = len_i32.to_i64()
+        if len_i64 < 0 || len_i64 > MAX_NBT_ARRAY_LEN {
+            return .None
+        }
+        r.skip(len_i64.to_u64() * 4)
+    } else if tag == 12u8 {
+        let .Some(len_i32) = r.i32_be() else { return .None }
+        let len_i64 = len_i32.to_i64()
+        if len_i64 < 0 || len_i64 > MAX_NBT_ARRAY_LEN {
+            return .None
+        }
+        r.skip(len_i64.to_u64() * 8)
+    } else {
+        .None
+    }
+}
+
+priv fn parse_version_compound(mut r: std.bytes.Reader) -> Option<str> {
+    let version_name: str = ""
+    loop {
+        let .Some(sub_tag) = r.u8() else { return .None }
+        if sub_tag == 0u8 {
+            return .Some(version_name)
+        }
+        let .Some(key) = read_nbt_string(mut r) else { return .None }
+        if sub_tag == 8u8 && key == "Name" {
+            let .Some(v) = read_nbt_string(mut r) else { return .None }
+            version_name = v
+        } else {
+            let .Some(_) = skip_nbt_payload(mut r, sub_tag, 2) else { return .None }
+        }
+    }
+}
+
+priv fn parse_spawn_compound(mut r: std.bytes.Reader) -> Option<(bool, str, i64, i64, i64)> {
+    let dim: str = ""
+    let has_pos: bool = false
+    let sx: i64 = 0
+    let sy: i64 = 0
+    let sz: i64 = 0
+    loop {
+        let .Some(sub_tag) = r.u8() else { return .None }
+        if sub_tag == 0u8 {
+            return .Some((has_pos, dim, sx, sy, sz))
+        }
+        let .Some(key) = read_nbt_string(mut r) else { return .None }
+        if sub_tag == 8u8 && key == "dimension" {
+            let .Some(v) = read_nbt_string(mut r) else { return .None }
+            dim = v
+        } else if sub_tag == 11u8 && key == "pos" {
+            let .Some(len_i32) = r.i32_be() else { return .None }
+            let len_i64 = len_i32.to_i64()
+            if len_i64 < 0 || len_i64 > MAX_NBT_ARRAY_LEN {
+                return .None
+            }
+            if len_i64 == 3 {
+                let .Some(x) = r.i32_be() else { return .None }
+                let .Some(y) = r.i32_be() else { return .None }
+                let .Some(z) = r.i32_be() else { return .None }
+                sx = x.to_i64()
+                sy = y.to_i64()
+                sz = z.to_i64()
+                has_pos = true
+            } else {
+                let .Some(_) = r.skip(len_i64.to_u64() * 4) else { return .None }
+            }
+        } else {
+            let .Some(_) = skip_nbt_payload(mut r, sub_tag, 2) else { return .None }
+        }
+    }
+}
+
+priv fn parse_data_compound(mut r: std.bytes.Reader) -> Option<LevelMetadata> {
+    let level_name: str = ""
+    let version_name: str = ""
+    let data_version: i64 = 0
+    let game_type: str = "Survival"
+    let world_ticks: i64 = 0
+    let was_modded: bool = false
+    let allow_commands: bool = false
+    let has_spawn: bool = false
+    let spawn_dimension: str = ""
+    let spawn_x: i64 = 0
+    let spawn_y: i64 = 0
+    let spawn_z: i64 = 0
+    let saw_lx: bool = false
+    let saw_ly: bool = false
+    let saw_lz: bool = false
+    let lx: i64 = 0
+    let ly: i64 = 0
+    let lz: i64 = 0
+
+    loop {
+        let .Some(sub_tag) = r.u8() else { return .None }
+        if sub_tag == 0u8 {
+            break
+        }
+        let .Some(key) = read_nbt_string(mut r) else { return .None }
+        if sub_tag == 8u8 && key == "LevelName" {
+            let .Some(v) = read_nbt_string(mut r) else { return .None }
+            level_name = v
+        } else if sub_tag == 3u8 && key == "DataVersion" {
+            let .Some(v) = r.i32_be() else { return .None }
+            data_version = v.to_i64()
+        } else if sub_tag == 3u8 && key == "GameType" {
+            let .Some(v) = r.i32_be() else { return .None }
+            game_type = game_type_label(v)
+        } else if sub_tag == 4u8 && key == "Time" {
+            let .Some(v) = r.i64_be() else { return .None }
+            world_ticks = v
+        } else if sub_tag == 1u8 && key == "WasModded" {
+            let .Some(v) = r.u8() else { return .None }
+            was_modded = v != 0u8
+        } else if sub_tag == 1u8 && key == "allowCommands" {
+            let .Some(v) = r.u8() else { return .None }
+            allow_commands = v != 0u8
+        } else if sub_tag == 10u8 && key == "Version" {
+            let .Some(v) = parse_version_compound(mut r) else { return .None }
+            version_name = v
+        } else if sub_tag == 10u8 && key == "spawn" {
+            let .Some((sp_ok, sp_dim, sp_x, sp_y, sp_z)) = parse_spawn_compound(mut r) else { return .None }
+            if sp_ok {
+                has_spawn = true
+                spawn_dimension = if sp_dim.is_empty() { "minecraft:overworld" } else { sp_dim }
+                spawn_x = sp_x
+                spawn_y = sp_y
+                spawn_z = sp_z
+            }
+        } else if sub_tag == 3u8 && key == "SpawnX" {
+            let .Some(v) = r.i32_be() else { return .None }
+            lx = v.to_i64()
+            saw_lx = true
+        } else if sub_tag == 3u8 && key == "SpawnY" {
+            let .Some(v) = r.i32_be() else { return .None }
+            ly = v.to_i64()
+            saw_ly = true
+        } else if sub_tag == 3u8 && key == "SpawnZ" {
+            let .Some(v) = r.i32_be() else { return .None }
+            lz = v.to_i64()
+            saw_lz = true
+        } else {
+            // Skip RandomSeed, WorldGenSettings, and all other tags without storing them.
+            let .Some(_) = skip_nbt_payload(mut r, sub_tag, 1) else { return .None }
+        }
+    }
+
+    if !has_spawn && saw_lx && saw_ly && saw_lz {
+        has_spawn = true
+        spawn_dimension = "minecraft:overworld"
+        spawn_x = lx
+        spawn_y = ly
+        spawn_z = lz
+    }
+    let in_game_days: u64 = if world_ticks > 0 { world_ticks.to_u64() / 24000 } else { 0 }
+    .Some(LevelMetadata {
+        present: true,
+        level_name: level_name,
+        version_name: version_name,
+        data_version: data_version,
+        game_type: game_type,
+        world_ticks: world_ticks,
+        in_game_days: in_game_days,
+        was_modded: was_modded,
+        allow_commands: allow_commands,
+        has_spawn: has_spawn,
+        spawn_dimension: spawn_dimension,
+        spawn_x: spawn_x,
+        spawn_y: spawn_y,
+        spawn_z: spawn_z,
+    })
+}
+
+pub fn parse_level_dat_nbt(raw: [u8]) -> Option<LevelMetadata> {
+    let r = std.bytes.Reader.new(raw)
+    let .Some(root_tag) = r.u8() else { return .None }
+    if root_tag != 10u8 {
+        return .None
+    }
+    let .Some(_) = skip_nbt_string(mut r) else { return .None }
+    loop {
+        let .Some(tag) = r.u8() else { return .None }
+        if tag == 0u8 {
+            return .None
+        }
+        let .Some(key) = read_nbt_string(mut r) else { return .None }
+        if tag == 10u8 && key == "Data" {
+            return parse_data_compound(mut r)
+        } else {
+            let .Some(_) = skip_nbt_payload(mut r, tag, 1) else { return .None }
+        }
+    }
+}
+
+priv fn inspect_level_dat(root: str) -> LevelMetadata needs { std.sys.Fs } {
+    let path = std.path.join(root, "fabric/world/level.dat")
+    let maybe_raw: Option<std.bytes.Bytes> = try {
+        .Some(std.sys.Fs.read_regular_bounded_nofollow(path, MAX_LEVEL_DAT_COMPRESSED_BYTES)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let .Some(raw) = maybe_raw else { return empty_level_metadata() }
+    let maybe_inflated: Option<Vec<u8>> = try {
+        .Some(std.compress.gzip.decompress(raw.view_of(), MAX_LEVEL_DAT_UNCOMPRESSED_BYTES)?)
+    } catch {
+        std.compress.gzip.Error.BadMagic
+        | std.compress.gzip.Error.Corrupt
+        | std.compress.gzip.Error.Truncated
+        | std.compress.gzip.Error.ChecksumMismatch
+        | std.compress.gzip.Error.OutputTooLarge => .None
+    }
+    let .Some(inflated) = maybe_inflated else { return empty_level_metadata() }
+    parse_level_dat_nbt(inflated.view_of()) ?? empty_level_metadata()
+}
+
+priv fn read_realm_json_text(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(root, rel)
+    try {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_REALM_JSON_BYTES)?
+        .Some(std.text.from_utf8_slice(raw.view_of())?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn parse_string_list_field(text: str, field: str) -> Vec<str> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let out: Vec<str> = []
+    if cur.opt_field(field)? is .Some(arr_node) {
+        let arr: std.json.Cursor = arr_node
+        loop {
+            let .Some(elem) = arr.next_elem()? else { break }
+            out.push(elem.as_str()?)
+        }
+    }
+    out
+}
+
+priv fn bump_label(mut counts: Vec<LabelCount>, label: str) {
+    let i: u64 = 0
+    while i < counts.len() {
+        if counts[i].label == label {
+            let next = counts[i].count + 1
+            counts[i] = LabelCount {
+                label: counts[i].label.clone(),
+                count: next,
+            }
+            return
+        }
+        i += 1
+    }
+    counts.push(LabelCount {
+        label: label.clone(),
+        count: 1,
+    })
+}
+
+priv fn compare_label_count_desc(a: LabelCount, b: LabelCount) -> Ordering {
+    if a.count > b.count {
+        .Less
+    } else if a.count < b.count {
+        .Greater
+    } else if a.label < b.label {
+        .Less
+    } else if a.label > b.label {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn parse_agents_summary(text: str) -> AgentSummary fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let modes: Vec<LabelCount> = []
+    let profiles: Vec<LabelCount> = []
+    let dimensions: Vec<LabelCount> = []
+    let total: u64 = 0
+    if cur.opt_field("agents")? is .Some(agents_node) {
+        let agents_cur: std.json.Cursor = agents_node
+        loop {
+            let .Some(entry) = agents_cur.next_field()? else { break }
+            // Ignore agent UUID key and owner UUID field.
+            let obj: std.json.Cursor = entry.value
+            let mode = obj.str_or("mode", "unknown")?
+            let profile = obj.str_or("profile", "unknown")?
+            let dim = obj.str_or("dimension", "unknown")?
+            bump_label(mut modes, mode)
+            bump_label(mut profiles, profile)
+            bump_label(mut dimensions, dim)
+            total += 1
+        }
+    }
+    modes.sort_by { a, b => compare_label_count_desc(a, b) }
+    profiles.sort_by { a, b => compare_label_count_desc(a, b) }
+    dimensions.sort_by { a, b => compare_label_count_desc(a, b) }
+    AgentSummary {
+        present: true,
+        total: total,
+        modes: modes,
+        profiles: profiles,
+        dimensions: dimensions,
+    }
+}
+
+priv fn compare_ops(a: OpEntry, b: OpEntry) -> Ordering {
+    if a.level > b.level {
+        .Less
+    } else if a.level < b.level {
+        .Greater
+    } else if a.name < b.name {
+        .Less
+    } else if a.name > b.name {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn parse_ops_json(text: str) -> Vec<OpEntry> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let arr = std.json.Cursor.new(raw.view_of())
+    let ops: Vec<OpEntry> = []
+    loop {
+        let .Some(elem) = arr.next_elem()? else { break }
+        // Omit operator UUID from public/API payloads.
+        let name = elem.str_or("name", "unknown")?
+        let level = elem.u64_or("level", 0)?
+        let bypass = elem.bool_or("bypassesPlayerLimit", false)?
+        ops.push(OpEntry {
+            name: name,
+            level: level,
+            bypasses_player_limit: bypass,
+        })
+    }
+    ops.sort_by { a, b => compare_ops(a, b) }
+    ops
+}
+
+priv fn count_json_array(text: str) -> u64 {
+    let raw = std.bytes.of_str(text)
+    let arr = std.json.Cursor.new(raw.view_of())
+    let count: u64 = 0
+    try {
+        loop {
+            let .Some(_) = arr.next_elem()? else { break }
+            count += 1
+        }
+        count
+    } catch {
+        std.json.Bad { .. } => 0
+    }
+}
+
+pub fn inspect_realm(root: str) -> RealmReport needs { std.sys.Fs } {
+    let level = inspect_level_dat(root)
+
+    let lobbies: Vec<str> = match read_realm_json_text(root, "fabric/world/infinity-built-in-lobbies.json") {
+        .Some(text) => try {
+            parse_string_list_field(text, "lobbies")?
+        } catch {
+            std.json.Bad { .. } => []
+        }
+        .None => []
+    }
+
+    let (maps, installing_maps): (Vec<str>, Vec<str>) = match read_realm_json_text(root, "fabric/world/infinity-built-in-maps.json") {
+        .Some(text) => {
+            let m = try {
+                parse_string_list_field(text, "maps")?
+            } catch {
+                std.json.Bad { .. } => []
+            }
+            let inst = try {
+                parse_string_list_field(text, "installing")?
+            } catch {
+                std.json.Bad { .. } => []
+            }
+            (m, inst)
+        }
+        .None => ([], [])
+    }
+
+    let agents = match read_realm_json_text(root, "fabric/world/infinity-agents.json") {
+        .Some(text) => try {
+            parse_agents_summary(text)?
+        } catch {
+            std.json.Bad { .. } => empty_agent_summary()
+        }
+        .None => empty_agent_summary()
+    }
+
+    let ops: Vec<OpEntry> = match read_realm_json_text(root, "fabric/ops.json") {
+        .Some(text) => try {
+            parse_ops_json(text)?
+        } catch {
+            std.json.Bad { .. } => []
+        }
+        .None => []
+    }
+
+    let whitelist_count: u64 = match read_realm_json_text(root, "fabric/whitelist.json") {
+        .Some(text) => count_json_array(text)
+        .None => 0
+    }
+    let banned_player_count: u64 = match read_realm_json_text(root, "fabric/banned-players.json") {
+        .Some(text) => count_json_array(text)
+        .None => 0
+    }
+    let banned_ip_count: u64 = match read_realm_json_text(root, "fabric/banned-ips.json") {
+        .Some(text) => count_json_array(text)
+        .None => 0
+    }
+
+    RealmReport {
+        level: level,
+        lobbies: lobbies,
+        maps: maps,
+        installing_maps: installing_maps,
+        agents: agents,
+        roster: RosterSummary {
+            ops: ops,
+            whitelist_count: whitelist_count,
+            banned_player_count: banned_player_count,
+            banned_ip_count: banned_ip_count,
+        },
+    }
+}

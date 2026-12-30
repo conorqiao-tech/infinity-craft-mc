@@ -1,0 +1,803 @@
+namespace infinity_companion
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ServerSettings {
+    pub server_name: str,
+    pub memory: str,
+    pub java_port: u64,
+    pub bedrock_port: u64,
+    pub bind: str,
+    pub max_players: u64,
+    pub difficulty: str,
+    pub whitelist: bool,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LockEntry {
+    pub section: str,
+    pub path: str,
+    pub expected_sha256: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LockManifest {
+    pub minecraft: str,
+    pub version: str,
+    pub entries: Vec<LockEntry>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ArtifactCheck {
+    pub section: str,
+    pub path: str,
+    pub status: str,
+    pub bytes: u64,
+    pub expected_sha256: str,
+    pub actual_sha256: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LockVerification {
+    pub minecraft: str,
+    pub version: str,
+    pub total: u64,
+    pub passed: u64,
+    pub failed: u64,
+    pub results: Vec<ArtifactCheck>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LogHealth {
+    pub present: bool,
+    pub total_lines: u64,
+    pub ready: bool,
+    pub crossplay_ready: bool,
+    pub resource_pack_ready: bool,
+    pub paused: bool,
+    pub warn_count: u64,
+    pub known_polymer_warn_count: u64,
+    pub error_count: u64,
+    pub tail_lines: Vec<str>,
+    pub issue_lines: Vec<str>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct GeyserTelemetry {
+    pub present: bool,
+    pub version: str,
+    pub custom_items: u64,
+    pub custom_blocks: u64,
+    pub custom_block_overrides: u64,
+    pub bridge_ready: bool,
+    pub bridge_summary: str,
+    pub lan_java: str,
+    pub lan_bedrock: str,
+    pub stun_mapped: bool,
+    pub tail_lines: Vec<str>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BackupEntry {
+    pub name: str,
+    pub bytes: u64,
+    pub modified_ns: i64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BackupSummary {
+    pub count: u64,
+    pub world_count: u64,
+    pub total_bytes: u64,
+    pub latest: str,
+    pub latest_world: str,
+    pub latest_world_bytes: u64,
+    pub recent: Vec<BackupEntry>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ServerStatus {
+    pub root: str,
+    pub launcher_pid: Option<u64>,
+    pub launcher_alive: bool,
+    pub launcher_state: str,
+    pub lock_present: bool,
+    pub eula_accepted: bool,
+    pub settings: ServerSettings,
+    pub minecraft: str,
+    pub mod_version: str,
+    pub pinned_artifacts: u64,
+    pub backups: BackupSummary,
+    pub log: LogHealth,
+    pub geyser: GeyserTelemetry,
+    pub community: CommunityStatus,
+    pub packs: PackInventory,
+}
+
+pub const MAX_ARTIFACT_BYTES: u64 = 268435456
+pub const MAX_OWNER_LOG_BYTES: u64 = 2097152
+
+pub fn default_settings() -> ServerSettings {
+    ServerSettings {
+        server_name: "Infinity Armor",
+        memory: "2G",
+        java_port: 25565,
+        bedrock_port: 19132,
+        bind: "0.0.0.0",
+        max_players: 32,
+        difficulty: "normal",
+        whitelist: false,
+    }
+}
+
+pub fn parse_settings(text: str) -> ServerSettings fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let defaults = default_settings()
+    ServerSettings {
+        server_name: cur.str_or("server_name", defaults.server_name)?,
+        memory: cur.str_or("memory", defaults.memory)?,
+        java_port: cur.u64_or("java_port", defaults.java_port)?,
+        bedrock_port: cur.u64_or("bedrock_port", defaults.bedrock_port)?,
+        bind: cur.str_or("bind", defaults.bind)?,
+        max_players: cur.u64_or("max_players", defaults.max_players)?,
+        difficulty: cur.str_or("difficulty", defaults.difficulty)?,
+        whitelist: cur.bool_or("whitelist", defaults.whitelist)?,
+    }
+}
+
+priv fn collect_lock_section(
+    root_cur: std.json.Cursor,
+    section: str,
+    mut out: Vec<LockEntry>,
+) fails { std.json.Bad } {
+    let maybe_arr = root_cur.opt_field(section)?
+    let .Some(first) = maybe_arr else { return }
+    let arr: std.json.Cursor = first
+    loop {
+        let maybe_elem = arr.next_elem()?
+        let .Some(elem) = maybe_elem else { break }
+        let entry_path = elem.field("path")?.as_str()?
+        let expected = elem.field("sha256")?.as_str()?
+        out.push(LockEntry {
+            section: section.clone(),
+            path: entry_path,
+            expected_sha256: expected,
+        })
+    }
+}
+
+pub fn parse_lock_manifest(text: str) -> LockManifest fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let minecraft = cur.str_or("minecraft", "unknown")?
+    let version = cur.str_or("version", "unknown")?
+    let entries: Vec<LockEntry> = []
+    collect_lock_section(cur, "downloads", mut entries)?
+    collect_lock_section(cur, "bundled", mut entries)?
+    LockManifest {
+        minecraft: minecraft,
+        version: version,
+        entries: entries,
+    }
+}
+
+pub fn parse_launcher_pid(text: str) -> Option<u64> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let parsed = try {
+        std.num.parse_u64(trimmed)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => { return .None }
+    }
+    if parsed == 0 {
+        .None
+    } else {
+        .Some(parsed)
+    }
+}
+
+priv fn command_looks_like_launcher(cmdline: str) -> bool {
+    let lower = ascii_lower(cmdline)
+    lower.contains("server.py") || lower.contains("infinity") || lower.contains("fabric") || lower.contains("python") || lower.contains("java")
+}
+
+pub fn check_launcher_pid(pid: u64) -> (bool, str) needs { std.sys.Process } {
+    if pid == 0 {
+        return (false, "stale_dead")
+    }
+    let kill_state: str = try {
+        std.sys.Process.kill(pid, 0)?
+        "ok"
+    } catch {
+        std.os.Errno { code } => if code == std.os.EPERM { "stale_other_user" } else { "stale_dead" }
+    }
+    if kill_state != "ok" {
+        return (false, kill_state)
+    }
+    let cmd = std.sys.Command {
+        program: "/bin/ps",
+        args: ["-p", "$pid", "-o", "command="],
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 1000000000,
+    }
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => { return (true, "running") }
+    }
+    let cmdline = out.stdout.trim()
+    if cmdline.is_empty() {
+        return (true, "running")
+    }
+    if command_looks_like_launcher(cmdline) {
+        (true, "running")
+    } else {
+        (false, "stale_recycled")
+    }
+}
+
+pub fn stale_lock_detail(pid: u64, state: str) -> str {
+    if state == "stale_other_user" {
+        "stale launcher.lock (PID $pid belongs to another OS user — recycled after reboot)"
+    } else if state == "stale_recycled" {
+        "stale launcher.lock (PID $pid belongs to an unrelated process — recycled after reboot)"
+    } else {
+        "stale launcher.lock (PID $pid is not running)"
+    }
+}
+
+pub fn is_safe_relative_path(p: str) -> bool {
+    if p.is_empty() || p.starts_with("/") || p.starts_with("\\") || p.contains("\\") {
+        return false
+    }
+    let parts = p.split("/")
+    let i: u64 = 0
+    while i < parts.len() {
+        let part = parts[i].clone()
+        if part.is_empty() || part == "." || part == ".." {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pub fn parse_eula_accepted(text: str) -> bool {
+    let lines = text.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].trim() == "eula=true" {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn empty_log_health() -> LogHealth {
+    LogHealth {
+        present: false,
+        total_lines: 0,
+        ready: false,
+        crossplay_ready: false,
+        resource_pack_ready: false,
+        paused: false,
+        warn_count: 0,
+        known_polymer_warn_count: 0,
+        error_count: 0,
+        tail_lines: [],
+        issue_lines: [],
+    }
+}
+
+pub fn empty_geyser_telemetry() -> GeyserTelemetry {
+    GeyserTelemetry {
+        present: false,
+        version: "",
+        custom_items: 0,
+        custom_blocks: 0,
+        custom_block_overrides: 0,
+        bridge_ready: false,
+        bridge_summary: "",
+        lan_java: "",
+        lan_bedrock: "",
+        stun_mapped: false,
+        tail_lines: [],
+    }
+}
+
+priv fn extract_after(line: str, prefix: str) -> Option<str> {
+    let idx = try {
+        line.find(prefix)?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    .Some(line[idx + prefix.len()..line.len()].trim())
+}
+
+priv fn extract_registered_count(line: str, suffix: str) -> Option<u64> {
+    let marker = "Registered "
+    let start = try {
+        line.find(marker)?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    let num_start = start + marker.len()
+    let end = try {
+        line.find_from(suffix, num_start)?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    let raw_num = line[num_start..end].trim()
+    let parsed = try {
+        std.num.parse_u64(raw_num)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => { return .None }
+    }
+    .Some(parsed)
+}
+
+priv fn redact_stun_line(line: str) -> str {
+    let marker = "maps this host to "
+    let idx = try {
+        line.find(marker)?
+    } catch {
+        NotFound { .. } => { return line.clone() }
+    }
+    "${line[0..idx + marker.len()]}<redacted>"
+}
+
+pub fn analyze_owner_launch_log(text: str, tail_count: u64) -> GeyserTelemetry {
+    let lines = text.lines()
+    let version: str = ""
+    let custom_items: u64 = 0
+    let custom_blocks: u64 = 0
+    let custom_block_overrides: u64 = 0
+    let bridge_ready: bool = false
+    let bridge_summary: str = ""
+    let lan_java: str = ""
+    let lan_bedrock: str = ""
+    let stun_mapped: bool = false
+    let bedrock_lines: Vec<str> = []
+
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if !line.is_empty() {
+            if extract_after(line, "Loading Geyser version ") is .Some(ver) {
+                version = ver
+                custom_items = 0
+                custom_blocks = 0
+                custom_block_overrides = 0
+                bridge_ready = false
+                bridge_summary = ""
+                lan_java = ""
+                lan_bedrock = ""
+                stun_mapped = false
+                bedrock_lines.clear()
+            } else if extract_registered_count(line, " custom block overrides.") is .Some(cnt) {
+                custom_block_overrides = cnt
+            } else if extract_registered_count(line, " custom blocks.") is .Some(cnt) {
+                custom_blocks = cnt
+            } else if extract_registered_count(line, " custom items") is .Some(cnt) {
+                custom_items = cnt
+            } else if extract_after(line, "Infinity Creative bridge ready: ") is .Some(summary) {
+                bridge_ready = true
+                bridge_summary = summary
+            } else if extract_after(line, "Shared world ready. Java: ") is .Some(join_info) {
+                let parts = join_info.split("; Bedrock: ")
+                if parts.len() >= 2 {
+                    lan_java = parts[0].trim()
+                    lan_bedrock = parts[1].trim()
+                } else {
+                    lan_java = join_info
+                }
+            } else if line.contains("STUN discovery") && line.contains("maps this host to ") {
+                stun_mapped = true
+            }
+
+            if (line.starts_with("[Bedrock]") && !line.contains("WARNING:") && !line.contains("WARN StatusConsoleListener")) || line.starts_with("Shared world ready.") {
+                bedrock_lines.push(redact_stun_line(line))
+            }
+        }
+        i += 1
+    }
+
+    let total = bedrock_lines.len()
+    let start: u64 = if total > tail_count { total - tail_count } else { 0 }
+    let tail_lines: Vec<str> = []
+    let j: u64 = start
+    while j < total {
+        tail_lines.push(bedrock_lines[j].clone())
+        j += 1
+    }
+
+    let present = !version.is_empty() || bridge_ready || !lan_java.is_empty() || total > 0
+    GeyserTelemetry {
+        present: present,
+        version: version,
+        custom_items: custom_items,
+        custom_blocks: custom_blocks,
+        custom_block_overrides: custom_block_overrides,
+        bridge_ready: bridge_ready,
+        bridge_summary: bridge_summary,
+        lan_java: lan_java,
+        lan_bedrock: lan_bedrock,
+        stun_mapped: stun_mapped,
+        tail_lines: tail_lines,
+    }
+}
+
+pub fn analyze_latest_log(text: str, tail_count: u64) -> LogHealth {
+    let lines = text.lines()
+    let ready: bool = false
+    let crossplay_ready: bool = false
+    let resource_pack_ready: bool = false
+    let paused: bool = false
+    let warn_count: u64 = 0
+    let known_polymer_warn_count: u64 = 0
+    let error_count: u64 = 0
+    let non_empty: Vec<str> = []
+    let issues: Vec<str> = []
+
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if !line.is_empty() {
+            if line.contains("Done (") && line.contains("For help, type") {
+                ready = true
+            }
+            if line.contains("[Infinity] Community and crossplay ready.") {
+                crossplay_ready = true
+            }
+            if line.contains("Resource pack created successfully!") {
+                resource_pack_ready = true
+            }
+            if line.contains("Server empty for 60 seconds, pausing") {
+                paused = true
+            }
+            let is_polymer_stub = line.contains("ArgumentNodeStub")
+            if is_polymer_stub {
+                known_polymer_warn_count += 1
+            } else if line.contains("/WARN]:") {
+                warn_count += 1
+            }
+            let is_error = line.contains("/ERROR]:") || line.contains("/FATAL]:") || (line.contains("Exception") && !is_polymer_stub)
+            if is_error {
+                error_count += 1
+            }
+            if is_polymer_stub || line.contains("/WARN]:") || line.contains("/ERROR]:") || line.contains("/FATAL]:") || line.contains("Exception") {
+                issues.push(line.clone())
+            }
+            non_empty.push(line)
+        }
+        i += 1
+    }
+
+    let total_lines = non_empty.len()
+    let start: u64 = if total_lines > tail_count { total_lines - tail_count } else { 0 }
+    let tail_lines: Vec<str> = []
+    let j: u64 = start
+    while j < total_lines {
+        tail_lines.push(non_empty[j].clone())
+        j += 1
+    }
+
+    let issue_total = issues.len()
+    let issue_start: u64 = if issue_total > 20 { issue_total - 20 } else { 0 }
+    let issue_lines: Vec<str> = []
+    let k: u64 = issue_start
+    while k < issue_total {
+        issue_lines.push(issues[k].clone())
+        k += 1
+    }
+
+    LogHealth {
+        present: true,
+        total_lines: total_lines,
+        ready: ready,
+        crossplay_ready: crossplay_ready,
+        resource_pack_ready: resource_pack_ready,
+        paused: paused,
+        warn_count: warn_count,
+        known_polymer_warn_count: known_polymer_warn_count,
+        error_count: error_count,
+        tail_lines: tail_lines,
+        issue_lines: issue_lines,
+    }
+}
+
+priv fn check_single_artifact(root: str, move entry: LockEntry) -> ArtifactCheck needs { std.sys.Fs } {
+    if !is_safe_relative_path(entry.path) {
+        return ArtifactCheck {
+            section: entry.section,
+            path: entry.path,
+            status: "unsafe_path",
+            bytes: 0,
+            expected_sha256: entry.expected_sha256,
+            actual_sha256: "",
+        }
+    }
+    let full = std.path.join(root, entry.path)
+    let st = try {
+        std.sys.Fs.lstat(full)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return ArtifactCheck {
+                section: entry.section,
+                path: entry.path,
+                status: "missing",
+                bytes: 0,
+                expected_sha256: entry.expected_sha256,
+                actual_sha256: "",
+            }
+        }
+    }
+    if st.kind == .Symlink {
+        return ArtifactCheck {
+            section: entry.section,
+            path: entry.path,
+            status: "symlink",
+            bytes: 0,
+            expected_sha256: entry.expected_sha256,
+            actual_sha256: "",
+        }
+    }
+    if st.kind != .File {
+        return ArtifactCheck {
+            section: entry.section,
+            path: entry.path,
+            status: "non_regular",
+            bytes: 0,
+            expected_sha256: entry.expected_sha256,
+            actual_sha256: "",
+        }
+    }
+    if st.len > MAX_ARTIFACT_BYTES {
+        return ArtifactCheck {
+            section: entry.section,
+            path: entry.path,
+            status: "oversized",
+            bytes: st.len,
+            expected_sha256: entry.expected_sha256,
+            actual_sha256: "",
+        }
+    }
+    let data = try {
+        std.sys.Fs.read_regular_bounded_nofollow(full, MAX_ARTIFACT_BYTES)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return ArtifactCheck {
+                section: entry.section,
+                path: entry.path,
+                status: "read_error",
+                bytes: st.len,
+                expected_sha256: entry.expected_sha256,
+                actual_sha256: "",
+            }
+        }
+    }
+    let view = data.view_of()
+    let digest = std.crypto.sha256(view)
+    let actual = std.enc.hex_32(digest)
+    let status = if actual == entry.expected_sha256 { "ok" } else { "mismatch" }
+    ArtifactCheck {
+        section: entry.section,
+        path: entry.path,
+        status: status,
+        bytes: data.len(),
+        expected_sha256: entry.expected_sha256,
+        actual_sha256: actual,
+    }
+}
+
+pub fn verify_lock(root: str) -> LockVerification needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let lock_path = std.path.join(root, "dependencies.lock.json")
+    let text = std.sys.Fs.read_text(lock_path)?
+    let manifest = parse_lock_manifest(text)?
+    let results: Vec<ArtifactCheck> = []
+    let passed: u64 = 0
+    let failed: u64 = 0
+    let i: u64 = 0
+    while i < manifest.entries.len() {
+        let entry = manifest.entries[i].clone()
+        let checked = check_single_artifact(root, move entry)
+        if checked.status == "ok" {
+            passed += 1
+        } else {
+            failed += 1
+        }
+        results.push(move checked)
+        i += 1
+    }
+    LockVerification {
+        minecraft: manifest.minecraft,
+        version: manifest.version,
+        total: manifest.entries.len(),
+        passed: passed,
+        failed: failed,
+        results: results,
+    }
+}
+
+priv fn compare_backup_desc(a: BackupEntry, b: BackupEntry) -> Ordering {
+    if a.modified_ns > b.modified_ns {
+        .Less
+    } else if a.modified_ns < b.modified_ns {
+        .Greater
+    } else if a.name > b.name {
+        .Less
+    } else if a.name < b.name {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn inspect_backups(root: str, limit: u64) -> BackupSummary needs { std.sys.Fs } {
+    let dir = std.path.join(root, "backups")
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return BackupSummary {
+                count: 0,
+                world_count: 0,
+                total_bytes: 0,
+                latest: "",
+                latest_world: "",
+                latest_world_bytes: 0,
+                recent: [],
+            }
+        }
+    }
+    let zips: Vec<BackupEntry> = []
+    let world_count: u64 = 0
+    let total_bytes: u64 = 0
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i].clone()
+        if entry.kind == .File && entry.name.ends_with(".zip") {
+            let full = std.path.join(dir, entry.name)
+            let (st_len, st_mod): (u64, i64) = try {
+                let st = std.sys.Fs.lstat(full)?
+                (st.len, st.modified.ns)
+            } catch {
+                std.sys.IoError { .. } => (0, 0)
+            }
+            total_bytes += st_len
+            if entry.name.starts_with("Infinity-World-") {
+                world_count += 1
+            }
+            zips.push(BackupEntry {
+                name: entry.name,
+                bytes: st_len,
+                modified_ns: st_mod,
+            })
+        }
+        i += 1
+    }
+    zips.sort_by { a, b => compare_backup_desc(a, b) }
+    let total = zips.len()
+    let latest = if total > 0 { zips[0].name.clone() } else { "" }
+    let latest_world: str = ""
+    let latest_world_bytes: u64 = 0
+    let j: u64 = 0
+    while j < total {
+        if zips[j].name.starts_with("Infinity-World-") {
+            latest_world = zips[j].name.clone()
+            latest_world_bytes = zips[j].bytes
+            break
+        }
+        j += 1
+    }
+    let recent: Vec<BackupEntry> = []
+    let take: u64 = if total < limit { total } else { limit }
+    let k: u64 = 0
+    while k < take {
+        recent.push(zips[k].clone())
+        k += 1
+    }
+    BackupSummary {
+        count: total,
+        world_count: world_count,
+        total_bytes: total_bytes,
+        latest: latest,
+        latest_world: latest_world,
+        latest_world_bytes: latest_world_bytes,
+        recent: recent,
+    }
+}
+
+pub fn inspect_status(root: str, log_tail: u64) -> ServerStatus needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let lock_file = std.path.join(root, "launcher.lock")
+    let lock_present = try {
+        std.sys.Fs.exists(lock_file)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let launcher_pid: Option<u64> = if lock_present {
+        try {
+            let pid_text = std.sys.Fs.read_text(lock_file)?
+            parse_launcher_pid(pid_text)
+        } catch {
+            std.sys.IoError { .. } => .None
+            std.Malformed { .. } => .None
+        }
+    } else {
+        .None
+    }
+    let (launcher_alive, launcher_state): (bool, str) = match launcher_pid {
+        .Some(pid) => check_launcher_pid(pid)
+        .None => if lock_present { (false, "unparsed") } else { (false, "stopped") }
+    }
+
+    let eula_file = std.path.join(root, "fabric/eula.txt")
+    let eula_accepted = try {
+        let eula_text = std.sys.Fs.read_text(eula_file)?
+        parse_eula_accepted(eula_text)
+    } catch {
+        std.sys.IoError { .. } => false
+        std.Malformed { .. } => false
+    }
+
+    let settings_file = std.path.join(root, "settings.json")
+    let settings = try {
+        let settings_text = std.sys.Fs.read_text(settings_file)?
+        parse_settings(settings_text)?
+    } catch {
+        std.sys.IoError { .. } => default_settings()
+        std.Malformed { .. } => default_settings()
+        std.json.Bad { .. } => default_settings()
+    }
+
+    let deps_file = std.path.join(root, "dependencies.lock.json")
+    let deps_text = std.sys.Fs.read_text(deps_file)?
+    let manifest = parse_lock_manifest(deps_text)?
+
+    let backups = inspect_backups(root, 5)
+
+    let log_file = std.path.join(root, "fabric/logs/latest.log")
+    let log = try {
+        let log_text = std.sys.Fs.read_text(log_file)?
+        analyze_latest_log(log_text, log_tail)
+    } catch {
+        std.sys.IoError { .. } => empty_log_health()
+        std.Malformed { .. } => empty_log_health()
+    }
+
+    let owner_log_file = std.path.join(root, ".owner-launch.log")
+    let geyser = try {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(owner_log_file, MAX_OWNER_LOG_BYTES)?
+        let owner_text = std.text.from_utf8_slice(raw.view_of())?
+        analyze_owner_launch_log(owner_text, 25)
+    } catch {
+        std.sys.IoError { .. } => empty_geyser_telemetry()
+        std.Malformed { .. } => empty_geyser_telemetry()
+    }
+
+    let community = inspect_community_status(root)
+    let packs = inspect_packs_and_mods(root)
+
+    ServerStatus {
+        root: root.clone(),
+        launcher_pid: launcher_pid,
+        launcher_alive: launcher_alive,
+        launcher_state: launcher_state,
+        lock_present: lock_present,
+        eula_accepted: eula_accepted,
+        settings: settings,
+        minecraft: manifest.minecraft,
+        mod_version: manifest.version,
+        pinned_artifacts: manifest.entries.len(),
+        backups: backups,
+        log: log,
+        geyser: geyser,
+        community: community,
+        packs: packs,
+    }
+}

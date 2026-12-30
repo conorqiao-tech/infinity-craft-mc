@@ -1,0 +1,285 @@
+namespace infinity_companion
+
+pub const MAX_ZIP_TAIL_BYTES: u64 = 65557
+pub const MAX_ZIP_CD_BYTES: u64 = 4194304
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BackupZipCheck {
+    pub present: bool,
+    pub ok: bool,
+    pub filename: str,
+    pub file_bytes: u64,
+    pub bytes_inspected: u64,
+    pub entry_count: u64,
+    pub mca_count: u64,
+    pub compressed_bytes: u64,
+    pub uncompressed_bytes: u64,
+    pub has_level_dat: bool,
+    pub has_leaderboards: bool,
+    pub has_agents: bool,
+    pub has_lobbies: bool,
+    pub has_maps: bool,
+    pub unsafe_entries: u64,
+    pub error: str,
+}
+
+priv fn fail_backup_check(
+    present: bool,
+    filename: str,
+    file_bytes: u64,
+    bytes_inspected: u64,
+    error: str,
+) -> BackupZipCheck {
+    BackupZipCheck {
+        present: present,
+        ok: false,
+        filename: filename.clone(),
+        file_bytes: file_bytes,
+        bytes_inspected: bytes_inspected,
+        entry_count: 0,
+        mca_count: 0,
+        compressed_bytes: 0,
+        uncompressed_bytes: 0,
+        has_level_dat: false,
+        has_leaderboards: false,
+        has_agents: false,
+        has_lobbies: false,
+        has_maps: false,
+        unsafe_entries: 0,
+        error: error.clone(),
+    }
+}
+
+priv fn is_safe_zip_entry_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with("/") || name.contains("\\") {
+        return false
+    }
+    let i: u64 = 0
+    while i < name.len() {
+        if name.byte(i) == 0u8 {
+            return false
+        }
+        i += 1
+    }
+    let normalized = if name.ends_with("/") {
+        name[0..name.len() - 1].clone()
+    } else {
+        name.clone()
+    }
+    is_safe_relative_path(normalized)
+}
+
+pub fn parse_zip_eocd(tail: [u8]) -> Option<(u64, u64, u64)> {
+    if tail.len < 22 {
+        return .None
+    }
+    let i: u64 = tail.len - 22
+    loop {
+        if tail[i] == 80u8 && tail[i + 1] == 75u8 && tail[i + 2] == 5u8 && tail[i + 3] == 6u8 {
+            let r = std.bytes.Reader.new(tail[i..tail.len])
+            let .Some(_) = r.skip(10) else { return .None }
+            let .Some(total_entries) = r.u16_le() else { return .None }
+            let .Some(cd_size) = r.u32_le() else { return .None }
+            let .Some(cd_offset) = r.u32_le() else { return .None }
+            let .Some(comment_len) = r.u16_le() else { return .None }
+            if i + 22 + comment_len.to_u64() == tail.len {
+                return .Some((total_entries.to_u64(), cd_size.to_u64(), cd_offset.to_u64()))
+            }
+        }
+        if i == 0 {
+            break
+        }
+        i -= 1
+    }
+    .None
+}
+
+pub fn verify_zip_central_directory(
+    cd: [u8],
+    expected_entries: u64,
+    filename: str,
+    file_bytes: u64,
+    bytes_inspected: u64,
+) -> BackupZipCheck {
+    let r = std.bytes.Reader.new(cd)
+    let parsed: u64 = 0
+    let mca_count: u64 = 0
+    let compressed_bytes: u64 = 0
+    let uncompressed_bytes: u64 = 0
+    let has_level_dat: bool = false
+    let has_leaderboards: bool = false
+    let has_agents: bool = false
+    let has_lobbies: bool = false
+    let has_maps: bool = false
+    let unsafe_entries: u64 = 0
+
+    while parsed < expected_entries {
+        let .Some(sig) = r.u32_le() else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated ZIP central directory at entry $parsed/$expected_entries")
+        }
+        if sig != 33639248u32 {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "invalid ZIP central directory signature at entry $parsed")
+        }
+        let .Some(_) = r.skip(16) else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated ZIP header fields at entry $parsed")
+        }
+        let .Some(comp_sz) = r.u32_le() else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated compressed size at entry $parsed")
+        }
+        let .Some(uncomp_sz) = r.u32_le() else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated uncompressed size at entry $parsed")
+        }
+        let .Some(name_len) = r.u16_le() else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated filename length at entry $parsed")
+        }
+        let .Some(extra_len) = r.u16_le() else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated extra length at entry $parsed")
+        }
+        let .Some(comment_len) = r.u16_le() else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated comment length at entry $parsed")
+        }
+        let .Some(_) = r.skip(12) else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated trailing header fields at entry $parsed")
+        }
+        let .Some(name_bytes) = r.take(name_len.to_u64()) else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated entry name at entry $parsed")
+        }
+        let entry_name = std.text.from_utf8_lossy(name_bytes)
+        let .Some(_) = r.skip(extra_len.to_u64() + comment_len.to_u64()) else {
+            return fail_backup_check(true, filename, file_bytes, bytes_inspected, "truncated extra/comment fields at entry $parsed")
+        }
+
+        compressed_bytes += comp_sz.to_u64()
+        uncompressed_bytes += uncomp_sz.to_u64()
+        if !is_safe_zip_entry_name(entry_name) {
+            unsafe_entries += 1
+        }
+        if entry_name.ends_with(".mca") {
+            mca_count += 1
+        }
+        if entry_name.ends_with("level.dat") {
+            has_level_dat = true
+        }
+        if entry_name.ends_with("infinity-minigame-records.json") {
+            has_leaderboards = true
+        }
+        if entry_name.ends_with("infinity-agents.json") {
+            has_agents = true
+        }
+        if entry_name.ends_with("infinity-built-in-lobbies.json") {
+            has_lobbies = true
+        }
+        if entry_name.ends_with("infinity-built-in-maps.json") {
+            has_maps = true
+        }
+        parsed += 1
+    }
+
+    let err = if unsafe_entries > 0 {
+        "$unsafe_entries unsafe ZIP entry path(s) detected"
+    } else if !has_level_dat {
+        "missing level.dat in backup ZIP"
+    } else if mca_count == 0 {
+        "no .mca region files found in backup ZIP"
+    } else {
+        ""
+    }
+
+    BackupZipCheck {
+        present: true,
+        ok: err.is_empty(),
+        filename: filename.clone(),
+        file_bytes: file_bytes,
+        bytes_inspected: bytes_inspected,
+        entry_count: parsed,
+        mca_count: mca_count,
+        compressed_bytes: compressed_bytes,
+        uncompressed_bytes: uncompressed_bytes,
+        has_level_dat: has_level_dat,
+        has_leaderboards: has_leaderboards,
+        has_agents: has_agents,
+        has_lobbies: has_lobbies,
+        has_maps: has_maps,
+        unsafe_entries: unsafe_entries,
+        error: err,
+    }
+}
+
+pub fn verify_latest_backup(root: str) -> BackupZipCheck needs { std.sys.Fs } {
+    let backups = inspect_backups(root, 1)
+    let target = if !backups.latest_world.is_empty() {
+        backups.latest_world
+    } else {
+        backups.latest
+    }
+    if target.is_empty() {
+        return fail_backup_check(false, "", 0, 0, "no backup ZIP found under backups/")
+    }
+    let dir = std.path.join(root, "backups")
+    let full = std.path.join(dir, target)
+    let fd = try {
+        std.sys.Fs.open(full, .ReadNonBlockNoFollow)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return fail_backup_check(true, target, 0, 0, "failed to open backup ZIP (${std.sys.IoKind.message(kind)})")
+        }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+
+    let st = try {
+        std.sys.Fs.stat_fd(fd)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return fail_backup_check(true, target, 0, 0, "failed to stat backup ZIP (${std.sys.IoKind.message(kind)})")
+        }
+    }
+    if st.kind != .File {
+        return fail_backup_check(true, target, st.len, 0, "backup ZIP path is not a regular file")
+    }
+    if st.len < 22 {
+        return fail_backup_check(true, target, st.len, 0, "backup ZIP is truncated (< 22 bytes)")
+    }
+
+    let head = try {
+        std.sys.Fs.read_exact_at(fd, 0, 4)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return fail_backup_check(true, target, st.len, 0, "failed to read ZIP local header (${std.sys.IoKind.message(kind)})")
+        }
+    }
+    let hv = head.view_of()
+    if hv.len < 4 || hv[0] != 80u8 || hv[1] != 75u8 || hv[2] != 3u8 || hv[3] != 4u8 {
+        return fail_backup_check(true, target, st.len, hv.len, "invalid ZIP local file header magic")
+    }
+
+    let tail_len: u64 = if st.len < MAX_ZIP_TAIL_BYTES { st.len } else { MAX_ZIP_TAIL_BYTES }
+    let tail_offset = st.len - tail_len
+    let tail = try {
+        std.sys.Fs.read_exact_at(fd, tail_offset, tail_len)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return fail_backup_check(true, target, st.len, 4, "failed to read ZIP tail (${std.sys.IoKind.message(kind)})")
+        }
+    }
+    let .Some((total_entries, cd_size, cd_offset)) = parse_zip_eocd(tail.view_of()) else {
+        return fail_backup_check(true, target, st.len, 4 + tail_len, "missing or corrupt ZIP end-of-central-directory record")
+    }
+    if total_entries == 65535 || cd_size == 4294967295 || cd_offset == 4294967295 {
+        return fail_backup_check(true, target, st.len, 4 + tail_len, "ZIP64 archives are not yet supported")
+    }
+    if cd_size > MAX_ZIP_CD_BYTES {
+        return fail_backup_check(true, target, st.len, 4 + tail_len, "ZIP central directory exceeds safety limit")
+    }
+    if cd_offset > st.len || cd_size > st.len - cd_offset {
+        return fail_backup_check(true, target, st.len, 4 + tail_len, "ZIP central directory offset exceeds file length")
+    }
+
+    let cd = try {
+        std.sys.Fs.read_exact_at(fd, cd_offset, cd_size)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return fail_backup_check(true, target, st.len, 4 + tail_len, "failed to read ZIP central directory (${std.sys.IoKind.message(kind)})")
+        }
+    }
+    verify_zip_central_directory(cd.view_of(), total_entries, target, st.len, 4 + tail_len + cd_size)
+}

@@ -1,0 +1,386 @@
+namespace infinity_companion
+
+pub const MAX_GEYSER_CONFIG_BYTES: u64 = 262144
+pub const MAX_KEY_FILE_BYTES: u64 = 4096
+pub const MAX_CATALOGUE_SYNC_BYTES: u64 = 2097152
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct GeyserConfigSummary {
+    pub present: bool,
+    pub bedrock_port: u64,
+    pub webrtc_port: u64,
+    pub transport: str,
+    pub java_address: str,
+    pub java_port: u64,
+    pub auth_type: str,
+    pub passthrough_motd: bool,
+    pub passthrough_player_counts: bool,
+    pub show_coordinates: bool,
+    pub force_resource_packs: bool,
+    pub command_suggestions: bool,
+    pub mtu: u64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CrossplaySyncReport {
+    pub ok: bool,
+    pub geyser_config: GeyserConfigSummary,
+    pub java_port_matches: bool,
+    pub bedrock_port_matches: bool,
+    pub floodgate_auth_ok: bool,
+    pub floodgate_key_synced: bool,
+    pub catalogue_synced: bool,
+    pub bridge_extension_present: bool,
+    pub bedrock_pack_present: bool,
+    pub findings: Vec<AuditFinding>,
+}
+
+priv fn empty_geyser_config() -> GeyserConfigSummary {
+    GeyserConfigSummary {
+        present: false,
+        bedrock_port: 0,
+        webrtc_port: 0,
+        transport: "",
+        java_address: "",
+        java_port: 0,
+        auth_type: "",
+        passthrough_motd: false,
+        passthrough_player_counts: false,
+        show_coordinates: false,
+        force_resource_packs: false,
+        command_suggestions: false,
+        mtu: 0,
+    }
+}
+
+priv fn strip_yaml_comment_and_quotes(raw: str) -> str {
+    let trimmed = raw.trim()
+    let in_single: bool = false
+    let in_double: bool = false
+    let end: u64 = trimmed.len()
+    let i: u64 = 0
+    while i < trimmed.len() {
+        let b = trimmed.byte(i)
+        if b == 39u8 && !in_double {
+            in_single = !in_single
+        } else if b == 34u8 && !in_single {
+            in_double = !in_double
+        } else if b == 35u8 && !in_single && !in_double {
+            end = i
+            break
+        }
+        i += 1
+    }
+    let val = trimmed[0..end].trim()
+    if val.len() >= 2 && ((val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'"))) {
+        val[1..val.len() - 1].trim()
+    } else {
+        val
+    }
+}
+
+priv fn parse_yaml_u64(raw: str, fallback: u64) -> u64 {
+    let clean = strip_yaml_comment_and_quotes(raw)
+    try {
+        std.num.parse_u64(clean)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fallback
+    }
+}
+
+priv fn parse_yaml_bool(raw: str, fallback: bool) -> bool {
+    let clean = ascii_lower(strip_yaml_comment_and_quotes(raw))
+    if clean == "true" {
+        true
+    } else if clean == "false" {
+        false
+    } else {
+        fallback
+    }
+}
+
+priv fn split_yaml_kv(trimmed: str) -> Option<(str, str)> {
+    let colon = try {
+        trimmed.find(":")?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    let key = trimmed[0..colon].trim()
+    let val = trimmed[colon + 1..trimmed.len()].trim()
+    if key.is_empty() {
+        .None
+    } else {
+        .Some((key, val))
+    }
+}
+
+pub fn parse_geyser_config_allowlist(text: str) -> GeyserConfigSummary {
+    let bedrock_port: u64 = 0
+    let webrtc_port: u64 = 0
+    let transport: str = ""
+    let java_address: str = ""
+    let java_port: u64 = 0
+    let auth_type: str = ""
+    let passthrough_motd: bool = false
+    let passthrough_player_counts: bool = false
+    let show_coordinates: bool = false
+    let force_resource_packs: bool = false
+    let command_suggestions: bool = false
+    let mtu: u64 = 0
+    let section: str = ""
+
+    let lines = text.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let raw_line = lines[i].clone()
+        let trimmed = raw_line.trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("#") {
+            let is_top_level = !raw_line.starts_with(" ") && !raw_line.starts_with("\t")
+            let is_two_space = raw_line.starts_with("  ") && !raw_line.starts_with("    ") && !raw_line.starts_with("  \t")
+            if is_top_level {
+                if split_yaml_kv(trimmed) is .Some((key, val)) {
+                    let clean_val = strip_yaml_comment_and_quotes(val)
+                    if clean_val.is_empty() {
+                        if key == "bedrock" || key == "java" || key == "gameplay" {
+                            section = key
+                        } else {
+                            section = ""
+                        }
+                    } else {
+                        section = ""
+                        if key == "mtu" {
+                            mtu = parse_yaml_u64(val, mtu)
+                        }
+                    }
+                }
+            } else if is_two_space {
+                if split_yaml_kv(trimmed) is .Some((key, val)) {
+                    if section == "bedrock" {
+                        if key == "port" {
+                            bedrock_port = parse_yaml_u64(val, bedrock_port)
+                        } else if key == "webrtc-port" {
+                            webrtc_port = parse_yaml_u64(val, webrtc_port)
+                        } else if key == "transport" {
+                            transport = strip_yaml_comment_and_quotes(val)
+                        } else if key == "mtu" {
+                            mtu = parse_yaml_u64(val, mtu)
+                        }
+                    } else if section == "java" {
+                        if key == "address" {
+                            java_address = strip_yaml_comment_and_quotes(val)
+                        } else if key == "port" {
+                            java_port = parse_yaml_u64(val, java_port)
+                        } else if key == "auth-type" {
+                            auth_type = strip_yaml_comment_and_quotes(val)
+                        } else if key == "passthrough-motd" {
+                            passthrough_motd = parse_yaml_bool(val, passthrough_motd)
+                        } else if key == "passthrough-player-counts" {
+                            passthrough_player_counts = parse_yaml_bool(val, passthrough_player_counts)
+                        }
+                    } else if section == "gameplay" {
+                        if key == "command-suggestions" {
+                            command_suggestions = parse_yaml_bool(val, command_suggestions)
+                        } else if key == "show-coordinates" {
+                            show_coordinates = parse_yaml_bool(val, show_coordinates)
+                        } else if key == "force-resource-packs" {
+                            force_resource_packs = parse_yaml_bool(val, force_resource_packs)
+                        }
+                    }
+                }
+            } else {
+                // Allow mtu even inside nested bedrock sub-blocks without overwriting top-level ports/auth.
+                if split_yaml_kv(trimmed) is .Some((key, val)) {
+                    if key == "mtu" {
+                        mtu = parse_yaml_u64(val, mtu)
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+
+    GeyserConfigSummary {
+        present: true,
+        bedrock_port: bedrock_port,
+        webrtc_port: webrtc_port,
+        transport: transport,
+        java_address: java_address,
+        java_port: java_port,
+        auth_type: auth_type,
+        passthrough_motd: passthrough_motd,
+        passthrough_player_counts: passthrough_player_counts,
+        show_coordinates: show_coordinates,
+        force_resource_packs: force_resource_packs,
+        command_suggestions: command_suggestions,
+        mtu: mtu,
+    }
+}
+
+priv fn files_sha256_equal(path_a: str, path_b: str, max_bytes: u64) -> bool needs { std.sys.Fs } {
+    let maybe_a: Option<std.bytes.Bytes> = try {
+        .Some(std.sys.Fs.read_regular_bounded_nofollow(path_a, max_bytes)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let .Some(a) = maybe_a else { return false }
+    let maybe_b: Option<std.bytes.Bytes> = try {
+        .Some(std.sys.Fs.read_regular_bounded_nofollow(path_b, max_bytes)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let .Some(b) = maybe_b else { return false }
+    if a.len() == 0 || b.len() == 0 || a.len() != b.len() {
+        return false
+    }
+    let hex_a = std.enc.hex_32(std.crypto.sha256(a.view_of()))
+    let hex_b = std.enc.hex_32(std.crypto.sha256(b.view_of()))
+    hex_a == hex_b
+}
+
+priv fn regular_nonempty_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        st.kind == .File && st.len > 0
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn push_cp_finding(mut findings: Vec<AuditFinding>, key: str, value: str, ok: bool, ok_note: str, bad_note: str) {
+    findings.push(AuditFinding {
+        key: key.clone(),
+        value: value.clone(),
+        status: if ok { "ok" } else { "warn" },
+        note: if ok { ok_note.clone() } else { bad_note.clone() },
+    })
+}
+
+pub fn inspect_crossplay_sync(root: str) -> CrossplaySyncReport needs { std.sys.Fs } {
+    let settings_file = std.path.join(root, "settings.json")
+    let settings = try {
+        let settings_text = std.sys.Fs.read_text(settings_file)?
+        parse_settings(settings_text)?
+    } catch {
+        std.sys.IoError { .. } => default_settings()
+        std.Malformed { .. } => default_settings()
+        std.json.Bad { .. } => default_settings()
+    }
+
+    let cfg_path = std.path.join(root, "geyser/config.yml")
+    let cfg = try {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(cfg_path, MAX_GEYSER_CONFIG_BYTES)?
+        let text = std.text.from_utf8_lossy(raw.view_of())
+        parse_geyser_config_allowlist(text)
+    } catch {
+        std.sys.IoError { .. } => empty_geyser_config()
+    }
+
+    let java_port_matches = cfg.present && cfg.java_port == settings.java_port
+    let bedrock_port_matches = cfg.present && cfg.bedrock_port == settings.bedrock_port
+    let floodgate_auth_ok = cfg.present && ascii_lower(cfg.auth_type) == "floodgate"
+    let floodgate_key_synced = files_sha256_equal(
+        std.path.join(root, "geyser/key.pem"),
+        std.path.join(root, "fabric/config/floodgate/key.pem"),
+        MAX_KEY_FILE_BYTES,
+    )
+    let catalogue_synced = files_sha256_equal(
+        std.path.join(root, "fabric/crossplay-export/infinity-catalogue.json"),
+        std.path.join(root, "geyser/infinity-catalogue.json"),
+        MAX_CATALOGUE_SYNC_BYTES,
+    )
+    let bridge_extension_present = regular_nonempty_file(std.path.join(root, "geyser/extensions/InfinityCreativeBridge.jar"))
+    let bedrock_pack_present = regular_nonempty_file(std.path.join(root, "geyser/packs/Infinity_Armor_Crossplay.mcpack"))
+
+    let findings: Vec<AuditFinding> = []
+    push_cp_finding(
+        mut findings,
+        "java.port",
+        "${cfg.java_port}",
+        java_port_matches,
+        "matches settings.json java_port (${settings.java_port})",
+        "does not match settings.json java_port (${settings.java_port})",
+    )
+    push_cp_finding(
+        mut findings,
+        "bedrock.port",
+        "${cfg.bedrock_port}",
+        bedrock_port_matches,
+        "matches settings.json bedrock_port (${settings.bedrock_port})",
+        "does not match settings.json bedrock_port (${settings.bedrock_port})",
+    )
+    push_cp_finding(
+        mut findings,
+        "java.auth-type",
+        if cfg.auth_type.is_empty() { "missing" } else { cfg.auth_type.clone() },
+        floodgate_auth_ok,
+        "Floodgate authentication enabled",
+        "expected floodgate for crossplay identity linking",
+    )
+    push_cp_finding(
+        mut findings,
+        "floodgate.key.pem",
+        if floodgate_key_synced { "synced" } else { "mismatch_or_missing" },
+        floodgate_key_synced,
+        "Geyser and Fabric Floodgate keys match (digest hidden)",
+        "Geyser key.pem and Fabric Floodgate key.pem are missing or differ",
+    )
+    push_cp_finding(
+        mut findings,
+        "infinity-catalogue.json",
+        if catalogue_synced { "synced" } else { "mismatch_or_missing" },
+        catalogue_synced,
+        "Fabric crossplay export and Geyser catalogue match",
+        "Fabric export and Geyser infinity-catalogue.json are missing or differ",
+    )
+    push_cp_finding(
+        mut findings,
+        "InfinityCreativeBridge.jar",
+        if bridge_extension_present { "present" } else { "missing" },
+        bridge_extension_present,
+        "Geyser Creative Bridge extension present",
+        "Geyser Creative Bridge extension missing or empty",
+    )
+    push_cp_finding(
+        mut findings,
+        "Infinity_Armor_Crossplay.mcpack",
+        if bedrock_pack_present { "present" } else { "missing" },
+        bedrock_pack_present,
+        "Bedrock crossplay resource pack present",
+        "Bedrock crossplay resource pack missing or empty",
+    )
+    if !cfg.transport.is_empty() {
+        findings.push(AuditFinding {
+            key: "bedrock.transport",
+            value: cfg.transport.clone(),
+            status: "info",
+            note: "webrtc_port=${cfg.webrtc_port}, mtu=${cfg.mtu}",
+        })
+    }
+    findings.push(AuditFinding {
+        key: "gameplay.force-resource-packs",
+        value: "${cfg.force_resource_packs}",
+        status: "info",
+        note: "show_coordinates=${cfg.show_coordinates}, command_suggestions=${cfg.command_suggestions}",
+    })
+
+    let ok = java_port_matches
+        && bedrock_port_matches
+        && floodgate_auth_ok
+        && floodgate_key_synced
+        && catalogue_synced
+        && bridge_extension_present
+        && bedrock_pack_present
+
+    CrossplaySyncReport {
+        ok: ok,
+        geyser_config: cfg,
+        java_port_matches: java_port_matches,
+        bedrock_port_matches: bedrock_port_matches,
+        floodgate_auth_ok: floodgate_auth_ok,
+        floodgate_key_synced: floodgate_key_synced,
+        catalogue_synced: catalogue_synced,
+        bridge_extension_present: bridge_extension_present,
+        bedrock_pack_present: bedrock_pack_present,
+        findings: findings,
+    }
+}
