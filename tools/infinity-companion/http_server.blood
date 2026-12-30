@@ -1,0 +1,489 @@
+namespace infinity_companion
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct OverviewPayload {
+    pub status: ServerStatus,
+    pub probe: LiveProbeReport,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct SnapshotPayload {
+    pub status: ServerStatus,
+    pub probe: LiveProbeReport,
+    pub doctor: DoctorReport,
+    pub worlds: WorldSummary,
+    pub catalogue: CatalogueReport,
+    pub realm: RealmReport,
+    pub backup_check: BackupZipCheck,
+    pub crossplay: CrossplaySyncReport,
+}
+
+pub fn build_snapshot(root: str) -> SnapshotPayload needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let status = inspect_status(root, 40)?
+    let probe = probe_server(root)
+    let doctor = build_doctor_from_status(root, status, probe)
+    let worlds = inspect_worlds(root)
+    let catalogue = inspect_catalogue(root)
+    let realm = inspect_realm(root)
+    let backup_check = verify_latest_backup(root)
+    let crossplay = inspect_crossplay_sync(root)
+    SnapshotPayload {
+        status: status,
+        probe: probe,
+        doctor: doctor,
+        worlds: worlds,
+        catalogue: catalogue,
+        realm: realm,
+        backup_check: backup_check,
+        crossplay: crossplay,
+    }
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ApiError {
+    pub error: str,
+}
+
+pub fn parse_http_request(raw: str) -> Option<(str, str)> {
+    let lines = raw.lines()
+    if lines.len() == 0 {
+        return .None
+    }
+    let first = lines[0].trim()
+    if first.is_empty() {
+        return .None
+    }
+    let parts = first.split(" ")
+    if parts.len() < 2 {
+        return .None
+    }
+    let method = parts[0].clone()
+    let target = parts[1].clone()
+    if method.is_empty() || !target.starts_with("/") {
+        return .None
+    }
+    let path = try {
+        let q = target.find("?")?
+        target[0..q].clone()
+    } catch {
+        NotFound { .. } => target
+    }
+    .Some((method, path))
+}
+
+pub fn build_http_response(status_line: str, content_type: str, body: str) -> str {
+    let out = "HTTP/1.1 $status_line\r\n"
+    out.push("Content-Type: $content_type\r\n")
+    out.push("Content-Length: ${body.len()}\r\n")
+    out.push("Cache-Control: no-store\r\n")
+    out.push("X-Content-Type-Options: nosniff\r\n")
+    out.push("Referrer-Policy: no-referrer\r\n")
+    out.push("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'\r\n")
+    out.push("Connection: close\r\n")
+    out.push("\r\n")
+    out.push(body)
+    out
+}
+
+priv fn json_response<T: std.Json>(status_line: str, payload: T) -> str {
+    let compact = std.json.encode(payload)
+    let body = try {
+        std.json.format_pretty(compact)?
+    } catch {
+        std.json.Bad { .. } => compact.clone()
+    }
+    let with_nl = "$body\n"
+    build_http_response(status_line, "application/json; charset=utf-8", with_nl)
+}
+
+pub fn dashboard_html() -> str {
+    let out = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+    out.push("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    out.push("<title>InfinityCraft Companion (Blood 0.0.26)</title>")
+    out.push("<style>")
+    out.push("body{margin:0;background:#0b1020;color:#e6edf7;font:14px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif;padding:24px}")
+    out.push(".wrap{max-width:1080px;margin:0 auto}")
+    out.push("header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:20px;border-bottom:1px solid #22304f;padding-bottom:14px}")
+    out.push("h1{margin:0;font-size:20px;letter-spacing:.2px}.sub{color:#93a4c3;font-size:13px;margin-top:2px}")
+    out.push(".actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}")
+    out.push("button,a.btn{background:#1b2847;color:#e6edf7;border:1px solid #355084;border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px;text-decoration:none;display:inline-flex;align-items:center}")
+    out.push("button:hover,a.btn:hover{background:#24355e}")
+    out.push(".grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}")
+    out.push("@media(max-width:740px){.grid{grid-template-columns:1fr}}")
+    out.push(".card{background:#111933;border:1px solid #22304f;border-radius:12px;padding:16px}")
+    out.push(".card h2{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:#8aa4d6}")
+    out.push(".kv{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:5px 0;border-bottom:1px solid #1a2442}")
+    out.push(".kv.has-wrap .k{flex-shrink:0}")
+    out.push(".realm-grid{gap:24px}")
+    out.push(".kv:last-child{border-bottom:none}.k{color:#93a4c3;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.v{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;text-align:right;white-space:nowrap;flex-shrink:0}.v.wrap{margin:0;white-space:normal;word-break:break-word;flex-shrink:1}")
+    out.push(".ok{color:#5eead4}.bad{color:#fb7185}.muted{color:#93a4c3}")
+    out.push(".full{grid-column:1/-1}")
+    out.push("pre{margin:0;background:#070b16;border:1px solid #1b2745;border-radius:8px;padding:12px;overflow:auto;max-height:260px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe0ff}")
+    out.push(".pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid #2f436f;background:#162241}")
+    out.push(".card-head{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin-bottom:10px}.card-head h2{margin:0}")
+    out.push(".tabs{display:flex;gap:6px;flex-wrap:wrap}.tab{padding:4px 10px;font-size:12px;border-radius:6px;background:#0d152c;border:1px solid #283a63;color:#93a4c3}")
+    out.push(".tab.active{background:#24355e;border-color:#5eead4;color:#e6edf7}")
+    out.push(".spark{margin-top:12px;padding-top:10px;border-top:1px solid #1a2442}.spark-cap{display:flex;justify-content:space-between;font-size:11px;color:#93a4c3;margin-bottom:4px}")
+    out.push(".dot-j{color:#5eead4}.dot-b{color:#fbbf24}")
+    out.push(".search{background:#070b16;color:#e6edf7;border:1px solid #2f436f;border-radius:8px;padding:6px 10px;font-size:13px;min-width:300px}")
+    out.push(".search:focus{outline:none;border-color:#5eead4}")
+    out.push(".cat-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}")
+    out.push(".dim-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}")
+    out.push("@media(max-width:740px){.dim-grid{grid-template-columns:1fr}}")
+    out.push(".dim-row{padding:4px 0}.dim-top{display:flex;justify-content:space-between;gap:10px;font-size:12px;margin-bottom:4px}")
+    out.push(".dim-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#e6edf7}")
+    out.push(".dim-meta{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#93a4c3;white-space:nowrap}")
+    out.push(".bar-bg{height:6px;background:#0d152c;border-radius:999px;overflow:hidden;border:1px solid #1b2745}")
+    out.push(".bar-fill{height:100%;background:linear-gradient(90deg,#5eead4,#60a5fa);border-radius:999px}")
+    out.push(".lb-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}")
+    out.push("@media(max-width:840px){.lb-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}")
+    out.push("@media(max-width:560px){.lb-grid{grid-template-columns:1fr}}")
+    out.push(".lb-card{background:#0d152c;border:1px solid #1b2745;border-radius:8px;padding:10px 12px}")
+    out.push(".lb-title{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#8aa4d6;margin-bottom:6px}")
+    out.push(".lb-row{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0}")
+    out.push(".lb-time{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#5eead4;white-space:nowrap}")
+    out.push(".lb-empty{font-size:12px;color:#6e80a3}")
+    out.push(".tbl-wrap{max-height:300px;overflow:auto;border:1px solid #1b2745;border-radius:8px;background:#070b16;margin-top:10px}")
+    out.push("table{width:100%;border-collapse:collapse;font-size:12px}")
+    out.push("th,td{padding:7px 10px;text-align:left;border-bottom:1px solid #141d38}")
+    out.push("th{position:sticky;top:0;background:#0d152c;color:#8aa4d6;text-transform:uppercase;letter-spacing:.06em;font-size:11px}")
+    out.push("td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#b8cbe9;white-space:nowrap}")
+    out.push("td.mono.ok{color:#5eead4}td.mono.bad{color:#fb7185}")
+    out.push("td.nowrap{white-space:nowrap}")
+    out.push("td.mono-wrap{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#b8cbe9;white-space:normal;word-break:break-word}")
+    out.push("tr:last-child td{border-bottom:none}")
+    out.push("</style></head><body><div class=\"wrap\">")
+    out.push("<header><div><h1>InfinityCraft MC Companion</h1><div class=\"sub\">Read-only loopback monitor powered by Blood 0.0.26</div></div>")
+    out.push("<div class=\"actions\"><span id=\"badge\" class=\"pill muted\">Loading...</span>")
+    out.push("<span id=\"updated-at\" class=\"sub\"></span>")
+    out.push("<button id=\"btn-poll\">Pause Poll</button>")
+    out.push("<button id=\"btn-refresh\">Refresh Now</button>")
+    out.push("<button id=\"btn-lock\">Verify SHA-256 Lock</button>")
+    out.push("<button id=\"btn-doctor\">Run Doctor</button>")
+    out.push("<a id=\"btn-export\" class=\"btn\" href=\"/api/snapshot\" download=\"infinity-companion-snapshot.json\">Export JSON</a></div></header>")
+    out.push("<div class=\"grid\">")
+    out.push("<section class=\"card\"><h2>Server Overview</h2><div id=\"server-kv\"></div></section>")
+    out.push("<section class=\"card\"><h2>Live Probes</h2><div id=\"probe-kv\"></div><div id=\"spark-wrap\" class=\"spark\"></div></section>")
+    out.push("<section class=\"card\"><h2>Geyser &amp; Creative Bridge</h2><div id=\"geyser-kv\"></div></section>")
+    out.push("<section class=\"card\"><h2>Recent Backups</h2><div id=\"backup-kv\"></div></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>World Dimensions &amp; Storage</h2><span id=\"world-meta\" class=\"pill muted\">Loading...</span></div><div id=\"world-grid\" class=\"dim-grid\"></div></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>Realm, World NBT &amp; Roster</h2><span id=\"realm-meta\" class=\"pill muted\">Loading...</span></div><div class=\"grid realm-grid\"><div id=\"realm-nbt-kv\"></div><div id=\"realm-roster-kv\"></div></div></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>Minigame Leaderboards</h2><span id=\"lb-meta\" class=\"pill muted\">Loading...</span></div><div id=\"lb-grid\" class=\"lb-grid\"></div></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>Boot &amp; Session History</h2><span id=\"hist-meta\" class=\"pill muted\">Loading...</span></div><div class=\"tbl-wrap\"><table><thead><tr><th>Session</th><th>Version</th><th>Boot</th><th>Shutdown</th><th>Errors</th><th>Players</th></tr></thead><tbody id=\"hist-body\"></tbody></table></div></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>Crossplay Item &amp; Block Catalogue</h2><div class=\"cat-controls\"><span id=\"cat-count\" class=\"pill muted\">Loading...</span><input id=\"cat-search\" class=\"search\" type=\"search\" placeholder=\"Search items, IDs, slots, or vanilla base...\"></div></div><div id=\"cat-tabs\" class=\"tabs\"></div><div class=\"tbl-wrap\"><table><thead><tr id=\"cat-head-row\"><th>Item</th><th>ID</th><th>Category</th><th>Vanilla Base</th><th>Specs</th></tr></thead><tbody id=\"cat-body\"></tbody></table></div></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>Check Results</h2><div class=\"tabs\"><button id=\"btn-crossplay\" class=\"tab\">Crossplay Sync</button><button id=\"btn-backup-check\" class=\"tab\">Verify Backup ZIP</button><button id=\"btn-audit\" class=\"tab\">Config Audit</button><button id=\"btn-crashes\" class=\"tab\">Crash Forensics</button><button id=\"btn-metrics\" class=\"tab\">Prometheus /metrics</button></div></div><pre id=\"check-out\">Click \"Verify SHA-256 Lock\", \"Run Doctor\", \"Crossplay Sync\", \"Verify Backup ZIP\", \"Config Audit\", \"Crash Forensics\", or \"Prometheus /metrics\" to inspect.</pre></section>")
+    out.push("<section class=\"card full\"><div class=\"card-head\"><h2>Log &amp; Telemetry View</h2><div class=\"tabs\">")
+    out.push("<button class=\"tab active\" data-tab=\"all\">All latest.log</button>")
+    out.push("<button class=\"tab\" data-tab=\"issues\">Errors &amp; Warns</button>")
+    out.push("<button class=\"tab\" data-tab=\"geyser\">Geyser &amp; Bridge</button>")
+    out.push("</div></div><pre id=\"log-out\">Loading...</pre></section>")
+    out.push("</div></div><script>")
+    out.push("var samples=[];var lastStatus=null;var activeTab='all';var pollPaused=false;var catData=null;var activeCat='';var histData=null;")
+    out.push("function fmtBytes(n){if(n>=1073741824){return (n/1073741824).toFixed(2)+' GiB'}if(n>=1048576){return (n/1048576).toFixed(1)+' MiB'}if(n>=1024){return Math.floor(n/1024)+' KiB'}return n+' B'}")
+    out.push("function setKv(id,rows){var el=document.getElementById(id);el.textContent='';for(var i=0;i<rows.length;i++){var d=document.createElement('div');d.className=(rows[i][2]&&String(rows[i][2]).indexOf('wrap')!==-1)?'kv has-wrap':'kv';var k=document.createElement('span');k.className='k';k.textContent=rows[i][0];k.title=String(rows[i][0]);var v=document.createElement('span');v.className='v'+(rows[i][2]?' '+rows[i][2]:'');v.textContent=String(rows[i][1]);d.appendChild(k);d.appendChild(v);el.appendChild(d)}}")
+    out.push("function svgEl(tag,attrs){var n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(var k in attrs){n.setAttribute(k,String(attrs[k]))}return n}")
+    out.push("function renderSpark(){var w=document.getElementById('spark-wrap');w.textContent='';var cap=document.createElement('div');cap.className='spark-cap';var l=document.createElement('span');l.textContent='Latency history ('+samples.length+' sample'+(samples.length===1?'':'s')+')';var r=document.createElement('span');var last=samples.length?samples[samples.length-1]:null;var sj=document.createElement('span');sj.className='dot-j';sj.textContent='Java '+(last&&last.j!==null?last.j+'ms':'-');var sp=document.createTextNode('  ');var sb=document.createElement('span');sb.className='dot-b';sb.textContent='Bedrock '+(last&&last.b!==null?last.b+'ms':'-');r.appendChild(sj);r.appendChild(sp);r.appendChild(sb);cap.appendChild(l);cap.appendChild(r);w.appendChild(cap);")
+    out.push("var W=320,H=56,pad=6,maxV=10;for(var i=0;i<samples.length;i++){if(samples[i].j!==null&&samples[i].j>maxV){maxV=samples[i].j}if(samples[i].b!==null&&samples[i].b>maxV){maxV=samples[i].b}}")
+    out.push("var svg=svgEl('svg',{viewBox:'0 0 '+W+' '+H,width:'100%',height:H,role:'img','aria-label':'Latency sparkline'});")
+    out.push("for(var g=0;g<3;g++){var gy=pad+(g*(H-2*pad)/2);svg.appendChild(svgEl('line',{x1:0,y1:gy,x2:W,y2:gy,stroke:'#1e2d4f','stroke-width':1}))}")
+    out.push("function addSeries(key,color){var pts=[];var lastPt=null;var n=samples.length;for(var i=0;i<n;i++){var val=samples[i][key];if(val===null){continue}var x=n===1?W-pad:pad+(i*(W-2*pad)/(n-1));var y=(H-pad)-(val/maxV)*(H-2*pad);pts.push(x.toFixed(1)+','+y.toFixed(1));lastPt=[x,y]}if(pts.length>=2){svg.appendChild(svgEl('polyline',{points:pts.join(' '),fill:'none',stroke:color,'stroke-width':2,'stroke-linecap':'round','stroke-linejoin':'round'}))}if(lastPt){svg.appendChild(svgEl('circle',{cx:lastPt[0].toFixed(1),cy:lastPt[1].toFixed(1),r:3,fill:color}))}}")
+    out.push("addSeries('j','#5eead4');addSeries('b','#fbbf24');w.appendChild(svg)}")
+    out.push("function renderLog(){var out=document.getElementById('log-out');var btns=document.querySelectorAll('.tab[data-tab]');for(var i=0;i<btns.length;i++){if(btns[i].getAttribute('data-tab')===activeTab){btns[i].classList.add('active')}else{btns[i].classList.remove('active')}}if(!lastStatus){return}if(activeTab==='issues'){out.textContent=(lastStatus.log.issue_lines||[]).join('\\n')||'(no errors or warnings recorded)'}else if(activeTab==='geyser'){out.textContent=((lastStatus.geyser&&lastStatus.geyser.tail_lines)||[]).join('\\n')||'(no Geyser telemetry log found)'}else{out.textContent=(lastStatus.log.tail_lines||[]).join('\\n')||'(empty)'}}")
+    out.push("async function refresh(){try{var r=await fetch('/api/overview',{cache:'no-store'});if(!r.ok){throw new Error('HTTP '+r.status)}var d=await r.json();var s=d.status;var p=d.probe;lastStatus=s;if(histData){renderHistory()}var b=document.getElementById('badge');var up=p.java.reachable&&p.bedrock.reachable;b.textContent=up?'ONLINE (Java + Bedrock)':'DEGRADED';b.className='pill '+(up?'ok':'bad');")
+    out.push("if(p.java.reachable||p.bedrock.reachable){samples.push({j:p.java.reachable?p.java.latency_ms:null,b:p.bedrock.reachable?p.bedrock.latency_ms:null});if(samples.length>24){samples.shift()}}")
+    out.push("var c=s.community||{};var pk=s.packs||{};var tickText=c.present?((c.tick_us/1000).toFixed(2)+' ms'):'n/a';var tickCls=c.present?(c.tick_us<50000?'ok':'bad'):'muted';")
+    out.push("var pidText=s.launcher_pid===null?'stopped':(s.launcher_alive?(s.launcher_pid+' (running)'):(s.launcher_state==='stale_other_user'?(s.launcher_pid+' (stale — other user)'):(s.launcher_state==='stale_recycled'?(s.launcher_pid+' (stale — recycled PID)'):(s.launcher_pid+' (stale lock)'))));var pidCls=(s.launcher_pid!==null&&s.launcher_alive)?'ok':'bad';")
+    out.push("setKv('server-kv',[['Name',s.settings.server_name],['Version','MC '+s.minecraft+' / '+s.mod_version],['Launcher PID',pidText,pidCls],['Ports','TCP '+s.settings.java_port+' / UDP '+s.settings.bedrock_port],['EULA',s.eula_accepted?'accepted':'missing',s.eula_accepted?'ok':'bad'],['Memory',s.settings.memory],['Tick time',tickText,tickCls],['Resource packs','Polymer '+fmtBytes(pk.polymer_pack_bytes||0)+' · Bedrock '+fmtBytes(pk.bedrock_pack_bytes||0),'wrap'],['Fabric mods',(pk.mod_count||0)+' JARs'],['Log errors',s.log.error_count,s.log.error_count===0?'ok':'bad'],['Polymer stub warns',s.log.known_polymer_warn_count]]);")
+    out.push("var motdTxt=p.java.motd||p.bedrock.motd;")
+    out.push("setKv('probe-kv',[['Java TCP',p.java.reachable?('OK ('+p.java.latency_ms+' ms)'):('FAIL: '+p.java.error),p.java.reachable?'ok':'bad wrap'],['Java version',p.java.reachable?(p.java.version_name+' (proto '+p.java.protocol+')'):'offline',p.java.reachable?'':'muted'],['Java players',p.java.reachable?(p.java.online_players+'/'+p.java.max_players):'—',p.java.reachable?'':'muted'],['Bedrock UDP',p.bedrock.reachable?('OK ('+p.bedrock.latency_ms+' ms)'):('FAIL: '+p.bedrock.error),p.bedrock.reachable?'ok':'bad wrap'],['Bedrock version',p.bedrock.reachable?(p.bedrock.edition+' '+p.bedrock.version+' (proto '+p.bedrock.protocol+')'):'offline',p.bedrock.reachable?'':'muted'],['Bedrock mode',p.bedrock.reachable?(p.bedrock.gamemode||'—'):'—',p.bedrock.reachable?'':'muted'],['MOTD',motdTxt||'—',motdTxt?'wrap':'muted']]);renderSpark();")
+    out.push("var g=s.geyser||{};setKv('geyser-kv',[['Geyser',g.version||'unavailable',g.present?'ok wrap':'muted wrap'],['Creative Bridge',g.bridge_ready?g.bridge_summary:'not ready',g.bridge_ready?'ok wrap':'bad wrap'],['Custom registry',(g.custom_items||0)+' items · '+(g.custom_blocks||0)+' blocks · '+(g.custom_block_overrides||0)+' overrides','wrap'],['LAN Java',g.lan_java||'n/a'],['LAN Bedrock',g.lan_bedrock||'n/a'],['STUN / NAT',g.stun_mapped?'mapped (IP hidden)':'unmapped',g.stun_mapped?'ok':'muted']]);")
+    out.push("var brows=[];var rec=s.backups.recent||[];brows.push(['Total archives',s.backups.count+' ('+s.backups.world_count+' world) · '+fmtBytes(s.backups.total_bytes||0)]);for(var j=0;j<rec.length;j++){brows.push([rec[j].name,fmtBytes(rec[j].bytes)])}setKv('backup-kv',brows);document.getElementById('updated-at').textContent='Updated '+new Date().toLocaleTimeString();renderLog();}catch(e){var b=document.getElementById('badge');b.textContent='ERROR: '+e.message;b.className='pill bad'}}")
+    out.push("async function runVerify(){var out=document.getElementById('check-out');out.textContent='Hashing pinned artifacts...';var r=await fetch('/api/verify-lock',{cache:'no-store'});var v=await r.json();var lines=['SHA-256 lock verification: '+v.passed+'/'+v.total+' verified, '+v.failed+' failed'];for(var i=0;i<v.results.length;i++){var x=v.results[i];lines.push('  ['+x.status+'] '+x.section+'/'+x.path+' ('+fmtBytes(x.bytes)+')')}out.textContent=lines.join('\\n')}")
+    out.push("async function runDoctor(){var out=document.getElementById('check-out');out.textContent='Running doctor checks...';var r=await fetch('/api/doctor',{cache:'no-store'});var d=await r.json();var lines=['Doctor: '+(d.healthy?'HEALTHY':'UNHEALTHY')+' ('+d.passed+' passed, '+d.failed+' failed)'];for(var i=0;i<d.checks.length;i++){var c=d.checks[i];lines.push('  ['+(c.ok?'PASS':'FAIL')+'] '+c.name+': '+c.detail)}out.textContent=lines.join('\\n')}")
+    out.push("async function runAudit(){var out=document.getElementById('check-out');out.textContent='Auditing fabric/server.properties...';var r=await fetch('/api/audit',{cache:'no-store'});var a=await r.json();if(!a.present){out.textContent='No fabric/server.properties found.';return}var lines=['Server Properties Audit (allowlisted, no secrets)'];for(var i=0;i<a.findings.length;i++){var f=a.findings[i];var tag=f.status==='ok'?'OK':(f.status==='warn'?'WARN':'INFO');lines.push('  ['+tag+'] '+f.key+'='+f.value+' — '+f.note)}out.textContent=lines.join('\\n')}")
+    out.push("async function runCrashes(){var out=document.getElementById('check-out');out.textContent='Inspecting crash reports...';var r=await fetch('/api/crashes',{cache:'no-store'});var c=await r.json();var lines=['Crash reports: '+c.total+' total ('+c.crashes_on_current_version+' crashes on MC '+c.current_mc_version+')'];for(var i=0;i<c.reports.length;i++){var x=c.reports[i];lines.push('  '+x.filename+' ('+fmtBytes(x.bytes)+') — MC '+x.minecraft_version+' @ '+x.time);if(x.description){lines.push('    desc:  '+x.description)}if(x.cause){lines.push('    cause: '+x.cause)}}out.textContent=lines.join('\\n')}")
+    out.push("async function runBackupCheck(){var out=document.getElementById('check-out');out.textContent='Inspecting latest backup ZIP via pread...';var r=await fetch('/api/backup-check',{cache:'no-store'});var b=await r.json();var lines=['Backup ZIP Integrity Check: '+(b.ok?'OK':'FAILED')];if(b.present){lines.push('  Archive:   '+b.filename+' ('+fmtBytes(b.file_bytes)+' -> '+fmtBytes(b.uncompressed_bytes)+' uncompressed)');lines.push('  Read cost: '+fmtBytes(b.bytes_inspected)+' inspected via pread (central directory only)');lines.push('  Contents:  '+b.entry_count+' entries, '+b.mca_count+' .mca region files, unsafe_entries='+b.unsafe_entries);lines.push('  Key files: level.dat='+b.has_level_dat+', leaderboards='+b.has_leaderboards+', agents='+b.has_agents+', lobbies='+b.has_lobbies+', maps='+b.has_maps)}if(b.error){lines.push('  Error:     '+b.error)}out.textContent=lines.join('\\n')}")
+    out.push("async function runCrossplay(){var out=document.getElementById('check-out');out.textContent='Auditing Geyser & Floodgate sync...';var r=await fetch('/api/crossplay',{cache:'no-store'});var cp=await r.json();var lines=['Crossplay Sync Audit: '+(cp.ok?'OK':'DRIFT')];var fs=cp.findings||[];for(var i=0;i<fs.length;i++){var f=fs[i];var tag=f.status==='ok'?'OK':(f.status==='warn'?'WARN':'INFO');lines.push('  ['+tag+'] '+f.key+'='+f.value+' — '+f.note)}out.textContent=lines.join('\\n')}")
+    out.push("async function runMetrics(){var out=document.getElementById('check-out');out.textContent='Collecting Prometheus /metrics...';var r=await fetch('/metrics',{cache:'no-store'});if(!r.ok){out.textContent='ERROR: HTTP '+r.status;return}out.textContent=await r.text()}")
+    out.push("function fmtMs(ms){return (ms/1000).toFixed(2)+'s'}")
+    out.push("async function loadLeaderboards(){try{var r=await fetch('/api/leaderboards',{cache:'no-store'});if(!r.ok){throw new Error('HTTP '+r.status)}var lb=await r.json();var meta=document.getElementById('lb-meta');var grid=document.getElementById('lb-grid');grid.textContent='';var boards=lb.boards||[];meta.textContent=boards.length+' boards · '+(lb.total_records||0)+' records';meta.className='pill '+(lb.present?'ok':'muted');for(var i=0;i<boards.length;i++){var b=boards[i];var card=document.createElement('div');card.className='lb-card';var title=document.createElement('div');title.className='lb-title';title.textContent=b.game;card.appendChild(title);var recs=b.records||[];if(recs.length===0){var emp=document.createElement('div');emp.className='lb-empty';emp.textContent='No record yet';card.appendChild(emp)}else{for(var j=0;j<recs.length;j++){var row=document.createElement('div');row.className='lb-row';var nm=document.createElement('span');nm.textContent='#'+(j+1)+' '+recs[j].name;var tm=document.createElement('span');tm.className='lb-time';tm.textContent=fmtMs(recs[j].millis);row.appendChild(nm);row.appendChild(tm);card.appendChild(row)}}grid.appendChild(card)}}catch(e){document.getElementById('lb-meta').textContent='ERROR: '+e.message}}")
+    out.push("function renderHistory(){if(!histData){return}var h=histData;var meta=document.getElementById('hist-meta');var body=document.getElementById('hist-body');body.textContent='';meta.textContent=h.inspected+' / '+h.total_archives+' logs · avg '+fmtMs(h.avg_boot_ms||0)+' · '+h.clean_shutdowns+' clean · '+h.total_errors+' err'+(h.total_errors===1?'':'s');meta.className='pill '+(h.total_errors===0?'ok':'bad');var list=h.sessions||[];for(var i=0;i<list.length;i++){var s=list[i];var tr=document.createElement('tr');var isLive=(s.filename==='latest.log'&&!s.clean_shutdown&&lastStatus&&lastStatus.launcher_alive);var sdTxt=s.clean_shutdown?'clean':(isLive?'active':'unclean');var sdCls='mono '+((s.clean_shutdown||isLive)?'ok':'bad');var verTxt=s.minecraft_version?('MC '+s.minecraft_version+(s.fabric_loader?(' · Fabric '+s.fabric_loader):'')):'—';var errTxt=String(s.error_count)+(s.polymer_warn_count>0?' ('+s.polymer_warn_count+' stub)':'');var plTxt=(s.players&&s.players.length)?s.players.join(', '):'—';var cols=[[s.filename,'mono'],[verTxt,'mono'],[s.boot_ms>0?fmtMs(s.boot_ms):'—','mono'],[sdTxt,sdCls],[errTxt,'mono '+(s.error_count===0?'ok':'bad')],[plTxt,'mono-wrap']];for(var c=0;c<cols.length;c++){var td=document.createElement('td');td.className=cols[c][1];td.textContent=cols[c][0];tr.appendChild(td)}body.appendChild(tr)}}")
+    out.push("async function loadHistory(){try{var r=await fetch('/api/history',{cache:'no-store'});if(!r.ok){throw new Error('HTTP '+r.status)}histData=await r.json();renderHistory()}catch(e){document.getElementById('hist-meta').textContent='ERROR: '+e.message}}")
+    out.push("var tabBtns=document.querySelectorAll('.tab[data-tab]');for(var t=0;t<tabBtns.length;t++){tabBtns[t].addEventListener('click',function(){activeTab=this.getAttribute('data-tab');renderLog()})}")
+    out.push("function renderCatTabs(){var wrap=document.getElementById('cat-tabs');wrap.textContent='';if(!catData||!catData.present){return}var mk=function(label,val){var btn=document.createElement('button');btn.className='tab'+(activeCat===val?' active':'');btn.textContent=label;btn.addEventListener('click',function(){activeCat=val;renderCatTabs();renderCatRows()});wrap.appendChild(btn)};mk('All ('+catData.total+')','');var cats=catData.categories||[];for(var i=0;i<cats.length;i++){mk(cats[i].category+' ('+cats[i].count+')',cats[i].category)}if((catData.block_total||0)>0){mk('Blocks ('+catData.block_total+')','__blocks__')}}")
+    out.push("function setHeadCols(labels){var tr=document.getElementById('cat-head-row');tr.textContent='';for(var i=0;i<labels.length;i++){var th=document.createElement('th');th.textContent=labels[i];tr.appendChild(th)}}")
+    out.push("function renderCatRows(){var body=document.getElementById('cat-body');var count=document.getElementById('cat-count');body.textContent='';if(!catData||!catData.present){count.textContent='unavailable';return}var q=(document.getElementById('cat-search').value||'').trim().toLowerCase();var shown=0;if(activeCat==='__blocks__'){setHeadCols(['Block','ID','Host State','Texture','Light / Render']);var blks=catData.blocks||[];for(var j=0;j<blks.length;j++){var bl=blks[j];var bhay=(bl.display_name+' '+bl.name+' '+bl.host_block+' '+bl.state_key+' '+bl.texture).toLowerCase();if(q&&bhay.indexOf(q)===-1){continue}shown++;var btr=document.createElement('tr');var bspec=[];if(bl.light_emission>0){bspec.push('light '+bl.light_emission)}if(bl.render_method){bspec.push(bl.render_method)}var bcols=[[bl.display_name,'nowrap'],[bl.name,'mono'],[bl.host_block.replace(/^minecraft:/,'')+' · '+bl.state_key.replace(/,/g,', '),'mono-wrap'],[bl.texture||'—','mono'],[bspec.join(' · ')||'—','mono']];for(var bc=0;bc<bcols.length;bc++){var btd=document.createElement('td');if(bcols[bc][1]){btd.className=bcols[bc][1]}btd.textContent=bcols[bc][0];btr.appendChild(btd)}body.appendChild(btr)}count.textContent=shown+' / '+(catData.block_total||0)+' blocks · MC '+catData.minecraft;return}setHeadCols(['Item','ID','Category','Vanilla Base','Specs']);var items=catData.items||[];for(var i=0;i<items.length;i++){var it=items[i];if(activeCat&&it.category!==activeCat){continue}var hay=(it.name+' '+it.path+' '+it.base+' '+it.slot+' '+it.category).toLowerCase();if(q&&hay.indexOf(q)===-1){continue}shown++;var tr=document.createElement('tr');var specs=[];if(it.slot){specs.push('slot '+it.slot)}if(it.protection>0){specs.push('prot '+it.protection)}if(it.handheld){specs.push('handheld')}if(it.max_stack_size>1){specs.push('stack '+it.max_stack_size)}if(it.native_appearance){specs.push('native')}var cols=[[it.name,''],[it.path,'mono'],[it.category,'mono'],[it.base,'mono'],[specs.join(' · ')||'—','mono']];for(var c=0;c<cols.length;c++){var td=document.createElement('td');if(cols[c][1]){td.className=cols[c][1]}td.textContent=cols[c][0];tr.appendChild(td)}body.appendChild(tr)}count.textContent=shown+' / '+catData.total+' items · MC '+catData.minecraft}")
+    out.push("async function loadCatalogue(){try{var r=await fetch('/api/catalogue',{cache:'no-store'});if(!r.ok){throw new Error('HTTP '+r.status)}catData=await r.json();renderCatTabs();renderCatRows()}catch(e){document.getElementById('cat-count').textContent='ERROR: '+e.message}}")
+    out.push("async function loadWorlds(){try{var r=await fetch('/api/worlds',{cache:'no-store'});if(!r.ok){throw new Error('HTTP '+r.status)}var w=await r.json();var meta=document.getElementById('world-meta');var grid=document.getElementById('world-grid');grid.textContent='';var dims=w.dimensions||[];var crashTxt=w.crash_report_count===1?'1 historical crash':(w.crash_report_count+' historical crashes');meta.textContent=dims.length+' dimensions · '+fmtBytes(w.total_dimension_bytes||0)+' · '+crashTxt;meta.className='pill '+(w.present?'ok':'muted');var maxB=1;for(var i=0;i<dims.length;i++){if(dims[i].bytes>maxB){maxB=dims[i].bytes}}for(var j=0;j<dims.length;j++){var d=dims[j];var row=document.createElement('div');row.className='dim-row';var top=document.createElement('div');top.className='dim-top';var idEl=document.createElement('span');idEl.className='dim-id';idEl.textContent=d.id;var mEl=document.createElement('span');mEl.className='dim-meta';mEl.textContent=fmtBytes(d.bytes)+' · '+d.region_files+' .mca';top.appendChild(idEl);top.appendChild(mEl);var bg=document.createElement('div');bg.className='bar-bg';var fill=document.createElement('div');fill.className='bar-fill';var pct=d.bytes>0?Math.max(2,Math.round((d.bytes/maxB)*100)):0;fill.style.width=pct+'%';bg.appendChild(fill);row.appendChild(top);row.appendChild(bg);grid.appendChild(row)}}catch(e){document.getElementById('world-meta').textContent='ERROR: '+e.message}}")
+    out.push("function fmtCounts(arr){if(!arr||!arr.length){return 'none'}var out=[];for(var i=0;i<arr.length;i++){out.push(arr[i].label+'='+arr[i].count)}return out.join(', ')}")
+    out.push("async function loadRealm(){try{var res=await fetch('/api/realm',{cache:'no-store'});if(!res.ok){throw new Error('HTTP '+res.status)}var r=await res.json();var lv=r.level||{};var ag=r.agents||{};var ro=r.roster||{};var ops=ro.ops||[];var lob=r.lobbies||[];var maps=r.maps||[];var meta=document.getElementById('realm-meta');meta.textContent=lob.length+' lobbies · '+maps.length+' maps · '+(ag.total||0)+' helpers · '+ops.length+' op'+(ops.length===1?'':'s');meta.className='pill '+(lv.present?'ok':'muted');setKv('realm-nbt-kv',[['World / Version',lv.present?(lv.level_name+' · MC '+lv.version_name+' (DV '+lv.data_version+')'):'unavailable',lv.present?'ok wrap':'muted'],['Game mode',lv.present?(lv.game_type+(lv.was_modded?' (modded)':'')):'—'],['World age',lv.present?(lv.in_game_days+' in-game days ('+lv.world_ticks+' ticks)'):'—','wrap'],['Spawn',lv.has_spawn?(lv.spawn_dimension+' ('+lv.spawn_x+', '+lv.spawn_y+', '+lv.spawn_z+')'):'—','wrap'],['Commands',lv.present?(lv.allow_commands?'allowed':'disabled'):'—']]);var opTxt=ops.length?ops.map(function(o){return o.name+' (L'+o.level+')'}).join(', '):'none';var agTxt=ag.present?(ag.total+' total ('+fmtCounts(ag.profiles)+' · '+fmtCounts(ag.modes)+')'):'none';setKv('realm-roster-kv',[['Built-in lobbies',lob.length?(lob.length+': '+lob.join(', ')):'none','wrap'],['Built-in maps',maps.length?(maps.length+': '+maps.join(', ')):'none','wrap'],['Helper agents',agTxt,'wrap'],['Operators',opTxt,'wrap'],['Access lists',(ro.whitelist_count||0)+' whitelisted · '+(ro.banned_player_count||0)+' banned · '+(ro.banned_ip_count||0)+' IP bans','wrap']])}catch(e){document.getElementById('realm-meta').textContent='ERROR: '+e.message}}")
+    out.push("document.getElementById('cat-search').addEventListener('input',renderCatRows);")
+    out.push("document.getElementById('btn-poll').addEventListener('click',function(){pollPaused=!pollPaused;this.textContent=pollPaused?'Resume Poll':'Pause Poll';if(!pollPaused){refresh()}});")
+    out.push("document.getElementById('btn-refresh').addEventListener('click',function(){refresh();loadCatalogue();loadWorlds();loadRealm();loadLeaderboards();loadHistory()});document.getElementById('btn-lock').addEventListener('click',runVerify);document.getElementById('btn-doctor').addEventListener('click',runDoctor);document.getElementById('btn-crossplay').addEventListener('click',runCrossplay);document.getElementById('btn-backup-check').addEventListener('click',runBackupCheck);document.getElementById('btn-audit').addEventListener('click',runAudit);document.getElementById('btn-crashes').addEventListener('click',runCrashes);document.getElementById('btn-metrics').addEventListener('click',runMetrics);refresh();loadCatalogue();loadWorlds();loadRealm();loadLeaderboards();loadHistory();setInterval(function(){if(!pollPaused){refresh()}},3000);")
+    out.push("</script></body></html>\n")
+    out
+}
+
+pub fn route_http_request(
+    root: str,
+    method: str,
+    path: str,
+) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    if method != "GET" {
+        return json_response("405 Method Not Allowed", ApiError { error: "method not allowed" })
+    }
+    if path == "/" {
+        return build_http_response("200 OK", "text/html; charset=utf-8", dashboard_html())
+    }
+    if path == "/api/overview" {
+        let status = try {
+            inspect_status(root, 40)?
+        } catch {
+            std.sys.IoError { path: p, kind } => {
+                return json_response("500 Internal Server Error", ApiError { error: "I/O error reading $p (${std.sys.IoKind.message(kind)})" })
+            }
+            std.Malformed { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "invalid UTF-8 in server metadata" })
+            }
+            std.json.Bad { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "malformed JSON in server metadata" })
+            }
+        }
+        let probe = probe_server(root)
+        return json_response("200 OK", OverviewPayload { status: status, probe: probe })
+    }
+    if path == "/api/status" {
+        let status = try {
+            inspect_status(root, 15)?
+        } catch {
+            std.sys.IoError { path: p, kind } => {
+                return json_response("500 Internal Server Error", ApiError { error: "I/O error reading $p (${std.sys.IoKind.message(kind)})" })
+            }
+            std.Malformed { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "invalid UTF-8 in server metadata" })
+            }
+            std.json.Bad { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "malformed JSON in server metadata" })
+            }
+        }
+        return json_response("200 OK", status)
+    }
+    if path == "/api/probe" {
+        return json_response("200 OK", probe_server(root))
+    }
+    if path == "/api/verify-lock" {
+        let result = try {
+            verify_lock(root)?
+        } catch {
+            std.sys.IoError { path: p, kind } => {
+                return json_response("500 Internal Server Error", ApiError { error: "I/O error reading $p (${std.sys.IoKind.message(kind)})" })
+            }
+            std.Malformed { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "invalid UTF-8 in dependencies.lock.json" })
+            }
+            std.json.Bad { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "malformed JSON in dependencies.lock.json" })
+            }
+        }
+        return json_response("200 OK", result)
+    }
+    if path == "/api/doctor" {
+        return json_response("200 OK", run_doctor(root))
+    }
+    if path == "/api/logs" {
+        let log_path = std.path.join(root, "fabric/logs/latest.log")
+        let log = try {
+            let text = std.sys.Fs.read_text(log_path)?
+            analyze_latest_log(text, 25)
+        } catch {
+            std.sys.IoError { .. } => empty_log_health()
+            std.Malformed { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "invalid UTF-8 in latest.log" })
+            }
+        }
+        return json_response("200 OK", log)
+    }
+    if path == "/api/backups" {
+        return json_response("200 OK", inspect_backups(root, 15))
+    }
+    if path == "/api/catalogue" {
+        return json_response("200 OK", inspect_catalogue(root))
+    }
+    if path == "/api/worlds" {
+        return json_response("200 OK", inspect_worlds(root))
+    }
+    if path == "/api/audit" {
+        return json_response("200 OK", inspect_config_audit(root))
+    }
+    if path == "/api/crashes" {
+        return json_response("200 OK", inspect_crashes(root))
+    }
+    if path == "/api/leaderboards" {
+        return json_response("200 OK", inspect_leaderboards(root))
+    }
+    if path == "/api/history" {
+        return json_response("200 OK", inspect_boot_history(root, 12))
+    }
+    if path == "/api/realm" {
+        return json_response("200 OK", inspect_realm(root))
+    }
+    if path == "/api/backup-check" {
+        return json_response("200 OK", verify_latest_backup(root))
+    }
+    if path == "/api/crossplay" {
+        return json_response("200 OK", inspect_crossplay_sync(root))
+    }
+    if path == "/metrics" {
+        let body = try {
+            collect_prometheus_metrics(root)?
+        } catch {
+            std.sys.IoError { path: p, kind } => {
+                return json_response("500 Internal Server Error", ApiError { error: "I/O error reading $p (${std.sys.IoKind.message(kind)})" })
+            }
+            std.Malformed { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "invalid UTF-8 in server metadata" })
+            }
+            std.json.Bad { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "malformed JSON in server metadata" })
+            }
+        }
+        return build_http_response("200 OK", "text/plain; version=0.0.4; charset=utf-8", body)
+    }
+    if path == "/api/snapshot" {
+        let snap = try {
+            build_snapshot(root)?
+        } catch {
+            std.sys.IoError { path: p, kind } => {
+                return json_response("500 Internal Server Error", ApiError { error: "I/O error reading $p (${std.sys.IoKind.message(kind)})" })
+            }
+            std.Malformed { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "invalid UTF-8 in server metadata" })
+            }
+            std.json.Bad { .. } => {
+                return json_response("500 Internal Server Error", ApiError { error: "malformed JSON in server metadata" })
+            }
+        }
+        return json_response("200 OK", snap)
+    }
+    json_response("404 Not Found", ApiError { error: "not found" })
+}
+
+priv fn handle_client(root: str, move fd: std.os.Fd) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    defer std.sys.Net.close_quiet(move fd)
+    let _ = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        true
+    } catch {
+        std.sys.IoError { .. } => { return }
+    }
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let deadline = std.sys.Clock.now() + 1000000000
+    let polls: u64 = 0
+    loop {
+        let got = try {
+            std.sys.Net.recv_upto(fd, mut buf, 4096)?
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                polls += 1
+                if std.sys.Clock.now() >= deadline || polls >= 110 {
+                    return
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                continue
+            }
+            std.sys.IoError { .. } => { return }
+        }
+        if got == 0 || buf.len() >= 8192 {
+            break
+        }
+        let preview = try {
+            std.text.from_utf8_slice(buf.view_of())?
+        } catch {
+            std.Malformed { .. } => break
+        }
+        if preview.contains("\r\n\r\n") || preview.contains("\n\n") {
+            break
+        }
+    }
+    let req_text = try {
+        std.text.from_utf8_slice(buf.view_of())?
+    } catch {
+        std.Malformed { .. } => {
+            let bad = json_response("400 Bad Request", ApiError { error: "invalid UTF-8 request" })
+            let _ = try {
+                let raw = std.bytes.of_str(bad)
+                std.sys.Net.send(fd, raw.view_of())?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            return
+        }
+    }
+    let response = match parse_http_request(req_text) {
+        .Some((method, path)) => route_http_request(root, method, path)
+        .None => json_response("400 Bad Request", ApiError { error: "malformed HTTP request" })
+    }
+    let _ = try {
+        std.sys.Net.set_nonblocking(fd, false)?
+        let raw = std.bytes.of_str(response)
+        std.sys.Net.send(fd, raw.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn serve_dashboard(
+    root: str,
+    port: u64,
+    max_requests: u64,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    if port > 65535 {
+        std.sys.Stdio.eprintln("infinity-companion: invalid --port value: $port")
+        return 2
+    }
+    let addr = std.sys.SocketAddr.localhost(port.to_u16())
+    let options = std.sys.ListenOptions {
+        reuse_addr: true,
+        reuse_port: false,
+        backlog: 128,
+        v6_only: .None,
+    }
+    let listener = try {
+        std.sys.Net.listen(addr, options)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("infinity-companion: failed to listen on 127.0.0.1:$port (${std.sys.IoKind.message(kind)})")
+            return 1
+        }
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    let actual_port = try {
+        std.sys.Net.local_port(listener)?
+    } catch {
+        std.sys.IoError { .. } => port.to_u16()
+    }
+    let _ = try {
+        std.sys.Stdio.write_out("InfinityCraft Companion dashboard listening on http://127.0.0.1:$actual_port (read-only loopback)\n")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let served: u64 = 0
+    loop {
+        let client = try {
+            std.sys.Net.accept(listener)?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("infinity-companion: accept error (${std.sys.IoKind.message(kind)})")
+                return 1
+            }
+        }
+        handle_client(root, move client)
+        served += 1
+        if max_requests > 0 && served >= max_requests {
+            return 0
+        }
+    }
+}

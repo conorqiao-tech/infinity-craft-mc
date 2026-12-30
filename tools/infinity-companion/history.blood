@@ -1,0 +1,444 @@
+namespace infinity_companion
+
+pub const MAX_LOG_COMPRESSED_BYTES: u64 = 4194304
+pub const MAX_LOG_UNCOMPRESSED_BYTES: u64 = 8388608
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BootSession {
+    pub filename: str,
+    pub compressed_bytes: u64,
+    pub uncompressed_bytes: u64,
+    pub minecraft_version: str,
+    pub fabric_loader: str,
+    pub boot_ms: u64,
+    pub ready: bool,
+    pub crossplay_ready: bool,
+    pub resource_pack_ready: bool,
+    pub clean_shutdown: bool,
+    pub error_count: u64,
+    pub warn_count: u64,
+    pub polymer_warn_count: u64,
+    pub players: Vec<str>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BootHistoryReport {
+    pub present: bool,
+    pub total_archives: u64,
+    pub inspected: u64,
+    pub avg_boot_ms: u64,
+    pub clean_shutdowns: u64,
+    pub total_errors: u64,
+    pub sessions: Vec<BootSession>,
+}
+
+priv struct LogArchiveCandidate {
+    name: str,
+    bytes: u64,
+    modified_ns: i64,
+}
+
+priv fn find_last_byte(s: str, target: u8) -> Option<u64> {
+    let found: Option<u64> = .None
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == target {
+            found = .Some(i)
+        }
+        i += 1
+    }
+    found
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+pub fn parse_seconds_to_ms(raw: str) -> u64 {
+    let s = raw.trim()
+    if s.is_empty() {
+        return 0
+    }
+    let whole: u64 = 0
+    let frac_ms: u64 = 0
+    let frac_digits: u64 = 0
+    let round_up: bool = false
+    let in_frac: bool = false
+    let saw_digit: bool = false
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 46u8 {
+            if in_frac {
+                return 0
+            }
+            in_frac = true
+        } else if is_ascii_digit(b) {
+            saw_digit = true
+            let d = (b - 48u8).to_u64()
+            if !in_frac {
+                whole = whole * 10 + d
+            } else {
+                if frac_digits == 0 {
+                    frac_ms = frac_ms + d * 100
+                } else if frac_digits == 1 {
+                    frac_ms = frac_ms + d * 10
+                } else if frac_digits == 2 {
+                    frac_ms = frac_ms + d
+                } else if frac_digits == 3 && d >= 5 {
+                    round_up = true
+                }
+                frac_digits += 1
+            }
+        } else {
+            return 0
+        }
+        i += 1
+    }
+    if !saw_digit {
+        return 0
+    }
+    let total = whole * 1000 + frac_ms
+    if round_up { total + 1 } else { total }
+}
+
+priv fn extract_loading_versions(line: str) -> Option<(str, str)> {
+    let p1 = "Loading Minecraft "
+    let p2 = " with Fabric Loader "
+    let start = try {
+        line.find(p1)?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    let mc_start = start + p1.len()
+    let sep = try {
+        line.find_from(p2, mc_start)?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    let mc_ver = line[mc_start..sep].trim()
+    let loader_rest = line[sep + p2.len()..line.len()].trim()
+    let loader_parts = loader_rest.split(" ")
+    let loader_ver = if loader_parts.len() > 0 { loader_parts[0].trim() } else { "" }
+    if mc_ver.is_empty() {
+        .None
+    } else {
+        .Some((mc_ver, loader_ver))
+    }
+}
+
+priv fn extract_boot_ms(line: str) -> u64 {
+    let start_marker = "Done ("
+    let end_marker = "s)!"
+    let start = try {
+        line.find(start_marker)?
+    } catch {
+        NotFound { .. } => { return 0 }
+    }
+    let num_start = start + start_marker.len()
+    let end = try {
+        line.find_from(end_marker, num_start)?
+    } catch {
+        NotFound { .. } => { return 0 }
+    }
+    let raw = line[num_start..end].trim()
+    parse_seconds_to_ms(raw)
+}
+
+priv fn extract_joined_player(line: str) -> Option<str> {
+    let marker = " joined the game"
+    let join_idx = try {
+        line.find(marker)?
+    } catch {
+        NotFound { .. } => { return .None }
+    }
+    let prefix = line[0..join_idx].trim()
+    if prefix.is_empty() {
+        return .None
+    }
+    let token = match find_last_byte(prefix, 32u8) {
+        .Some(sp) => prefix[sp + 1..prefix.len()].trim()
+        .None => prefix
+    }
+    if token.is_empty() || token.starts_with("[") || token.ends_with("]") || token.contains("/") || token.contains(":") {
+        .None
+    } else {
+        .Some(token)
+    }
+}
+
+pub fn parse_boot_session(
+    filename: str,
+    compressed_bytes: u64,
+    uncompressed_bytes: u64,
+    text: str,
+) -> BootSession {
+    let lines = text.lines()
+    let minecraft_version: str = ""
+    let fabric_loader: str = ""
+    let boot_ms: u64 = 0
+    let ready: bool = false
+    let crossplay_ready: bool = false
+    let resource_pack_ready: bool = false
+    let clean_shutdown: bool = false
+    let error_count: u64 = 0
+    let warn_count: u64 = 0
+    let polymer_warn_count: u64 = 0
+    let players: Vec<str> = []
+
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if !line.is_empty() {
+            if extract_loading_versions(line) is .Some((mc_ver, loader_ver)) {
+                minecraft_version = mc_ver.clone()
+                fabric_loader = loader_ver.clone()
+            }
+            if line.contains("Done (") {
+                let parsed_ms = extract_boot_ms(line)
+                if parsed_ms > 0 {
+                    boot_ms = parsed_ms
+                }
+                if line.contains("For help, type") {
+                    ready = true
+                }
+            }
+            if line.contains("[Infinity] Community and crossplay ready.") {
+                crossplay_ready = true
+            }
+            if line.contains("Resource pack created successfully!") {
+                resource_pack_ready = true
+            }
+            if line.contains("Stopping server") || line.contains("Stopping the server") || line.contains("All dimensions are saved") {
+                clean_shutdown = true
+            }
+            let is_polymer_stub = line.contains("ArgumentNodeStub")
+            if is_polymer_stub {
+                polymer_warn_count += 1
+            } else if line.contains("/WARN]:") {
+                warn_count += 1
+            }
+            if line.contains("/ERROR]:") || line.contains("/FATAL]:") || (line.contains("Exception") && !is_polymer_stub) {
+                error_count += 1
+            }
+            if extract_joined_player(line) is .Some(player) {
+                if !players.contains(player) {
+                    players.push(player.clone())
+                }
+            }
+        }
+        i += 1
+    }
+
+    BootSession {
+        filename: filename.clone(),
+        compressed_bytes: compressed_bytes,
+        uncompressed_bytes: uncompressed_bytes,
+        minecraft_version: minecraft_version,
+        fabric_loader: fabric_loader,
+        boot_ms: boot_ms,
+        ready: ready,
+        crossplay_ready: crossplay_ready,
+        resource_pack_ready: resource_pack_ready,
+        clean_shutdown: clean_shutdown,
+        error_count: error_count,
+        warn_count: warn_count,
+        polymer_warn_count: polymer_warn_count,
+        players: players,
+    }
+}
+
+priv fn split_log_date_seq(name: str) -> Option<(str, u64)> {
+    let suffix = ".log.gz"
+    if !name.ends_with(suffix) {
+        return .None
+    }
+    let stem = name[0..name.len() - suffix.len()].clone()
+    let .Some(dash) = find_last_byte(stem, 45u8) else { return .None }
+    let date_part = stem[0..dash].clone()
+    let seq_part = stem[dash + 1..stem.len()].clone()
+    let seq = try {
+        std.num.parse_u64(seq_part)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => { return .None }
+    }
+    .Some((date_part, seq))
+}
+
+priv fn compare_log_archive_desc(a: LogArchiveCandidate, b: LogArchiveCandidate) -> Ordering {
+    if a.modified_ns > b.modified_ns {
+        return .Less
+    }
+    if a.modified_ns < b.modified_ns {
+        return .Greater
+    }
+    match (split_log_date_seq(a.name), split_log_date_seq(b.name)) {
+        (.Some((a_date, a_seq)), .Some((b_date, b_seq))) => {
+            if a_date > b_date {
+                return .Less
+            }
+            if a_date < b_date {
+                return .Greater
+            }
+            if a_seq > b_seq {
+                return .Less
+            }
+            if a_seq < b_seq {
+                return .Greater
+            }
+        }
+        _ => ()
+    }
+    if a.name > b.name {
+        .Less
+    } else if a.name < b.name {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn empty_boot_history() -> BootHistoryReport {
+    BootHistoryReport {
+        present: false,
+        total_archives: 0,
+        inspected: 0,
+        avg_boot_ms: 0,
+        clean_shutdowns: 0,
+        total_errors: 0,
+        sessions: [],
+    }
+}
+
+pub fn inspect_boot_history(root: str, limit: u64) -> BootHistoryReport needs { std.sys.Fs } {
+    let effective_limit: u64 = if limit == 0 {
+        12
+    } else if limit > 50 {
+        50
+    } else {
+        limit
+    }
+    let dir = std.path.join(root, "fabric/logs")
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => { return empty_boot_history() }
+    }
+
+    let has_latest: bool = false
+    let latest_bytes: u64 = 0
+    let gz_candidates: Vec<LogArchiveCandidate> = []
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i].clone()
+        if entry.kind == .File {
+            if entry.name == "latest.log" {
+                let full = std.path.join(dir, entry.name)
+                let st_len: u64 = try {
+                    std.sys.Fs.lstat(full)?.len
+                } catch {
+                    std.sys.IoError { .. } => 0
+                }
+                has_latest = true
+                latest_bytes = st_len
+            } else if entry.name.ends_with(".log.gz") {
+                let full = std.path.join(dir, entry.name)
+                let (st_len, st_mod): (u64, i64) = try {
+                    let st = std.sys.Fs.lstat(full)?
+                    (st.len, st.modified.ns)
+                } catch {
+                    std.sys.IoError { .. } => (0, 0)
+                }
+                gz_candidates.push(LogArchiveCandidate {
+                    name: entry.name,
+                    bytes: st_len,
+                    modified_ns: st_mod,
+                })
+            }
+        }
+        i += 1
+    }
+
+    gz_candidates.sort_by { a, b => compare_log_archive_desc(a, b) }
+    let total_archives = (if has_latest { 1 } else { 0 }) + gz_candidates.len()
+    let sessions: Vec<BootSession> = []
+
+    if has_latest && sessions.len() < effective_limit {
+        let latest_path = std.path.join(dir, "latest.log")
+        let maybe_raw: Option<std.bytes.Bytes> = try {
+            .Some(std.sys.Fs.read_regular_bounded_nofollow(latest_path, MAX_LOG_UNCOMPRESSED_BYTES)?)
+        } catch {
+            std.sys.IoError { .. } => .None
+        }
+        if maybe_raw is .Some(raw) {
+            let text = std.text.from_utf8_lossy(raw.view_of())
+            let uncompressed_len = raw.len()
+            let comp_len = if latest_bytes > 0 { latest_bytes } else { uncompressed_len }
+            sessions.push(parse_boot_session("latest.log", comp_len, uncompressed_len, text))
+        }
+    }
+
+    let j: u64 = 0
+    while j < gz_candidates.len() && sessions.len() < effective_limit {
+        let cand = gz_candidates[j].clone()
+        let full = std.path.join(dir, cand.name)
+        let maybe_raw: Option<std.bytes.Bytes> = try {
+            .Some(std.sys.Fs.read_regular_bounded_nofollow(full, MAX_LOG_COMPRESSED_BYTES)?)
+        } catch {
+            std.sys.IoError { .. } => .None
+        }
+        let .Some(raw) = maybe_raw else {
+            j += 1
+            continue
+        }
+        let maybe_inflated: Option<Vec<u8>> = try {
+            .Some(std.compress.gzip.decompress(raw.view_of(), MAX_LOG_UNCOMPRESSED_BYTES)?)
+        } catch {
+            std.compress.gzip.Error.BadMagic
+            | std.compress.gzip.Error.Corrupt
+            | std.compress.gzip.Error.Truncated
+            | std.compress.gzip.Error.ChecksumMismatch
+            | std.compress.gzip.Error.OutputTooLarge => .None
+        }
+        let .Some(inflated) = maybe_inflated else {
+            j += 1
+            continue
+        }
+        let text = std.text.from_utf8_lossy(inflated.view_of())
+        sessions.push(parse_boot_session(cand.name, raw.len(), inflated.len(), text))
+        j += 1
+    }
+
+    let boot_sum: u64 = 0
+    let boot_count: u64 = 0
+    let clean_shutdowns: u64 = 0
+    let total_errors: u64 = 0
+    let k: u64 = 0
+    while k < sessions.len() {
+        let s = sessions[k].clone()
+        if s.boot_ms > 0 {
+            boot_sum += s.boot_ms
+            boot_count += 1
+        }
+        if s.clean_shutdown {
+            clean_shutdowns += 1
+        }
+        total_errors += s.error_count
+        k += 1
+    }
+    let avg_boot_ms: u64 = if boot_count > 0 {
+        (boot_sum + (boot_count / 2)) / boot_count
+    } else {
+        0
+    }
+
+    BootHistoryReport {
+        present: total_archives > 0,
+        total_archives: total_archives,
+        inspected: sessions.len(),
+        avg_boot_ms: avg_boot_ms,
+        clean_shutdowns: clean_shutdowns,
+        total_errors: total_errors,
+        sessions: sessions,
+    }
+}

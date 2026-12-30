@@ -1,0 +1,1081 @@
+namespace infinity_companion
+
+test "parse settings valid and defaults" {
+    let raw = "{\"server_name\":\"Infinity Test\",\"memory\":\"4G\",\"java_port\":25566,\"bedrock_port\":19133,\"bind\":\"127.0.0.1\",\"max_players\":16,\"difficulty\":\"hard\",\"whitelist\":true}"
+    let parsed = parse_settings(raw)?
+    assert parsed.server_name == "Infinity Test"
+    assert parsed.memory == "4G"
+    assert parsed.java_port == 25566
+    assert parsed.bedrock_port == 19133
+    assert parsed.bind == "127.0.0.1"
+    assert parsed.max_players == 16
+    assert parsed.difficulty == "hard"
+    assert parsed.whitelist == true
+
+    let partial = parse_settings("{}")?
+    assert partial.server_name == "Infinity Armor"
+    assert partial.java_port == 25565
+    assert partial.bedrock_port == 19132
+}
+
+test "parse lock manifest downloads and bundled" {
+    let raw = "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[{\"path\":\"fabric/fabric-server-launch.jar\",\"sha256\":\"aaa\"}],\"bundled\":[{\"path\":\"fabric/mods/mod.jar\",\"sha256\":\"bbb\"}]}"
+    let manifest = parse_lock_manifest(raw)?
+    assert manifest.minecraft == "26.4.1"
+    assert manifest.version == "2.13.0-explore.52"
+    assert manifest.entries.len() == 2
+    assert manifest.entries[0].section == "downloads"
+    assert manifest.entries[0].path == "fabric/fabric-server-launch.jar"
+    assert manifest.entries[1].section == "bundled"
+    assert manifest.entries[1].expected_sha256 == "bbb"
+}
+
+test "analyze latest log classifies ready paused polymer warn and real errors" {
+    let log_text = "[17:24:33] [main/WARN]: Error loading class: ClientboundCommandsPacket$$ArgumentNodeStub (java.lang.ClassNotFoundException: ArgumentNodeStub)\n"
+    log_text.push("[17:24:34] [main/WARN]: Something unusual happened\n")
+    log_text.push("[17:24:35] [Server thread/INFO]: Done (0.390s)! For help, type \"help\"\n")
+    log_text.push("[17:24:36] [Server thread/INFO]: [STDOUT]: [Infinity] Community and crossplay ready.\n")
+    log_text.push("[17:24:37] [Server thread/INFO]: System chat: [Polymer] Resource pack created successfully!\n")
+    log_text.push("[17:24:38] [Server thread/ERROR]: Real failure detected\n")
+    log_text.push("[17:25:38] [Server thread/INFO]: Server empty for 60 seconds, pausing\n")
+    let health = analyze_latest_log(log_text, 3)
+    assert health.present
+    assert health.total_lines == 7
+    assert health.ready
+    assert health.crossplay_ready
+    assert health.resource_pack_ready
+    assert health.paused
+    assert health.known_polymer_warn_count == 1
+    assert health.warn_count == 1
+    assert health.error_count == 1
+    assert health.tail_lines.len() == 3
+    assert health.tail_lines[2].contains("pausing")
+    assert health.issue_lines.len() == 3
+}
+
+test "analyze owner launch log tracks latest boot and redacts wan ip" {
+    let text = "[Bedrock] [10:00:00 INFO] Loading Geyser version 2.12.0-old\n"
+    text.push("[Bedrock] [10:00:01 INFO] Registered 99 custom items\n")
+    text.push("[Bedrock] [10:00:02 INFO] STUN discovery through stun.old:3478 maps this host to 198.51.100.7:19133\n")
+    text.push("[Bedrock] WARNING: ignore noisy jvm warning\n")
+    text.push("[Bedrock] [17:24:41 INFO] Loading Geyser version 2.13.0-b1354 (git-master-c1372cf)\n")
+    text.push("[Bedrock] [17:24:42 INFO] Registered 214 custom block overrides.\n")
+    text.push("[Bedrock] [17:24:42 INFO] Registered 2 custom block item overrides.\n")
+    text.push("[Bedrock] [17:24:42 INFO] Registered 8 custom blocks.\n")
+    text.push("[Bedrock] [17:24:43 INFO] Registered 128 custom items\n")
+    text.push("[Bedrock] [17:24:45 INFO] [infinitycreativebridge] Infinity Creative bridge ready: 66 items, 4 Bedrock protocols\n")
+    text.push("Shared world ready. Java: 192.0.2.15:25565; Bedrock: 192.0.2.15, port 19132\n")
+    text.push("[Bedrock] [17:24:45 INFO] STUN discovery through stun.cloudflare.com:3478 maps this host to 203.0.113.42:19133\n")
+    let g = analyze_owner_launch_log(text, 25)
+    assert g.present
+    assert g.version == "2.13.0-b1354 (git-master-c1372cf)"
+    assert g.custom_block_overrides == 214
+    assert g.custom_blocks == 8
+    assert g.custom_items == 128
+    assert g.bridge_ready
+    assert g.bridge_summary == "66 items, 4 Bedrock protocols"
+    assert g.lan_java == "192.0.2.15:25565"
+    assert g.lan_bedrock == "192.0.2.15, port 19132"
+    assert g.stun_mapped
+    let saw_redacted: bool = false
+    let i: u64 = 0
+    while i < g.tail_lines.len() {
+        assert !g.tail_lines[i].contains("203.0.113.42")
+        assert !g.tail_lines[i].contains("198.51.100.7")
+        if g.tail_lines[i].contains("<redacted>") {
+            saw_redacted = true
+        }
+        i += 1
+    }
+    assert saw_redacted
+}
+
+test "verify lock passes valid sha256 artifacts in memfs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/srv/fabric/mods")?
+        let payload = std.bytes.of_str("verified-26.4.1-jar-bytes")
+        let expected = std.enc.hex_32(std.crypto.sha256(payload.view_of()))
+        std.sys.Fs.write("/srv/fabric/mods/mod.jar", payload)?
+        let lock = "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[{\"path\":\"fabric/mods/mod.jar\",\"sha256\":\"$expected\"}]}"
+        std.sys.write_text("/srv/dependencies.lock.json", lock)?
+
+        let checked = verify_lock("/srv")?
+        assert checked.total == 1
+        assert checked.passed == 1
+        assert checked.failed == 0
+        assert checked.results[0].status == "ok"
+        assert checked.results[0].actual_sha256 == expected
+    }
+}
+
+test "verify lock flags tampered missing and unsafe path artifacts in memfs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/srv/fabric/mods")?
+        std.sys.Fs.write("/srv/fabric/mods/tampered.jar", std.bytes.of_str("wrong-bytes"))?
+        let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+        let lock = "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[{\"path\":\"../escape.jar\",\"sha256\":\"$zeros\"}],\"bundled\":[{\"path\":\"fabric/mods/tampered.jar\",\"sha256\":\"$zeros\"},{\"path\":\"fabric/mods/missing.jar\",\"sha256\":\"$zeros\"}]}"
+        std.sys.write_text("/srv/dependencies.lock.json", lock)?
+
+        let checked = verify_lock("/srv")?
+        assert checked.total == 3
+        assert checked.passed == 0
+        assert checked.failed == 3
+        assert checked.results[0].status == "unsafe_path"
+        assert checked.results[1].status == "mismatch"
+        assert checked.results[2].status == "missing"
+    }
+}
+
+test "inspect status and backups end to end in memfs" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        std.sys.Fs.make_dir_all("/srv/backups")?
+        std.sys.write_text("/srv/launcher.lock", "2238\n")?
+        std.sys.write_text("/srv/fabric/eula.txt", "# owner accepted\neula=true\n")?
+        std.sys.write_text("/srv/settings.json", "{\"server_name\":\"Infinity Armor\",\"memory\":\"2G\",\"java_port\":25565,\"bedrock_port\":19132,\"bind\":\"0.0.0.0\",\"max_players\":32,\"difficulty\":\"normal\",\"whitelist\":false}")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+        std.sys.write_text("/srv/backups/Private-Config-2026-09-29.zip", "cfg")?
+        std.sys.write_text("/srv/backups/Infinity-World-2026-12-30.zip", "world-data-bytes")?
+        std.sys.write_text("/srv/backups/notes.txt", "ignore")?
+        std.sys.write_text("/srv/fabric/logs/latest.log", "[12:00:00] [Server thread/INFO]: Done (0.2s)! For help, type \"help\"\n[12:00:00] [Server thread/INFO]: [STDOUT]: [Infinity] Community and crossplay ready.\n")?
+
+        let st = inspect_status("/srv", 5)?
+        assert st.lock_present
+        assert st.launcher_pid == .Some(2238)
+        assert !st.launcher_alive
+        assert st.eula_accepted
+        assert st.minecraft == "26.4.1"
+        assert st.backups.count == 2
+        assert st.backups.world_count == 1
+        assert st.backups.total_bytes == 19
+        assert st.backups.latest_world == "Infinity-World-2026-12-30.zip"
+        assert st.backups.latest_world_bytes == 16
+        assert st.log.ready
+        assert st.log.crossplay_ready
+        assert st.log.error_count == 0
+    }
+}
+
+test "cli run outputs pretty json and help via captured stdio" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Env.Test.set("INFINITY_SERVER_ROOT", "/srv")
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+        std.sys.write_text("/srv/fabric/logs/latest.log", "[12:00:00] [Server thread/INFO]: Done (0.2s)! For help, type \"help\"\n")?
+
+        let help_rc = run_cli(["--help"])
+        assert help_rc == 0
+        let help_out = std.sys.Stdio.Capture.stdout_text()?
+        assert help_out.contains("verify-lock")
+        assert help_out.contains("probe")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        let status_rc = run_cli(["status", "--json"])
+        assert status_rc == 0
+        let json_out = std.sys.Stdio.Capture.stdout_text()?
+        assert json_out.contains("\"minecraft\": \"26.4.1\"")
+        assert json_out.contains("\"ready\": true")
+    }
+}
+
+test "encode and decode java minecraft status framing" {
+    let req = encode_java_status_request(779, "127.0.0.1", 25565)
+    assert req.len() > 10
+    let .Some((len0, off0)) = decode_varint(req.view_of(), 0) else { assert false }
+    assert off0 + len0 + 2 == req.len()
+
+    let payload = "{\"version\":{\"name\":\"26.4.1\",\"protocol\":779},\"players\":{\"max\":32,\"online\":2},\"description\":{\"text\":\"Infinity Armor\"}}"
+    let inner = std.bytes.Bytes.new()
+    push_varint(mut inner, 0)
+    push_varint(mut inner, payload.len())
+    inner.push_str(payload)
+    let frame = std.bytes.Bytes.new()
+    push_varint(mut frame, inner.len())
+    frame.push_bytes(inner.view_of())
+
+    let .Some(parsed) = decode_java_status_frame(frame.view_of(), "127.0.0.1", 25565, 4) else { assert false }
+    assert parsed.reachable
+    assert parsed.version_name == "26.4.1"
+    assert parsed.protocol == 779
+    assert parsed.online_players == 2
+    assert parsed.max_players == 32
+    assert parsed.motd == "Infinity Armor"
+    assert parsed.latency_ms == 4
+}
+
+test "encode raknet ping and decode bedrock unconnected pong" {
+    let ping = encode_raknet_ping(1700000000, 12345678)
+    assert ping.len() == 33
+    assert ping.view_of()[0] == 1u8
+
+    let motd = "MCPE;\"Infinity Armor\";944;26.4.1;1;32;12345;Infinity Armor;Survival;1;19132;19133;"
+    let pong = std.bytes.Bytes.new()
+    pong.push_byte(28u8)
+    pong.push_u64_be(1700000000)
+    pong.push_u64_be(987654321)
+    let i: u64 = 0
+    while i < 16 {
+        pong.push_byte(0u8)
+        i += 1
+    }
+    pong.push_u16_be(motd.len().to_u16())
+    pong.push_str(motd)
+
+    let .Some(parsed) = decode_raknet_pong(pong.view_of(), "127.0.0.1", 19132, 3) else { assert false }
+    assert parsed.reachable
+    assert parsed.edition == "MCPE"
+    assert parsed.motd == "Infinity Armor"
+    assert parsed.protocol == 944
+    assert parsed.version == "26.4.1"
+    assert parsed.online_players == 1
+    assert parsed.max_players == 32
+    assert parsed.gamemode == "Survival"
+    assert parsed.latency_ms == 3
+}
+
+test "http request parsing and security headers" {
+    let .Some((method, path)) = parse_http_request("GET /api/overview?x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") else { assert false }
+    assert method == "GET"
+    assert path == "/api/overview"
+    assert parse_http_request("") == .None
+    assert parse_http_request("BADLINE") == .None
+
+    let resp = build_http_response("200 OK", "application/json; charset=utf-8", "{}\n")
+    assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+    assert resp.contains("Content-Length: 3\r\n")
+    assert resp.contains("Content-Security-Policy:")
+    assert resp.contains("X-Content-Type-Options: nosniff\r\n")
+    assert resp.contains("Cache-Control: no-store\r\n")
+}
+
+test "http routes serve dashboard json status and enforce method and 404" {
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        std.sys.Fs.make_dir_all("/srv/backups")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+        std.sys.write_text("/srv/backups/Infinity-World-2026-12-30.zip", "abc")?
+
+        let home = route_http_request("/srv", "GET", "/")
+        assert home.starts_with("HTTP/1.1 200 OK\r\n")
+        assert home.contains("text/html; charset=utf-8")
+        assert home.contains("InfinityCraft MC Companion")
+        assert home.contains("Geyser &amp; Creative Bridge")
+        assert home.contains("spark-wrap")
+        assert home.contains("repeat(2,minmax(0,1fr))")
+        assert home.contains("btn-poll")
+        assert home.contains("Crossplay Item &amp; Block Catalogue")
+        assert home.contains("cat-search")
+        assert home.contains("World Dimensions &amp; Storage")
+        assert home.contains("min-width:300px")
+        assert home.contains("world-grid")
+        assert home.contains("btn-export")
+        assert home.contains("/api/snapshot")
+        assert home.contains("mono-wrap")
+        assert home.contains("Minigame Leaderboards")
+        assert home.contains("Boot &amp; Session History")
+        assert home.contains("hist-body")
+        assert home.contains("td.mono.ok")
+        assert home.contains("renderHistory")
+        assert home.contains("Realm, World NBT &amp; Roster")
+        assert home.contains("realm-nbt-kv")
+        assert home.contains("btn-backup-check")
+        assert home.contains("btn-crossplay")
+        assert home.contains("btn-metrics")
+        assert home.contains("has-wrap")
+        assert home.contains("realm-grid")
+        assert home.contains("btn-audit")
+        assert home.contains("btn-crashes")
+        assert home.contains("stale lock")
+        assert home.contains(".tab[data-tab]")
+
+        let st = route_http_request("/srv", "GET", "/api/status")
+        assert st.starts_with("HTTP/1.1 200 OK\r\n")
+        assert st.contains("\"minecraft\": \"26.4.1\"")
+
+        let bk = route_http_request("/srv", "GET", "/api/backups")
+        assert bk.starts_with("HTTP/1.1 200 OK\r\n")
+        assert bk.contains("Infinity-World-2026-12-30.zip")
+
+        let bad_method = route_http_request("/srv", "POST", "/api/status")
+        assert bad_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n")
+
+        let missing = route_http_request("/srv", "GET", "/nope")
+        assert missing.starts_with("HTTP/1.1 404 Not Found\r\n")
+    }
+}
+
+test "cli parses doctor and serve options" {
+    let doc_opts = parse_cli_args(["doctor", "--json", "--root", "/srv"], .None)?
+    assert doc_opts.cmd == .Doctor
+    assert doc_opts.json_out
+    assert doc_opts.root == "/srv"
+
+    let srv_opts = parse_cli_args(["serve", "--port", "9090", "--max-requests", "4"], .None)?
+    assert srv_opts.cmd == .Serve
+    assert srv_opts.port == 9090
+    assert srv_opts.max_requests == 4
+}
+
+test "cli parses watch options and formats gib and watch tick" {
+    let opts = parse_cli_args(["watch", "--interval", "5", "--count", "2", "--json"], .None)?
+    assert opts.cmd == .Watch
+    assert opts.interval == 5
+    assert opts.count == 2
+    assert opts.json_out
+
+    let bad_zero = try {
+        let _ = parse_cli_args(["watch", "--interval", "0"], .None)?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert bad_zero
+
+    let backups = BackupSummary {
+        count: 141,
+        world_count: 140,
+        total_bytes: 5680094208,
+        latest: "Infinity-World-2026-12-30.zip",
+        latest_world: "Infinity-World-2026-12-30.zip",
+        latest_world_bytes: 79272345,
+        recent: [],
+    }
+    let backup_out = format_backups(backups)
+    assert backup_out.contains("5.29 GiB")
+
+    let status = ServerStatus {
+        root: "/srv",
+        launcher_pid: .Some(2238),
+        launcher_alive: true,
+        launcher_state: "running",
+        lock_present: true,
+        eula_accepted: true,
+        settings: default_settings(),
+        minecraft: "26.4.1",
+        mod_version: "2.13.0-explore.52",
+        pinned_artifacts: 8,
+        backups: backups,
+        log: empty_log_health(),
+        geyser: empty_geyser_telemetry(),
+        community: empty_community_status(),
+        packs: PackInventory {
+            polymer_pack_bytes: 0,
+            bedrock_pack_bytes: 0,
+            mod_count: 0,
+            mods: [],
+        },
+    }
+    let probe = LiveProbeReport {
+        root: "/srv",
+        java: JavaProbe {
+            reachable: true,
+            host: "127.0.0.1",
+            port: 25565,
+            latency_ms: 17,
+            version_name: "26.4.1",
+            protocol: 779,
+            online_players: 0,
+            max_players: 32,
+            motd: "Infinity Armor",
+            error: "",
+        },
+        bedrock: BedrockProbe {
+            reachable: true,
+            host: "127.0.0.1",
+            port: 19132,
+            latency_ms: 16,
+            edition: "MCPE",
+            motd: "Infinity Armor",
+            protocol: 2259,
+            version: "26.71",
+            online_players: 0,
+            max_players: 32,
+            gamemode: "Survival",
+            raw_motd: "",
+            error: "",
+        },
+    }
+    let line = format_watch_tick(1, status, probe)
+    assert line.contains("[#1] ONLINE")
+    assert line.contains("Java 26.4.1 17ms (0/32)")
+    assert line.contains("Bedrock MCPE 26.71 16ms (0/32)")
+    assert line.contains("PID 2238")
+    assert line.contains("5.29 GiB")
+}
+
+test "parse community status and tick formatting" {
+    let raw = "{\"updated\":1798593934425,\"players\":[\"Alice\",{\"name\":\"Bob\"}],\"tick_ms\":0.062534}"
+    let cs = parse_community_status(raw)?
+    assert cs.present
+    assert cs.updated_ms == 1798593934425
+    assert cs.tick_us == 63
+    assert cs.online_players.len() == 2
+    assert cs.online_players[0] == "Alice"
+    assert cs.online_players[1] == "Bob"
+    assert format_tick_us(63) == "0.06 ms"
+    assert format_tick_us(1250) == "1.25 ms"
+}
+
+test "parse and filter crossplay catalogue and packs in memfs" {
+    let cat_json = "{\"format_version\":1,\"minecraft\":\"26.4.1\",\"items\":[{\"path\":\"chestplate\",\"base\":\"minecraft:elytra\",\"name\":\"Convergence Wings\",\"max_stack_size\":1,\"category\":\"equipment\",\"max_damage\":32767,\"slot\":\"chest\",\"protection\":0,\"handheld\":false,\"native_appearance\":true},{\"path\":\"sunstone_lamp\",\"base\":\"minecraft:note_block\",\"name\":\"Sunstone Lamp\",\"max_stack_size\":64,\"category\":\"construction\",\"protection\":0,\"handheld\":false,\"native_appearance\":false}]}"
+    let parsed = parse_catalogue(cat_json)?
+    assert parsed.present
+    assert parsed.minecraft == "26.4.1"
+    assert parsed.total == 2
+    assert parsed.categories.len() == 2
+    assert parsed.categories[0].category == "equipment"
+    assert parsed.categories[0].count == 1
+    assert parsed.categories[1].category == "construction"
+    assert parsed.categories[1].count == 1
+
+    let wings = filter_catalogue(parsed, "WINGS", "equipment")
+    assert wings.len() == 1
+    assert wings[0].base == "minecraft:elytra"
+
+    let by_base = filter_catalogue(parsed, "elytra", "")
+    assert by_base.len() == 1
+    assert by_base[0].path == "chestplate"
+
+    let opts = parse_cli_args(["catalogue", "--category", "equipment", "--search", "wing"], .None)?
+    assert opts.cmd == .Catalogue
+    assert opts.category == "equipment"
+    assert opts.search == "wing"
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/geyser/packs")?
+        std.sys.Fs.make_dir_all("/srv/fabric/polymer")?
+        std.sys.Fs.make_dir_all("/srv/fabric/mods")?
+        std.sys.write_text("/srv/geyser/infinity-catalogue.json", cat_json)?
+        std.sys.write_text("/srv/geyser/packs/Infinity_Armor_Crossplay.mcpack", "mcpack")?
+        std.sys.write_text("/srv/fabric/polymer/resource_pack.zip", "zipdata")?
+        std.sys.write_text("/srv/fabric/mods/b.jar", "b")?
+        std.sys.write_text("/srv/fabric/mods/a.jar", "a")?
+        std.sys.write_text("/srv/fabric/mods/readme.txt", "skip")?
+
+        let packs = inspect_packs_and_mods("/srv")
+        assert packs.polymer_pack_bytes == 7
+        assert packs.bedrock_pack_bytes == 6
+        assert packs.mod_count == 2
+        assert packs.mods[0] == "a.jar"
+        assert packs.mods[1] == "b.jar"
+
+        let cat = inspect_catalogue("/srv")
+        assert cat.present
+        assert cat.total == 2
+
+        let resp = route_http_request("/srv", "GET", "/api/catalogue")
+        assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert resp.contains("Convergence Wings")
+    }
+}
+
+test "parse blocks and inspect world dimensions and crash reports in memfs" {
+    let blocks_json = "{\"format_version\":1,\"blocks\":{\"minecraft:note_block\":{\"name\":\"infinity_building_blocks\",\"state_overrides\":{\"instrument\\u003dharp,note\\u003d0,powered\\u003dtrue\":{\"name\":\"infinity_air_lattice\",\"display_name\":\"Air Lattice\",\"light_emission\":5,\"material_instances\":{\"*\":{\"texture\":\"convergence_air_lattice\",\"render_method\":\"opaque\"}}},\"instrument\\u003dharp,note\\u003d1,powered\\u003dtrue\":{\"name\":\"infinity_aurora_tiles\",\"display_name\":\"Aurora Tiles\",\"light_emission\":0,\"material_instances\":{\"*\":{\"texture\":\"convergence_aurora_tiles\",\"render_method\":\"opaque\"}}}}}}}"
+    let parsed = parse_blocks(blocks_json)?
+    assert parsed.len() == 2
+    assert parsed[0].display_name == "Air Lattice"
+    assert parsed[0].state_key == "instrument=harp,note=0,powered=true"
+    assert parsed[0].light_emission == 5
+    assert parsed[0].texture == "convergence_air_lattice"
+    assert parsed[0].render_method == "opaque"
+    assert parsed[1].display_name == "Aurora Tiles"
+
+    let opts = parse_cli_args(["worlds", "--json"], .None)?
+    assert opts.cmd == .Worlds
+    assert opts.json_out
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/world/dimensions/convergence/hub/region")?
+        std.sys.Fs.make_dir_all("/srv/fabric/world/dimensions/minecraft/overworld/region")?
+        std.sys.Fs.make_dir_all("/srv/fabric/crash-reports")?
+        std.sys.write_text("/srv/fabric/world/dimensions/convergence/hub/region/r.0.0.mca", "hub-region-bytes")?
+        std.sys.write_text("/srv/fabric/world/dimensions/minecraft/overworld/region/r.0.0.mca", "overworld-data")?
+        std.sys.write_text("/srv/fabric/crash-reports/crash-2026-10-03.txt", "c1")?
+        std.sys.write_text("/srv/fabric/crash-reports/crash-2026-10-10.txt", "c2")?
+
+        let w = inspect_worlds("/srv")
+        assert w.present
+        assert w.dimensions.len() == 2
+        assert w.total_dimension_bytes == 30
+        assert w.dimensions[0].id == "convergence:hub"
+        assert w.dimensions[0].region_files == 1
+        assert w.crash_report_count == 2
+        assert w.latest_crash_report == "crash-2026-10-10.txt"
+
+        let resp = route_http_request("/srv", "GET", "/api/worlds")
+        assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert resp.contains("convergence:hub")
+    }
+}
+
+test "cli parses snapshot and api snapshot bundles full state in memfs" {
+    let opts = parse_cli_args(["snapshot", "--json"], .None)?
+    assert opts.cmd == .Snapshot
+    assert opts.json_out
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        std.sys.Fs.make_dir_all("/srv/fabric/world/dimensions/convergence/hub/region")?
+        std.sys.Fs.make_dir_all("/srv/geyser")?
+        std.sys.write_text("/srv/settings.json", "{\"java_port\":0,\"bedrock_port\":0}")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+        std.sys.write_text("/srv/fabric/logs/latest.log", "[12:00:00] [Server thread/INFO]: Done (0.2s)! For help, type \"help\"\n")?
+        std.sys.write_text("/srv/fabric/world/dimensions/convergence/hub/region/r.0.0.mca", "hub")?
+        std.sys.write_text("/srv/geyser/infinity-catalogue.json", "{\"format_version\":1,\"minecraft\":\"26.4.1\",\"items\":[]}")?
+
+        let resp = route_http_request("/srv", "GET", "/api/snapshot")
+        assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert resp.contains("\"status\"")
+        assert resp.contains("\"doctor\"")
+        assert resp.contains("\"worlds\"")
+        assert resp.contains("\"catalogue\"")
+        assert resp.contains("\"realm\"")
+        assert resp.contains("\"backup_check\"")
+        assert resp.contains("\"crossplay\"")
+        assert resp.contains("convergence:hub")
+    }
+}
+
+test "config audit enforces allowlist and redacts secrets" {
+    let props = "# sample\nonline-mode=true\nenable-rcon=false\nenable-query=false\nmanagement-server-enabled=false\nmanagement-server-secret=TOP_SECRET_VALUE\nrcon.password=NEVER_LEAK_ME\nallow-flight=true\nview-distance=8\nsimulation-distance=6\npause-when-empty-seconds=60\nspawn-protection=32\n"
+    let report = parse_server_properties_audit(props)
+    assert report.present
+    assert report.online_mode
+    assert report.allow_flight
+    assert !report.enable_rcon
+    assert report.view_distance == 8
+    assert report.simulation_distance == 6
+    assert report.findings.len() >= 6
+
+    let json_text = std.json.encode(report)
+    let formatted = format_audit(report)
+    assert !json_text.contains("TOP_SECRET_VALUE")
+    assert !json_text.contains("NEVER_LEAK_ME")
+    assert !formatted.contains("TOP_SECRET_VALUE")
+    assert !formatted.contains("NEVER_LEAK_ME")
+}
+
+test "parse crash reports and leaderboards and api routes in memfs" {
+    let crash_txt = "---- Minecraft Crash Report ----\nTime: 2026-10-10 08:44:42\nDescription: Exception in server tick loop\n\njava.lang.IllegalStateException: Hub build conflict\n\tat dev.convergence.LobbyServer.build(LobbyServer.java:230)\n\tMinecraft Version: 26.3\n"
+    let entry = parse_crash_report("crash-2026-10-10.txt", crash_txt.len(), crash_txt)
+    assert entry.time == "2026-10-10 08:44:42"
+    assert entry.minecraft_version == "26.3"
+    assert entry.description == "Exception in server tick loop"
+    assert entry.cause == "java.lang.IllegalStateException: Hub build conflict"
+
+    assert format_millis(32112) == "32.11s"
+    assert format_millis(9600) == "9.60s"
+
+    let lb_json = "{\"boards\":{\"parkour\":[{\"name\":\"Slow\",\"player\":\"uuid-1\",\"millis\":45000},{\"name\":\"Fast\",\"player\":\"uuid-2\",\"millis\":32112}],\"sprint\":[]},\"format\":1}"
+    let lb = parse_leaderboards(lb_json)?
+    assert lb.present
+    assert lb.total_records == 2
+    assert lb.boards.len() == 2
+    assert lb.boards[0].records[0].name == "Fast"
+    assert lb.boards[0].records[0].millis == 32112
+    assert !std.json.encode(lb).contains("uuid-1")
+
+    let a_opts = parse_cli_args(["audit", "--json"], .None)?
+    assert a_opts.cmd == .Audit
+    let c_opts = parse_cli_args(["crashes", "--json"], .None)?
+    assert c_opts.cmd == .Crashes
+    let l_opts = parse_cli_args(["leaderboards", "--json"], .None)?
+    assert l_opts.cmd == .Leaderboards
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/crash-reports")?
+        std.sys.Fs.make_dir_all("/srv/fabric/world")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+        std.sys.write_text("/srv/fabric/server.properties", "online-mode=true\nallow-flight=true\nmanagement-server-secret=SECRET\n")?
+        std.sys.write_text("/srv/fabric/crash-reports/crash-2026-10-10.txt", crash_txt)?
+        std.sys.write_text("/srv/fabric/world/infinity-minigame-records.json", lb_json)?
+
+        let r_audit = route_http_request("/srv", "GET", "/api/audit")
+        assert r_audit.starts_with("HTTP/1.1 200 OK\r\n")
+        assert r_audit.contains("\"online_mode\": true")
+        assert !r_audit.contains("SECRET")
+
+        let r_crashes = route_http_request("/srv", "GET", "/api/crashes")
+        assert r_crashes.starts_with("HTTP/1.1 200 OK\r\n")
+        assert r_crashes.contains("\"crashes_on_current_version\": 0")
+        assert r_crashes.contains("Hub build conflict")
+
+        let r_lb = route_http_request("/srv", "GET", "/api/leaderboards")
+        assert r_lb.starts_with("HTTP/1.1 200 OK\r\n")
+        assert r_lb.contains("Fast")
+        assert !r_lb.contains("uuid-2")
+    }
+}
+
+priv layer FakeLiveProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let out = if cmd.args.len() >= 2 && cmd.args[1] == "2238" {
+            "/usr/bin/python3 /srv/infinity-server/server.py\n"
+        } else if cmd.args.len() >= 2 && cmd.args[1] == "4444" {
+            "/Applications/Safari.app/Contents/MacOS/Safari\n"
+        } else {
+            ""
+        }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: out, stderr: "" }
+    }
+
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+
+    fn pid() -> u32 {
+        1
+    }
+
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = sig
+        if pid == 2238 || pid == 4444 {
+            ()
+        } else if pid == 7777 {
+            fail std.os.Errno { code: std.os.EPERM }
+        } else {
+            fail std.os.Errno { code: std.os.ESRCH }
+        }
+    }
+
+    fn ignore_sigpipe() {
+        ()
+    }
+
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+test "launcher lock distinguishes live pid from stale pid via process capability" {
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        std.sys.write_text("/srv/launcher.lock", "2238\n")?
+        std.sys.write_text("/srv/settings.json", "{\"java_port\":0,\"bedrock_port\":0}")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+
+        let st = inspect_status("/srv", 5)?
+        assert st.launcher_pid == .Some(2238)
+        assert !st.launcher_alive
+        assert st.launcher_state == "stale_dead"
+        assert format_status(st).contains("stale launcher.lock (PID 2238 is not running)")
+
+        let doc = run_doctor("/srv")
+        assert doc.checks.len() >= 1
+        assert doc.checks[0].name == "launcher_lock"
+        assert !doc.checks[0].ok
+        assert doc.checks[0].detail.contains("stale launcher.lock (PID 2238 is not running)")
+
+        let watch_line = format_watch_tick(1, st, probe_server("/srv"))
+        assert watch_line.contains("PID 2238 (stale)")
+    }
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, FakeLiveProcess } {
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        std.sys.write_text("/srv/launcher.lock", "2238\n")?
+        std.sys.write_text("/srv/settings.json", "{\"java_port\":0,\"bedrock_port\":0}")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+
+        let (a_live, s_live) = check_launcher_pid(2238)
+        assert a_live
+        assert s_live == "running"
+
+        let (a_other, s_other) = check_launcher_pid(7777)
+        assert !a_other
+        assert s_other == "stale_other_user"
+
+        let (a_recycled, s_recycled) = check_launcher_pid(4444)
+        assert !a_recycled
+        assert s_recycled == "stale_recycled"
+
+        let (a_dead, s_dead) = check_launcher_pid(9999)
+        assert !a_dead
+        assert s_dead == "stale_dead"
+
+        let (a_zero, s_zero) = check_launcher_pid(0)
+        assert !a_zero
+        assert s_zero == "stale_dead"
+
+        let st = inspect_status("/srv", 5)?
+        assert st.launcher_pid == .Some(2238)
+        assert st.launcher_alive
+        assert st.launcher_state == "running"
+        assert format_status(st).contains("running (PID 2238)")
+
+        let doc = run_doctor("/srv")
+        assert doc.checks[0].name == "launcher_lock"
+        assert doc.checks[0].ok
+        assert doc.checks[0].detail == "PID 2238 (running)"
+
+        std.sys.write_text("/srv/launcher.lock", "7777\n")?
+        let other_st = inspect_status("/srv", 5)?
+        assert !other_st.launcher_alive
+        assert other_st.launcher_state == "stale_other_user"
+        assert format_status(other_st).contains("belongs to another OS user")
+
+        std.sys.write_text("/srv/launcher.lock", "4444\n")?
+        let rec_st = inspect_status("/srv", 5)?
+        assert !rec_st.launcher_alive
+        assert rec_st.launcher_state == "stale_recycled"
+        assert format_status(rec_st).contains("unrelated process")
+    }
+}
+
+test "decompress gzip rotated logs and parse boot history in memfs" {
+    assert parse_seconds_to_ms("0.412") == 412
+    assert parse_seconds_to_ms("1.175") == 1175
+    assert parse_seconds_to_ms("2.5") == 2500
+    assert parse_seconds_to_ms("0.0625") == 63
+    assert parse_seconds_to_ms("3") == 3000
+
+    let opts = parse_cli_args(["history", "--limit", "5", "--json"], .None)?
+    assert opts.cmd == .History
+    assert opts.limit == 5
+    assert opts.json_out
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/logs")?
+        let latest_txt = "[17:24:30] [main/INFO]: Loading Minecraft 26.4.1 with Fabric Loader 0.20.1\n[17:24:35] [Server thread/INFO]: Done (0.412s)! For help, type \"help\"\n[17:24:35] [Server thread/INFO]: [STDOUT]: [Infinity] Community and crossplay ready.\n[17:24:35] [Server thread/INFO]: System chat: [Polymer] Resource pack created successfully!\n"
+        let log10_txt = "[08:08:39] [main/INFO]: Loading Minecraft 26.4.1 with Fabric Loader 0.20.1\n[08:08:45] [Server thread/INFO]: Done (0.318s)! For help, type \"help\"\n[08:11:00] [Server thread/INFO]: System chat: [ADMIN] .SampleAdmin joined the game\n[08:12:00] [Server thread/INFO]: System chat: [ADMIN] .SampleAdmin joined the game\n[08:20:30] [Server thread/INFO]: System chat: Stopping the server\n"
+        let log9_txt = "[07:00:00] [main/INFO]: Loading Minecraft 26.4.1 with Fabric Loader 0.20.1\n[07:00:05] [Server thread/INFO]: Done (1.175s)! For help, type \"help\"\n[07:01:00] [Server thread/ERROR]: Something broke\n[07:02:00] [Server thread/INFO]: Stopping server\n"
+
+        std.sys.write_text("/srv/fabric/logs/latest.log", latest_txt)?
+        let gz10 = std.compress.gzip.compress(std.bytes.of_str(log10_txt).view_of())
+        let gz9 = std.compress.gzip.compress(std.bytes.of_str(log9_txt).view_of())
+        std.sys.Fs.write("/srv/fabric/logs/2026-12-28-10.log.gz", gz10)?
+        std.sys.Fs.write("/srv/fabric/logs/2026-12-28-9.log.gz", gz9)?
+        std.sys.write_text("/srv/fabric/logs/2026-12-27-1.log.gz", "not-a-gzip-stream")?
+
+        let h = inspect_boot_history("/srv", 10)
+        assert h.present
+        assert h.total_archives == 4
+        assert h.inspected == 3
+        assert h.sessions[0].filename == "latest.log"
+        assert !h.sessions[0].clean_shutdown
+        assert h.sessions[0].boot_ms == 412
+        assert h.sessions[0].crossplay_ready
+        assert h.sessions[0].resource_pack_ready
+        assert h.sessions[1].filename == "2026-12-28-10.log.gz"
+        assert h.sessions[1].clean_shutdown
+        assert h.sessions[1].boot_ms == 318
+        assert h.sessions[1].players.len() == 1
+        assert h.sessions[1].players[0] == ".SampleAdmin"
+        assert h.sessions[2].filename == "2026-12-28-9.log.gz"
+        assert h.sessions[2].clean_shutdown
+        assert h.sessions[2].boot_ms == 1175
+        assert h.sessions[2].error_count == 1
+        assert h.clean_shutdowns == 2
+        assert h.total_errors == 1
+        assert h.avg_boot_ms == 635
+
+        let txt = format_history(h)
+        assert txt.contains("3/4 log(s)")
+        assert txt.contains(".SampleAdmin")
+
+        let resp = route_http_request("/srv", "GET", "/api/history")
+        assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert resp.contains("\"2026-12-28-10.log.gz\"")
+        assert resp.contains("\".SampleAdmin\"")
+    }
+}
+
+priv fn push_nbt_tag_header(mut b: std.bytes.Bytes, tag: u8, name: str) {
+    b.push_byte(tag)
+    b.push_u16_be(name.len().to_u16())
+    b.push_str(name)
+}
+
+test "decode gzipped minecraft level.dat nbt and realm roster in memfs" {
+    let nbt = std.bytes.Bytes.new()
+    push_nbt_tag_header(mut nbt, 10u8, "")
+    push_nbt_tag_header(mut nbt, 10u8, "Data")
+    push_nbt_tag_header(mut nbt, 8u8, "LevelName")
+    nbt.push_u16_be(5u16)
+    nbt.push_str("world")
+    push_nbt_tag_header(mut nbt, 3u8, "DataVersion")
+    nbt.push_u32_be(5141u32)
+    push_nbt_tag_header(mut nbt, 3u8, "GameType")
+    nbt.push_u32_be(0u32)
+    push_nbt_tag_header(mut nbt, 4u8, "Time")
+    nbt.push_u64_be(943319u64)
+    push_nbt_tag_header(mut nbt, 4u8, "RandomSeed")
+    nbt.push_u64_be(1234567890123456789u64)
+    push_nbt_tag_header(mut nbt, 1u8, "WasModded")
+    nbt.push_byte(1u8)
+    push_nbt_tag_header(mut nbt, 1u8, "allowCommands")
+    nbt.push_byte(0u8)
+    push_nbt_tag_header(mut nbt, 10u8, "Version")
+    push_nbt_tag_header(mut nbt, 8u8, "Name")
+    nbt.push_u16_be(6u16)
+    nbt.push_str("26.4.1")
+    nbt.push_byte(0u8)
+    push_nbt_tag_header(mut nbt, 10u8, "spawn")
+    push_nbt_tag_header(mut nbt, 8u8, "dimension")
+    nbt.push_u16_be(19u16)
+    nbt.push_str("minecraft:overworld")
+    push_nbt_tag_header(mut nbt, 11u8, "pos")
+    nbt.push_u32_be(3u32)
+    nbt.push_u32_be(918u32)
+    nbt.push_u32_be(86u32)
+    // -685 in two's complement u32
+    nbt.push_u32_be(4294966611u32)
+    nbt.push_byte(0u8)
+    nbt.push_byte(0u8)
+    nbt.push_byte(0u8)
+
+    let .Some(lv) = parse_level_dat_nbt(nbt.view_of()) else { assert false }
+    assert lv.present
+    assert lv.level_name == "world"
+    assert lv.version_name == "26.4.1"
+    assert lv.data_version == 5141
+    assert lv.game_type == "Survival"
+    assert lv.world_ticks == 943319
+    assert lv.in_game_days == 39
+    assert lv.was_modded
+    assert !lv.allow_commands
+    assert lv.has_spawn
+    assert lv.spawn_dimension == "minecraft:overworld"
+    assert lv.spawn_x == 918
+    assert lv.spawn_y == 86
+    assert lv.spawn_z == -685
+    assert parse_level_dat_nbt(nbt.view_of()[0..12]) == .None
+
+    let opts = parse_cli_args(["realm", "--json"], .None)?
+    assert opts.cmd == .Realm
+    assert opts.json_out
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/fabric/world")?
+        let gz = std.compress.gzip.compress(nbt.view_of())
+        std.sys.Fs.write("/srv/fabric/world/level.dat", gz)?
+        std.sys.write_text("/srv/fabric/world/infinity-built-in-lobbies.json", "{\"version\":1,\"lobbies\":[\"main\",\"survival\"]}")?
+        std.sys.write_text("/srv/fabric/world/infinity-built-in-maps.json", "{\"version\":3,\"installing\":[],\"maps\":[\"parkour\",\"dropper\"]}")?
+        std.sys.write_text("/srv/fabric/world/infinity-agents.json", "{\"format\":1,\"agents\":{\"agent-uuid-1\":{\"owner\":\"owner-uuid-1\",\"mode\":\"FOLLOW\",\"profile\":\"ULTIMATE_FINALS\",\"dimension\":\"minecraft:overworld\"},\"agent-uuid-2\":{\"owner\":\"owner-uuid-1\",\"mode\":\"FOLLOW\",\"profile\":\"ULTIMATE_FINALS\",\"dimension\":\"minecraft:overworld\"}}}")?
+        std.sys.write_text("/srv/fabric/ops.json", "[{\"uuid\":\"op-uuid-1\",\"name\":\".SampleAdmin\",\"level\":4,\"bypassesPlayerLimit\":false}]")?
+        std.sys.write_text("/srv/fabric/whitelist.json", "[]")?
+        std.sys.write_text("/srv/fabric/banned-players.json", "[{\"uuid\":\"ban-uuid-1\",\"name\":\"Troll\"}]")?
+        std.sys.write_text("/srv/fabric/banned-ips.json", "[{\"ip\":\"198.51.100.99\"}]")?
+
+        let realm = inspect_realm("/srv")
+        assert realm.level.present
+        assert realm.level.version_name == "26.4.1"
+        assert realm.lobbies.len() == 2
+        assert realm.maps.len() == 2
+        assert realm.agents.present
+        assert realm.agents.total == 2
+        assert realm.agents.profiles[0].label == "ULTIMATE_FINALS"
+        assert realm.agents.profiles[0].count == 2
+        assert realm.roster.ops.len() == 1
+        assert realm.roster.ops[0].name == ".SampleAdmin"
+        assert realm.roster.ops[0].level == 4
+        assert realm.roster.whitelist_count == 0
+        assert realm.roster.banned_player_count == 1
+        assert realm.roster.banned_ip_count == 1
+
+        let txt = format_realm(realm)
+        let resp = route_http_request("/srv", "GET", "/api/realm")
+        assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert resp.contains("\"ULTIMATE_FINALS\"")
+        assert resp.contains("\".SampleAdmin\"")
+
+        assert !resp.contains("1234567890123456789")
+        assert !txt.contains("1234567890123456789")
+        assert !resp.contains("agent-uuid-1")
+        assert !resp.contains("owner-uuid-1")
+        assert !resp.contains("op-uuid-1")
+        assert !resp.contains("ban-uuid-1")
+        assert !resp.contains("198.51.100.99")
+        assert !txt.contains("198.51.100.99")
+    }
+}
+
+priv fn build_synthetic_zip(names: Vec<str>) -> Vec<u8> {
+    let zip = std.bytes.Bytes.new()
+    let cd = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < names.len() {
+        let name = names[i].clone()
+        let local_off = zip.len().to_u32()
+        // Local file header (30 bytes + name)
+        zip.push_u32_le(67324752u32)
+        zip.push_u16_le(20u16)
+        zip.push_u16_le(0u16)
+        zip.push_u16_le(0u16)
+        zip.push_u16_le(0u16)
+        zip.push_u16_le(0u16)
+        zip.push_u32_le(0u32)
+        zip.push_u32_le(3u32)
+        zip.push_u32_le(3u32)
+        zip.push_u16_le(name.len().to_u16())
+        zip.push_u16_le(0u16)
+        zip.push_str(name)
+        zip.push_str("abc")
+
+        // Central directory header (46 bytes + name)
+        cd.push_u32_le(33639248u32)
+        cd.push_u16_le(20u16)
+        cd.push_u16_le(20u16)
+        cd.push_u16_le(0u16)
+        cd.push_u16_le(0u16)
+        cd.push_u16_le(0u16)
+        cd.push_u16_le(0u16)
+        cd.push_u32_le(0u32)
+        cd.push_u32_le(3u32)
+        cd.push_u32_le(3u32)
+        cd.push_u16_le(name.len().to_u16())
+        cd.push_u16_le(0u16)
+        cd.push_u16_le(0u16)
+        cd.push_u16_le(0u16)
+        cd.push_u16_le(0u16)
+        cd.push_u32_le(0u32)
+        cd.push_u32_le(local_off)
+        cd.push_str(name)
+        i += 1
+    }
+    let cd_offset = zip.len().to_u32()
+    let cd_size = cd.len().to_u32()
+    zip.push_bytes(cd.view_of())
+    // EOCD (22 bytes)
+    zip.push_u32_le(101010256u32)
+    zip.push_u16_le(0u16)
+    zip.push_u16_le(0u16)
+    zip.push_u16_le(names.len().to_u16())
+    zip.push_u16_le(names.len().to_u16())
+    zip.push_u32_le(cd_size)
+    zip.push_u32_le(cd_offset)
+    zip.push_u16_le(0u16)
+    std.bytes.Bytes.into_vec(move zip)
+}
+
+test "verify world backup zip central directory via pread in memfs" {
+    let opts = parse_cli_args(["backup-check", "--json"], .None)?
+    assert opts.cmd == .BackupCheck
+    assert opts.json_out
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/backups")?
+        let good_names: Vec<str> = [
+            "world/level.dat",
+            "world/region/r.0.0.mca",
+            "world/infinity-minigame-records.json",
+            "world/infinity-agents.json",
+            "world/infinity-built-in-lobbies.json",
+            "world/infinity-built-in-maps.json",
+        ]
+        std.sys.Fs.write("/srv/backups/Infinity-World-2026-12-30.zip", build_synthetic_zip(good_names))?
+
+        let ok_chk = verify_latest_backup("/srv")
+        assert ok_chk.present
+        assert ok_chk.ok
+        assert ok_chk.entry_count == 6
+        assert ok_chk.mca_count == 1
+        assert ok_chk.has_level_dat
+        assert ok_chk.has_leaderboards
+        assert ok_chk.has_agents
+        assert ok_chk.has_lobbies
+        assert ok_chk.has_maps
+        assert ok_chk.unsafe_entries == 0
+        assert ok_chk.bytes_inspected > 0
+
+        let fmt = format_backup_check(ok_chk)
+        assert fmt.contains("Backup ZIP Integrity Check: OK")
+        assert fmt.contains("6 entries, 1 .mca")
+
+        let resp = route_http_request("/srv", "GET", "/api/backup-check")
+        assert resp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert resp.contains("\"ok\": true")
+
+        let unsafe_names: Vec<str> = ["world/level.dat", "world/region/r.0.0.mca", "../escape.txt"]
+        std.sys.Fs.write("/srv/backups/Infinity-World-2026-12-30.zip", build_synthetic_zip(unsafe_names))?
+        let bad_chk = verify_latest_backup("/srv")
+        assert bad_chk.present
+        assert !bad_chk.ok
+        assert bad_chk.unsafe_entries == 1
+
+        std.sys.write_text("/srv/backups/Infinity-World-2026-12-30.zip", "PK\x03\x04corrupt")?
+        let corrupt_chk = verify_latest_backup("/srv")
+        assert corrupt_chk.present
+        assert !corrupt_chk.ok
+        assert !corrupt_chk.error.is_empty()
+    }
+}
+
+test "audit geyser crossplay sync floodgate key and prometheus metrics in memfs" {
+    let sample_cfg = "bedrock:\n  address: 0.0.0.0\n  port: 19132\n  webrtc-port: 19133\n  transport: both\njava:\n  address: 127.0.0.1\n  port: 25565\n  auth-type: floodgate\n  passthrough-motd: true\n  passthrough-player-counts: true\ngameplay:\n  command-suggestions: true\n  show-coordinates: true\n  force-resource-packs: true\nadvanced:\n  bedrock:\n    port: 9999\n    mtu: 1400\n"
+    let parsed = parse_geyser_config_allowlist(sample_cfg)
+    assert parsed.present
+    assert parsed.bedrock_port == 19132
+    assert parsed.webrtc_port == 19133
+    assert parsed.transport == "both"
+    assert parsed.java_address == "127.0.0.1"
+    assert parsed.java_port == 25565
+    assert parsed.auth_type == "floodgate"
+    assert parsed.force_resource_packs
+    assert parsed.mtu == 1400
+
+    let cp_opts = parse_cli_args(["crossplay", "--json"], .None)?
+    assert cp_opts.cmd == .Crossplay
+    assert cp_opts.json_out
+    let m_opts = parse_cli_args(["metrics"], .None)?
+    assert m_opts.cmd == .Metrics
+
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/srv/geyser/extensions")?
+        std.sys.Fs.make_dir_all("/srv/geyser/packs")?
+        std.sys.Fs.make_dir_all("/srv/fabric/config/floodgate")?
+        std.sys.Fs.make_dir_all("/srv/fabric/crossplay-export")?
+        std.sys.Fs.make_dir_all("/srv/fabric/world/dimensions/convergence/hub/region")?
+        std.sys.Fs.make_dir_all("/srv/backups")?
+
+        std.sys.write_text("/srv/settings.json", "{\"java_port\":25565,\"bedrock_port\":19132}")?
+        std.sys.write_text("/srv/geyser/config.yml", sample_cfg)?
+        std.sys.write_text("/srv/geyser/key.pem", "SECRET-FLOODGATE-KEY-MATERIAL")?
+        std.sys.write_text("/srv/fabric/config/floodgate/key.pem", "SECRET-FLOODGATE-KEY-MATERIAL")?
+        std.sys.write_text("/srv/fabric/crossplay-export/infinity-catalogue.json", "{\"items\":[]}")?
+        std.sys.write_text("/srv/geyser/infinity-catalogue.json", "{\"items\":[]}")?
+        std.sys.write_text("/srv/geyser/extensions/InfinityCreativeBridge.jar", "jar")?
+        std.sys.write_text("/srv/geyser/packs/Infinity_Armor_Crossplay.mcpack", "pack")?
+
+        let cp = inspect_crossplay_sync("/srv")
+        assert cp.ok
+        assert cp.java_port_matches
+        assert cp.bedrock_port_matches
+        assert cp.floodgate_auth_ok
+        assert cp.floodgate_key_synced
+        assert cp.catalogue_synced
+        assert cp.bridge_extension_present
+        assert cp.bedrock_pack_present
+        let cp_json = std.json.encode(cp)
+        let cp_txt = format_crossplay(cp)
+        assert !cp_json.contains("SECRET-FLOODGATE-KEY-MATERIAL")
+        assert !cp_txt.contains("SECRET-FLOODGATE-KEY-MATERIAL")
+
+        std.sys.write_text("/srv/geyser/key.pem", "DIFFERENT-KEY")?
+        let drift = inspect_crossplay_sync("/srv")
+        assert !drift.ok
+        assert !drift.floodgate_key_synced
+
+        std.sys.write_text("/srv/geyser/key.pem", "SECRET-FLOODGATE-KEY-MATERIAL")?
+        std.sys.write_text("/srv/settings.json", "{\"java_port\":0,\"bedrock_port\":0}")?
+        std.sys.write_text("/srv/geyser/config.yml", "bedrock:\n  port: 0\njava:\n  port: 0\n  auth-type: floodgate\n")?
+        std.sys.write_text("/srv/dependencies.lock.json", "{\"minecraft\":\"26.4.1\",\"version\":\"2.13.0-explore.52\",\"downloads\":[],\"bundled\":[]}")?
+        std.sys.write_text("/srv/fabric/world/dimensions/convergence/hub/region/r.0.0.mca", "hub")?
+        let zip_names: Vec<str> = ["world/level.dat", "world/region/r.0.0.mca"]
+        std.sys.Fs.write("/srv/backups/Infinity-World-2026-12-30.zip", build_synthetic_zip(zip_names))?
+
+        let r_cp = route_http_request("/srv", "GET", "/api/crossplay")
+        assert r_cp.starts_with("HTTP/1.1 200 OK\r\n")
+        assert r_cp.contains("\"ok\": true")
+        assert !r_cp.contains("SECRET-FLOODGATE-KEY-MATERIAL")
+
+        let r_metrics = route_http_request("/srv", "GET", "/metrics")
+        assert r_metrics.starts_with("HTTP/1.1 200 OK\r\n")
+        assert r_metrics.contains("text/plain; version=0.0.4; charset=utf-8")
+        assert r_metrics.contains("infinity_doctor_healthy")
+        assert r_metrics.contains("infinity_crossplay_sync_ok 1")
+        assert r_metrics.contains("infinity_floodgate_key_synced 1")
+        assert r_metrics.contains("infinity_world_dimension_bytes{dimension=\"convergence:hub\"}")
+        assert !r_metrics.contains("SECRET-FLOODGATE-KEY-MATERIAL")
+    }
+}

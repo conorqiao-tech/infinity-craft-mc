@@ -1,0 +1,566 @@
+namespace infinity_companion
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CommunityStatus {
+    pub present: bool,
+    pub updated_ms: u64,
+    pub tick_us: u64,
+    pub online_players: Vec<str>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct PackInventory {
+    pub polymer_pack_bytes: u64,
+    pub bedrock_pack_bytes: u64,
+    pub mod_count: u64,
+    pub mods: Vec<str>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CatalogueItem {
+    pub path: str,
+    pub name: str,
+    pub base: str,
+    pub category: str,
+    pub slot: str,
+    pub protection: u64,
+    pub max_stack_size: u64,
+    pub max_damage: u64,
+    pub handheld: bool,
+    pub native_appearance: bool,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CategoryCount {
+    pub category: str,
+    pub count: u64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CustomBlock {
+    pub host_block: str,
+    pub state_key: str,
+    pub name: str,
+    pub display_name: str,
+    pub light_emission: u64,
+    pub texture: str,
+    pub render_method: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct DimensionInfo {
+    pub id: str,
+    pub namespace_name: str,
+    pub name: str,
+    pub bytes: u64,
+    pub region_files: u64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct WorldSummary {
+    pub present: bool,
+    pub total_dimension_bytes: u64,
+    pub dimensions: Vec<DimensionInfo>,
+    pub crash_report_count: u64,
+    pub latest_crash_report: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CatalogueReport {
+    pub present: bool,
+    pub minecraft: str,
+    pub format_version: u64,
+    pub total: u64,
+    pub categories: Vec<CategoryCount>,
+    pub items: Vec<CatalogueItem>,
+    pub block_total: u64,
+    pub blocks: Vec<CustomBlock>,
+}
+
+pub const MAX_COMMUNITY_BYTES: u64 = 65536
+pub const MAX_CATALOGUE_BYTES: u64 = 2097152
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    try {
+        std.text.from_utf8_slice(out.view_of())?
+    } catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+pub fn empty_community_status() -> CommunityStatus {
+    CommunityStatus {
+        present: false,
+        updated_ms: 0,
+        tick_us: 0,
+        online_players: [],
+    }
+}
+
+pub fn empty_catalogue_report() -> CatalogueReport {
+    CatalogueReport {
+        present: false,
+        minecraft: "",
+        format_version: 0,
+        total: 0,
+        categories: [],
+        items: [],
+        block_total: 0,
+        blocks: [],
+    }
+}
+
+pub fn parse_community_status(text: str) -> CommunityStatus fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let updated_ms = cur.u64_or("updated", 0)?
+    let tick_ms = cur.f64_or("tick_ms", 0.0)?
+    let tick_us: u64 = if tick_ms <= 0.0 {
+        0
+    } else {
+        (tick_ms * 1000.0 + 0.5).to_u64()
+    }
+    let online_players: Vec<str> = []
+    if cur.opt_field("players")? is .Some(arr) {
+        let players_cur: std.json.Cursor = arr
+        loop {
+            let .Some(elem) = players_cur.next_elem()? else { break }
+            let as_plain: Option<str> = try {
+                .Some(elem.as_str()?)
+            } catch {
+                std.json.Bad { .. } => .None
+            }
+            let maybe_name: Option<str> = match as_plain {
+                .Some(n) => .Some(n)
+                .None => try {
+                    elem.opt_str("name")?
+                } catch {
+                    std.json.Bad { .. } => .None
+                }
+            }
+            if maybe_name is .Some(name) && !name.is_empty() {
+                online_players.push(name)
+            }
+        }
+    }
+    CommunityStatus {
+        present: true,
+        updated_ms: updated_ms,
+        tick_us: tick_us,
+        online_players: online_players,
+    }
+}
+
+pub fn inspect_community_status(root: str) -> CommunityStatus needs { std.sys.Fs } {
+    let path = std.path.join(root, "fabric/community-status.json")
+    try {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_COMMUNITY_BYTES)?
+        let text = std.text.from_utf8_slice(data.view_of())?
+        parse_community_status(text)?
+    } catch {
+        std.sys.IoError { .. } => empty_community_status()
+        std.Malformed { .. } => empty_community_status()
+        std.json.Bad { .. } => empty_community_status()
+    }
+}
+
+priv fn regular_file_size(path: str) -> u64 needs { std.sys.Fs } {
+    let st = try {
+        std.sys.Fs.lstat(path)?
+    } catch {
+        std.sys.IoError { .. } => { return 0 }
+    }
+    if st.kind == .File { st.len } else { 0 }
+}
+
+pub fn inspect_packs_and_mods(root: str) -> PackInventory needs { std.sys.Fs } {
+    let polymer_pack_bytes = regular_file_size(std.path.join(root, "fabric/polymer/resource_pack.zip"))
+    let bedrock_pack_bytes = regular_file_size(std.path.join(root, "geyser/packs/Infinity_Armor_Crossplay.mcpack"))
+    let mods_dir = std.path.join(root, "fabric/mods")
+    let mods: Vec<str> = []
+    let maybe_entries: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(mods_dir)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if maybe_entries is .Some(entries) {
+        let i: u64 = 0
+        while i < entries.len() {
+            let entry = entries[i].clone()
+            if entry.kind == .File && entry.name.ends_with(".jar") {
+                mods.push(entry.name)
+            }
+            i += 1
+        }
+    }
+    mods.sort()
+    PackInventory {
+        polymer_pack_bytes: polymer_pack_bytes,
+        bedrock_pack_bytes: bedrock_pack_bytes,
+        mod_count: mods.len(),
+        mods: mods,
+    }
+}
+
+pub fn parse_catalogue(text: str) -> CatalogueReport fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let minecraft = cur.str_or("minecraft", "unknown")?
+    let format_version = cur.u64_or("format_version", 1)?
+    let items: Vec<CatalogueItem> = []
+    let cat_map: Map<str, u64> = Map.new()
+
+    if cur.opt_field("items")? is .Some(arr) {
+        let items_cur: std.json.Cursor = arr
+        loop {
+            let .Some(elem) = items_cur.next_elem()? else { break }
+            let path = elem.str_or("path", "")?
+            let name = elem.str_or("name", path)?
+            let base = elem.str_or("base", "")?
+            let category = elem.str_or("category", "misc")?
+            let slot = elem.str_or("slot", "")?
+            let protection = elem.u64_or("protection", 0)?
+            let max_stack_size = elem.u64_or("max_stack_size", 1)?
+            let max_damage = elem.u64_or("max_damage", 0)?
+            let handheld = elem.bool_or("handheld", false)?
+            let native_appearance = elem.bool_or("native_appearance", false)?
+            let prev = cat_map.lookup(category) ?? 0
+            cat_map.insert(category.clone(), prev + 1)
+            items.push(CatalogueItem {
+                path: path,
+                name: name,
+                base: base,
+                category: category,
+                slot: slot,
+                protection: protection,
+                max_stack_size: max_stack_size,
+                max_damage: max_damage,
+                handheld: handheld,
+                native_appearance: native_appearance,
+            })
+        }
+    }
+
+    let categories: Vec<CategoryCount> = []
+    cat_map.for_each { cat, cnt =>
+        categories.push(CategoryCount {
+            category: cat.clone(),
+            count: cnt,
+        })
+    }
+
+    CatalogueReport {
+        present: true,
+        minecraft: minecraft,
+        format_version: format_version,
+        total: items.len(),
+        categories: categories,
+        items: items,
+        block_total: 0,
+        blocks: [],
+    }
+}
+
+priv fn decode_raw_json_key(raw: [u8]) -> str {
+    let text = try {
+        std.text.from_utf8_slice(raw)?
+    } catch {
+        std.Malformed { .. } => { return "unknown" }
+    }
+    text.replace("\\u003d", "=")
+}
+
+priv fn compare_block_asc(a: CustomBlock, b: CustomBlock) -> Ordering {
+    if a.display_name < b.display_name {
+        .Less
+    } else if a.display_name > b.display_name {
+        .Greater
+    } else if a.name < b.name {
+        .Less
+    } else if a.name > b.name {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn parse_blocks(text: str) -> Vec<CustomBlock> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let out: Vec<CustomBlock> = []
+    if cur.opt_field("blocks")? is .Some(b_obj) {
+        let blocks_cur: std.json.Cursor = b_obj
+        loop {
+            let .Some(bf) = blocks_cur.next_field()? else { break }
+            let host_block = decode_raw_json_key(bf.key_raw)
+            let bval: std.json.Cursor = bf.value
+            if bval.opt_field("state_overrides")? is .Some(so_obj) {
+                let states_cur: std.json.Cursor = so_obj
+                loop {
+                    let .Some(sf) = states_cur.next_field()? else { break }
+                    let state_key = decode_raw_json_key(sf.key_raw)
+                    let sval: std.json.Cursor = sf.value
+                    let name = sval.str_or("name", "")?
+                    let display_name = sval.str_or("display_name", name)?
+                    let light_emission = sval.u64_or("light_emission", 0)?
+                    let texture: str = ""
+                    let render_method: str = ""
+                    if sval.opt_field("material_instances")? is .Some(mi_obj) {
+                        if mi_obj.opt_field("*")? is .Some(star_obj) {
+                            texture = star_obj.str_or("texture", "")?
+                            render_method = star_obj.str_or("render_method", "")?
+                        }
+                    }
+                    out.push(CustomBlock {
+                        host_block: host_block.clone(),
+                        state_key: state_key,
+                        name: name,
+                        display_name: display_name,
+                        light_emission: light_emission,
+                        texture: texture,
+                        render_method: render_method,
+                    })
+                }
+            }
+        }
+    }
+    out.sort_by { a, b => compare_block_asc(a, b) }
+    out
+}
+
+priv fn try_read_blocks(path: str) -> Option<Vec<CustomBlock>> needs { std.sys.Fs } {
+    let parsed = try {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_CATALOGUE_BYTES)?
+        let text = std.text.from_utf8_slice(data.view_of())?
+        parse_blocks(text)?
+    } catch {
+        std.sys.IoError { .. } => { return .None }
+        std.Malformed { .. } => { return .None }
+        std.json.Bad { .. } => { return .None }
+    }
+    .Some(parsed)
+}
+
+priv fn try_read_catalogue(path: str) -> Option<CatalogueReport> needs { std.sys.Fs } {
+    let parsed = try {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_CATALOGUE_BYTES)?
+        let text = std.text.from_utf8_slice(data.view_of())?
+        parse_catalogue(text)?
+    } catch {
+        std.sys.IoError { .. } => { return .None }
+        std.Malformed { .. } => { return .None }
+        std.json.Bad { .. } => { return .None }
+    }
+    .Some(parsed)
+}
+
+pub fn inspect_catalogue(root: str) -> CatalogueReport needs { std.sys.Fs } {
+    let primary = std.path.join(root, "geyser/infinity-catalogue.json")
+    let base: CatalogueReport = if try_read_catalogue(primary) is .Some(report) {
+        report
+    } else {
+        let fallback = std.path.join(root, "fabric/crossplay-export/infinity-catalogue.json")
+        if try_read_catalogue(fallback) is .Some(report) {
+            report
+        } else {
+            empty_catalogue_report()
+        }
+    }
+    let blocks_primary = std.path.join(root, "fabric/crossplay-export/infinity-blocks.json")
+    let blocks: Vec<CustomBlock> = if try_read_blocks(blocks_primary) is .Some(b) {
+        b
+    } else {
+        let blocks_fallback = std.path.join(root, "geyser/custom_mappings/infinity-blocks.json")
+        try_read_blocks(blocks_fallback) ?? []
+    }
+    let block_total = blocks.len()
+    CatalogueReport {
+        present: base.present || block_total > 0,
+        minecraft: base.minecraft,
+        format_version: base.format_version,
+        total: base.total,
+        categories: base.categories,
+        items: base.items,
+        block_total: block_total,
+        blocks: blocks,
+    }
+}
+
+pub fn filter_blocks(report: CatalogueReport, query: str) -> Vec<CustomBlock> {
+    let q = ascii_lower(query.trim())
+    let out: Vec<CustomBlock> = []
+    let i: u64 = 0
+    while i < report.blocks.len() {
+        let blk = report.blocks[i].clone()
+        let q_ok = q.is_empty() ||
+            ascii_lower(blk.display_name).contains(q) ||
+            ascii_lower(blk.name).contains(q) ||
+            ascii_lower(blk.state_key).contains(q) ||
+            ascii_lower(blk.texture).contains(q) ||
+            ascii_lower(blk.host_block).contains(q)
+        if q_ok {
+            out.push(move blk)
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn compare_dim_desc(a: DimensionInfo, b: DimensionInfo) -> Ordering {
+    if a.bytes > b.bytes {
+        .Less
+    } else if a.bytes < b.bytes {
+        .Greater
+    } else if a.id < b.id {
+        .Less
+    } else if a.id > b.id {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn dir_stats_bounded(path: str, depth: u64) -> (u64, u64) needs { std.sys.Fs } {
+    if depth == 0 {
+        return (0, 0)
+    }
+    let entries = try {
+        std.sys.Fs.list(path)?
+    } catch {
+        std.sys.IoError { .. } => { return (0, 0) }
+    }
+    let total_bytes: u64 = 0
+    let region_files: u64 = 0
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i].clone()
+        let full = std.path.join(path, entry.name)
+        if entry.kind == .File {
+            let st_len: u64 = try {
+                let st = std.sys.Fs.lstat(full)?
+                if st.kind == .File { st.len } else { 0 }
+            } catch {
+                std.sys.IoError { .. } => 0
+            }
+            total_bytes += st_len
+            if entry.name.ends_with(".mca") {
+                region_files += 1
+            }
+        } else if entry.kind == .Dir {
+            let (sub_bytes, sub_mca) = dir_stats_bounded(full, depth - 1)
+            total_bytes += sub_bytes
+            region_files += sub_mca
+        }
+        i += 1
+    }
+    (total_bytes, region_files)
+}
+
+pub fn inspect_worlds(root: str) -> WorldSummary needs { std.sys.Fs } {
+    let dims_root = std.path.join(root, "fabric/world/dimensions")
+    let dimensions: Vec<DimensionInfo> = []
+    let total_dimension_bytes: u64 = 0
+    let maybe_ns: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(dims_root)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if maybe_ns is .Some(ns_entries) {
+        let i: u64 = 0
+        while i < ns_entries.len() {
+            let ns_entry = ns_entries[i].clone()
+            if ns_entry.kind == .Dir {
+                let ns_path = std.path.join(dims_root, ns_entry.name)
+                let maybe_dims: Option<Vec<std.sys.DirEntry>> = try {
+                    .Some(std.sys.Fs.list(ns_path)?)
+                } catch {
+                    std.sys.IoError { .. } => .None
+                }
+                if maybe_dims is .Some(dim_entries) {
+                    let j: u64 = 0
+                    while j < dim_entries.len() {
+                        let dim_entry = dim_entries[j].clone()
+                        if dim_entry.kind == .Dir {
+                            let dim_path = std.path.join(ns_path, dim_entry.name)
+                            let (dim_bytes, region_files) = dir_stats_bounded(dim_path, 3)
+                            total_dimension_bytes += dim_bytes
+                            dimensions.push(DimensionInfo {
+                                id: "${ns_entry.name}:${dim_entry.name}",
+                                namespace_name: ns_entry.name.clone(),
+                                name: dim_entry.name,
+                                bytes: dim_bytes,
+                                region_files: region_files,
+                            })
+                        }
+                        j += 1
+                    }
+                }
+            }
+            i += 1
+        }
+    }
+    dimensions.sort_by { a, b => compare_dim_desc(a, b) }
+
+    let crash_dir = std.path.join(root, "fabric/crash-reports")
+    let crash_report_count: u64 = 0
+    let latest_crash_report: str = ""
+    let maybe_crashes: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(crash_dir)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if maybe_crashes is .Some(crashes) {
+        let k: u64 = 0
+        while k < crashes.len() {
+            let entry = crashes[k].clone()
+            if entry.kind == .File && entry.name.ends_with(".txt") {
+                crash_report_count += 1
+                if latest_crash_report.is_empty() || entry.name > latest_crash_report {
+                    latest_crash_report = entry.name
+                }
+            }
+            k += 1
+        }
+    }
+
+    WorldSummary {
+        present: dimensions.len() > 0 || crash_report_count > 0,
+        total_dimension_bytes: total_dimension_bytes,
+        dimensions: dimensions,
+        crash_report_count: crash_report_count,
+        latest_crash_report: latest_crash_report,
+    }
+}
+
+pub fn filter_catalogue(report: CatalogueReport, query: str, category: str) -> Vec<CatalogueItem> {
+    let q = ascii_lower(query.trim())
+    let cat = ascii_lower(category.trim())
+    let out: Vec<CatalogueItem> = []
+    let i: u64 = 0
+    while i < report.items.len() {
+        let item = report.items[i].clone()
+        let cat_ok = cat.is_empty() || ascii_lower(item.category) == cat
+        let q_ok = q.is_empty() ||
+            ascii_lower(item.name).contains(q) ||
+            ascii_lower(item.path).contains(q) ||
+            ascii_lower(item.base).contains(q) ||
+            ascii_lower(item.slot).contains(q) ||
+            ascii_lower(item.category).contains(q)
+        if cat_ok && q_ok {
+            out.push(move item)
+        }
+        i += 1
+    }
+    out
+}

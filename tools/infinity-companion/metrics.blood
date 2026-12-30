@@ -1,0 +1,121 @@
+namespace infinity_companion
+
+priv fn escape_prom_label(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 92u8 {
+            out.push("\\\\")
+        } else if b == 34u8 {
+            out.push("\\\"")
+        } else if b == 10u8 {
+            out.push("\\n")
+        } else {
+            out.push(s[i..i + 1].clone())
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn b01(v: bool) -> u64 {
+    if v { 1 } else { 0 }
+}
+
+priv fn push_metric_u64(mut out: str, name: str, help: str, value: u64) {
+    out.push("# HELP $name $help\n")
+    out.push("# TYPE $name gauge\n")
+    out.push("$name $value\n")
+}
+
+priv fn push_metric_i64(mut out: str, name: str, help: str, value: i64) {
+    out.push("# HELP $name $help\n")
+    out.push("# TYPE $name gauge\n")
+    out.push("$name $value\n")
+}
+
+pub fn render_prometheus_metrics(
+    snap: SnapshotPayload,
+    history: BootHistoryReport,
+    crashes: CrashReportList,
+) -> str {
+    let out = ""
+    push_metric_u64(mut out, "infinity_launcher_alive", "1 if the verified launcher process is running", b01(snap.status.launcher_alive))
+    push_metric_u64(mut out, "infinity_java_reachable", "1 if localhost Java TCP Server List Ping succeeded", b01(snap.probe.java.reachable))
+    push_metric_u64(mut out, "infinity_java_latency_ms", "Java TCP status probe latency in milliseconds", snap.probe.java.latency_ms)
+    push_metric_u64(mut out, "infinity_java_players_online", "Online Java players reported by status ping", snap.probe.java.online_players)
+    push_metric_u64(mut out, "infinity_java_players_max", "Maximum Java player slots reported by status ping", snap.probe.java.max_players)
+
+    push_metric_u64(mut out, "infinity_bedrock_reachable", "1 if localhost Bedrock UDP RakNet Ping succeeded", b01(snap.probe.bedrock.reachable))
+    push_metric_u64(mut out, "infinity_bedrock_latency_ms", "Bedrock UDP RakNet probe latency in milliseconds", snap.probe.bedrock.latency_ms)
+    push_metric_u64(mut out, "infinity_bedrock_players_online", "Online Bedrock players reported by RakNet pong", snap.probe.bedrock.online_players)
+    push_metric_u64(mut out, "infinity_bedrock_players_max", "Maximum Bedrock player slots reported by RakNet pong", snap.probe.bedrock.max_players)
+
+    push_metric_u64(mut out, "infinity_server_tick_microseconds", "Latest server tick time in microseconds", snap.status.community.tick_us)
+    push_metric_u64(mut out, "infinity_log_errors", "Errors detected in latest.log excluding known Polymer stub warnings", snap.status.log.error_count)
+    push_metric_u64(mut out, "infinity_log_warns", "Warnings detected in latest.log excluding known Polymer stub warnings", snap.status.log.warn_count)
+    push_metric_u64(mut out, "infinity_log_polymer_stub_warns", "Known Polymer ArgumentNodeStub warnings in latest.log", snap.status.log.known_polymer_warn_count)
+
+    push_metric_u64(mut out, "infinity_doctor_healthy", "1 if all doctor health checks passed", b01(snap.doctor.healthy))
+    push_metric_u64(mut out, "infinity_doctor_checks_passed", "Number of doctor health checks passing", snap.doctor.passed)
+    push_metric_u64(mut out, "infinity_doctor_checks_failed", "Number of doctor health checks failing", snap.doctor.failed)
+
+    push_metric_u64(mut out, "infinity_backups_count", "Total backup ZIP archives", snap.status.backups.count)
+    push_metric_u64(mut out, "infinity_backups_world_count", "Total Infinity-World backup ZIP archives", snap.status.backups.world_count)
+    push_metric_u64(mut out, "infinity_backups_total_bytes", "Total bytes stored across backup ZIP archives", snap.status.backups.total_bytes)
+
+    push_metric_u64(mut out, "infinity_latest_backup_zip_ok", "1 if latest backup ZIP central directory check passed", b01(snap.backup_check.ok))
+    push_metric_u64(mut out, "infinity_latest_backup_entries", "Entry count in latest backup ZIP", snap.backup_check.entry_count)
+    push_metric_u64(mut out, "infinity_latest_backup_mca_files", "Region .mca file count in latest backup ZIP", snap.backup_check.mca_count)
+    push_metric_u64(mut out, "infinity_latest_backup_bytes_inspected", "Bytes read via pread when verifying latest backup ZIP", snap.backup_check.bytes_inspected)
+
+    push_metric_u64(mut out, "infinity_world_dimensions_count", "Number of discovered world dimensions", snap.worlds.dimensions.len())
+    push_metric_u64(mut out, "infinity_world_total_bytes", "Total bytes across all world dimensions", snap.worlds.total_dimension_bytes)
+    if snap.worlds.dimensions.len() > 0 {
+        out.push("# HELP infinity_world_dimension_bytes Storage bytes per world dimension\n")
+        out.push("# TYPE infinity_world_dimension_bytes gauge\n")
+        let i: u64 = 0
+        while i < snap.worlds.dimensions.len() {
+            let dim = snap.worlds.dimensions[i].clone()
+            let label = escape_prom_label(dim.id)
+            out.push("infinity_world_dimension_bytes{dimension=\"$label\"} ${dim.bytes}\n")
+            i += 1
+        }
+        out.push("# HELP infinity_world_dimension_mca_files Region .mca file count per world dimension\n")
+        out.push("# TYPE infinity_world_dimension_mca_files gauge\n")
+        let j: u64 = 0
+        while j < snap.worlds.dimensions.len() {
+            let dim = snap.worlds.dimensions[j].clone()
+            let label = escape_prom_label(dim.id)
+            out.push("infinity_world_dimension_mca_files{dimension=\"$label\"} ${dim.region_files}\n")
+            j += 1
+        }
+    }
+
+    push_metric_i64(mut out, "infinity_world_ticks", "World age in ticks from fabric/world/level.dat", snap.realm.level.world_ticks)
+    push_metric_u64(mut out, "infinity_world_in_game_days", "World age in in-game days from fabric/world/level.dat", snap.realm.level.in_game_days)
+    push_metric_u64(mut out, "infinity_world_agents_total", "Total InfinityCraft helper agents registered", snap.realm.agents.total)
+
+    push_metric_u64(mut out, "infinity_catalogue_items_total", "Total custom crossplay items", snap.catalogue.total)
+    push_metric_u64(mut out, "infinity_catalogue_blocks_total", "Total custom crossplay blocks", snap.catalogue.block_total)
+
+    push_metric_u64(mut out, "infinity_crossplay_sync_ok", "1 if Geyser/Floodgate crossplay sync audit passed", b01(snap.crossplay.ok))
+    push_metric_u64(mut out, "infinity_floodgate_key_synced", "1 if Geyser and Fabric Floodgate keys match", b01(snap.crossplay.floodgate_key_synced))
+    push_metric_u64(mut out, "infinity_catalogue_synced", "1 if Fabric export and Geyser infinity-catalogue.json match", b01(snap.crossplay.catalogue_synced))
+
+    push_metric_u64(mut out, "infinity_boot_history_archives_total", "Total log files including latest.log and rotated .log.gz archives", history.total_archives)
+    push_metric_u64(mut out, "infinity_boot_history_avg_ms", "Average server boot time across inspected logs in milliseconds", history.avg_boot_ms)
+    push_metric_u64(mut out, "infinity_boot_history_clean_shutdowns", "Clean shutdown count across inspected logs", history.clean_shutdowns)
+
+    push_metric_u64(mut out, "infinity_crash_reports_total", "Total historical crash reports under fabric/crash-reports", crashes.total)
+    push_metric_u64(mut out, "infinity_crash_reports_current_mc", "Crash reports matching the current Minecraft version", crashes.crashes_on_current_version)
+    out
+}
+
+pub fn collect_prometheus_metrics(root: str) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let snap = build_snapshot(root)?
+    let history = inspect_boot_history(root, 12)
+    let crashes = inspect_crashes(root)
+    render_prometheus_metrics(snap, history, crashes)
+}

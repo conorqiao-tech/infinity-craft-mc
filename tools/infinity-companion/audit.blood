@@ -1,0 +1,445 @@
+namespace infinity_companion
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AuditFinding {
+    pub key: str,
+    pub value: str,
+    pub status: str,
+    pub note: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ConfigAuditReport {
+    pub present: bool,
+    pub online_mode: bool,
+    pub allow_flight: bool,
+    pub enable_rcon: bool,
+    pub enable_query: bool,
+    pub management_server_enabled: bool,
+    pub sync_chunk_writes: bool,
+    pub view_distance: u64,
+    pub simulation_distance: u64,
+    pub pause_when_empty_seconds: u64,
+    pub spawn_protection: u64,
+    pub findings: Vec<AuditFinding>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CrashReportEntry {
+    pub filename: str,
+    pub bytes: u64,
+    pub time: str,
+    pub minecraft_version: str,
+    pub description: str,
+    pub cause: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct CrashReportList {
+    pub total: u64,
+    pub current_mc_version: str,
+    pub crashes_on_current_version: u64,
+    pub reports: Vec<CrashReportEntry>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct MinigameRecord {
+    pub name: str,
+    pub millis: u64,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct MinigameBoard {
+    pub game: str,
+    pub records: Vec<MinigameRecord>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LeaderboardReport {
+    pub present: bool,
+    pub total_records: u64,
+    pub boards: Vec<MinigameBoard>,
+}
+
+pub const MAX_AUDIT_FILE_BYTES: u64 = 65536
+pub const MAX_CRASH_BYTES: u64 = 262144
+pub const MAX_RECORDS_BYTES: u64 = 262144
+
+pub fn empty_config_audit() -> ConfigAuditReport {
+    ConfigAuditReport {
+        present: false,
+        online_mode: false,
+        allow_flight: false,
+        enable_rcon: false,
+        enable_query: false,
+        management_server_enabled: false,
+        sync_chunk_writes: false,
+        view_distance: 0,
+        simulation_distance: 0,
+        pause_when_empty_seconds: 0,
+        spawn_protection: 0,
+        findings: [],
+    }
+}
+
+pub fn empty_leaderboards() -> LeaderboardReport {
+    LeaderboardReport {
+        present: false,
+        total_records: 0,
+        boards: [],
+    }
+}
+
+priv fn parse_prop_bool(val: str, fallback: bool) -> bool {
+    let lower = ascii_lower(val.trim())
+    if lower == "true" {
+        true
+    } else if lower == "false" {
+        false
+    } else {
+        fallback
+    }
+}
+
+priv fn parse_prop_u64(val: str, fallback: u64) -> u64 {
+    try {
+        std.num.parse_u64(val.trim())?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fallback
+    }
+}
+
+pub fn parse_server_properties_audit(text: str) -> ConfigAuditReport {
+    let online_mode: bool = true
+    let allow_flight: bool = false
+    let enable_rcon: bool = false
+    let enable_query: bool = false
+    let management_server_enabled: bool = false
+    let sync_chunk_writes: bool = true
+    let view_distance: u64 = 10
+    let simulation_distance: u64 = 10
+    let pause_when_empty_seconds: u64 = 0
+    let spawn_protection: u64 = 16
+
+    let lines = text.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let trimmed = lines[i].trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("#") {
+            let maybe_eq: Option<u64> = try {
+                .Some(trimmed.find("=")? )
+            } catch {
+                NotFound { .. } => .None
+            }
+            if maybe_eq is .Some(eq) {
+                let key = trimmed[0..eq].trim()
+                let val = trimmed[eq + 1..trimmed.len()].trim()
+                // Strict allowlist: never read or store secrets/passwords/tokens.
+                if key == "online-mode" {
+                    online_mode = parse_prop_bool(val, online_mode)
+                } else if key == "allow-flight" {
+                    allow_flight = parse_prop_bool(val, allow_flight)
+                } else if key == "enable-rcon" {
+                    enable_rcon = parse_prop_bool(val, enable_rcon)
+                } else if key == "enable-query" {
+                    enable_query = parse_prop_bool(val, enable_query)
+                } else if key == "management-server-enabled" {
+                    management_server_enabled = parse_prop_bool(val, management_server_enabled)
+                } else if key == "sync-chunk-writes" {
+                    sync_chunk_writes = parse_prop_bool(val, sync_chunk_writes)
+                } else if key == "view-distance" {
+                    view_distance = parse_prop_u64(val, view_distance)
+                } else if key == "simulation-distance" {
+                    simulation_distance = parse_prop_u64(val, simulation_distance)
+                } else if key == "pause-when-empty-seconds" {
+                    pause_when_empty_seconds = parse_prop_u64(val, pause_when_empty_seconds)
+                } else if key == "spawn-protection" {
+                    spawn_protection = parse_prop_u64(val, spawn_protection)
+                }
+            }
+        }
+        i += 1
+    }
+
+    let findings: Vec<AuditFinding> = []
+    findings.push(AuditFinding {
+        key: "online-mode",
+        value: "$online_mode",
+        status: if online_mode { "ok" } else { "warn" },
+        note: if online_mode { "Mojang authentication enforced" } else { "Offline mode disables player authentication" },
+    })
+    findings.push(AuditFinding {
+        key: "enable-rcon",
+        value: "$enable_rcon",
+        status: if !enable_rcon { "ok" } else { "warn" },
+        note: if !enable_rcon { "Remote RCON port disabled" } else { "RCON remote console surface enabled" },
+    })
+    findings.push(AuditFinding {
+        key: "enable-query",
+        value: "$enable_query",
+        status: if !enable_query { "ok" } else { "info" },
+        note: if !enable_query { "GameSpy query listener disabled" } else { "GameSpy query listener enabled" },
+    })
+    findings.push(AuditFinding {
+        key: "management-server-enabled",
+        value: "$management_server_enabled",
+        status: if !management_server_enabled { "ok" } else { "warn" },
+        note: if !management_server_enabled { "Built-in management server disabled" } else { "Built-in management server enabled" },
+    })
+    findings.push(AuditFinding {
+        key: "allow-flight",
+        value: "$allow_flight",
+        status: if allow_flight { "ok" } else { "warn" },
+        note: if allow_flight { "Allows Convergence Wings / Elytra crossplay flight" } else { "May kick crossplay players gliding with Wings" },
+    })
+    findings.push(AuditFinding {
+        key: "sync-chunk-writes",
+        value: "$sync_chunk_writes",
+        status: if sync_chunk_writes { "ok" } else { "info" },
+        note: if sync_chunk_writes { "Synchronous chunk writes protect world durability" } else { "Async chunk writes trade durability for speed" },
+    })
+    findings.push(AuditFinding {
+        key: "view-distance",
+        value: "$view_distance",
+        status: if view_distance <= 12 { "ok" } else { "info" },
+        note: if view_distance <= 12 { "Balanced chunk streaming radius" } else { "High view distance increases memory/bandwidth" },
+    })
+    findings.push(AuditFinding {
+        key: "simulation-distance",
+        value: "$simulation_distance",
+        status: if simulation_distance <= 10 { "ok" } else { "info" },
+        note: if simulation_distance <= 10 { "Balanced tick simulation radius" } else { "High simulation distance raises tick load" },
+    })
+    findings.push(AuditFinding {
+        key: "pause-when-empty-seconds",
+        value: "$pause_when_empty_seconds",
+        status: if pause_when_empty_seconds > 0 { "ok" } else { "info" },
+        note: if pause_when_empty_seconds > 0 { "Idle CPU pause active after empty timeout" } else { "Server ticks continuously when empty" },
+    })
+    findings.push(AuditFinding {
+        key: "spawn-protection",
+        value: "$spawn_protection",
+        status: "info",
+        note: "Non-op block protection radius: $spawn_protection blocks",
+    })
+
+    ConfigAuditReport {
+        present: true,
+        online_mode: online_mode,
+        allow_flight: allow_flight,
+        enable_rcon: enable_rcon,
+        enable_query: enable_query,
+        management_server_enabled: management_server_enabled,
+        sync_chunk_writes: sync_chunk_writes,
+        view_distance: view_distance,
+        simulation_distance: simulation_distance,
+        pause_when_empty_seconds: pause_when_empty_seconds,
+        spawn_protection: spawn_protection,
+        findings: findings,
+    }
+}
+
+pub fn inspect_config_audit(root: str) -> ConfigAuditReport needs { std.sys.Fs } {
+    let path = std.path.join(root, "fabric/server.properties")
+    try {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_AUDIT_FILE_BYTES)?
+        let text = std.text.from_utf8_slice(data.view_of())?
+        parse_server_properties_audit(text)
+    } catch {
+        std.sys.IoError { .. } => empty_config_audit()
+        std.Malformed { .. } => empty_config_audit()
+    }
+}
+
+priv fn extract_prefixed(line: str, prefix: str) -> Option<str> {
+    if line.starts_with(prefix) {
+        .Some(line[prefix.len()..line.len()].trim())
+    } else {
+        .None
+    }
+}
+
+pub fn parse_crash_report(filename: str, bytes: u64, text: str) -> CrashReportEntry {
+    let lines = text.lines()
+    let time: str = ""
+    let minecraft_version: str = ""
+    let description: str = ""
+    let cause: str = ""
+    let after_desc: bool = false
+
+    let i: u64 = 0
+    while i < lines.len() {
+        let raw_line = lines[i].clone()
+        let trimmed = raw_line.trim()
+        if time.is_empty() {
+            if extract_prefixed(trimmed, "Time: ") is .Some(v) {
+                time = v
+            }
+        }
+        if description.is_empty() {
+            if extract_prefixed(trimmed, "Description: ") is .Some(v) {
+                description = v
+                after_desc = true
+            }
+        } else if after_desc && cause.is_empty() && !trimmed.is_empty() {
+            if !raw_line.starts_with("\t") && !trimmed.starts_with("at ") {
+                cause = trimmed.clone()
+                after_desc = false
+            }
+        }
+        if minecraft_version.is_empty() {
+            if extract_prefixed(trimmed, "Minecraft Version: ") is .Some(v) {
+                minecraft_version = v
+            }
+        }
+        i += 1
+    }
+
+    CrashReportEntry {
+        filename: filename.clone(),
+        bytes: bytes,
+        time: time,
+        minecraft_version: minecraft_version,
+        description: description,
+        cause: cause,
+    }
+}
+
+priv fn compare_str_desc(a: str, b: str) -> Ordering {
+    if a > b {
+        .Less
+    } else if a < b {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn inspect_crashes(root: str) -> CrashReportList needs { std.sys.Fs } {
+    let lock_path = std.path.join(root, "dependencies.lock.json")
+    let current_mc_version: str = try {
+        let lock_text = std.sys.Fs.read_text(lock_path)?
+        let manifest = parse_lock_manifest(lock_text)?
+        manifest.minecraft
+    } catch {
+        std.sys.IoError { .. } => "unknown"
+        std.Malformed { .. } => "unknown"
+        std.json.Bad { .. } => "unknown"
+    }
+
+    let crash_dir = std.path.join(root, "fabric/crash-reports")
+    let filenames: Vec<str> = []
+    let maybe_entries: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(crash_dir)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if maybe_entries is .Some(entries) {
+        let i: u64 = 0
+        while i < entries.len() {
+            let entry = entries[i].clone()
+            if entry.kind == .File && entry.name.ends_with(".txt") {
+                filenames.push(entry.name)
+            }
+            i += 1
+        }
+    }
+    filenames.sort_by { a, b => compare_str_desc(a, b) }
+
+    let reports: Vec<CrashReportEntry> = []
+    let on_current: u64 = 0
+    let j: u64 = 0
+    while j < filenames.len() {
+        let name = filenames[j].clone()
+        let full = std.path.join(crash_dir, name)
+        let parsed: Option<CrashReportEntry> = try {
+            let data = std.sys.Fs.read_regular_bounded_nofollow(full, MAX_CRASH_BYTES)?
+            let text = std.text.from_utf8_lossy(data.view_of())
+            .Some(parse_crash_report(name, data.len(), text))
+        } catch {
+            std.sys.IoError { .. } => .None
+        }
+        if parsed is .Some(report) {
+            if report.minecraft_version == current_mc_version {
+                on_current += 1
+            }
+            reports.push(move report)
+        }
+        j += 1
+    }
+
+    CrashReportList {
+        total: reports.len(),
+        current_mc_version: current_mc_version,
+        crashes_on_current_version: on_current,
+        reports: reports,
+    }
+}
+
+priv fn compare_record_asc(a: MinigameRecord, b: MinigameRecord) -> Ordering {
+    if a.millis < b.millis {
+        .Less
+    } else if a.millis > b.millis {
+        .Greater
+    } else if a.name < b.name {
+        .Less
+    } else if a.name > b.name {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn parse_leaderboards(text: str) -> LeaderboardReport fails { std.json.Bad } {
+    let raw = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let boards: Vec<MinigameBoard> = []
+    let total_records: u64 = 0
+    if cur.opt_field("boards")? is .Some(b_obj) {
+        let boards_cur: std.json.Cursor = b_obj
+        loop {
+            let .Some(bf) = boards_cur.next_field()? else { break }
+            let game = try {
+                std.text.from_utf8_slice(bf.key_raw)?
+            } catch {
+                std.Malformed { .. } => "unknown"
+            }
+            let arr_cur: std.json.Cursor = bf.value
+            let records: Vec<MinigameRecord> = []
+            loop {
+                let .Some(elem) = arr_cur.next_elem()? else { break }
+                let name = elem.str_or("name", "unknown")?
+                let millis = elem.u64_or("millis", 0)?
+                // Omit player UUIDs from public/API payloads.
+                records.push(MinigameRecord {
+                    name: name,
+                    millis: millis,
+                })
+            }
+            records.sort_by { a, b => compare_record_asc(a, b) }
+            total_records += records.len()
+            boards.push(MinigameBoard {
+                game: game,
+                records: records,
+            })
+        }
+    }
+    LeaderboardReport {
+        present: true,
+        total_records: total_records,
+        boards: boards,
+    }
+}
+
+pub fn inspect_leaderboards(root: str) -> LeaderboardReport needs { std.sys.Fs } {
+    let path = std.path.join(root, "fabric/world/infinity-minigame-records.json")
+    try {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_RECORDS_BYTES)?
+        let text = std.text.from_utf8_slice(data.view_of())?
+        parse_leaderboards(text)?
+    } catch {
+        std.sys.IoError { .. } => empty_leaderboards()
+        std.Malformed { .. } => empty_leaderboards()
+        std.json.Bad { .. } => empty_leaderboards()
+    }
+}

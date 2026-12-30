@@ -1,0 +1,582 @@
+namespace infinity_companion
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct JavaProbe {
+    pub reachable: bool,
+    pub host: str,
+    pub port: u64,
+    pub latency_ms: u64,
+    pub version_name: str,
+    pub protocol: u64,
+    pub online_players: u64,
+    pub max_players: u64,
+    pub motd: str,
+    pub error: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct BedrockProbe {
+    pub reachable: bool,
+    pub host: str,
+    pub port: u64,
+    pub latency_ms: u64,
+    pub edition: str,
+    pub motd: str,
+    pub protocol: u64,
+    pub version: str,
+    pub online_players: u64,
+    pub max_players: u64,
+    pub gamemode: str,
+    pub raw_motd: str,
+    pub error: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct LiveProbeReport {
+    pub root: str,
+    pub java: JavaProbe,
+    pub bedrock: BedrockProbe,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct DoctorCheck {
+    pub name: str,
+    pub ok: bool,
+    pub detail: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct DoctorReport {
+    pub root: str,
+    pub healthy: bool,
+    pub passed: u64,
+    pub failed: u64,
+    pub checks: Vec<DoctorCheck>,
+}
+
+priv fn strip_outer_quotes(s: str) -> str {
+    if s.len() >= 2 && s.starts_with("\"") && s.ends_with("\"") {
+        s[1..s.len() - 1].clone()
+    } else {
+        s.clone()
+    }
+}
+
+pub fn push_varint(mut out: std.bytes.Bytes, value: u64) {
+    let v: u64 = value
+    loop {
+        let part: u8 = (v & 127).to_u8()
+        v = v >> 7
+        if v != 0 {
+            out.push_byte(part | 128u8)
+        } else {
+            out.push_byte(part)
+            break
+        }
+    }
+}
+
+pub fn decode_varint(bytes: [u8], start: u64) -> Option<(u64, u64)> {
+    let result: u64 = 0
+    let shift: u64 = 0
+    let idx: u64 = start
+    let count: u64 = 0
+    while idx < bytes.len && count < 5 {
+        let b: u8 = bytes[idx]
+        result = result | ((b & 127u8).to_u64() << shift)
+        idx += 1
+        count += 1
+        if (b & 128u8) == 0u8 {
+            return .Some((result, idx))
+        }
+        shift += 7
+    }
+    .None
+}
+
+pub fn encode_java_status_request(protocol: u64, host: str, port: u16) -> std.bytes.Bytes {
+    let body = std.bytes.Bytes.new()
+    push_varint(mut body, 0)
+    push_varint(mut body, protocol)
+    push_varint(mut body, host.len())
+    body.push_str(host)
+    body.push_u16_be(port)
+    push_varint(mut body, 1)
+
+    let out = std.bytes.Bytes.with_capacity(body.len() + 8)
+    push_varint(mut out, body.len())
+    out.push_bytes(body.view_of())
+    out.push_byte(1u8)
+    out.push_byte(0u8)
+    out
+}
+
+priv fn extract_description(cur: std.json.Cursor) -> str {
+    let maybe_desc: Option<std.json.Cursor> = try {
+        cur.opt_field("description")?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    let .Some(desc) = maybe_desc else { return "" }
+    let as_plain: Option<str> = try {
+        .Some(desc.as_str()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if as_plain is .Some(plain) {
+        return plain
+    }
+    let as_obj: Option<str> = try {
+        desc.opt_str("text")?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    as_obj ?? ""
+}
+
+pub fn parse_java_status_json(json_text: str, host: str, port: u64, latency_ms: u64) -> JavaProbe fails { std.json.Bad } {
+    let raw = std.bytes.of_str(json_text)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let ver = cur.field("version")?
+    let players = cur.field("players")?
+    let version_name = ver.str_or("name", "unknown")?
+    let protocol = ver.u64_or("protocol", 0)?
+    let online_players = players.u64_or("online", 0)?
+    let max_players = players.u64_or("max", 0)?
+    let motd = extract_description(cur)
+    JavaProbe {
+        reachable: true,
+        host: host.clone(),
+        port: port,
+        latency_ms: latency_ms,
+        version_name: version_name,
+        protocol: protocol,
+        online_players: online_players,
+        max_players: max_players,
+        motd: motd,
+        error: "",
+    }
+}
+
+pub fn decode_java_status_frame(raw: [u8], host: str, port: u64, latency_ms: u64) -> Option<JavaProbe> {
+    let .Some((packet_len, after_len)) = decode_varint(raw, 0) else { return .None }
+    if raw.len < after_len + packet_len {
+        return .None
+    }
+    let frame_end = after_len + packet_len
+    let .Some((packet_id, after_id)) = decode_varint(raw, after_len) else { return .None }
+    if packet_id != 0 {
+        return .None
+    }
+    let .Some((json_len, json_start)) = decode_varint(raw, after_id) else { return .None }
+    if json_start + json_len > frame_end {
+        return .None
+    }
+    let slice = raw[json_start..json_start + json_len]
+    let json_text = try {
+        std.text.from_utf8_slice(slice)?
+    } catch {
+        std.Malformed { .. } => { return .None }
+    }
+    let parsed = try {
+        parse_java_status_json(json_text, host, port, latency_ms)?
+    } catch {
+        std.json.Bad { .. } => { return .None }
+    }
+    .Some(parsed)
+}
+
+pub fn encode_raknet_ping(ping_time_ms: u64, client_guid: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(33)
+    out.push_byte(1u8)
+    out.push_u64_be(ping_time_ms)
+    // RakNet offline message data ID magic (16 bytes)
+    out.push_byte(0u8)
+    out.push_byte(255u8)
+    out.push_byte(255u8)
+    out.push_byte(0u8)
+    out.push_byte(254u8)
+    out.push_byte(254u8)
+    out.push_byte(254u8)
+    out.push_byte(254u8)
+    out.push_byte(253u8)
+    out.push_byte(253u8)
+    out.push_byte(253u8)
+    out.push_byte(253u8)
+    out.push_byte(18u8)
+    out.push_byte(52u8)
+    out.push_byte(86u8)
+    out.push_byte(120u8)
+    out.push_u64_be(client_guid)
+    out
+}
+
+priv fn parse_u64_or_zero(text: str) -> u64 {
+    try {
+        std.num.parse_u64(text.trim())?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => 0
+    }
+}
+
+pub fn decode_raknet_pong(raw: [u8], host: str, port: u64, latency_ms: u64) -> Option<BedrockProbe> {
+    if raw.len < 35 || raw[0] != 28u8 {
+        return .None
+    }
+    let str_len: u64 = (raw[33].to_u64() << 8) | raw[34].to_u64()
+    if raw.len < 35 + str_len {
+        return .None
+    }
+    let motd_raw = try {
+        std.text.from_utf8_slice(raw[35..35 + str_len])?
+    } catch {
+        std.Malformed { .. } => { return .None }
+    }
+    let parts = motd_raw.split(";")
+    let edition = if parts.len() > 0 { parts[0].clone() } else { "" }
+    let motd = if parts.len() > 1 { strip_outer_quotes(parts[1]) } else { "" }
+    let protocol = if parts.len() > 2 { parse_u64_or_zero(parts[2]) } else { 0 }
+    let version = if parts.len() > 3 { parts[3].clone() } else { "" }
+    let online_players = if parts.len() > 4 { parse_u64_or_zero(parts[4]) } else { 0 }
+    let max_players = if parts.len() > 5 { parse_u64_or_zero(parts[5]) } else { 0 }
+    let gamemode = if parts.len() > 8 { parts[8].clone() } else { "" }
+    .Some(BedrockProbe {
+        reachable: true,
+        host: host.clone(),
+        port: port,
+        latency_ms: latency_ms,
+        edition: edition,
+        motd: motd,
+        protocol: protocol,
+        version: version,
+        online_players: online_players,
+        max_players: max_players,
+        gamemode: gamemode,
+        raw_motd: motd_raw,
+        error: "",
+    })
+}
+
+priv fn failed_java_probe(host: str, port: u64, error: str) -> JavaProbe {
+    JavaProbe {
+        reachable: false,
+        host: host.clone(),
+        port: port,
+        latency_ms: 0,
+        version_name: "",
+        protocol: 0,
+        online_players: 0,
+        max_players: 0,
+        motd: "",
+        error: error.clone(),
+    }
+}
+
+priv fn failed_bedrock_probe(host: str, port: u64, error: str) -> BedrockProbe {
+    BedrockProbe {
+        reachable: false,
+        host: host.clone(),
+        port: port,
+        latency_ms: 0,
+        edition: "",
+        motd: "",
+        protocol: 0,
+        version: "",
+        online_players: 0,
+        max_players: 0,
+        gamemode: "",
+        raw_motd: "",
+        error: error.clone(),
+    }
+}
+
+pub fn probe_java_localhost(port: u64) -> JavaProbe needs { std.sys.Net, std.sys.Clock } {
+    let host = "127.0.0.1"
+    if port == 0 || port > 65535 {
+        return failed_java_probe(host, port, "invalid TCP port")
+    }
+    let port16: u16 = port.to_u16()
+    let addr = std.sys.SocketAddr.localhost(port16)
+    let started = std.sys.Clock.now()
+    let fd = try {
+        std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 2, nsec: 0 }))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return failed_java_probe(host, port, "connect failed: ${std.sys.IoKind.message(kind)}")
+        }
+    }
+    defer std.sys.Net.close_quiet(move fd)
+
+    let packet = encode_java_status_request(779, host, port16)
+    try {
+        std.sys.Net.send(fd, packet.view_of())?
+        std.sys.Net.set_nonblocking(fd, true)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return failed_java_probe(host, port, "send failed: ${std.sys.IoKind.message(kind)}")
+        }
+    }
+
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let deadline = started + 2000000000
+    let polls: u64 = 0
+    loop {
+        let got = try {
+            std.sys.Net.recv_upto(fd, mut buf, 4096)?
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                polls += 1
+                if std.sys.Clock.now() >= deadline || polls >= 140 {
+                    return failed_java_probe(host, port, "timed out waiting for Minecraft status response")
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 15000000 })
+                continue
+            }
+            std.sys.IoError { kind, .. } => {
+                return failed_java_probe(host, port, "recv failed: ${std.sys.IoKind.message(kind)}")
+            }
+        }
+        let elapsed_ms = (std.sys.Clock.now() - started) / 1000000
+        if decode_java_status_frame(buf.view_of(), host, port, elapsed_ms) is .Some(parsed) {
+            return parsed
+        }
+        if got == 0 {
+            return failed_java_probe(host, port, "server closed connection before full status frame")
+        }
+        if buf.len() > 65536 {
+            return failed_java_probe(host, port, "oversized status response (>64 KiB)")
+        }
+    }
+}
+
+pub fn probe_bedrock_localhost(port: u64) -> BedrockProbe needs { std.sys.Net, std.sys.Clock } {
+    let host = "127.0.0.1"
+    if port == 0 || port > 65535 {
+        return failed_bedrock_probe(host, port, "invalid UDP port")
+    }
+    let port16: u16 = port.to_u16()
+    let target = std.sys.SocketAddr.localhost(port16)
+    let started = std.sys.Clock.now()
+    let fd = try {
+        std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return failed_bedrock_probe(host, port, "bind UDP failed: ${std.sys.IoKind.message(kind)}")
+        }
+    }
+    defer std.sys.Net.close_quiet(move fd)
+
+    let ping = encode_raknet_ping(started / 1000000, 12345678)
+    try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        let _ = std.sys.Net.send_to(fd, target, ping.view_of())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return failed_bedrock_probe(host, port, "UDP send failed: ${std.sys.IoKind.message(kind)}")
+        }
+    }
+
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let deadline = started + 2000000000
+    let polls: u64 = 0
+    loop {
+        buf.clear()
+        let _ = try {
+            std.sys.Net.recv_from(fd, mut buf, 4096)?
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                polls += 1
+                if std.sys.Clock.now() >= deadline || polls >= 140 {
+                    return failed_bedrock_probe(host, port, "timed out waiting for Bedrock RakNet pong")
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 15000000 })
+                continue
+            }
+            std.sys.IoError { kind, .. } => {
+                return failed_bedrock_probe(host, port, "UDP recv failed: ${std.sys.IoKind.message(kind)}")
+            }
+        }
+        let elapsed_ms = (std.sys.Clock.now() - started) / 1000000
+        if decode_raknet_pong(buf.view_of(), host, port, elapsed_ms) is .Some(parsed) {
+            return parsed
+        }
+        if std.sys.Clock.now() >= deadline {
+            return failed_bedrock_probe(host, port, "received non-pong UDP datagram before timeout")
+        }
+    }
+}
+
+pub fn probe_server(root: str) -> LiveProbeReport needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let settings_file = std.path.join(root, "settings.json")
+    let settings = try {
+        let settings_text = std.sys.Fs.read_text(settings_file)?
+        parse_settings(settings_text)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => default_settings()
+    }
+    let java = probe_java_localhost(settings.java_port)
+    let bedrock = probe_bedrock_localhost(settings.bedrock_port)
+    LiveProbeReport {
+        root: root.clone(),
+        java: java,
+        bedrock: bedrock,
+    }
+}
+
+priv fn push_check(
+    mut checks: Vec<DoctorCheck>,
+    mut passed: u64,
+    mut failed: u64,
+    name: str,
+    ok: bool,
+    detail: str,
+) {
+    if ok {
+        passed += 1
+    } else {
+        failed += 1
+    }
+    checks.push(DoctorCheck {
+        name: name.clone(),
+        ok: ok,
+        detail: detail.clone(),
+    })
+}
+
+priv fn push_status_checks(
+    mut checks: Vec<DoctorCheck>,
+    mut passed: u64,
+    mut failed: u64,
+    status: ServerStatus,
+) {
+    match status.launcher_pid {
+        .Some(pid) => {
+            if status.launcher_alive {
+                push_check(mut checks, mut passed, mut failed, "launcher_lock", true, "PID $pid (running)")
+            } else {
+                push_check(mut checks, mut passed, mut failed, "launcher_lock", false, stale_lock_detail(pid, status.launcher_state))
+            }
+        }
+        .None => {
+            let msg = if status.lock_present { "launcher.lock exists but PID could not be parsed" } else { "stopped (no launcher.lock)" }
+            push_check(mut checks, mut passed, mut failed, "launcher_lock", false, msg)
+        }
+    }
+    let eula_msg = if status.eula_accepted { "eula=true" } else { "eula=true not found in fabric/eula.txt" }
+    push_check(mut checks, mut passed, mut failed, "eula", status.eula_accepted, eula_msg)
+
+    let log_ok = status.log.ready && status.log.crossplay_ready && status.log.resource_pack_ready
+    let log_msg = "ready=${status.log.ready}, crossplay=${status.log.crossplay_ready}, resource_pack=${status.log.resource_pack_ready}"
+    push_check(mut checks, mut passed, mut failed, "latest_log_ready", log_ok, log_msg)
+
+    let err_ok = status.log.present && status.log.error_count == 0
+    let err_msg = if status.log.present {
+        "errors=${status.log.error_count}, warns=${status.log.warn_count}, polymer_stub_warns=${status.log.known_polymer_warn_count}"
+    } else {
+        "fabric/logs/latest.log missing"
+    }
+    push_check(mut checks, mut passed, mut failed, "latest_log_errors", err_ok, err_msg)
+}
+
+priv fn push_lock_and_probe_checks(
+    root: str,
+    probe: LiveProbeReport,
+    mut checks: Vec<DoctorCheck>,
+    mut passed: u64,
+    mut failed: u64,
+) needs { std.sys.Fs } {
+    let lock_res: Result<LockVerification, str> = try {
+        .Ok(verify_lock(root)?)
+    } catch {
+        std.sys.IoError { path, kind } => .Err("I/O error reading $path (${std.sys.IoKind.message(kind)})")
+        std.Malformed { .. } => .Err("invalid UTF-8 in dependencies.lock.json")
+        std.json.Bad { .. } => .Err("malformed JSON in dependencies.lock.json")
+    }
+    match lock_res {
+        .Ok(v) => {
+            let msg = "${v.passed}/${v.total} SHA-256 verified, ${v.failed} failed"
+            push_check(mut checks, mut passed, mut failed, "dependency_lock", v.failed == 0, msg)
+        }
+        .Err(err) => push_check(mut checks, mut passed, mut failed, "dependency_lock", false, err)
+    }
+
+    if probe.java.reachable {
+        let msg = "${probe.java.version_name} proto ${probe.java.protocol}, ${probe.java.online_players}/${probe.java.max_players} players, ${probe.java.latency_ms} ms"
+        push_check(mut checks, mut passed, mut failed, "java_tcp_probe", true, msg)
+    } else {
+        push_check(mut checks, mut passed, mut failed, "java_tcp_probe", false, probe.java.error)
+    }
+    if probe.bedrock.reachable {
+        let msg = "${probe.bedrock.edition} ${probe.bedrock.version} proto ${probe.bedrock.protocol}, ${probe.bedrock.online_players}/${probe.bedrock.max_players} players, ${probe.bedrock.latency_ms} ms"
+        push_check(mut checks, mut passed, mut failed, "bedrock_udp_probe", true, msg)
+    } else {
+        push_check(mut checks, mut passed, mut failed, "bedrock_udp_probe", false, probe.bedrock.error)
+    }
+
+    let bchk = verify_latest_backup(root)
+    if bchk.ok {
+        let msg = "${bchk.filename}: ${bchk.entry_count} entries, ${bchk.mca_count} .mca, level.dat ok (${bchk.bytes_inspected} B read)"
+        push_check(mut checks, mut passed, mut failed, "latest_backup_zip", true, msg)
+    } else {
+        push_check(mut checks, mut passed, mut failed, "latest_backup_zip", false, bchk.error)
+    }
+
+    let cp = inspect_crossplay_sync(root)
+    if cp.ok {
+        let msg = "ports=${cp.geyser_config.java_port}/${cp.geyser_config.bedrock_port}, auth=${cp.geyser_config.auth_type}, floodgate_key=synced, catalogue=synced, bridge+pack=ok"
+        push_check(mut checks, mut passed, mut failed, "crossplay_sync", true, msg)
+    } else {
+        let msg = "java_port_match=${cp.java_port_matches}, bedrock_port_match=${cp.bedrock_port_matches}, floodgate_auth=${cp.floodgate_auth_ok}, key_sync=${cp.floodgate_key_synced}, catalogue_sync=${cp.catalogue_synced}, bridge=${cp.bridge_extension_present}, pack=${cp.bedrock_pack_present}"
+        push_check(mut checks, mut passed, mut failed, "crossplay_sync", false, msg)
+    }
+}
+
+pub fn build_doctor_from_status(root: str, status: ServerStatus, probe: LiveProbeReport) -> DoctorReport needs { std.sys.Fs } {
+    let checks: Vec<DoctorCheck> = []
+    let passed: u64 = 0
+    let failed: u64 = 0
+    push_status_checks(mut checks, mut passed, mut failed, status)
+    push_lock_and_probe_checks(root, probe, mut checks, mut passed, mut failed)
+    DoctorReport {
+        root: root.clone(),
+        healthy: failed == 0,
+        passed: passed,
+        failed: failed,
+        checks: checks,
+    }
+}
+
+pub fn run_doctor(root: str) -> DoctorReport needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let checks: Vec<DoctorCheck> = []
+    let passed: u64 = 0
+    let failed: u64 = 0
+
+    let maybe_status: Result<ServerStatus, str> = try {
+        .Ok(inspect_status(root, 12)?)
+    } catch {
+        std.sys.IoError { path, kind } => .Err("I/O error reading $path (${std.sys.IoKind.message(kind)})")
+        std.Malformed { .. } => .Err("invalid UTF-8 in server metadata")
+        std.json.Bad { .. } => .Err("malformed JSON in dependencies.lock.json")
+    }
+
+    match maybe_status {
+        .Ok(status) => push_status_checks(mut checks, mut passed, mut failed, status)
+        .Err(err) => {
+            push_check(mut checks, mut passed, mut failed, "launcher_lock", false, err)
+            push_check(mut checks, mut passed, mut failed, "eula", false, err)
+            push_check(mut checks, mut passed, mut failed, "latest_log_ready", false, err)
+            push_check(mut checks, mut passed, mut failed, "latest_log_errors", false, err)
+        }
+    }
+
+    let probe = probe_server(root)
+    push_lock_and_probe_checks(root, probe, mut checks, mut passed, mut failed)
+
+    DoctorReport {
+        root: root.clone(),
+        healthy: failed == 0,
+        passed: passed,
+        failed: failed,
+        checks: checks,
+    }
+}
